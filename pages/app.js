@@ -462,8 +462,8 @@ function renderPay() {
 }
 
 /* ---------- WebRTC: runner phone -> shop PC ---------- */
-async function sendAll(dc, files) {
-  const CH = 16384; dc.bufferedAmountLowThreshold = 1 << 20;
+async function sendAll(dc, files, max) {
+  const CH = Math.min(max || 65536, 262144); dc.bufferedAmountLowThreshold = 1 << 20; // bigger chunks = far fewer sends; 256 KB is Chrome's cap
   for (let i = 0; i < files.length; i++) {
     const { j, buf } = files[i];
     dc.send(JSON.stringify({ t: "meta", i, n: files.length, name: j.file, size: buf.byteLength, pages: j.pages, colour: j.colour, two: j.two, copies: T(j), note: j.note, owner: nm(j.owner) }));
@@ -473,8 +473,7 @@ async function sendAll(dc, files) {
   dc.send(JSON.stringify({ t: "done" })); setSt("Sent \u2713 \u00b7 tap Job done after printing");
 }
 async function startSender(files) {
-  const servers = await ice(); let pc;
-  let tk = ""; try { tk = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { }
+  const [servers, tk] = await Promise.all([ice(), api("/api/ws-ticket", { method: "POST" }).then(d => d?.ticket || "", () => "")]); let pc;
   const w = new WebSocket(WSB + `/ws/d?code=${drop.code}&role=phone&t=${encodeURIComponent(tk)}`); drop.ws = w;
   w.onmessage = async e => {
     const m = JSON.parse(e.data);
@@ -482,8 +481,8 @@ async function startSender(files) {
       if (pc) pc.close(); setSt("PC found \u00b7 connecting\u2026");
       pc = new RTCPeerConnection({ iceServers: servers }); const dc = pc.createDataChannel("f"); dc.binaryType = "arraybuffer";
       pc.onicecandidate = ev => ev.candidate && w.send(JSON.stringify({ t: "ice", c: ev.candidate }));
-      pc.onconnectionstatechange = () => { if (pc.connectionState === "failed") setSt("Connection blocked \u00b7 try mobile data") };
-      dc.onopen = () => sendAll(dc, files); await pc.setLocalDescription(await pc.createOffer()); w.send(JSON.stringify({ t: "sdp", d: pc.localDescription }));
+      pc.onconnectionstatechange = () => { if (pc.connectionState === "failed" && drop) { drop.exp = 0; w.close(); setSt("Connection blocked \u00b7 switch to mobile data, then Share again") } }; // PC already spent the code, so retry needs a new one
+      dc.onopen = () => sendAll(dc, files, pc.sctp?.maxMessageSize); await pc.setLocalDescription(await pc.createOffer()); w.send(JSON.stringify({ t: "sdp", d: pc.localDescription }));
     } else if (m.t === "sdp" && pc) await pc.setRemoteDescription(m.d);
     else if (m.t === "ice" && pc) try { await addCand(pc, m.c) } catch (_) { }
     else if (m.t === "left") setSt("PC disconnected");
@@ -560,7 +559,7 @@ document.addEventListener("click", async e => {
     if (drop && drop.exp > Date.now()) return codeSheet();
     toast("Preparing files\u2026");
     const files = [], missing = [];
-    for (const x of myRun()) { const r = x.hasfile ? await getFile(x.id) : null; r ? files.push({ j: x, buf: await r.arrayBuffer() }) : missing.push(x.file) }
+    await Promise.all(myRun().map(async x => { const r = x.hasfile ? await getFile(x.id) : null, buf = r && await r.arrayBuffer().catch(() => null); buf ? files.push({ j: x, buf }) : missing.push(x.file) })); // parallel: the code shows after the slowest file, not the sum
     if (!files.length) return toast("No files left to send. Ask owners to repost.");
     const d = await run(() => api("/api/drops", { method: "POST", json: { ids: files.map(f => f.j.id) } })); if (!d) return;
     drop = { code: d.code, exp: d.exp, status: "Waiting for the PC\u2026" };

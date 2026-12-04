@@ -3,21 +3,22 @@ import { h, mount, list } from "./ui.js";
 const $ = s => document.querySelector(s), AUTO_CLEAR = 10 * 60000;
 const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M15 5l-7 7 7 7" }));
 const fileType = n => /\.pdf$/i.test(n) ? "application/pdf" : /\.(png|jpe?g)$/i.test(n) ? "image/" + n.split(".").pop().toLowerCase().replace("jpg", "jpeg") : "application/octet-stream";
-let ws = null, clr = 0, got = 0, status = "", files = [];
+let ws = null, raf = 0, clr = 0, got = 0, status = "", files = [];
 
 export function shopView() {
   document.title = "PrintLoop \u00b7 Shop PC";
   const app = $("#app");
   app.innerHTML = "";
-  const input = h("input", { type: "text", id: "sc", inputmode: "numeric", maxlength: "6", placeholder: "000000", style: "font-size:32px;height:72px;text-align:center;letter-spacing:10px", autocomplete: "off" });
-  const go = h("button", { class: "big", id: "go" }, "Receive files");
-  const res = h("div", { id: "sres", class: "sub", role: "status" });
-  const fl = h("div", { id: "fl", style: "display:flex;flex-direction:column;gap:12px" });
-  const nx = h("button", { class: "big ghost", id: "nx", hidden: true }, "Clear files \u00b7 next runner");
+  let input = h("input", { type: "text", id: "sc", inputmode: "numeric", maxlength: "6", placeholder: "000000", style: "font-size:32px;height:72px;text-align:center;letter-spacing:10px", autocomplete: "off" });
+  let go = h("button", { class: "big", id: "go" }, "Receive files");
+  let res = h("div", { id: "sres", class: "sub", role: "status" });
+  let fl = h("div", { id: "fl", style: "display:flex;flex-direction:column;gap:12px" });
+  let nx = h("button", { class: "big ghost", id: "nx", hidden: true }, "Clear files \u00b7 next runner");
   mount(app, h("div", { style: "display:flex;flex-direction:column;height:100%" },
     h("header", { class: "top" }, h("div", { class: "av", style: "--c:var(--accent)" }, "P"),
       h("div", null, h("h1", null, "Shop PC"), h("p", null, "Type the code from the runner\u2019s phone"))),
     h("div", { id: "runbody" }, input, go, res, fl, nx)));
+  [input, go, res, fl, nx] = ["#sc", "#go", "#sres", "#fl", "#nx"].map(s => $(s)); // h() gives vnodes; wire the real elements
 
   go.onclick = () => { const c = input.value.trim(); /^\d{6}$/.test(c) ? receive(c) : (res.textContent = "Enter the 6 digits") };
   input.onkeydown = e => e.key === "Enter" && go.click();
@@ -62,12 +63,13 @@ export function shopView() {
         if (pc) pc.close();
         pc = new RTCPeerConnection({ iceServers: servers });
         pc.onicecandidate = ev => ev.candidate && w.send(JSON.stringify({ t: "ice", c: ev.candidate }));
+        pc.onconnectionstatechange = () => { if (pc.connectionState === "failed" && !got) res.textContent = "Couldn\u2019t connect to the phone. Put the phone on mobile data and try a new code." };
         pc.ondatachannel = ev => {
           const dc = ev.channel; dc.binaryType = "arraybuffer";
           res.textContent = "Connected \u00b7 receiving\u2026";
           let chunks = [];
           dc.onmessage = x => {
-            if (typeof x.data !== "string") { chunks.push(x.data); if (cur) { cur.bytes += x.data.byteLength; syncFiles() } return }
+            if (typeof x.data !== "string") { chunks.push(x.data); if (cur) { cur.bytes += x.data.byteLength; if (!raf) raf = requestAnimationFrame(() => { raf = 0; syncFiles() }) } return }
             const d = JSON.parse(x.data);
             if (d.t === "meta") {
               cur = { name: String(d.name || "file"), owner: String(d.owner || ""), pages: +d.pages | 0, colour: !!d.colour, two: !!d.two, copies: +d.copies | 0, note: String(d.note || ""), size: +d.size || 0, bytes: 0, state: "recv", url: "", why: "" };
