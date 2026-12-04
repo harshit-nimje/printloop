@@ -1,0 +1,12 @@
+{
+  "name": "printloop",
+  "private": true,
+  "version": "2.2.0",
+  "scripts": {
+    "test": "node --test test/",
+    "dev": "cd pages && python3 -m http.server 8000"
+  },
+  "devDependencies": {
+    "better-sqlite3": "^11.10.0"
+  }
+}

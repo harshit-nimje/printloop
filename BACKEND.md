@@ -1,0 +1,83 @@
+# PrintLoop API — endpoints and hosting checklist
+
+Everything below is served by the single Worker in `src/worker.js`. Bindings: `DB` (D1), `FILES` (KV),
+`HUB` (Durable Object). CORS is locked to `ALLOW_ORIGIN` (comma-separated list allowed).
+
+| Method | Path | Auth | What it does |
+| --- | --- | --- | --- |
+| GET | `/api/health` | – | `{ok, ver, d1, kv, do}` — hit this first after deploying |
+| GET | `/api/config` | – | `auth: "google"\|"otp"`, branches / years / divs / limits / version |
+| GET | `/api/ice` | – | STUN + TURN credentials for WebRTC |
+| GET | `/api/auth/google/start` | – | 302 to Google with PKCE + single-use state |
+| GET | `/api/auth/google/callback` | – | verifies the ID token, 302 back with a one-time `#login=` code |
+| POST | `/api/auth/exchange` | – | handoff code → 1-year session token (code burned on use) |
+| POST | `/api/otp` | – | fallback: email a 6-digit code (IP + email rate limited) |
+| POST | `/api/verify` | – | fallback: code → 30-day session token |
+| POST | `/api/ws-ticket` | session | 2-minute WebSocket ticket |
+| WS | `/ws/g?t=<ticket>` | ticket | group socket, server push only |
+| WS | `/ws/d?code=<6 digits>&role=phone\|pc` | phone: session | transfer signalling, max 2 peers |
+| PUT | `/api/profile` | session | name, UPI, branch, year, div → group |
+| GET | `/api/state` | session | me, group, members, jobs (7 days, max 300) |
+| POST | `/api/jobs` | session | multipart: `meta` JSON + `file` |
+| GET | `/api/jobs/:id/file` | session | file bytes, any member of the group |
+| DELETE | `/api/jobs/:id` | session | withdraw an open job (owner only) |
+| POST | `/api/jobs/:id/:act` | session | `take`, `release`, `printed`, `paid`, `copies`, `wants` |
+| POST | `/api/jobs/batch` | session | `{act, ids}` for a whole run in one call |
+| POST | `/api/drops` | session | 6-digit transfer code, 5 minutes |
+| POST | `/api/ai` | session | Tools → AI edit (needs `GEMINI_KEY`) |
+
+## How sign-in works
+
+```
+app  ──GET /api/auth/google/start?return=<pages url>──▶ worker
+                                                       stores {return, PKCE verifier} in KV, 10 min
+     ◀──302 to accounts.google.com (scope=openid email profile, S256)──
+Google ──302 /api/auth/google/callback?code&state──▶ worker
+                                                       burns state, exchanges code at
+                                                       oauth2.googleapis.com (client secret + verifier)
+                                                       reads id_token claims, checks iss/aud/exp/
+                                                       email_verified/domain
+                                                       upserts users row keyed on `sub`
+     ◀──302 <pages url>#login=lc_…──                    one-time code in KV, 120 s
+app  ──POST /api/auth/exchange {code}──▶ worker ──▶ 1-year session token
+```
+
+The ID token is read straight from Google's token endpoint over TLS, so per OIDC Core 3.1.3.7 its
+claims are the trust anchor and no JWKS signature check is needed. Everything else is checked
+explicitly, including `aud` — without that, a token minted for another app would be accepted.
+
+## Correctness that lives in the SQL
+
+- **Take** — the Rs 200 cap and the claim are one `UPDATE` with a correlated `SUM` over the runner's
+  current jobs. Two runners cannot both slip under the cap, and a second claim on the same job changes
+  zero rows.
+- **Wants** — compare-and-swap on the raw `wants` string, retried up to four times. Two classmates
+  tapping + at the same instant both land.
+- **Paid** — compare-and-swap on `pays`; the amount is always computed on the server, never taken from
+  the client.
+
+## Hosting checklist
+
+1. `npx wrangler d1 create printloop` → paste `database_id` into `wrangler.toml`.
+2. `npx wrangler d1 execute printloop --remote --file=schema.sql` (idempotent; safe to re-run on an existing database).
+3. `npx wrangler kv namespace create FILES` → paste `id`.
+4. Google OAuth client (Web application) with redirect URI
+   `https://<worker>.workers.dev/api/auth/google/callback`; put the id in `wrangler.toml`, then
+   `npx wrangler secret put GOOGLE_CLIENT_SECRET`. No client? Leave the id empty and the app uses
+   emailed codes instead.
+5. `npx wrangler deploy`, then `curl .../api/health` — you want `"ok": true` and all three `true`.
+6. `pages/config.js` → your `workers.dev` URL; `npx wrangler pages deploy pages --project-name printloop`.
+7. Set `ALLOW_ORIGIN` to the Pages URL and deploy again.
+
+Known limits of the free plan that matter here: 20 MB per upload (enforced), 48-hour KV file TTL
+(enforced), one Durable Object per group and per transfer code.
+
+## Still open (deliberately)
+
+- `pages` in `meta` is sent by the client. A client that lies about the page count pays less. Counting
+  pages server-side needs a PDF parser in the Worker; for a trust-based classroom app it isn't worth
+  the bundle.
+- The email-code fallback depends on Brevo's free tier (300 emails/day). With Google sign-in on, it
+  is never used.
+- Google's consent screen in "Testing" mode only lets in accounts you list as test users (100 max).
+  Publish the app, or keep it in testing with your class added.

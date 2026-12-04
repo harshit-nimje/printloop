@@ -1,0 +1,377 @@
+// PrintLoop API v2.2: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
+const VER = "2.2.0";
+const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
+const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
+const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
+const DOMAIN = /^[a-z0-9._-]+@student\.sfit\.ac\.in$/, UPI = /^[\w.\-]{2,}@[\w.]{2,}$/;
+const RB = 2, RC = 8, XR = 2, FEE = 3, CAP = 200, MAXFILE = 20 * 1024 * 1024, FILE_TTL = 172800;
+const enc = new TextEncoder();
+const sha = async s => [...new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s)))].map(b => b.toString(16).padStart(2, "0")).join("");
+const rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join("");
+const num = () => String(100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900000);
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64u = s => { const b = atob(String(s).replace(/-/g, "+").replace(/_/g, "/")); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new TextDecoder().decode(u) };
+
+export class Hub {
+  constructor(state) { this.s = state }
+  async fetch(req) {
+    const u = new URL(req.url);
+    if (u.pathname === "/ping") { const m = await req.text(); for (const w of this.s.getWebSockets()) try { w.send(m) } catch { } return new Response("ok") }
+    if (req.headers.get("Upgrade") !== "websocket") return new Response("ws only", { status: 426 });
+    const k = u.searchParams.get("k") === "d" ? "d" : "g";
+    if (k === "d" && this.s.getWebSockets("d").length >= 2) return new Response("room full", { status: 409 });
+    if (k === "g" && this.s.getWebSockets("g").length >= 500) return new Response("too many", { status: 503 });
+    const [c, sv] = Object.values(new WebSocketPair());
+    const others = this.s.getWebSockets("d");
+    this.s.acceptWebSocket(sv, [k]);
+    if (k === "d" && others.length) { sv.send('{"t":"peer"}'); for (const w of others) try { w.send('{"t":"peer"}') } catch { } }
+    return new Response(null, { status: 101, webSocket: c });
+  }
+  webSocketMessage(ws, m) {
+    if (!this.s.getTags(ws).includes("d")) return; // group sockets are server-push only
+    for (const w of this.s.getWebSockets("d")) if (w !== ws) try { w.send(m) } catch { }
+  }
+  webSocketClose(ws) {
+    if (!this.s.getTags(ws).includes("d")) return;
+    for (const w of this.s.getWebSockets("d")) if (w !== ws) try { w.send('{"t":"left"}') } catch { }
+  }
+  webSocketError(ws) { try { this.webSocketClose(ws) } catch { } }
+}
+
+/* ---- money rules: the single source is pages/core.js bill(); these mirror it for server-side totals ---- */
+const wantsOf = j => { try { return JSON.parse(j.wants || "{}") } catch { return {} } };
+const tot = j => j.copies + Object.values(wantsOf(j)).reduce((a, b) => a + b, 0);
+const cr = j => j.colour ? RC : XR;
+const share = (j, u) => { const o = u === j.owner, n = o ? j.copies - 1 : wantsOf(j)[u] || 0; return (o ? j.pages * (j.colour ? RC : RB) + FEE : 0) + n * j.pages * cr(j) };
+const cost = j => j.amt ?? j.pages * (j.colour ? RC : RB) + (tot(j) - 1) * j.pages * cr(j) + FEE;
+const pj = (r, me) => ({ id: r.id, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays: (() => { try { return JSON.parse(r.pays || "{}") } catch { return {} } })(), upi: r.status === "printed" && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null });
+const meOut = u => ({ id: u.id, email: u.email, name: u.name, upi: u.upi, branch: u.branch, yr: u.yr, sec: u.sec, gid: u.gid });
+
+// sniff the first bytes so a renamed .exe can't sit in KV wearing a .pdf hat
+const looks = (b, type, name) => {
+  const h = new Uint8Array(b.slice(0, 1024));
+  const has = (sig, off = 0) => sig.every((x, i) => h[off + i] === x);
+  if (/%PDF/.test(new TextDecoder("latin1").decode(h))) return "application/pdf";
+  if (has([0x89, 0x50, 0x4e, 0x47])) return "image/png";
+  if (has([0xff, 0xd8, 0xff])) return "image/jpeg";
+  if (has([0x47, 0x49, 0x46, 0x38])) return "image/gif";
+  if (has([0x52, 0x49, 0x46, 0x46]) && new TextDecoder("latin1").decode(h.slice(8, 12)) === "WEBP") return "image/webp";
+  if (/\.(docx?|pptx?|xlsx?|odt|rtf|txt)$/i.test(name) && /^(PK|\xd0\xcf\x11\xe0|{)/.test(new TextDecoder("latin1").decode(h.slice(0, 4)))) return type || "application/octet-stream";
+  return "";
+};
+
+// where to send the browser back to: only an origin we actually serve
+function safeReturn(req, env, url) {
+  const allow = (env.ALLOW_ORIGIN || "*").split(",").map(s => s.trim()).filter(Boolean);
+  const want = url.searchParams.get("return") || "";
+  try { const u = new URL(want); if (allow.includes("*") || allow.includes(u.origin)) return u.origin + u.pathname } catch { }
+  const fallback = allow.find(a => a !== "*") || "https://printloop.pages.dev";
+  return fallback.replace(/\/$/, "") + "/";
+}
+const back = (env, ret, err, lc) => {
+  const first = (env.ALLOW_ORIGIN || "").split(",").map(s => s.trim()).find(a => a && a !== "*") || "https://printloop.pages.dev";
+  const to = (ret || first.replace(/\/$/, "") + "/").replace(/#.*$/, "");
+  const h = lc ? "#login=" + lc : err ? "#autherr=" + err : "";
+  return new Response(null, { status: 302, headers: { location: to + h, "cache-control": "no-store" } });
+};
+
+export default {
+  async fetch(req, env, ctx) {
+    const url = new URL(req.url);
+    const allow = (env.ALLOW_ORIGIN || "*").split(",").map(s => s.trim()).filter(Boolean);
+    const ro = req.headers.get("origin") || "";
+    const origin = allow.includes("*") ? "*" : (allow.includes(ro) ? ro : allow[0] || "*");
+    const cors = { "access-control-allow-origin": origin, "access-control-allow-headers": "authorization,content-type", "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS", "access-control-max-age": "86400", "vary": "origin" };
+    if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+    const J = (o, s = 200, extra = {}) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...cors, ...extra } });
+    try {
+      const p = url.pathname, ip = req.headers.get("cf-connecting-ip") || "0", now = Date.now();
+      const hub = name => env.HUB.get(env.HUB.idFromName(name));
+      const ping = (gid, ev) => ctx.waitUntil(hub("g:" + gid).fetch("https://h/ping", { method: "POST", body: JSON.stringify(ev) }));
+      const limit = async (k, max, win) => {
+        const c = await env.DB.prepare("SELECT COUNT(*) n FROM rl WHERE k=? AND ts>?").bind(k, now - win).first();
+        if (c.n >= max) return true;
+        await env.DB.prepare("INSERT INTO rl(k,ts) VALUES(?,?)").bind(k, now).run();
+        return false;
+      };
+      const tk = (req.headers.get("authorization") || "").replace(/^Bearer /, "") || url.searchParams.get("t") || "";
+      let me = null, uid = "";
+      if (tk && !tk.startsWith("wt_")) me = await env.DB.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.hash=? AND s.exp>?").bind(await sha(tk), now).first();
+      else if (tk.startsWith("wt_")) { uid = (await env.FILES.get("wt:" + tk)) || ""; if (uid) me = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(uid).first() }
+
+      if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", branches: BRANCHES, years: YEARS, divs: DIVS, limits: { RB, RC, XR, FEE, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
+      if (p === "/api/health") {
+        const out = { ok: true, ver: VER, time: now };
+        try { await env.DB.prepare("SELECT 1 x").first(); out.d1 = true } catch { out.d1 = false; out.ok = false }
+        try { await env.FILES.get("health"); out.kv = true } catch { out.kv = false; out.ok = false }
+        try { out.do = !!(await hub("health").fetch("https://h/ping", { method: "POST", body: "{}" })).ok } catch { out.do = false }
+        return J(out, out.ok ? 200 : 503);
+      }
+      if (p === "/api/ice") {
+        let iceServers = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
+        if (env.TURN_KEY_ID && env.TURN_KEY_TOKEN) try {
+          const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`, { method: "POST", headers: { authorization: "Bearer " + env.TURN_KEY_TOKEN, "content-type": "application/json" }, body: JSON.stringify({ ttl: 3600 }) });
+          if (r.ok) iceServers = (await r.json()).iceServers || iceServers;
+        } catch { }
+        return J({ iceServers });
+      }
+      /* ---- sign in with the college Google account: no mail, no code to type ---- */
+      if (p === "/api/auth/google/start") {
+        if (!env.GOOGLE_CLIENT_ID) return J({ error: "Google sign-in isn't set up on this deployment." }, 503);
+        const ret = safeReturn(req, env, url), state = rnd(16), verifier = rnd(32);
+        const challenge = b64u(await crypto.subtle.digest("SHA-256", enc.encode(verifier)));
+        await env.FILES.put("gs:" + state, JSON.stringify({ ret, v: verifier }), { expirationTtl: 600 });
+        const q = new URLSearchParams({
+          client_id: env.GOOGLE_CLIENT_ID, redirect_uri: url.origin + "/api/auth/google/callback",
+          response_type: "code", scope: "openid email profile", state, code_challenge: challenge,
+          code_challenge_method: "S256", prompt: "select_account", access_type: "online",
+        });
+        return new Response(null, { status: 302, headers: { location: GOOGLE_AUTH + "?" + q, "cache-control": "no-store" } });
+      }
+      if (p === "/api/auth/google/callback") {
+        const state = url.searchParams.get("state") || "", raw = await env.FILES.get("gs:" + state);
+        if (raw) await env.FILES.delete("gs:" + state); // single use
+        if (!raw) return back(env, "", "badstate");
+        const { ret, v } = JSON.parse(raw);
+        if (url.searchParams.get("error")) return back(env, ret, "denied");
+        const code = url.searchParams.get("code") || "";
+        if (!code || !env.GOOGLE_CLIENT_SECRET) return back(env, ret, "nogoogle");
+        const tr = await fetch(GOOGLE_TOKEN, {
+          method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: url.origin + "/api/auth/google/callback", grant_type: "authorization_code", code_verifier: v }),
+        });
+        if (!tr.ok) { console.error("google token", tr.status, await tr.text().catch(() => "")); return back(env, ret, "token") }
+        let claims;
+        try { claims = JSON.parse(unb64u((await tr.json()).id_token.split(".")[1])) } catch { return back(env, ret, "token") }
+        // the id_token came straight from Google over TLS, so the claims are the trust anchor (OIDC Core 3.1.3.7)
+        const email = String(claims.email || "").toLowerCase();
+        if (!GOOGLE_ISS.includes(claims.iss) || claims.aud !== env.GOOGLE_CLIENT_ID) return back(env, ret, "token");
+        if (!(claims.exp * 1000 > now)) return back(env, ret, "token");
+        if (claims.email_verified !== true && claims.email_verified !== "true") return back(env, ret, "unverified");
+        if (!DOMAIN.test(email)) return back(env, ret, "domain");
+        if (env.REQUIRE_HD === "1" && claims.hd !== email.split("@")[1]) return back(env, ret, "domain");
+        const sub = String(claims.sub || "");
+        let u = sub ? await env.DB.prepare("SELECT * FROM users WHERE google_sub=?").bind(sub).first() : null;
+        if (!u) {
+          u = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(email).first();
+          if (u) await env.DB.prepare("UPDATE users SET google_sub=? WHERE id=?").bind(sub || null, u.id).run();
+          else {
+            await env.DB.prepare("INSERT OR IGNORE INTO users(id,email,google_sub,name,created) VALUES(?,?,?,?,?)").bind(rnd(8), email, sub || null, String(claims.name || "").slice(0, 40), now).run();
+            u = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(email).first();
+          }
+        }
+        if (!u) return back(env, ret, "token");
+        const lc = "lc_" + rnd(24);
+        await env.FILES.put("lc:" + lc, u.id, { expirationTtl: 120 }); // one-time handoff: never put a session token in a URL
+        return back(env, ret, "", lc);
+      }
+      if (p === "/api/auth/exchange" && req.method === "POST") {
+        const code = String((await req.json().catch(() => ({}))).code || "");
+        if (!/^lc_[0-9a-f]{48}$/.test(code)) return J({ error: "Sign-in expired. Try again." }, 400);
+        const uid = await env.FILES.get("lc:" + code);
+        if (!uid) return J({ error: "Sign-in expired. Try again." }, 400);
+        await env.FILES.delete("lc:" + code);
+        const u = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(uid).first();
+        if (!u) return J({ error: "Sign-in expired. Try again." }, 400);
+        const t = rnd(32);
+        await env.DB.prepare("INSERT INTO sessions(hash,uid,exp) VALUES(?,?,?)").bind(await sha(t), u.id, now + 365 * 864e5).run();
+        return J({ token: t, me: meOut(u), needsProfile: !u.name || !u.gid });
+      }
+      if (p === "/api/otp" && req.method === "POST") {
+        if (await limit("otp:" + ip, 20, 3600000)) return J({ error: "Too many codes from this network. Try later." }, 429, { "retry-after": "600" });
+        const e = String((await req.json()).email || "").trim().toLowerCase();
+        if (!DOMAIN.test(e)) return J({ error: "Use your @student.sfit.ac.in email" }, 400);
+        const c = await env.DB.prepare("SELECT COUNT(*) n FROM otps WHERE email=? AND created>?").bind(e, now - 600000).first();
+        if (c.n >= 3) return J({ error: "Too many codes. Try again in 10 minutes." }, 429);
+        const code = num();
+        await env.DB.prepare("INSERT INTO otps(email,hash,exp,created) VALUES(?,?,?,?)").bind(e, await sha(code + ":" + e), now + 600000, now).run();
+        if (env.DEV_OTP === "1") return J({ ok: true, dev_code: code });
+        const r = await fetch("https://api.brevo.com/v3/smtp/email", { method: "POST", headers: { "api-key": env.BREVO_API_KEY, "content-type": "application/json" }, body: JSON.stringify({ sender: { email: env.MAIL_FROM, name: "PrintLoop" }, to: [{ email: e }], subject: code + " is your PrintLoop code", textContent: `Your PrintLoop code is ${code}. It expires in 10 minutes. If you didn't ask for it, ignore this email.` }) });
+        if (!r.ok) { console.error("brevo", r.status, await r.text().catch(() => "")); return J({ error: "Couldn't send the email. Try again." }, 502) }
+        return J({ ok: true });
+      }
+      if (p === "/api/verify" && req.method === "POST") {
+        const b = await req.json(), e = String(b.email || "").trim().toLowerCase();
+        if (await limit("vf:" + ip, 30, 600000)) return J({ error: "Too many tries. Wait a few minutes." }, 429);
+        const o = await env.DB.prepare("SELECT rowid r,* FROM otps WHERE email=? AND exp>? ORDER BY created DESC LIMIT 1").bind(e, now).first();
+        if (!o || o.tries >= 5) return J({ error: "Code expired. Ask for a new one." }, 400);
+        if (o.hash !== await sha(String(b.code || "") + ":" + e)) { await env.DB.prepare("UPDATE otps SET tries=tries+1 WHERE rowid=?").bind(o.r).run(); return J({ error: "Wrong code" }, 400) }
+        await env.DB.prepare("DELETE FROM otps WHERE email=?").bind(e).run();
+        await env.DB.prepare("INSERT OR IGNORE INTO users(id,email,created) VALUES(?,?,?)").bind(rnd(8), e, now).run();
+        const u = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(e).first(), t = rnd(32);
+        await env.DB.prepare("INSERT INTO sessions(hash,uid,exp) VALUES(?,?,?)").bind(await sha(t), u.id, now + 30 * 864e5).run();
+        return J({ token: t, me: meOut(u), needsProfile: !u.name || !u.gid });
+      }
+      // short-lived ticket: keeps the 30-day session token out of WebSocket URLs and CF logs
+      if (p === "/api/ws-ticket" && req.method === "POST") {
+        if (!me) return J({ error: "Please sign in" }, 401);
+        if (await limit("wt:" + me.id, 60, 600000)) return J({ error: "Too many connections. Try again." }, 429);
+        const ticket = "wt_" + rnd(16), exp = now + 120000;
+        await env.FILES.put("wt:" + ticket, me.id, { expirationTtl: 120 });
+        return J({ ticket, exp });
+      }
+
+      if (p === "/ws/d") {
+        const code = url.searchParams.get("code") || "", role = url.searchParams.get("role");
+        if (await limit("wsd:" + ip, 12, 300000)) return J({ error: "Too many tries. Wait 5 minutes." }, 429);
+        const d = await env.DB.prepare("SELECT * FROM drops WHERE code=? AND exp>?").bind(code, now).first();
+        if (!d || (role === "phone" && (!me || me.id !== d.uid)) || (role === "pc" && d.used)) return J({ error: d?.used ? "Code already used" : "Invalid or expired code" }, 400);
+        if (role === "pc") await env.DB.prepare("UPDATE drops SET used=1 WHERE code=?").bind(code).run();
+        return hub("d:" + code).fetch(new Request("https://h/ws?k=d", req));
+      }
+      if (p === "/ws/g") { if (!me?.gid) return J({ error: "Sign in" }, 401); return hub("g:" + me.gid).fetch(new Request("https://h/ws?k=g", req)) }
+
+      if (!me) return J({ error: "Please sign in" }, 401);
+      if (p === "/api/ai" && req.method === "POST") {
+        if (!env.GEMINI_KEY) return J({ error: "AI edit isn\u2019t switched on for this deployment." }, 503);
+        if (await limit("ai:" + me.id, 20, 3600000)) return J({ error: "AI edit limit reached. Try again in an hour." }, 429);
+        const b = await req.json(), text = String(b.text || "").slice(0, 8000), ins = String(b.instruction || "").slice(0, 200);
+        if (!text || !ins) return J({ error: "Add text and an instruction" }, 400);
+        const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", {
+          method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_KEY },
+          body: JSON.stringify({ systemInstruction: { parts: [{ text: "Edit the user's text as instructed. Return only the edited text, no preamble." }] }, contents: [{ parts: [{ text: ins + "\n\n" + text }] }] }),
+        });
+        if (!r.ok) { console.error("gemini", r.status, await r.text().catch(() => "")); return J({ error: "AI is busy. Try again." }, 502) }
+        const d = await r.json();
+        return J({ text: d.candidates?.[0]?.content?.parts?.[0]?.text || "" });
+      }
+      if (p === "/api/profile" && req.method === "PUT") {
+        const b = await req.json(), name = String(b.name || "").trim(), upi = String(b.upi || "").trim();
+        if (name.length < 2 || name.length > 40) return J({ error: "Enter your name" }, 400);
+        if (!UPI.test(upi)) return J({ error: "That doesn't look like a UPI ID" }, 400);
+        if (!BRANCHES.includes(b.branch) || !YEARS.includes(b.yr) || !DIVS.includes(b.sec)) return J({ error: "Pick branch, year and division" }, 400);
+        const gid = `${b.yr}-${b.branch}-${b.sec}`;
+        await env.DB.prepare("INSERT OR IGNORE INTO groups(id,name) VALUES(?,?)").bind(gid, `${b.yr} · ${b.branch} · ${b.sec}`).run();
+        await env.DB.prepare("UPDATE users SET name=?,upi=?,branch=?,yr=?,sec=?,gid=? WHERE id=?").bind(name, upi, b.branch, b.yr, b.sec, gid, me.id).run();
+        return J({ me: meOut(await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(me.id).first()) });
+      }
+      if (!me.gid) return J({ error: "Finish your profile" }, 403);
+      const gid = me.gid;
+
+      if (p === "/api/state") {
+        const g = await env.DB.prepare("SELECT * FROM groups WHERE id=?").bind(gid).first();
+        const ms = await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all();
+        const js = await env.DB.prepare("SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND (j.status!='paid' OR j.owner=? OR j.runner=?) ORDER BY j.due LIMIT 300").bind(gid, now - 7 * 864e5, me.id, me.id).all();
+        return J({ ver: VER, me: meOut(me), group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), jobs: js.results.map(r => pj(r, me.id)) });
+      }
+      if (p === "/api/jobs" && req.method === "POST") {
+        if (await limit("up:" + me.id, 40, 3600000)) return J({ error: "Slow down a little." }, 429);
+        const f = await req.formData(), m = JSON.parse(f.get("meta") || "{}"), file = f.get("file");
+        if (!file || typeof file === "string") return J({ error: "Pick a file" }, 400);
+        if (file.size > MAXFILE) return J({ error: "Pick a file under 20 MB" }, 400);
+        if (!file.size) return J({ error: "That file is empty" }, 400);
+        const buf = await file.arrayBuffer(), name = String(m.file || file.name).slice(0, 120), type = looks(buf, file.type, name);
+        if (!type) return J({ error: "That file type isn't supported. Use a PDF, DOCX or image." }, 415);
+        if ((await env.DB.prepare("SELECT COUNT(*) n FROM jobs WHERE owner=? AND status IN ('open','taken','printed')").bind(me.id).first()).n >= 10) return J({ error: "Too many active prints" }, 429);
+        const id = rnd(6), pages = Math.min(500, Math.max(1, m.pages | 0)), copies = Math.min(50, Math.max(1, m.copies | 0));
+        await env.FILES.put("f:" + id, buf, { expirationTtl: FILE_TTL, metadata: { type } });
+        await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created) VALUES(?,?,?,?,?,?,?,?,?,?,'open',1,?)").bind(id, gid, me.id, name, pages, now + Math.min(72, Math.max(1, +m.dueH || 4)) * 36e5, m.colour ? 1 : 0, m.two ? 1 : 0, copies, String(m.note || "").slice(0, 120), now).run();
+        ping(gid, { k: "new", id, owner: me.id, actor: me.id });
+        return J({ id });
+      }
+      if (p === "/api/drops" && req.method === "POST") {
+        const ids = ((await req.json()).ids || []).slice(0, 25);
+        if (!ids.length) return J({ error: "No jobs in your run" }, 400);
+        const rs = (await env.DB.prepare(`SELECT id,owner,file FROM jobs WHERE gid=? AND runner=? AND status='taken' AND id IN (${ids.map(() => "?").join(",")})`).bind(gid, me.id, ...ids).all()).results;
+        if (!rs.length) return J({ error: "No jobs in your run" }, 400);
+        await env.DB.prepare("DELETE FROM drops WHERE exp<=?").bind(now).run();
+        let code = null;
+        for (let i = 0; i < 8 && !code; i++) { const c = num(); const r = await env.DB.prepare("INSERT OR IGNORE INTO drops(code,uid,gid,exp) VALUES(?,?,?,?)").bind(c, me.id, gid, now + 300000).run(); if (r.meta.changes) code = c }
+        if (!code) return J({ error: "Try again" }, 503);
+        for (const r of rs) { await env.DB.prepare("UPDATE jobs SET sent=1 WHERE id=?").bind(r.id).run(); ping(gid, { k: "printing", id: r.id, owner: r.owner, file: r.file, actor: me.id }) }
+        return J({ code, exp: now + 300000 });
+      }
+      // file bytes: owner, runner, or any classmate (so the file can be previewed before it is accepted)
+      let m;
+      if ((m = p.match(/^\/api\/jobs\/(\w+)\/file$/))) {
+        const j = await env.DB.prepare("SELECT * FROM jobs WHERE id=? AND gid=?").bind(m[1], gid).first();
+        if (!j) return J({ error: "Not found" }, 404);
+        const { value, metadata } = await env.FILES.getWithMetadata("f:" + j.id, "arrayBuffer");
+        if (!value) return J({ error: "File expired" }, 404);
+        return new Response(value, { headers: { "content-type": metadata?.type || "application/octet-stream", "content-length": String(value.byteLength), "content-disposition": "inline", "x-content-type-options": "nosniff", "cache-control": "private, max-age=120", ...cors } });
+      }
+      if ((m = p.match(/^\/api\/jobs\/(\w+)$/)) && req.method === "DELETE") {
+        const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND gid=? AND owner=? AND status='open'").bind(m[1], gid, me.id).run();
+        if (!r.meta.changes) return J({ error: "Can't withdraw now" }, 409);
+        await env.FILES.delete("f:" + m[1]); ping(gid, { k: "gone", id: m[1], actor: me.id }); return J({ ok: true });
+      }
+      // one call for a whole run: taking 6 jobs or finishing them is a single round trip, not six
+      if (p === "/api/jobs/batch" && req.method === "POST") {
+        const b = await req.json(), act = String(b.act || ""), ids = [...new Set((b.ids || []).slice(0, 25).map(String))];
+        if (!["take", "release", "printed"].includes(act)) return J({ error: "Unknown action" }, 400);
+        if (!ids.length) return J({ error: "Nothing selected" }, 400);
+        const done = [], failed = [];
+        for (const id of ids) {
+          const r = await actOn(env, gid, me, id, act, {});
+          if (r.error) failed.push({ id, error: r.error });
+          else { done.push(id); if (r.ev) ping(gid, r.ev) }
+        }
+        return J({ done, failed });
+      }
+      if ((m = p.match(/^\/api\/jobs\/(\w+)\/(take|release|printed|paid|copies|wants)$/)) && req.method === "POST") {
+        const [, id, act] = m, b = await req.json().catch(() => ({}));
+        const r = await actOn(env, gid, me, id, act, b);
+        if (r.error) return J({ error: r.error }, r.code || 400);
+        if (r.ev) ping(gid, r.ev);
+        return J({ ok: true });
+      }
+      return J({ error: "Not found" }, 404);
+    } catch (e) {
+      console.error("printloop", req.method, new URL(req.url).pathname, e && e.stack || e);
+      return new Response(JSON.stringify({ error: "Server error" }), { status: 500, headers: { "content-type": "application/json", "access-control-allow-origin": origin } });
+    }
+  },
+  async scheduled(_, env, ctx) {
+    const now = Date.now();
+    ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM fails WHERE ts<?").bind(now - 3600000), env.DB.prepare("DELETE FROM jobs WHERE created<?").bind(now - 14 * 864e5)]));
+  }
+};
+
+// one job action, used by both the single route and the batch route
+async function actOn(env, gid, me, id, act, b) {
+  const j = await env.DB.prepare("SELECT * FROM jobs WHERE id=? AND gid=?").bind(id, gid).first();
+  if (!j) return { error: "Not found", code: 404 };
+  const ev = { k: act, id, file: j.file, owner: j.owner, runner: j.runner, actor: me.id };
+  let r;
+  if (act === "take") {
+    if (j.owner === me.id) return { error: "That's your own print", code: 400 };
+    if (j.status !== "open") return { error: "Someone already took it", code: 409 };
+    // cap + claim in one statement: two runners can't both slip under Rs 200
+    r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=? WHERE id=? AND gid=? AND status='open' AND owner<>? AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(${CE("t")}),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
+      .bind(me.id, id, gid, me.id, j.copies, j.wants || "{}", cost(j), me.id).run();
+    if (!r.meta.changes) {
+      const now2 = await env.DB.prepare("SELECT status FROM jobs WHERE id=?").bind(id).first();
+      return { error: now2?.status === "open" ? `Run cap is Rs ${CAP}` : "Someone already took it", code: 409 };
+    }
+    ev.runner = me.id;
+  } else if (act === "release") {
+    r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0 WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run(); ev.k = "cancel";
+  } else if (act === "printed") {
+    r = await env.DB.prepare("UPDATE jobs SET status='printed' WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run();
+  } else if (act === "paid") { // owner or a +1 classmate pays their own share; the amount is computed here, never taken from the client
+    const ws = wantsOf(j), raw = j.pays || "{}", ps = JSON.parse(raw);
+    if (j.status !== "printed" || !(me.id === j.owner || ws[me.id]) || ps[me.id]) return { error: "Nothing to pay on this one", code: 409 };
+    ps[me.id] = { a: share(j, me.id), m: b.mode === "cash" ? "cash" : "upi" };
+    const all = [j.owner, ...Object.keys(ws)].every(u => ps[u]);
+    r = await env.DB.prepare("UPDATE jobs SET pays=?,status=?,amt=?,hasfile=? WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), all ? "paid" : "printed", all ? Object.values(ps).reduce((s, x) => s + x.a, 0) : null, all ? 0 : j.hasfile, id, raw).run();
+    if (r.meta.changes) { if (all) await env.FILES.delete("f:" + id); ev.amt = ps[me.id].a; ev.mode = ps[me.id].m } else return { error: "Someone else paid at the same time. Refresh.", code: 409 };
+  } else if (act === "copies") {
+    r = await env.DB.prepare("UPDATE jobs SET copies=? WHERE id=? AND owner=? AND status='open'").bind(Math.min(50, Math.max(1, b.n | 0)), id, me.id).run();
+  } else { // wants: compare-and-swap so two classmates tapping + at the same moment both land
+    if (j.status !== "open" || j.owner === me.id) return { error: "That job changed", code: 409 };
+    for (let i = 0; i < 4; i++) {
+      const cur = await env.DB.prepare("SELECT wants FROM jobs WHERE id=?").bind(id).first();
+      if (!cur) return { error: "Not found", code: 404 };
+      const raw = cur.wants || "{}", w = JSON.parse(raw), v = Math.min(20, Math.max(0, b.n | 0));
+      if (v) w[me.id] = v; else delete w[me.id];
+      r = await env.DB.prepare("UPDATE jobs SET wants=? WHERE id=? AND status='open' AND COALESCE(wants,'{}')=?").bind(JSON.stringify(w), id, raw).run();
+      if (r.meta.changes) { ev.k = "wants"; break }
+      if (i === 3) return { error: "Busy, try again", code: 409 };
+    }
+  }
+  if (!r || !r.meta.changes) return { error: "That job changed. Refresh.", code: 409 };
+  return { ev };
+}
+
+// server-side copy of the price of one job row, same formula as pages/core.js bill()
+const CE = t => `(${t}.pages*(CASE ${t}.colour WHEN 1 THEN ${RC} ELSE ${RB} END)+(${t}.copies-1+COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${t}.wants)),0))*${t}.pages*(CASE ${t}.colour WHEN 1 THEN ${RC} ELSE ${XR} END)+${FEE})`;

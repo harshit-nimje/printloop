@@ -1,0 +1,156 @@
+// Google SSO: start -> callback -> one-time code -> session. Google's token endpoint is stubbed.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { hasSqlite, makeEnv, req, json } from "./harness.mjs";
+
+const skip = hasSqlite ? false : "run `npm i -D better-sqlite3` to test the backend";
+const b64u = o => Buffer.from(JSON.stringify(o)).toString("base64url");
+const jwt = claims => [b64u({ alg: "RS256", typ: "JWT" }), b64u(claims), "sig"].join(".");
+
+const CLAIMS = {
+  iss: "https://accounts.google.com", aud: "test-client.apps.googleusercontent.com",
+  sub: "109876543210987654321", email: "aarav@student.sfit.ac.in", email_verified: true,
+  name: "Aarav Mehta", exp: Math.floor(Date.now() / 1000) + 3600,
+};
+
+async function load() {
+  const { env, db, kv, ctx } = makeEnv({ google: true });
+  const w = await import("../src/worker.js");
+  return { default: w.default, env, ctx, db, kv };
+}
+// swap the token endpoint for a stub that returns whatever claims the test wants
+async function withGoogle(claims, fn) {
+  const real = globalThis.fetch;
+  let seen = null;
+  globalThis.fetch = async (u, o) => {
+    if (String(u).includes("oauth2.googleapis.com")) {
+      seen = { url: String(u), body: String(o.body) };
+      return new Response(JSON.stringify({ id_token: jwt(claims), access_token: "a" }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return real(u, o);
+  };
+  try { return await fn(() => seen) } finally { globalThis.fetch = real }
+}
+
+const start = (api, ret = "https://printloop.pages.dev/") =>
+  req(api, api.ctx, "/api/auth/google/start?return=" + encodeURIComponent(ret));
+
+test("config advertises google sign-in when a client id is set", { skip }, async () => {
+  const api = await load();
+  const c = await json(await req(api, api.ctx, "/api/config"));
+  assert.equal(c.auth, "google");
+  assert.equal(c.ver, "2.2.0");
+});
+
+test("start redirects to Google with PKCE and a single-use state", { skip }, async () => {
+  const api = await load();
+  const r = await start(api);
+  assert.equal(r.status, 302);
+  const loc = new URL(r.headers.get("location"));
+  assert.equal(loc.origin + loc.pathname, "https://accounts.google.com/o/oauth2/v2/auth");
+  assert.equal(loc.searchParams.get("client_id"), "test-client.apps.googleusercontent.com");
+  assert.equal(loc.searchParams.get("code_challenge_method"), "S256");
+  assert.equal(loc.searchParams.get("redirect_uri"), "https://api.test/api/auth/google/callback");
+  assert.match(loc.searchParams.get("scope"), /openid/);
+  const state = loc.searchParams.get("state");
+  const kept = JSON.parse(api.kv.get("gs:" + state).v);
+  assert.equal(kept.ret, "https://printloop.pages.dev/");
+  assert.ok(kept.v.length >= 32, "PKCE verifier is kept for the token call");
+});
+
+test("full sign-in: callback hands back a one-time code, exchange hands back a session", { skip }, async () => {
+  const api = await load();
+  const loc = new URL((await start(api)).headers.get("location"));
+  const state = loc.searchParams.get("state");
+
+  const cb = await withGoogle(CLAIMS, async seen => {
+    const r = await req(api, api.ctx, `/api/auth/google/callback?state=${state}&code=authcode`);
+    assert.equal(r.status, 302);
+    const body = seen().body;
+    assert.match(body, /code_verifier=/);
+    assert.match(body, /grant_type=authorization_code/);
+    return r;
+  });
+  const back = cb.headers.get("location");
+  assert.match(back, /^https:\/\/printloop\.pages\.dev\/#login=lc_[0-9a-f]{48}$/);
+
+  const code = back.split("#login=")[1];
+  const ex = await json(await req(api, api.ctx, "/api/auth/exchange", { method: "POST", body: { code } }));
+  assert.equal(ex.status, 200);
+  assert.equal(ex.me.email, "aarav@student.sfit.ac.in");
+  assert.equal(ex.needsProfile, true);
+  assert.equal(api.kv.get("lc:" + code), undefined, "the handoff code is burned");
+
+  // second use of the same code fails
+  const again = await json(await req(api, api.ctx, "/api/auth/exchange", { method: "POST", body: { code } }));
+  assert.equal(again.status, 400);
+
+  // the session works, and the account is keyed on sub
+  const s = await json(await req(api, api.ctx, "/api/state", { token: ex.token }));
+  assert.equal(s.status, 403, "profile still needed");
+  const p = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: ex.token, body: { name: "Aarav Mehta", upi: "aarav@okbank", branch: "EXTC", yr: "TE", sec: "B" } }));
+  assert.equal(p.status, 200);
+  const s2 = await json(await req(api, api.ctx, "/api/state", { token: ex.token }));
+  assert.equal(s2.group.name, "TE · EXTC · B");
+  assert.equal(api.db.prepare("SELECT google_sub FROM users").get().google_sub, CLAIMS.sub);
+
+  // signing in again reuses the same row instead of making a second account
+  const loc2 = new URL((await start(api)).headers.get("location"));
+  const cb2 = await withGoogle(CLAIMS, () => req(api, api.ctx, `/api/auth/google/callback?state=${loc2.searchParams.get("state")}&code=c2`));
+  const code2 = cb2.headers.get("location").split("#login=")[1];
+  await req(api, api.ctx, "/api/auth/exchange", { method: "POST", body: { code: code2 } });
+  assert.equal(api.db.prepare("SELECT COUNT(*) n FROM users").get().n, 1);
+});
+
+test("a Google account outside the college domain is refused", { skip }, async () => {
+  const api = await load();
+  const loc = new URL((await start(api)).headers.get("location"));
+  const r = await withGoogle({ ...CLAIMS, email: "someone@gmail.com" }, () =>
+    req(api, api.ctx, `/api/auth/google/callback?state=${loc.searchParams.get("state")}&code=x`));
+  assert.match(r.headers.get("location"), /#autherr=domain$/);
+  assert.equal(api.db.prepare("SELECT COUNT(*) n FROM users").get().n, 0);
+});
+
+test("unverified email, replayed state and a cancelled consent all bounce back safely", { skip }, async () => {
+  const api = await load();
+
+  const l1 = new URL((await start(api)).headers.get("location"));
+  const un = await withGoogle({ ...CLAIMS, email_verified: false }, () =>
+    req(api, api.ctx, `/api/auth/google/callback?state=${l1.searchParams.get("state")}&code=x`));
+  assert.match(un.headers.get("location"), /#autherr=unverified$/);
+
+  const l2 = new URL((await start(api)).headers.get("location"));
+  const s2 = l2.searchParams.get("state");
+  await withGoogle(CLAIMS, () => req(api, api.ctx, `/api/auth/google/callback?state=${s2}&code=a`));
+  const replay = await withGoogle(CLAIMS, () => req(api, api.ctx, `/api/auth/google/callback?state=${s2}&code=b`));
+  assert.match(replay.headers.get("location"), /#autherr=badstate$/);
+
+  const l3 = new URL((await start(api)).headers.get("location"));
+  const denied = await req(api, api.ctx, `/api/auth/google/callback?state=${l3.searchParams.get("state")}&error=access_denied`);
+  assert.match(denied.headers.get("location"), /#autherr=denied$/);
+});
+
+test("a tampered audience is refused", { skip }, async () => {
+  const api = await load();
+  const loc = new URL((await start(api)).headers.get("location"));
+  const r = await withGoogle({ ...CLAIMS, aud: "someone-elses-client" }, () =>
+    req(api, api.ctx, `/api/auth/google/callback?state=${loc.searchParams.get("state")}&code=x`));
+  assert.match(r.headers.get("location"), /#autherr=token$/);
+});
+
+test("return URL cannot be used as an open redirect", { skip }, async () => {
+  const api = await load();
+  const loc = new URL((await start(api, "https://evil.example/steal")).headers.get("location"));
+  const cb = await withGoogle(CLAIMS, () =>
+    req(api, api.ctx, `/api/auth/google/callback?state=${loc.searchParams.get("state")}&code=x`));
+  const back = cb.headers.get("location");
+  assert.ok(back.startsWith("https://printloop.pages.dev/"), back);
+});
+
+test("exchange rejects anything that is not a handoff code", { skip }, async () => {
+  const api = await load();
+  for (const code of ["", "lc_short", "../../etc", "x".repeat(60)]) {
+    const r = await json(await req(api, api.ctx, "/api/auth/exchange", { method: "POST", body: { code } }));
+    assert.equal(r.status, 400, code);
+  }
+});

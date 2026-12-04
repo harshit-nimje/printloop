@@ -1,0 +1,663 @@
+import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind, VER } from "./core.js";
+import { h, mount, mountAll, list } from "./ui.js";
+if (/YOUR-SUBDOMAIN/.test(API) || /[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
+
+const $ = s => document.querySelector(s);
+const sh = $("#sheet"), pvEl = $("#pv"), feedEl = $("#feed"), runEl = $("#run"), toolsEl = $("#tools"), payEl = $("#pay"), authEl = $("#auth"), runPill = $("#runpill");
+const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M15 5l-7 7 7 7" }));
+const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z" }), h("circle", { cx: 12, cy: 12, r: 3 }));
+const OPEN = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M14 4h6v6M20 4l-9 9M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4" }));
+
+let token = "", me = null, group = null, members = {}, jobs = [], cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null;
+const pend = {};
+try { token = localStorage.getItem("pl-token") || "" } catch (_) { }
+
+const nm = id => members[id] || "Someone";
+const col = id => { let x = 0; for (const c of String(id)) x = (x * 31 + c.charCodeAt(0)) % 360; return `hsl(${x} 55% 45%)` };
+const avV = (id, c = "") => h("span", { class: "av " + c, style: `--c:${col(id)}` }, nm(id)[0] || "?");
+const myRun = () => jobs.filter(j => j.runner === me.id && j.status === "taken");
+const stepperV = (v, k, id = "") => h("span", { class: "step" },
+  h("button", { "data-act": k + "-", "data-id": id, "aria-label": "One less" }, "\u2212"),
+  h("b", null, String(v)),
+  h("button", { "data-act": k + "+", "data-id": id, "aria-label": "One more" }, "+"));
+const chipRowV = (k, arr, cur) => h("div", { class: "opts" }, ...arr.map(v => h("button", { class: "opt" + (cur === v ? " on" : ""), "data-act": "pf", "data-k": k, "data-v": v }, v)));
+
+async function api(p, o = {}) {
+  const hd = {}; if (token) hd.Authorization = "Bearer " + token;
+  if (o.json) { hd["content-type"] = "application/json"; o.body = JSON.stringify(o.json) }
+  let r; try { r = await fetch(API + p, { ...o, headers: hd }) } catch (_) { throw new Error("No connection") }
+  let d = {}; try { d = await r.json() } catch (_) { }
+  if (r.status === 401 && token && !/otp|verify/.test(p)) { logout(); throw new Error("Signed out") }
+  if (!r.ok) throw new Error(d.error || "Something went wrong"); return d;
+}
+const run = async (f, msg, silent) => { try { return await f() } catch (e) { if (!silent) toast(msg || e.message); return null } };
+let toastT = 0;
+function toast(t) {
+  const e = $("#toast"); e.textContent = t;
+  try { if (e.matches(":popover-open")) e.hidePopover(); e.showPopover() } catch (_) { }
+  clearTimeout(toastT); toastT = setTimeout(() => { try { e.hidePopover() } catch (_) { } }, 2800);
+}
+
+/* ---------- auth ---------- */
+const authShow = v => { authEl.classList.add("on"); mount(authEl, h("div", null, ...v)) };
+const googleHref = () => API + "/api/auth/google/start?return=" + encodeURIComponent(location.origin + location.pathname);
+const AUTH_ERR = { badstate: "That sign-in link expired. Try again.", denied: "Sign-in cancelled.", domain: "Use your @student.sfit.ac.in Google account.", unverified: "Google hasn\u2019t verified that email address.", token: "Google sign-in failed. Try again.", nogoogle: "Google sign-in isn\u2019t set up on this deployment." };
+const authStart = (err = "") => authShow([
+  h("div", { class: "av", style: "--c:var(--accent);width:56px;height:56px;font-size:24px" }, "P"),
+  h("h2", { style: "font-size:28px;font-weight:600" }, "PrintLoop"),
+  h("div", { class: "sub" }, "Print pooling for SFIT. Sign in with your college account."),
+  h("a", { class: "big", href: googleHref(), "data-act": "gosignin", style: "margin-top:8px" }, "Continue with college Google"),
+  h("div", { class: "sub" }, "Only @student.sfit.ac.in accounts. No passwords, no codes."),
+  err ? h("div", { class: "warn" }, err) : null,
+]);
+const authEmail = (err = "") => authShow([
+  h("div", { class: "av", style: "--c:var(--accent);width:56px;height:56px;font-size:24px" }, "P"),
+  h("h2", { style: "font-size:28px;font-weight:600" }, "PrintLoop"),
+  h("div", { class: "sub" }, "Print pooling for SFIT. Use your college email."),
+  h("input", { type: "text", id: "em", placeholder: "you@student.sfit.ac.in", inputmode: "email", autocapitalize: "off", autocomplete: "email" }),
+  h("button", { class: "big", "data-act": "otp" }, "Send code"),
+  h("div", { class: "sub" }, "We\u2019ll email you a 6-digit code. No passwords."),
+  err ? h("div", { class: "warn" }, err) : null,
+]);
+const authCode = email => authShow([
+  h("h2", { style: "font-size:28px;font-weight:600" }, "Check your email"),
+  h("div", { class: "sub" }, "Code sent to " + email),
+  h("input", { type: "text", id: "oc", inputmode: "numeric", maxlength: "6", placeholder: "000000", style: "font-size:28px;height:64px;text-align:center;letter-spacing:8px", autocomplete: "one-time-code" }),
+  h("button", { class: "big", "data-act": "verify", "data-email": email }, "Verify"),
+  h("div", { class: "two" }, h("button", { class: "big ghost", "data-act": "otp2", "data-email": email }, "Resend code"), h("button", { class: "big ghost", "data-act": "reemail" }, "Change email")),
+]);
+const authRetry = (msg = "Check your connection. You\u2019re still signed in.") => authShow([
+  h("h2", { style: "font-size:28px;font-weight:600" }, "Can\u2019t reach PrintLoop"),
+  h("div", { class: "sub" }, msg),
+  h("button", { class: "big", "data-act": "retry" }, "Try again"),
+]);
+const authProfile = () => authShow([
+  h("h2", { style: "font-size:28px;font-weight:600" }, "About you"),
+  h("div", { class: "sub" }, "This puts you in your class group."),
+  h("input", { type: "text", id: "pn", placeholder: "Full name", maxlength: "40", value: pf.name || "" }),
+  h("input", { type: "text", id: "pu", placeholder: "UPI ID (name@bank)", autocapitalize: "off", value: pf.upi || "" }),
+  h("div", { class: "lbl" }, "Branch"), chipRowV("branch", cfg.branches, pf.branch),
+  h("div", { class: "lbl" }, "Year"), chipRowV("yr", cfg.years, pf.yr),
+  h("div", { class: "lbl" }, "Division"), chipRowV("sec", cfg.divs, pf.sec),
+  h("button", { class: "big", style: "margin-top:12px", "data-act": "saveprof", disabled: !(pf.branch && pf.yr && pf.sec) }, "Join my group"),
+  h("div", { class: "sub" }, "Runner pay-outs go to your UPI ID. Only classmates see your name."),
+]);
+
+function logout() {
+  try { localStorage.removeItem("pl-token") } catch (_) { }
+  token = ""; me = null; online = true;
+  if (ws) { ws.onclose = null; ws.close(); ws = null }
+  runEl.classList.remove("on"); toolsEl.classList.remove("on"); payEl.classList.remove("on"); pay = null; close();
+  if (pvEl.open) pvEl.close();
+  cfg?.auth === "google" ? authStart() : authEmail();
+}
+async function boot() {
+  cfg = cfg || await api("/api/config"); setLimits(cfg.limits); let d;
+  try { d = await api("/api/state") } catch (e) { if (/profile/i.test(e.message)) { pf = {}; authProfile(); return true } throw e }
+  me = d.me; group = d.group; members = d.members; jobs = d.jobs;
+  authEl.classList.remove("on"); sync(); connect(); if (window.__demo) toast("Demo mode \u00b7 fake data, resets on reload"); return true;
+}
+async function start() {
+  if (!cfg) cfg = await run(() => api("/api/config"), 0, true);
+  if (!cfg) return token ? authRetry() : authStart("Couldn\u2019t reach the server. Check your connection.");
+  setLimits(cfg.limits);
+  if (!token) return cfg.auth === "google" ? authStart() : authEmail();
+  const ok = await run(boot); if (!ok && token) authRetry();
+}
+// Google sends the browser back with a one-time code in the hash; swap it for a session and wipe the URL
+async function finishLogin(h) {
+  history.replaceState(null, "", location.pathname + location.search);
+  if (!cfg) { cfg = await run(() => api("/api/config"), 0, true); if (cfg) setLimits(cfg.limits) }
+  const lc = h.get("login"), er = h.get("autherr");
+  if (lc) {
+    const d = await run(() => api("/api/auth/exchange", { method: "POST", json: { code: lc } }));
+    if (!d) { authStart("Sign-in expired. Try again."); return true }
+    token = d.token; try { localStorage.setItem("pl-token", token) } catch (_) { }
+    me = d.me;
+    if (d.needsProfile) { pf = { name: me.name || "", upi: me.upi || "", branch: me.branch, yr: me.yr, sec: me.sec }; authProfile(); return true }
+    return false;
+  }
+  if (er) { const m = AUTH_ERR[er] || "Sign-in failed. Try again."; cfg?.auth === "google" ? authStart(m) : authEmail(m); return true }
+  return false;
+}
+
+/* ---------- live state: one refresh per burst, newest reply wins ---------- */
+async function refresh() {
+  if (Object.keys(pend).length) return kick(); // local edits still waiting to be sent
+  const s = ++seq; if (ctl) ctl.abort(); ctl = new AbortController();
+  const d = await run(() => api("/api/state", { signal: ctl.signal }), 0, true);
+  if (!d || s < applied) return;
+  applied = s; me = d.me; group = d.group; members = d.members; jobs = d.jobs; sync();
+}
+const kick = () => { clearTimeout(rt); rt = setTimeout(refresh, 260) };
+async function connect() {
+  if (ws || !token) return;
+  let t = "";
+  try { t = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { online = false; syncHead(); return setTimeout(connect, 4000) }
+  ws = new WebSocket(WSB + "/ws/g?t=" + encodeURIComponent(t));
+  ws.onopen = () => { online = true; syncHead() };
+  ws.onmessage = e => { let ev; try { ev = JSON.parse(e.data) } catch (_) { return } kick(); notify(ev) };
+  ws.onclose = () => { ws = null; online = false; syncHead(); if (token) setTimeout(connect, 1200 + Math.random() * 2500) };
+  ws.onerror = () => { };
+}
+function notify(ev) {
+  if (!me || ev.actor === me.id) return;
+  const g = ev.k === "gone" && jobs.find(x => x.id === ev.id); if (g?.wants?.[me.id]) return toast(`${nm(g.owner)} withdrew ${g.file}`);
+  const a = nm(ev.actor), plus = jobs.find(x => x.id === ev.id)?.wants?.[me.id]; let t = "";
+  if (ev.owner === me.id || plus) t = ev.k === "wants" && ev.owner !== me.id ? "" : ({ take: `${a} accepted ${ev.file}`, printing: `${a} is printing ${ev.file}`, printed: `${ev.file} printed \u00b7 collect from ${a}`, cancel: `${a} cancelled \u00b7 ${ev.file} is back in the queue`, wants: `More copies requested for ${ev.file}` }[ev.k] || "");
+  if (ev.runner === me.id && ev.k === "paid") t = `${a} paid Rs ${ev.amt} ${ev.mode === "cash" ? "in cash" : "by UPI"} \u00b7 ${ev.file}`;
+  if (t) { toast(t); flash = ev.id; sync() }
+}
+
+/* ---------- feed ---------- */
+function tlV(j) {
+  const i = { open: 0, taken: 1, printed: 2, paid: 3 }[j.status] ?? 0;
+  const l = ["Waiting for a runner", j.sent ? ["Printing \u00b7 ", h("b", null, nm(j.runner))] : ["Accepted by ", h("b", null, nm(j.runner))], ["Printed \u00b7 collect from ", h("b", null, nm(j.runner))], `Paid \u00b7 Rs ${cost(j)}`][i];
+  return h("div", { class: "tl" },
+    h("div", { class: "bars" + (i === 3 ? " paid" : "") }, ...[0, 1, 2, 3].map(n => h("i", { class: n <= i ? "on" : "" }))),
+    h("div", { class: "status" }, ...(Array.isArray(l) ? l : [l])));
+}
+function actionV(j) {
+  const mine = j.owner === me.id, id = j.id;
+  if (j.status === "open") {
+    if (mine) return [h("span", { class: "status" }, "Copies"), stepperV(j.copies, "mc", id), h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw")];
+    const w = j.wants?.[me.id];
+    if (w) return [h("span", { class: "status" }, "Your copies \u00b7 ", h("b", null, "Rs " + bill(j, me.id).total)), stepperV(w, "wc", id)];
+    return [h("span", { class: "status" }, "Need a copy too?"), h("button", { class: "act", "data-act": "wc+", "data-id": id }, "+ 1 copy \u00b7 Rs " + unit(j))];
+  }
+  if (j.status === "taken") return j.runner === me.id
+    ? [h("span", { class: "status" }, "In your run"), h("button", { class: "act ghost", "data-act": "run" }, "Open run")]
+    : [h("span", { class: "status" }, `${T(j)} copies \u00b7 ${j.pages * T(j)} pages`)];
+  if (j.status === "printed") {
+    const p = j.pays?.[me.id];
+    if (mine || j.wants?.[me.id]) return p
+      ? [h("span", { class: "status" }, `You paid Rs ${p.a} \u00b7 ${p.m === "cash" ? "cash" : "UPI"} \u2713`)]
+      : [h("span", { class: "status" }, "Collect from ", h("b", null, nm(j.runner))), h("button", { class: "act green", "data-act": "pay", "data-id": id }, "\u2713 Received")];
+    return j.runner === me.id
+      ? [h("span", { class: "status" }, `Collected Rs ${Object.values(j.pays || {}).reduce((s, x) => s + x.a, 0)} of ${cost(j)}`)]
+      : [h("span", { class: "status" }, "Waiting for " + nm(j.owner))];
+  }
+  return [h("span", { class: "status" }, `${j.pages * T(j)} pages`)];
+}
+const plusV = j => { const e = Object.entries(j.wants || {}); return e.length ? h("div", { class: "sub" }, "+1 copies \u00b7 " + e.map(([u, n]) => `${u === me.id ? "You" : nm(u)} \u00d7${n}`).join(", ")) : null };
+function chipsV(j) {
+  const [dt, dc] = due(j);
+  return h("div", { class: "chips" },
+    h("span", { class: "chip " + dc }, dt),
+    h("span", { class: "chip" }, j.colour ? "Colour" : "B&W"),
+    h("span", { class: "chip" }, j.two ? "2-sided" : "1-sided"),
+    h("span", { class: "chip" }, T(j) + "\u00d7 copy"));
+}
+function cardV(j) {
+  const mine = j.owner === me.id;
+  return h("div", { class: "line1" + (mine ? " me" : "") },
+    mine ? null : avV(j.owner, "sm"),
+    h("div", { class: "col" },
+      mine ? null : h("div", { class: "who" }, nm(j.owner)),
+      h("div", { class: "card" + (flash === j.id ? " flash" : "") },
+        h("div", { class: "file" },
+          h("div", { class: "ico" }, kind(j.file) === "pdf" ? "PDF" : kind(j.file) === "img" ? "IMG" : "FILE"),
+          h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, j.pages + " pages")),
+          j.hasfile ? h("button", { class: "ib", "data-act": "pv", "data-id": j.id, "aria-label": "Preview " + j.file, title: "Preview" }, EYE) : null),
+        chipsV(j), plusV(j),
+        j.note ? h("div", { class: "note" }, j.note) : null,
+        tlV(j),
+        h("div", { class: "row" }, ...actionV(j)))));
+}
+function syncFeed() {
+  const items = []; let last = "";
+  for (const j of jobs.slice().sort((a, b) => a.due - b.due)) {
+    const b = bucket(j); if (b !== last) { items.push({ k: "s:" + b, v: h("div", { class: "sep" }, b) }); last = b }
+    items.push({ k: "j:" + j.id, v: cardV(j) });
+  }
+  if (!items.length) items.push({ k: "s:empty", v: h("div", { class: "empty" }, h("div", null, "No prints queued."), h("div", null, "Add one.")) });
+  list(feedEl, items);
+}
+function syncHead() {
+  if (!me) return;
+  const hav = $("#hav"); hav.style.setProperty("--c", col(me.id)); hav.textContent = me.name[0] || "?";
+  $("#gname").textContent = group?.name || "";
+  $("#meta").textContent = online ? `Live \u00b7 ${Object.keys(members).length} classmates` : "Reconnecting\u2026";
+  $(".live").style.background = online ? "var(--done)" : "var(--muted)";
+  const n = myRun().length, o = jobs.filter(j => j.status === "open" && j.owner !== me.id).length;
+  runPill.className = "pill" + (n ? " on" : "");
+  mount(runPill, n ? h("span", null, `Run \u00b7 ${n}`) : h("span", null, "Run", o ? h("span", { class: "badge" }, String(o)) : null));
+}
+function sync() {
+  if (!me) return;
+  syncFeed(); syncHead();
+  if (runEl.classList.contains("on")) syncRun();
+  flash = "";
+}
+// optimistic +/-: UI moves at once, one request goes out 400ms after the last tap
+function bump(j, k, d) {
+  if (k === "mc") j.copies = clamp(j.copies + d, 1, L.maxCopies);
+  else { const w = j.wants || (j.wants = {}), v = clamp((w[me.id] || 0) + d, 0, L.maxWants); v ? w[me.id] = v : delete w[me.id] }
+  syncFeed();
+  const key = j.id + k; clearTimeout(pend[key]);
+  pend[key] = setTimeout(async () => {
+    delete pend[key];
+    await run(() => post(j.id, k === "mc" ? "copies" : "wants", { n: k === "mc" ? j.copies : (j.wants[me.id] || 0) }));
+    kick();
+  }, 400);
+}
+
+/* ---------- sheet (native <dialog>: focus trap, Esc, inert page) ---------- */
+function open(v) {
+  clearTimeout(closeT); sh.classList.remove("closing");
+  const was = sh.open, k = was ? sh.scrollTop : 0, f = was ? document.activeElement?.dataset : null;
+  mount(sh, h("div", null, h("div", { class: "grab" }), ...(Array.isArray(v) ? v : [v])));
+  sh.setAttribute("aria-label", sh.querySelector("h2")?.textContent || "Dialog");
+  if (!was) { sh.tabIndex = -1; sh.showModal(); sh.focus({ preventScroll: true }) } else sh.scrollTop = k;
+  if (f?.act) sh.querySelector(`[data-act="${f.act}"]` + (f.k ? `[data-k="${f.k}"]` : "") + (f.v ? `[data-v="${f.v}"]` : "") + (f.id ? `[data-id="${f.id}"]` : ""))?.focus();
+}
+let closeT = 0;
+function close() {
+  clearInterval(timer);
+  if (!sh.open) return;
+  sh.classList.add("closing");
+  clearTimeout(closeT);
+  closeT = setTimeout(() => { sh.classList.remove("closing"); sh.close() }, 160);
+}
+sh.addEventListener("close", () => { clearInterval(timer); sh.classList.remove("closing") });
+sh.addEventListener("click", e => { if (e.target === sh) close() });
+
+function addSheet() {
+  const d = draft;
+  if (!d) return;
+  const o = (k, v, l) => h("button", { class: "opt" + (d[k] === v ? " on" : ""), "data-act": "set", "data-k": k, "data-v": v }, l);
+  open([
+    h("h2", null, "Add print"),
+    h("label", { class: "drop" },
+      h("div", { class: "ico" }, d.file ? (kind(d.file) === "pdf" ? "PDF" : "IMG") : "+"),
+      h("div", { class: "grow" }, h("div", { class: "fn" }, d.file || "Choose file"), h("div", { class: "sub" }, d.file ? d.pages + " pages" : `PDF, DOC or image \u00b7 up to ${Math.round(L.maxFile / 1048576)} MB`)),
+      h("input", { type: "file", id: "fi", accept: ".pdf,image/*,.doc,.docx", hidden: true })),
+    d.fileObj ? h("button", { class: "act ghost", style: "align-self:flex-start", "data-act": "pvdraft" }, "Preview file") : null,
+    h("div", { class: "lbl" }, "Pages"), stepperV(d.pages, "dp"),
+    h("div", { class: "lbl" }, "Needed by"), h("div", { class: "opts" }, o("due", 1, "1 hour"), o("due", 4, "Today"), o("due", 24, "Tomorrow")),
+    h("div", { class: "lbl" }, "Print"), h("div", { class: "opts" }, o("colour", false, "B&W"), o("colour", true, "Colour"), o("two", true, "2-sided"), o("two", false, "1-sided")),
+    h("div", { class: "lbl" }, "Copies"), stepperV(d.copies, "dc"),
+    h("div", { class: "lbl" }, "Note (optional)"),
+    h("input", { type: "text", id: "nt", maxlength: "120", placeholder: "Stapled, pages 3\u20135 only\u2026", value: d.note }),
+    h("button", { class: "big", style: "margin-top:16px", "data-act": "send", disabled: !d.file || d.busy }, d.busy ? "Uploading\u2026" : "Send to group"),
+  ]);
+}
+async function countPages(f) {
+  if (!/pdf$/i.test(f.name)) return 1;
+  try { return clamp(await (await import("./tools.js")).pdfPages(f), 1, L.maxPages) } catch (_) { return 1 }
+}
+async function startDraft(f) {
+  draft = { file: f.name, fileObj: f, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false };
+  addSheet();
+  const d = draft, n = await countPages(f);
+  if (draft === d) { d.pages = n; if (sh.open) addSheet() }
+}
+
+function pickSheet() {
+  const Lst = jobs.filter(j => j.status === "open" && j.owner !== me.id).sort((a, b) => a.due - b.due);
+  const have = myRun().reduce((a, j) => a + cost(j), 0), S = Lst.filter(j => picks.has(j.id)), sum = S.reduce((a, j) => a + cost(j), 0) + have;
+  open([
+    h("h2", null, have ? "Add to your run" : "I\u2019m heading to the xerox"),
+    Lst.length ? h("div", null, ...Lst.map(j => h("label", { class: "pick" },
+      h("input", { type: "checkbox", "data-act": "pk", "data-id": j.id, checked: picks.has(j.id) }),
+      avV(j.owner, "sm"),
+      h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, `${nm(j.owner)} \u00b7 ${j.pages * T(j)} pages \u00b7 ${due(j)[0]}`)),
+      h("span", null, "Rs " + cost(j)))))
+      : h("div", { class: "empty", style: "padding:24px" }, "Nothing to carry right now."),
+    h("div", { class: "ln sub", style: "margin-top:12px" }, h("span", null, `${S.length} selected`), h("span", null, `You front Rs ${sum} / ${L.CAP}`)),
+    h("button", { class: "big", "data-act": "take", disabled: !(S.length && sum <= L.CAP) }, sum > L.CAP ? "Over Rs " + L.CAP + " cap" : `Take ${S.length} job${S.length === 1 ? "" : "s"}`),
+  ]);
+}
+const meSheet = () => open([
+  h("h2", null, me.name), h("div", { class: "sub" }, `${me.email} \u00b7 ${group?.name || ""}`),
+  h("div", { class: "lbl" }, "UPI ID (owners pay you here)"),
+  h("input", { type: "text", id: "mu", value: me.upi || "", autocapitalize: "off" }),
+  h("button", { class: "big", style: "margin-top:16px", "data-act": "saveupi" }, "Save"),
+  h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "logout" }, "Sign out"),
+  h("a", { class: "sub", style: "display:block;text-align:center;margin-top:16px", href: "#shop" }, "Open shop PC view"),
+  h("div", { class: "sub", style: "text-align:center;margin-top:8px;opacity:.7" }, "PrintLoop v" + VER),
+]);
+
+/* ---------- run page ---------- */
+function runV() {
+  const J = myRun(), pg = J.reduce((a, j) => a + j.pages * T(j), 0), sum = J.reduce((a, j) => a + cost(j), 0), live = drop && drop.exp > Date.now();
+  return [
+    h("header", { class: "top" },
+      h("button", { class: "ib", "data-act": "back", "aria-label": "Back" }, BACK),
+      h("div", null, h("h1", null, "Active run"), h("p", null, "Owners see live updates")),
+      h("span", { class: "sp" }),
+      h("button", { class: "act ghost", "data-act": "more" }, "+ Add jobs")),
+    h("div", { id: "runbody" },
+      h("div", { class: "hero" },
+        h("div", null, h("span", null, "To collect"), h("b", null, "Rs " + sum)),
+        h("div", null, h("b", null, `${J.length} job${J.length === 1 ? "" : "s"}`), h("span", null, pg + " pages"))),
+      ...J.map((j, n) => h("div", { class: "stop" },
+        h("i", { class: "no" }, String(n + 1)),
+        h("div", { class: "job" },
+          h("div", { class: "file" }, avV(j.owner, "sm"),
+            h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, nm(j.owner))),
+            h("b", null, `${j.pages * T(j)} pg`)),
+          chipsV(j),
+          h("div", { class: "sub" }, "Collect \u00b7 " + payers(j).map(u => `${u === me.id ? "You" : nm(u)} Rs ${bill(j, u).total}`).join(" \u00b7 ")),
+          j.note ? h("div", { class: "note" }, j.note) : null,
+          j.hasfile
+            ? h("button", { class: "act ghost", style: "align-self:flex-start", "data-act": "pv", "data-id": j.id }, "Preview file")
+            : h("div", { class: "warn" }, "File expired. Ask " + nm(j.owner) + " to repost.")))),
+      J.length ? null : h("div", { class: "empty", style: "padding:24px" }, "Nothing in your run.")),
+    h("div", { class: "bar" },
+      h("button", { class: "big", "data-act": "share", disabled: !J.length }, live ? "Show code again" : "Share all files to PC"),
+      h("div", { class: "slide", role: "group", "aria-label": "Finish job" },
+        h("span", { class: "slt" }, "Slide to finish job"),
+        h("button", { class: "knob", id: "kn", "aria-label": "Finish job. Press Enter, or slide" }, "\u2192")),
+      h("button", { class: "big ghost", "data-act": "cancelask" }, "Cancel run")),
+  ];
+}
+const syncRun = () => mountAll(runEl, runV());
+
+function codeSheet() {
+  const f = () => { const s = Math.max(0, Math.round((drop.exp - Date.now()) / 1e3)); return s > 0 ? `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "Code expired \u00b7 share again" };
+  open([
+    h("div", { class: "center" },
+      h("h2", null, "Type this on the shop PC"),
+      h("div", { class: "sub" }, "Open the site on the PC and add ", h("b", null, "#shop"), " to the link"),
+      h("div", { class: "code" }, ...drop.code.split("").map(c => h("span", null, c))),
+      h("div", { class: "sub", id: "cd" }, f()),
+      h("div", { class: "chip due", id: "st", style: "display:inline-block;margin-top:12px" }, drop.status),
+      h("div", { class: "sub", style: "margin-top:8px" }, "Keep this screen open until the files arrive.")),
+    h("button", { class: "big ghost", style: "margin-top:16px", "data-act": "close" }, "Done"),
+  ]);
+  clearInterval(timer); timer = setInterval(() => { const e = $("#cd"); if (e) e.textContent = f() }, 1000);
+}
+const setSt = t => { if (drop) drop.status = t; const e = $("#st"); if (e) e.textContent = t };
+
+/* ---------- document preview ---------- */
+const pvCache = new Map(); let pvLocal = "", pvId = "";
+function pvShow(v) {
+  mount(pvEl, h("div", { class: "pv" },
+    h("header", { class: "top" },
+      h("button", { class: "ib", "data-act": "pvclose", "aria-label": "Close preview" }, BACK),
+      h("div", { class: "grow" }, h("h1", null, v.name || "Preview"), h("p", null, v.pages ? v.pages + " pages" : "")),
+      v.url ? h("a", { class: "ib", href: v.url, target: "_blank", rel: "noopener", "aria-label": "Open in a new tab", title: "Open in a new tab" }, OPEN) : null),
+    v.loading ? h("div", { class: "pvbody" }, h("div", { class: "spin" }))
+      : v.error ? h("div", { class: "pvbody" }, h("div", { class: "warn" }, v.error))
+        : v.url && kind(v.name) === "pdf" ? h("div", { class: "pvbody" }, h("iframe", { src: v.url + "#view=FitH&toolbar=0", title: v.name }))
+          : v.url && kind(v.name) === "img" ? h("div", { class: "pvbody" }, h("img", { src: v.url, alt: v.name }))
+            : h("div", { class: "pvbody" }, h("div", { class: "sub" }, "No preview for this file type.")),
+    v.url && kind(v.name) === "other" ? h("div", { class: "pvnote" }, h("a", { class: "pvbtn", href: v.url, download: v.name }, "Download to view")) : null));
+  if (!pvEl.open) { pvEl.tabIndex = -1; pvEl.showModal(); pvEl.focus({ preventScroll: true }) }
+}
+async function previewJob(id) {
+  const j = jobs.find(x => x.id === id); if (!j) return;
+  pvId = id;
+  const hit = pvCache.get(id);
+  if (hit) return pvShow({ name: j.file, pages: j.pages, url: hit.url });
+  pvShow({ name: j.file, pages: j.pages, loading: true });
+  try {
+    const r = await getFile(id);
+    if (!r) throw new Error("File expired. Ask " + nm(j.owner) + " to repost.");
+    const b = await r.blob(), url = URL.createObjectURL(b), o = { url, type: b.type };
+    pvCache.set(id, o);
+    if (pvId === id) pvShow({ name: j.file, pages: j.pages, url });
+  } catch (e) { if (pvId === id) pvShow({ name: j.file, error: e.message || "Couldn\u2019t open the file" }) }
+}
+function previewFile(f, pages) {
+  pvId = "";
+  if (pvLocal) URL.revokeObjectURL(pvLocal);
+  pvLocal = URL.createObjectURL(f);
+  pvShow({ name: f.name, pages, url: pvLocal });
+}
+pvEl.addEventListener("click", e => { if (e.target === pvEl) pvEl.close() });
+pvEl.addEventListener("close", () => { pvId = ""; if (pvLocal) { URL.revokeObjectURL(pvLocal); pvLocal = "" } });
+
+/* ---------- checkout: bill -> UPI or cash -> receipt. Trust based: PrintLoop never touches the money ---------- */
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const UPI_APPS = IOS ? [["GPay", "gpay://upi/pay"], ["PhonePe", "phonepe://pay"], ["Paytm", "paytmmp://pay"]] : [["UPI", "upi://pay"]];
+const upiUrl = (p, s) => `${s}?pa=${encodeURIComponent(p.upi)}&pn=${encodeURIComponent(p.who)}&am=${p.b.total}.00&cu=INR&tn=PrintLoop`;
+function openPay(id) {
+  const j = jobs.find(x => x.id === id); if (!j) return;
+  pay = { id, step: "pick", mode: "", b: bill(j, me.id), file: j.file, pages: j.pages, who: nm(j.runner), upi: j.upi || "", left: false, busy: false, t: 0 };
+  payEl.dataset.step = "pick";
+  renderPay(); payEl.classList.add("on");
+  setTimeout(() => payEl.querySelector(".ib")?.focus(), 60);
+}
+const payStep = s => { pay.step = s; payEl.dataset.step = s; setTimeout(() => payEl.querySelector(`.bar[data-s="${s}"] .big:not([disabled])`)?.focus(), 60) };
+function unlock() { if (pay?.step !== "upi") return; const k = $("#ok"), m = $("#okh"); if (k) k.disabled = false; if (m) m.textContent = "Back from your UPI app? Confirm only if the payment went through." }
+function renderPay() {
+  const p = pay, rs = n => "Rs " + n, T$ = rs(p.b.total);
+  mountAll(payEl, [
+    h("header", { class: "top" },
+      h("button", { class: "ib", "data-act": "pclose", "aria-label": "Close" }, BACK),
+      h("div", null, h("h1", null, "Checkout"), h("p", null, "Pay " + p.who + " directly"))),
+    h("div", { id: "runbody" },
+      h("div", { class: "ready" }, h("span", null, "\u2713"), "Printed \u00b7 collect from " + p.who),
+      h("div", { class: "center", "data-s": "done", style: "flex-direction:column;align-items:center;gap:4px;padding:16px 0" },
+        h("div", { class: "okmark" }, "\u2713"),
+        h("h2", { style: "font-size:24px;font-weight:600" }, "Paid " + T$),
+        h("div", { class: "sub" }, `to ${p.who} \u00b7 ${p.mode === "cash" ? "cash" : "UPI"}`)),
+      h("div", { class: "job" }, h("div", { class: "file" },
+        h("div", { class: "ico" }, kind(p.file) === "pdf" ? "PDF" : "IMG"),
+        h("div", { class: "grow" }, h("div", { class: "fn" }, p.file), h("div", { class: "sub" }, p.pages + " pages")))),
+      h("div", { class: "bill" },
+        h("div", { class: "lbl", style: "margin:0 0 4px" }, "Bill details"),
+        ...p.b.ls.map(l => h("div", { class: "bl" }, h("span", null, l.t, l.d ? h("small", null, l.d) : null), h("b", null, rs(l.a)))),
+        h("div", { class: "bl tot" }, h("span", null, "To pay"), h("b", null, T$))),
+      h("div", { class: "sub center", "data-s": "pick" }, `Trust based: you pay ${p.who} directly. PrintLoop never touches the money.`)),
+    h("div", { class: "bar", "data-s": "pick" },
+      h("div", { class: "cartrow" }, h("span", null, "To pay", h("small", null, ` \u00b7 ${p.b.ls.length} item${p.b.ls.length === 1 ? "" : "s"}`)), h("span", null, T$)),
+      p.upi
+        ? h("div", null, IOS ? h("div", { class: "sub center" }, `Pay ${T$} with UPI via`) : null,
+          h("div", { class: "two" }, ...UPI_APPS.map(([n, s]) => h("a", { class: "big", "data-act": "upi", href: upiUrl(p, s) }, IOS ? n : `Pay ${T$} with UPI`))))
+        : h("div", { class: "warn" }, `${p.who} hasn\u2019t set a UPI ID. Pay cash.`),
+      h("button", { class: "big ghost", "data-act": "cash" }, "Pay cash")),
+    h("div", { class: "bar", "data-s": "upi" },
+      h("div", { class: "sub center", id: "okh", role: "status" }, "Finish in your UPI app and enter your UPI PIN there. PrintLoop never sees it."),
+      h("button", { class: "big green", id: "ok", "data-act": "confirm", disabled: true }, "Payment done"),
+      h("button", { class: "big ghost", "data-act": "again" }, "Back")),
+    h("div", { class: "bar", "data-s": "cash" },
+      h("div", { class: "sub center" }, `Hand ${T$} to ${p.who}, then confirm.`),
+      h("button", { class: "big green", "data-act": "confirm" }, `I\u2019ve handed over ${T$}`),
+      h("button", { class: "big ghost", "data-act": "again" }, "Back")),
+    h("div", { class: "bar", "data-s": "done" }, h("button", { class: "big", "data-act": "pclose" }, "Done")),
+  ]);
+}
+
+/* ---------- WebRTC: runner phone -> shop PC ---------- */
+async function sendAll(dc, files) {
+  const CH = 16384; dc.bufferedAmountLowThreshold = 1 << 20;
+  for (let i = 0; i < files.length; i++) {
+    const { j, buf } = files[i];
+    dc.send(JSON.stringify({ t: "meta", i, n: files.length, name: j.file, size: buf.byteLength, pages: j.pages, colour: j.colour, two: j.two, copies: T(j), note: j.note, owner: nm(j.owner) }));
+    for (let o = 0; o < buf.byteLength; o += CH) { if (dc.bufferedAmount > 4 << 20) await new Promise(r => dc.onbufferedamountlow = r); dc.send(buf.slice(o, o + CH)); if (o % (CH * 32) === 0) setSt(`Sending ${i + 1}/${files.length} \u00b7 ${Math.round(o / buf.byteLength * 100)}%`) }
+    dc.send(JSON.stringify({ t: "end", i }));
+  }
+  dc.send(JSON.stringify({ t: "done" })); setSt("Sent \u2713 \u00b7 tap Job done after printing");
+}
+async function startSender(files) {
+  const servers = await ice(); let pc;
+  let tk = ""; try { tk = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { }
+  const w = new WebSocket(WSB + `/ws/d?code=${drop.code}&role=phone&t=${encodeURIComponent(tk)}`); drop.ws = w;
+  w.onmessage = async e => {
+    const m = JSON.parse(e.data);
+    if (m.t === "peer") {
+      if (pc) pc.close(); setSt("PC found \u00b7 connecting\u2026");
+      pc = new RTCPeerConnection({ iceServers: servers }); const dc = pc.createDataChannel("f"); dc.binaryType = "arraybuffer";
+      pc.onicecandidate = ev => ev.candidate && w.send(JSON.stringify({ t: "ice", c: ev.candidate }));
+      pc.onconnectionstatechange = () => { if (pc.connectionState === "failed") setSt("Connection blocked \u00b7 try mobile data") };
+      dc.onopen = () => sendAll(dc, files); await pc.setLocalDescription(await pc.createOffer()); w.send(JSON.stringify({ t: "sdp", d: pc.localDescription }));
+    } else if (m.t === "sdp" && pc) await pc.setRemoteDescription(m.d);
+    else if (m.t === "ice" && pc) try { await addCand(pc, m.c) } catch (_) { }
+    else if (m.t === "left") setSt("PC disconnected");
+  };
+  w.onerror = () => setSt("Couldn\u2019t reach server"); w.onopen = () => setSt("Waiting for the PC\u2026");
+}
+const addCand = (pc, c) => pc.addIceCandidate(c);
+
+/* ---------- actions ---------- */
+const post = (id, a, json = {}) => api(`/api/jobs/${id}/${a}`, { method: "POST", json });
+const getFile = async id => { const r = await fetch(API + "/api/jobs/" + id + "/file", { headers: { Authorization: "Bearer " + token } }).catch(() => null); return r && r.ok ? r : null };
+document.addEventListener("click", async e => {
+  const t = e.target.closest("[data-act]"); if (!t) return;
+  const a = t.dataset.act, id = t.dataset.id, j = jobs.find(x => x.id === id);
+  if (a === "close") return close();
+  if (a === "pvclose") return pvEl.close();
+  if (a === "pv") return previewJob(id);
+  if (a === "pvdraft") return draft?.fileObj ? previewFile(draft.fileObj, draft.pages) : null;
+  if (a === "theme") { const r = document.documentElement; r.dataset.theme = getComputedStyle(r).colorScheme === "dark" ? "light" : "dark"; try { localStorage.setItem("pl-t", r.dataset.theme) } catch (_) { } return }
+  if (a === "otp" || a === "otp2") {
+    const em = a === "otp" ? $("#em").value.trim().toLowerCase() : t.dataset.email;
+    if (!/^[a-z0-9._-]+@student\.sfit\.ac\.in$/.test(em)) return toast("Use your @student.sfit.ac.in email");
+    t.disabled = true;
+    const d = await run(() => api("/api/otp", { method: "POST", json: { email: em } }));
+    t.disabled = false; if (!d) return;
+    if (d.dev_code) toast("Dev code: " + d.dev_code);
+    return a === "otp" ? authCode(em) : toast("Code sent again");
+  }
+  if (a === "reemail") return authEmail();
+  if (a === "retry") return start();
+  if (a === "verify") {
+    const d = await run(() => api("/api/verify", { method: "POST", json: { email: t.dataset.email, code: $("#oc").value.trim() } }));
+    if (!d) return;
+    token = d.token; try { localStorage.setItem("pl-token", token) } catch (_) { }
+    cfg = cfg || await api("/api/config"); setLimits(cfg.limits); me = d.me;
+    if (d.needsProfile) { pf = { name: me.name || "", upi: me.upi || "", branch: me.branch, yr: me.yr, sec: me.sec }; return authProfile() }
+    return run(boot);
+  }
+  if (a === "pf") { pf.name = $("#pn").value; pf.upi = $("#pu").value; pf[t.dataset.k] = t.dataset.v; return authProfile() }
+  if (a === "saveprof") {
+    const d = await run(() => api("/api/profile", { method: "PUT", json: { name: $("#pn").value, upi: $("#pu").value, branch: pf.branch, yr: pf.yr, sec: pf.sec } }));
+    return d ? run(boot) : null;
+  }
+  if (a === "me") return meSheet();
+  if (a === "saveupi") { const d = await run(() => api("/api/profile", { method: "PUT", json: { ...me, upi: $("#mu").value } })); if (d) { me = d.me; close(); toast("UPI ID saved") } return }
+  if (a === "logout") return logout();
+  if (a === "tools") { const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (!m) return; m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile }); return toolsEl.classList.add("on") }
+  if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false }; return addSheet() }
+  if (a === "run" || a === "more") {
+    if (a === "run" && myRun().length) { runEl.classList.add("on"); return syncRun() }
+    picks.clear(); return pickSheet();
+  }
+  if (a === "back") return runEl.classList.remove("on");
+  if (a === "set") { draft.note = $("#nt").value; const v = t.dataset.v; draft[t.dataset.k] = t.dataset.k === "due" ? +v : v === "true"; return addSheet() }
+  if (/^d[pc][+-]$/.test(a)) { draft.note = $("#nt").value; const k = a[1] === "p" ? "pages" : "copies"; draft[k] = clamp(draft[k] + (a[2] === "+" ? 1 : -1), 1, k === "pages" ? L.maxPages : L.maxCopies); return addSheet() }
+  if (a === "send") {
+    draft.note = $("#nt").value.trim(); draft.busy = true; addSheet();
+    const fd = new FormData();
+    fd.append("meta", JSON.stringify({ file: draft.file, pages: draft.pages, dueH: draft.due, colour: draft.colour, two: draft.two, copies: draft.copies, note: draft.note }));
+    fd.append("file", draft.fileObj);
+    const d = await run(() => api("/api/jobs", { method: "POST", body: fd }));
+    if (!d) { draft.busy = false; return addSheet() }
+    close(); await refresh(); return toast("Posted to group");
+  }
+  if (a === "take") {
+    const ids = [...picks]; close();
+    const d = await run(() => api("/api/jobs/batch", { method: "POST", json: { act: "take", ids } }));
+    await refresh();
+    if (d && d.failed?.length) toast(`${d.failed.length} job${d.failed.length === 1 ? "" : "s"} already gone`);
+    if (myRun().length) { runEl.classList.add("on"); syncRun() }
+    return;
+  }
+  if (a === "share") {
+    if (drop && drop.exp > Date.now()) return codeSheet();
+    toast("Preparing files\u2026");
+    const files = [], missing = [];
+    for (const x of myRun()) { const r = x.hasfile ? await getFile(x.id) : null; r ? files.push({ j: x, buf: await r.arrayBuffer() }) : missing.push(x.file) }
+    if (!files.length) return toast("No files left to send. Ask owners to repost.");
+    const d = await run(() => api("/api/drops", { method: "POST", json: { ids: files.map(f => f.j.id) } })); if (!d) return;
+    drop = { code: d.code, exp: d.exp, status: "Waiting for the PC\u2026" };
+    startSender(files); codeSheet();
+    if (missing.length) toast("Skipped, file expired: " + missing.join(", "));
+    return;
+  }
+  if (a === "cancelask") return open([
+    h("h2", null, "Cancel this run?"), h("div", { class: "sub" }, "Jobs go back to the group feed. Owners are told."),
+    h("div", { class: "two", style: "margin-top:16px" }, h("button", { class: "big ghost", "data-act": "close" }, "Keep run"), h("button", { class: "big", style: "background:var(--urgent);color:#fff", "data-act": "cancel" }, "Cancel run"))]);
+  if (a === "cancel") {
+    const ids = myRun().map(x => x.id);
+    await run(() => api("/api/jobs/batch", { method: "POST", json: { act: "release", ids } }));
+    if (drop?.ws) drop.ws.close(); drop = null; close(); await refresh();
+    return runEl.classList.remove("on");
+  }
+  if (a === "pay") return openPay(id);
+  if (a === "pclose") { clearTimeout(pay?.t); pay = null; return payEl.classList.remove("on") }
+  if (a === "upi") {
+    const p = pay; p.mode = "upi"; p.left = false; payStep("upi");
+    const k = $("#ok"); if (k) k.disabled = true;
+    clearTimeout(p.t);
+    p.t = setTimeout(() => {
+      if (matchMedia("(pointer:coarse)").matches) { const m = $("#okh"); if (m) m.textContent = "No UPI app opened? Tap Back and pay cash." }
+      else unlock();
+    }, 8000);
+    return;
+  }
+  if (a === "cash") { pay.mode = "cash"; return payStep("cash") }
+  if (a === "again") { clearTimeout(pay.t); return payStep("pick") }
+  if (a === "confirm") {
+    const p = pay; if (!p || p.busy) return; p.busy = true; t.disabled = true;
+    const d = await run(() => post(p.id, "paid", { mode: p.mode })); p.busy = false;
+    if (!d) {
+      await refresh(); const k = jobs.find(x => x.id === p.id);
+      if (!k || k.pays?.[me.id]) payEl.querySelector('[data-act="pclose"]')?.click(); else t.disabled = false;
+      return;
+    }
+    clearTimeout(p.t); payStep("done"); renderPay(); return refresh();
+  }
+  if (a === "wd") { await run(() => api("/api/jobs/" + id, { method: "DELETE" })); await refresh(); return toast("Withdrawn") }
+  if (j && /^m[c][+-]$|^w[c][+-]$/.test(a)) return bump(j, a.slice(0, 2), a[2] === "+" ? 1 : -1);
+});
+// slide-to-finish (accidental taps can't end a run); Enter/Space on the knob is the keyboard path
+async function finishRun() {
+  const ids = myRun().map(x => x.id);
+  const d = await run(() => api("/api/jobs/batch", { method: "POST", json: { act: "printed", ids } }));
+  if (drop?.ws) drop.ws.close(); drop = null; await refresh();
+  if (myRun().length) return syncRun();
+  runEl.classList.remove("on"); toast("Job done \u00b7 classmates notified");
+  if (!d) return;
+}
+let sd = null;
+document.addEventListener("pointerdown", e => {
+  const k = e.target.closest("#kn"); if (!k) return;
+  sd = { x: e.clientX, k, d: 0, max: k.parentNode.clientWidth - k.offsetWidth - 8 };
+  k.setPointerCapture(e.pointerId); k.classList.add("drag");
+});
+document.addEventListener("pointermove", e => { if (!sd) return; sd.d = clamp(e.clientX - sd.x, 0, sd.max); sd.k.style.transform = `translateX(${sd.d}px)` });
+const slideEnd = () => {
+  if (!sd) return; const s = sd; sd = null; s.k.classList.remove("drag");
+  if (s.d >= s.max * .9) { s.k.style.transform = `translateX(${s.max}px)`; finishRun() } else s.k.style.transform = "";
+};
+document.addEventListener("pointerup", slideEnd);
+document.addEventListener("pointercancel", slideEnd);
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !sh.open && !pvEl.open && pay) payEl.querySelector('[data-act="pclose"]')?.click();
+  if (e.target.id === "kn" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); finishRun() }
+});
+document.addEventListener("change", async e => {
+  if (e.target.id === "fi" && e.target.files[0]) {
+    const f = e.target.files[0];
+    if (f.size > L.maxFile) return toast("Max " + Math.round(L.maxFile / 1048576) + " MB");
+    draft.note = $("#nt")?.value ?? draft.note;
+    draft.file = f.name; draft.fileObj = f; draft.pages = 1; addSheet();
+    const d = draft, n = await countPages(f);
+    if (draft === d) { d.pages = n; if (sh.open) addSheet() }
+  }
+  if (e.target.dataset.act === "pk") { const i = e.target.dataset.id; e.target.checked ? picks.add(i) : picks.delete(i); pickSheet() }
+});
+// confirm unlocks only after the person really left for the UPI app and came back (a PC has no UPI app, so it unlocks after 8s there)
+document.addEventListener("visibilitychange", () => {
+  if (pay?.step === "upi") { if (document.hidden) pay.left = true; else if (pay.left) unlock() }
+  if (!document.hidden && me) kick();
+});
+addEventListener("hashchange", async () => {
+  if (location.hash === "#shop" || location.hash === "") return location.reload();
+  const h = new URLSearchParams(location.hash.slice(1));
+  if ((h.has("login") || h.has("autherr")) && !(await finishLogin(h))) start();
+});
+addEventListener("offline", () => { online = false; syncHead(); toast("You\u2019re offline") });
+addEventListener("online", () => { toast("Back online"); kick(); if (!ws) connect() });
+setInterval(() => { if (me && !document.hidden && !sh.open && !pay) refresh() }, 45000);
+try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { }) } catch (_) { } // private mode can throw here; never take the app down with it
+(async () => {
+  if (location.hash === "#shop") return (await import("./shop.js")).shopView();
+  const h = new URLSearchParams(location.hash.slice(1));
+  if ((h.has("login") || h.has("autherr")) && await finishLogin(h)) return;
+  start();
+})();

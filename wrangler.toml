@@ -1,0 +1,35 @@
+name = "printloop-api"
+main = "src/worker.js"
+compatibility_date = "2025-09-01"
+
+[vars]
+ALLOW_ORIGIN = "https://printloop.pages.dev"   # your Pages URL(s), comma separated, no trailing slash
+DEV_OTP = "0"                                   # "1" returns the email code in the response (testing only)
+
+# Sign in with Google. Leave GOOGLE_CLIENT_ID empty and the app falls back to emailed codes.
+# The secret goes in with: npx wrangler secret put GOOGLE_CLIENT_SECRET
+GOOGLE_CLIENT_ID = "1095108634062-q8m0884d3kjuedu3l441m5o5a00neu0c.apps.googleusercontent.com"
+# "1" = only accounts Google itself hosts for the college (Workspace); "0" = any verified @student.sfit.ac.in Google account
+REQUIRE_HD = "0"
+
+[observability]
+enabled = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "printloop"
+database_id = "66d81aad-d113-42cb-badf-4a3289bebbfa"
+
+[[kv_namespaces]]
+binding = "FILES"
+id = "1e9c353a4a86423da73e7738ddada969"
+
+[durable_objects]
+bindings = [{ name = "HUB", class_name = "Hub" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Hub"]
+
+[triggers]
+crons = ["17 * * * *"]
