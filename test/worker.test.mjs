@@ -111,6 +111,17 @@ test("take is atomic: no double-claim, and the Rs 200 cap holds", { skip }, asyn
   ]);
   assert.equal([x, y].filter(r => r.status === 200).length, 1, "exactly one claim wins");
 
+  // the SQL cap and the app's price must agree, wants and colour included: 123 + 77 = 200 fits, 123 + 79 doesn't
+  {
+    const api = await load();
+    const [o, r, m] = await Promise.all(["o", "r", "m"].map(x => signup(api, x + "@student.sfit.ac.in", { name: x + "xx", upi: x + "x@okbank", branch: "IT", yr: "TE", sec: "B" })));
+    const j1 = await postJob(api, o, { pages: 5, colour: true }); // 5x8 + 3 = 43
+    await req(api, api.ctx, `/api/jobs/${j1.id}/wants`, { method: "POST", token: m, body: { n: 2 } }); // + 2x5x8 = 123
+    const j2 = await postJob(api, o, { pages: 37 }), j3 = await postJob(api, o, { pages: 38 }); // 77, 79
+    assert.equal((await req(api, api.ctx, `/api/jobs/${j1.id}/take`, { method: "POST", token: r, body: {} })).status, 200);
+    assert.equal((await req(api, api.ctx, `/api/jobs/${j3.id}/take`, { method: "POST", token: r, body: {} })).status, 409);
+    assert.equal((await req(api, api.ctx, `/api/jobs/${j2.id}/take`, { method: "POST", token: r, body: {} })).status, 200);
+  }
   // a run that would cross the cap is refused
   const c = await signup(api, "c@student.sfit.ac.in", { name: "Kabir", upi: "kabir@okbank", branch: "COMP", yr: "SE", sec: "A" });
   const big = await postJob(api, a, { pages: 400, copies: 1 }); // 400*2 + 3 = 803
@@ -195,9 +206,60 @@ test("ws ticket keeps the session token out of the socket URL", { skip }, async 
   const t = await json(await req(api, api.ctx, "/api/ws-ticket", { method: "POST", token: a }));
   assert.equal(t.status, 200);
   assert.match(t.ticket, /^wt_/);
-  const uid = api.db.prepare("SELECT id FROM users").get().id;
-  assert.equal(api.kv.get("wt:" + t.ticket)?.v, uid);
+  assert.equal(api.kv.size, 0, "tickets live in D1: KV free tier is only 1,000 writes a day");
   assert.equal((await json(await req(api, api.ctx, "/api/ws-ticket", { method: "POST" }))).status, 401);
+  // the ticket opens the group socket, but is not a session anywhere else
+  assert.equal((await req(api, api.ctx, "/ws/g?t=" + t.ticket)).status, 200);
+  assert.equal((await req(api, api.ctx, "/api/state", { token: t.ticket })).status, 401);
+  assert.equal((await req(api, api.ctx, "/api/logout", { method: "POST", token: t.ticket })).status, 200);
+  assert.equal((await req(api, api.ctx, "/ws/g?t=" + t.ticket)).status, 200, "a ticket can't log the real session out");
+});
+
+test("logout ends the session on the server", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  assert.equal((await req(api, api.ctx, "/api/state", { token: a })).status, 200);
+  assert.equal((await req(api, api.ctx, "/api/logout", { method: "POST", token: a })).status, 200);
+  assert.equal((await req(api, api.ctx, "/api/state", { token: a })).status, 401);
+});
+
+test("PDF page count comes from the file, not from the app", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const pdf = new TextEncoder().encode("%PDF-1.4\n1 0 obj <</Type /Pages /Count 3>>\n" + "2 0 obj <</Type /Page>>\n".repeat(3) + "3 0 obj <</Type/Page /Parent 1 0 R>>\n%%EOF");
+  const { id } = await postJob(api, a, { pages: 1, bytes: pdf });
+  assert.equal(api.db.prepare("SELECT pages FROM jobs WHERE id=?").get(id).pages, 4, "the app said 1, the file holds 4");
+  const { id: id2 } = await postJob(api, a, { pages: 9, bytes: pdf });
+  assert.equal(api.db.prepare("SELECT pages FROM jobs WHERE id=?").get(id2).pages, 9, "a higher app count is kept");
+});
+
+test("an Office file never keeps the type the browser sent", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const fd = new FormData();
+  fd.append("meta", JSON.stringify({ file: "x.docx", pages: 1, copies: 1 }));
+  fd.append("file", new Blob([new TextEncoder().encode("PK\x03\x04<script>alert(1)</script>")], { type: "text/html" }), "x.docx");
+  const { id } = await json(await req(api, api.ctx, "/api/jobs", { method: "POST", token: a, body: fd, raw: true }));
+  const r = await req(api, api.ctx, `/api/jobs/${id}/file`, { token: a });
+  assert.equal(r.headers.get("content-type"), "application/octet-stream");
+});
+
+test("shop code: wrong codes are limited, right codes never are, and the PC gets 3 tries", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const drop = async () => {
+    const { id } = await postJob(api, a);
+    await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
+    return (await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id] } }))).code;
+  };
+  const pc = code => req(api, api.ctx, `/ws/d?code=${code}&role=pc`);
+  // a busy shop PC: 15 real codes in a row, all from one IP
+  for (let i = 0; i < 5; i++) { const c = await drop(); for (let k = 0; k < 3; k++) assert.equal((await pc(c)).status, 200, "right code, try " + (k + 1)) }
+  const used = await drop(); for (let k = 0; k < 3; k++) await pc(used);
+  assert.equal((await json(await pc(used))).error, "Code already used", "a 4th try is refused");
+  for (let i = 0; i < 11; i++) assert.equal((await pc("000000")).status, 400);
+  assert.equal((await pc("000000")).status, 429, "guessing is still stopped");
 });
 
 test("withdraw removes the job and the file", { skip }, async () => {

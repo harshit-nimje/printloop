@@ -84,6 +84,7 @@ const authProfile = () => authShow([
 ]);
 
 function logout() {
+  if (token) fetch(API + "/api/logout", { method: "POST", headers: { Authorization: "Bearer " + token } }).catch(() => { }); // end the session on the server too
   try { localStorage.removeItem("pl-token") } catch (_) { }
   token = ""; me = null; online = true;
   if (ws) { ws.onclose = null; ws.close(); ws = null }

@@ -102,6 +102,21 @@ test("full sign-in: callback hands back a one-time code, exchange hands back a s
   assert.equal(api.db.prepare("SELECT COUNT(*) n FROM users").get().n, 1);
 });
 
+test("a recycled email can't take over an account that belongs to another Google account", { skip }, async () => {
+  const api = await load();
+  const signIn = async claims => {
+    const loc = new URL((await start(api)).headers.get("location"));
+    return (await withGoogle(claims, () => req(api, api.ctx, `/api/auth/google/callback?state=${loc.searchParams.get("state")}&code=x`))).headers.get("location");
+  };
+  assert.match(await signIn(CLAIMS), /#login=/);
+  assert.match(await signIn({ ...CLAIMS, sub: "999" }), /#autherr=token$/, "same email, different Google account");
+  assert.equal(api.db.prepare("SELECT google_sub FROM users").get().google_sub, CLAIMS.sub, "the owner keeps the account");
+  // an account made with an email code (no Google id yet) still links on first Google sign-in
+  api.db.prepare("INSERT INTO users(id,email,created) VALUES('u2','riya@student.sfit.ac.in',0)").run();
+  assert.match(await signIn({ ...CLAIMS, sub: "222", email: "riya@student.sfit.ac.in" }), /#login=/);
+  assert.equal(api.db.prepare("SELECT google_sub FROM users WHERE id='u2'").get().google_sub, "222");
+});
+
 test("a Google account outside the college domain is refused", { skip }, async () => {
   const api = await load();
   const loc = new URL((await start(api)).headers.get("location"));
