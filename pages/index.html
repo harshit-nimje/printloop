@@ -221,11 +221,12 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .nb[aria-current=page] .f{fill-opacity:.22}
 .dock{border-top:0;padding-top:8px;padding-bottom:8px}
 /* the cart bar: above the dock, only on the shop page, only while the cart has something */
-.cartbar{display:flex;align-items:center;gap:12px;margin:0 16px 8px;padding:8px 8px 8px 16px;border-radius:18px;background:var(--accent);color:var(--on);box-shadow:0 10px 24px color-mix(in srgb,var(--accent) 30%,transparent);flex:none;text-align:left;animation:cardIn .2s var(--ease)}
-.cbcol{display:flex;flex-direction:column;min-width:0}
+.cartbar{position:absolute;left:16px;right:16px;bottom:calc(var(--navh) + 6px);margin:0 auto;width:max-content;max-width:calc(100% - 32px);z-index:3;display:flex;align-items:center;gap:14px;padding:6px 6px 6px 16px;border-radius:99px;background:var(--accent);color:var(--on);box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 35%,transparent);text-align:left;animation:cardIn .2s var(--ease)}
+.cbcol{display:flex;align-items:baseline;gap:8px;min-width:0}
 .cbn{font-size:12px;opacity:.8;line-height:1.2}
-.cbt{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2}
-.cbb{margin-left:auto;height:40px;padding:0 14px;border-radius:99px;background:var(--on);color:var(--accent);font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.cbt{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2}
+.cbb{height:36px;padding:0 14px;border-radius:99px;background:var(--on);color:var(--accent);font-weight:600;font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+#pgshop .pgbody{padding-bottom:84px}
 #app:not([data-page=shop]) .cartbar{display:none}
 
 .page{flex:1;display:none;flex-direction:column;min-height:0}
@@ -297,7 +298,7 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 <div id="app" data-page="chat">
   <header class="top">
     <button class="av" id="hav" data-act="me" aria-label="Profile and UPI ID"></button>
-    <div class="ghead" id="ghead" data-act="board" role="button" tabindex="0" aria-label="Group and leaderboard">
+    <div class="ghead" id="ghead" data-act="board" role="button" tabindex="0" aria-label="Group members">
       <h1 id="gname"></h1>
       <p><span class="live"></span><span id="meta"></span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></p>
     </div>
