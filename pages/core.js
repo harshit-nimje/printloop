@@ -8,8 +8,23 @@ export const T = j => j.copies + Object.values(j.wants || {}).reduce((a, b) => a
 // Original = print rate. Every extra copy (owner extras + classmates' +1) = xerox, per page (one side = one page).
 export const rate = j => j.colour ? L.RC : L.RB, cr = j => j.colour ? L.RC : L.XR, unit = j => j.pages * cr(j);
 export const payers = j => [j.owner, ...Object.keys(j.wants || {})];
+// The Shop page sells pages the xerox hands over. The list lives here so the worker can price an order
+// itself instead of trusting a total sent by the browser.
+export const ITEMS = [
+  { id: "sheets", name: "SFIT Sheets", price: 10, hue: "#2447F5", img: "" },
+  { id: "assign", name: "Assignment Header Page", price: 10, hue: "#E8590C", img: "" },
+  { id: "exp", name: "Experiment Header Page", price: 10, hue: "#1B7F4B", img: "" },
+  { id: "blank", name: "SFIT One-Side Blank Sheets", price: 10, hue: "#7048E8", img: "" },
+  { id: "cert", name: "Certificate Page", price: 2, hue: "#D9480F", img: "" },
+  { id: "index", name: "Index Page", price: 2, hue: "#0C8599", img: "" },
+];
+// what a cart costs, in paise-free rupees: [{id, qty}] -> total
+export const orderTotal = items => (items || []).reduce((s, i) => { const it = ITEMS.find(x => x.id === i.id); return it ? s + it.price * i.qty : s }, 0);
+
 // what one person owes the runner: owner = print + extra copies + runner fee, +1 classmate = xerox copies only
 export const bill = (j, u) => {
+  // a shop order has one price for the whole cart, so it is one line — never pages × rate
+  if (j.amt) return { ls: [{ t: "Shop order", d: "", a: j.amt }], total: j.amt };
   const o = u === j.owner, n = o ? j.copies - 1 : j.wants?.[u] || 0, ls = [];
   if (o) ls.push({ t: "Print", d: `${j.pages} pg × Rs ${rate(j)}`, a: j.pages * rate(j) });
   if (n) ls.push({ t: o ? "Extra copies · xerox" : "+1 copies · xerox", d: `${n} × ${j.pages} pg × Rs ${cr(j)}`, a: n * unit(j) });
@@ -19,6 +34,8 @@ export const bill = (j, u) => {
 export const cost = j => j.amt ?? payers(j).reduce((s, u) => s + bill(j, u).total, 0);
 const M = 60000;
 export const due = (j, now = Date.now()) => { const d = j.due - now; if (d < 0) return ["Overdue", "urgent"]; if (d < 60 * M) return ["Due in " + Math.max(1, Math.round(d / M)) + "m", "urgent"]; if (d < 864e5) return ["Due in " + Math.round(d / 36e5) + "h", "due"]; if (d < 2 * 864e5) return ["Due tomorrow", "due"]; return ["Due in " + Math.round(d / 864e5) + "d", "due"] };
+// minutes left on a runner's claim, or null when the job is not on a clock
+export const left = (j, now = Date.now()) => j.lease ? Math.max(0, Math.round((j.lease - now) / 60000)) : null;
 export const bucket = (j, now = Date.now()) => { const d = j.due - now; return d < 60 * M ? "Due soon" : d < 864e5 ? "Today" : "Later" };
 // "1-3,5" -> [0,1,2,4] (0-based, in order, no repeats, within n pages)
 export const parseRange = (s, n) => { const o = [], seen = new Set(); for (const part of String(s).split(",")) { const m = part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/); if (!m) continue; let a = +m[1], b = +(m[2] ?? m[1]); const step = a <= b ? 1 : -1; for (let i = a; step > 0 ? i <= b : i >= b; i += step) if (i >= 1 && i <= n && !seen.has(i)) { seen.add(i); o.push(i - 1) } } return o };

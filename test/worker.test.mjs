@@ -304,6 +304,92 @@ test("a whole class behind one campus IP can still sign in", { skip }, async () 
   }
 });
 
+test("a claim that outlives its lease goes back to the group", { skip }, async () => {
+  const api = await load();
+  api.env.SWEEP_GAP_MS = 0; // sweep on every read, so the test does not wait 20 seconds
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const c = await signup(api, "c@student.sfit.ac.in", { name: "Kabir", upi: "kabir@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id } = await postJob(api, a, { pages: 2 });
+  await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
+
+  const row = api.db.prepare("SELECT status, runner, lease FROM jobs WHERE id=?").get(id);
+  assert.equal(row.status, "taken");
+  assert.ok(row.lease > Date.now() + 29 * 60000, "a claim comes with 30 minutes");
+
+  // nothing happens while the clock is still running
+  let s = await json(await req(api, api.ctx, "/api/state", { token: a }));
+  assert.equal(s.jobs.find(j => j.id === id).status, "taken");
+
+  // the clock runs out
+  api.db.prepare("UPDATE jobs SET lease=? WHERE id=?").run(Date.now() - 1000, id);
+  s = await json(await req(api, api.ctx, "/api/state", { token: a }));
+  const j = s.jobs.find(x => x.id === id);
+  assert.equal(j.status, "open", "back in the group, not locked forever");
+  assert.equal(j.runner, null);
+  assert.equal(j.lease, null);
+
+  // and a classmate can take it again
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: c, body: {} })).status, 200);
+});
+
+test("a printed job nobody pays for is reopened, one that was paid on never is", { skip }, async () => {
+  const api = await load();
+  api.env.SWEEP_GAP_MS = 0;
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const c = await signup(api, "c@student.sfit.ac.in", { name: "Kabir", upi: "kabir@okbank", branch: "COMP", yr: "SE", sec: "A" });
+
+  // nobody collects: the job goes back after the hand-over window
+  const lonely = (await postJob(api, a, { pages: 2 })).id;
+  await req(api, api.ctx, `/api/jobs/${lonely}/take`, { method: "POST", token: b, body: {} });
+  await req(api, api.ctx, `/api/jobs/${lonely}/printed`, { method: "POST", token: b, body: {} });
+  assert.ok(api.db.prepare("SELECT lease FROM jobs WHERE id=?").get(lonely).lease > Date.now() + 29 * 60000, "30 minutes to hand over");
+  api.db.prepare("UPDATE jobs SET lease=? WHERE id=?").run(Date.now() - 1000, lonely);
+  await req(api, api.ctx, "/api/state", { token: a });
+  assert.equal(api.db.prepare("SELECT status FROM jobs WHERE id=?").get(lonely).status, "open");
+
+  // one of the two payers has paid: never undo that, even when the clock runs out
+  const shared = (await postJob(api, a, { pages: 2 })).id;
+  await req(api, api.ctx, `/api/jobs/${shared}/wants`, { method: "POST", token: c, body: { n: 1 } });
+  await req(api, api.ctx, `/api/jobs/${shared}/take`, { method: "POST", token: b, body: {} });
+  await req(api, api.ctx, `/api/jobs/${shared}/printed`, { method: "POST", token: b, body: {} });
+  assert.equal((await json(await req(api, api.ctx, `/api/jobs/${shared}/paid`, { method: "POST", token: a, body: { mode: "cash" } }))).status, 200);
+  api.db.prepare("UPDATE jobs SET lease=? WHERE id=?").run(Date.now() - 1000, shared);
+  await req(api, api.ctx, "/api/state", { token: a });
+  assert.equal(api.db.prepare("SELECT status FROM jobs WHERE id=?").get(shared).status, "printed", "a real payment is not undone");
+});
+
+test("a shop order is priced by the server, and paid as one amount", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const order = meta => {
+    const fd = new FormData();
+    fd.append("meta", JSON.stringify({ kind: "order", dueH: 4, ...meta }));
+    return req(api, api.ctx, "/api/jobs", { method: "POST", token: a, body: fd, raw: true });
+  };
+
+  const r = await json(await order({ items: [{ id: "sheets", qty: 5 }, { id: "cert", qty: 1 }] }));
+  assert.equal(r.status, 200, JSON.stringify(r));
+  assert.equal(r.amt, 52, "5 x Rs 10 + 1 x Rs 2, priced on the server");
+  const row = api.db.prepare("SELECT file, amt, hasfile FROM jobs WHERE id=?").get(r.id);
+  assert.deepEqual({ ...row }, { file: "Shop order", amt: 52, hasfile: 0 }, "no file, one amount");
+
+  // the browser cannot set the price, invent an item, or ask for 999 of something
+  const r2 = await json(await order({ amt: 1, items: [{ id: "sheets", qty: 2 }, { id: "nope", qty: 9 }, { id: "cert", qty: 999 }] }));
+  assert.equal(r2.amt, 2 * 10 + 50 * 2, "fake id dropped, quantity capped at 50, amount ignored");
+  assert.equal((await json(await order({ items: [] }))).status, 400, "an empty cart is refused");
+  assert.equal((await json(await order({ items: [{ id: "sheets", qty: 21 }] }))).status, 400, "one order stays under the Rs 200 cap");
+
+  // a runner takes it, the owner pays exactly the cart total
+  assert.equal((await req(api, api.ctx, `/api/jobs/${r.id}/take`, { method: "POST", token: b, body: {} })).status, 200);
+  await req(api, api.ctx, `/api/jobs/${r.id}/printed`, { method: "POST", token: b, body: {} });
+  assert.equal((await json(await req(api, api.ctx, `/api/jobs/${r.id}/paid`, { method: "POST", token: a, body: { mode: "cash" } }))).status, 200);
+  const done = api.db.prepare("SELECT status, amt FROM jobs WHERE id=?").get(r.id);
+  assert.deepEqual({ ...done }, { status: "paid", amt: 52 }, "recorded as the cart total, not pages x rate");
+});
+
 test("withdraw removes the job and the file", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });

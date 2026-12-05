@@ -11,4 +11,5 @@ test("parseRange", () => { assert.deepEqual(parseRange("1-3,5", 10), [0, 1, 2, 4
 test("bill: owner pays print + extra xerox + fee", () => { const b = bill(j({ copies: 2 }), "o"); assert.deepEqual(b.ls.map(l => l.a), [20, 20, 3]); assert.equal(b.total, 43) });
 test("bill: +1 classmate pays xerox only, Rs2 per page, no fee", () => assert.equal(bill(j({ wants: { a: 3 } }), "a").total, 3 * 10 * 2));
 test("bill: colour copies use the colour rate", () => assert.equal(bill(j({ colour: true, wants: { a: 1 } }), "a").total, 80));
+test("bill: a shop order is one line at its fixed amount, not pages x rate", () => { const o = j({ amt: 52, pages: 1 }); assert.equal(bill(o, "o").total, 52); assert.equal(bill(o, "o").ls.length, 1); assert.equal(cost(o), 52) });
 test("everyone's bills add up to cost()", () => { const x = j({ copies: 2, wants: { a: 1, b: 2 }, colour: true }); assert.equal(payers(x).reduce((s, u) => s + bill(x, u).total, 0), cost(x)) });
