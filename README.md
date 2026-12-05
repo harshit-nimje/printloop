@@ -151,7 +151,10 @@ first time someone with those values signs up.
 3. Anyone can **preview** a posted file before taking it.
 4. Runner takes jobs (atomic, no double-claim, Rs 200 cap) → "Share all files to PC": the phone downloads the files and shows a 6-digit code.
 5. Shop PC opens `https://<site>/#shop`, types the code, files stream phone → PC over WebRTC (the server only relays the handshake).
-6. Runner slides **Job done** → owner and every +1 classmate get a green **Received** → full-screen checkout → **Pay with UPI** (opens the UPI app; confirm unlocks only after returning from it) or **Pay cash**. Trust based.
+6. **Shop** tab: add sheets and header pages to the cart; the bar above the dock sends the order to the
+group, priced on the server from the same item list (`ITEMS` in `pages/core.js`), so a classmate brings
+them back and is paid the cart total.
+7. Runner slides **Job done** → owner and every +1 classmate get a green **Received** → full-screen checkout → **Pay with UPI** (opens the UPI app; confirm unlocks only after returning from it) or **Pay cash**. Trust based.
 
 Pricing (one source: `bill()` in `pages/core.js`, imported by `src/worker.js` so the screen and the
 recorded amount cannot drift): original print Rs 2/page

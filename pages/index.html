@@ -220,6 +220,14 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .nb[aria-current=page] svg{transform:translateY(-1px) scale(1.06)}
 .nb[aria-current=page] .f{fill-opacity:.22}
 .dock{border-top:0;padding-top:8px;padding-bottom:8px}
+/* the cart bar: above the dock, only on the shop page, only while the cart has something */
+.cartbar{display:flex;align-items:center;gap:12px;margin:0 16px 8px;padding:8px 8px 8px 16px;border-radius:18px;background:var(--accent);color:var(--on);box-shadow:0 10px 24px color-mix(in srgb,var(--accent) 30%,transparent);flex:none;text-align:left;animation:cardIn .2s var(--ease)}
+.cbcol{display:flex;flex-direction:column;min-width:0}
+.cbn{font-size:12px;opacity:.8;line-height:1.2}
+.cbt{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2}
+.cbb{margin-left:auto;height:40px;padding:0 14px;border-radius:99px;background:var(--on);color:var(--accent);font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+#app:not([data-page=shop]) .cartbar{display:none}
+
 .page{flex:1;display:none;flex-direction:column;min-height:0}
 .pgbody{flex:1;overflow-y:auto;padding:16px;overscroll-behavior:contain}
 #app[data-page=shop] #pgshop{display:flex}
@@ -297,6 +305,10 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
     <button class="ib" data-act="theme" aria-label="Switch theme"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
   </header>
   <main id="feed"></main>
+  <button class="cartbar" data-act="sendorder" hidden aria-label="Send the cart to the group">
+    <span class="cbcol"><span class="cbn">0 items</span><span class="cbt">Rs 0</span></span>
+    <span class="cbb">Send to group<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+  </button>
   <nav class="dock">
     <button class="pill" id="runpill" data-act="run"></button>
     <button class="pill main" data-act="add"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>Add a print</button>

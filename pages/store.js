@@ -1,15 +1,9 @@
 import { h, mount as vmount } from "./ui.js";
+import { ITEMS } from "./core.js";
 // store.js: the Shop page. Preset xerox items as cards with a live +/- counter.
 // Cart lives here (in memory); the cart page and "Send to group" read it through getCart().
-// EDIT PRICES / NAMES HERE. Set `img` to a path (e.g. "img/sheets.jpg") to use a real photo instead of the drawing.
-export const ITEMS = [
-  { id: "sheets", name: "SFIT Sheets", price: 10, hue: "#2447F5", img: "" },
-  { id: "assign", name: "Assignment Header Page", price: 10, hue: "#E8590C", img: "" },
-  { id: "exp", name: "Experiment Header Page", price: 10, hue: "#1B7F4B", img: "" },
-  { id: "blank", name: "SFIT One-Side Blank Sheets", price: 10, hue: "#7048E8", img: "" },
-  { id: "cert", name: "Certificate Page", price: 2, hue: "#D9480F", img: "" },
-  { id: "index", name: "Index Page", price: 2, hue: "#0C8599", img: "" },
-];
+// The items and their prices live in core.js, so the worker can price an order from the same list.
+// Set `img` on an item to a path (e.g. "img/sheets.jpg") to use a real photo instead of the drawing.
 const MAX = 50, cart = new Map(), subs = new Set();
 let root = null;
 

@@ -16,6 +16,8 @@ const nm = id => members[id] || "Someone";
 const col = id => { let x = 0; for (const c of String(id)) x = (x * 31 + c.charCodeAt(0)) % 360; return `hsl(${x} 55% 45%)` };
 const avV = (id, c = "") => h("span", { class: "av " + c, style: `--c:${col(id)}` }, nm(id)[0] || "?");
 const myRun = () => jobs.filter(j => j.runner === me.id && j.status === "taken");
+// a shop order rides the job table (no file, one price) — the server names it exactly this
+const isOrder = j => j.file === "Shop order";
 // a shared code is reusable only while it covers exactly the jobs in the run right now
 const codeCovers = J => !!drop && drop.exp > Date.now() && (drop.ids || []).join() === J.map(x => x.id).sort().join();
 const stepperV = (v, k, id = "") => h("span", { class: "step" },
@@ -166,6 +168,16 @@ function tlV(j) {
 }
 function actionV(j) {
   const mine = j.owner === me.id, id = j.id;
+  if (isOrder(j)) {
+    // you buy the whole cart or nothing: no +1 copies, no page stepper
+    if (j.status === "open") return mine
+      ? [h("span", { class: "status" }, "Waiting for a classmate"), h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw")]
+      : [h("span", { class: "status" }, "Rs " + cost(j) + " to buy · pick it up in your run")];
+    if (j.status === "taken") return j.runner === me.id
+      ? [h("span", { class: "status" }, "In your run"), h("button", { class: "act ghost", "data-act": "run" }, "Open run")]
+      : [h("span", { class: "status" }, "Being brought by " + nm(j.runner))];
+    return [h("span", { class: "status" }, "Rs " + cost(j))];
+  }
   if (j.status === "open") {
     if (mine) return [h("span", { class: "status" }, "Copies"), stepperV(j.copies, "mc", id), h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw")];
     const w = j.wants?.[me.id];
@@ -190,8 +202,10 @@ const plusV = j => { const e = Object.entries(j.wants || {}); return e.length ? 
 const clearsIn = d => { const left = d + 864e5 - Date.now(); return "Clears in " + Math.max(1, Math.round(left / 36e5)) + "h" };
 function chipsV(j) {
   const [dt, dc] = due(j);
+  const head = j.status === "paid" && j.done ? h("span", { class: "chip done" }, clearsIn(j.done)) : h("span", { class: "chip " + dc }, dt);
+  if (isOrder(j)) return h("div", { class: "chips" }, head, h("span", { class: "chip" }, "Shop \u00b7 Rs " + cost(j)));
   return h("div", { class: "chips" },
-    j.status === "paid" && j.done ? h("span", { class: "chip done" }, clearsIn(j.done)) : h("span", { class: "chip " + dc }, dt),
+    head,
     h("span", { class: "chip" }, j.colour ? "Colour" : "B&W"),
     h("span", { class: "chip" }, j.two ? "2-sided" : "1-sided"),
     h("span", { class: "chip" }, T(j) + "\u00d7 copy"));
@@ -204,8 +218,8 @@ function cardV(j) {
       mine ? null : h("div", { class: "who" }, nm(j.owner)),
       h("div", { class: "card" + (flash === j.id ? " flash" : "") },
         h("div", { class: "file" },
-          h("div", { class: "ico" }, kind(j.file) === "pdf" ? "PDF" : kind(j.file) === "img" ? "IMG" : "FILE"),
-          h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, j.pages + " pages")),
+          h("div", { class: "ico" }, isOrder(j) ? "SHOP" : kind(j.file) === "pdf" ? "PDF" : kind(j.file) === "img" ? "IMG" : "FILE"),
+          h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, isOrder(j) ? "Rs " + cost(j) + " \u00b7 to buy" : j.pages + " pages")),
           j.hasfile ? h("button", { class: "ib", "data-act": "pv", "data-id": j.id, "aria-label": "Preview " + j.file, title: "Preview" }, EYE) : null),
         chipsV(j), plusV(j),
         j.note ? h("div", { class: "note" }, j.note) : null,
@@ -388,6 +402,21 @@ function boardSheet(loading) {
   ]);
 }
 
+/* ---------- shop order: the bar above the dock posts the cart to the group ---------- */
+function orderSheet() {
+  const m = shopMod, L = m?.getCart() || [];
+  if (!L.length) return toast("Your cart is empty");
+  open([
+    h("h2", null, "Send to the group?"),
+    h("div", { class: "sub" }, "A classmate going to the xerox brings these back. You pay them directly."),
+    h("div", { class: "bill", style: "margin-top:12px" },
+      ...L.map(i => h("div", { class: "bl" }, h("div", null, i.name, h("small", null, `Rs ${i.price} \u00d7 ${i.qty}`)), h("span", null, "Rs " + i.qty * i.price))),
+      h("div", { class: "bl tot" }, h("span", null, "Total"), h("span", null, "Rs " + m.total()))),
+    h("button", { class: "big", style: "margin-top:16px", "data-act": "sendorder2" }, "Send to group \u00b7 Rs " + m.total()),
+    h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "close" }, "Not now"),
+  ]);
+}
+
 const meSheet = () => open([
   h("h2", null, me.name), h("div", { class: "sub" }, `${me.email} \u00b7 ${group?.name || ""}`),
   h("div", { class: "lbl" }, "UPI ID (owners pay you here)"),
@@ -415,12 +444,16 @@ async function setPage(p) {
   if (p === "shop" && !shopMod) {
     const m = await run(() => import("./store.js"), "Couldn\u2019t load shop"); if (!m) return;
     m.mount($("#pgshop .pgbody")); shopMod = m;
-    const cb = $(".cartb"), bd = $(".cbadge");
-    m.onChange(() => {
+    const cb = $(".cartb"), bd = $(".cbadge"), bar = $(".cartbar"), bn = $(".cbn"), bt = $(".cbt");
+    const paint = () => {
       const n = m.count(); bd.hidden = !n; bd.textContent = n > 99 ? "99+" : n;
       cb.setAttribute("aria-label", n ? `Cart, ${n} item${n === 1 ? "" : "s"}` : "Cart, empty");
       bd.classList.remove("bump"); void bd.offsetWidth; if (n) bd.classList.add("bump");
-    });
+      // the order bar lives above the dock, and only the shop page shows it
+      bar.hidden = !n;
+      if (n) { bn.textContent = `${n} item${n === 1 ? "" : "s"}`; bt.textContent = "Rs " + m.total(); }
+    };
+    m.onChange(paint); paint();
   }
   app.dataset.page = p;
   markNav(p);
@@ -434,7 +467,7 @@ const hidePay = () => { clearTimeout(pay?.t); if (!popLayer("pay")) { pay = null
 
 /* ---------- run page ---------- */
 function runV() {
-  const J = myRun(), pg = J.reduce((a, j) => a + j.pages * T(j), 0), sum = J.reduce((a, j) => a + cost(j), 0), live = codeCovers(J);
+  const J = myRun(), pg = J.reduce((a, j) => a + (isOrder(j) ? 0 : j.pages * T(j)), 0), sum = J.reduce((a, j) => a + cost(j), 0), live = codeCovers(J), paper = J.some(j => !isOrder(j));
   return [
     h("header", { class: "top" },
       h("button", { class: "ib", "data-act": "back", "aria-label": "Back" }, BACK),
@@ -450,16 +483,17 @@ function runV() {
         h("div", { class: "job" },
           h("div", { class: "file" }, avV(j.owner, "sm"),
             h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, nm(j.owner))),
-            h("b", null, `${j.pages * T(j)} pg`)),
+            h("b", null, isOrder(j) ? "Rs " + cost(j) : `${j.pages * T(j)} pg`)),
           chipsV(j),
           h("div", { class: "sub" }, "Collect \u00b7 " + payers(j).map(u => `${u === me.id ? "You" : nm(u)} Rs ${bill(j, u).total}`).join(" \u00b7 ")),
           j.note ? h("div", { class: "note" }, j.note) : null,
           j.hasfile
             ? h("button", { class: "act ghost", style: "align-self:flex-start", "data-act": "pv", "data-id": j.id }, "Preview file")
+            : isOrder(j) ? null
             : h("div", { class: "warn" }, "File expired. Ask " + nm(j.owner) + " to repost.")))),
       J.length ? null : h("div", { class: "empty", style: "padding:24px" }, "Nothing in your run.")),
     h("div", { class: "bar" },
-      h("button", { class: "big", "data-act": "share", disabled: !J.length || finishing }, live ? "Show code again" : "Share all files to PC"),
+      h("button", { class: "big", "data-act": "share", disabled: !paper || finishing }, live ? "Show code again" : "Share all files to PC"),
       finishing
         ? h("div", { class: "slide busy", role: "status", "aria-live": "polite" },
             h("span", { class: "slt" }, "Finishing\u2026"),
@@ -578,7 +612,7 @@ function renderPay() {
         h("h2", { style: "font-size:24px;font-weight:600" }, "Paid " + T$),
         h("div", { class: "sub" }, `to ${p.who} \u00b7 ${p.mode === "cash" ? "cash" : "UPI"}`)),
       h("div", { class: "job" }, h("div", { class: "file" },
-        h("div", { class: "ico" }, kind(p.file) === "pdf" ? "PDF" : "IMG"),
+        h("div", { class: "ico" }, p.file === "Shop order" ? "SHOP" : kind(p.file) === "pdf" ? "PDF" : "IMG"),
         h("div", { class: "grow" }, h("div", { class: "fn" }, p.file), h("div", { class: "sub" }, p.pages + " pages")))),
       h("div", { class: "bill" },
         h("div", { class: "lbl", style: "margin:0 0 4px" }, "Bill details"),
@@ -675,6 +709,15 @@ document.addEventListener("click", async e => {
   if (a === "logout") return logout();
   if (a === "nav") return setPage(t.dataset.p);
   if (a === "cart") { if (!shopMod) return; if (!cartReady) { shopMod.mountCart(cartEl, { onBack: hideCart }); cartReady = true } return showCart() }
+  if (a === "sendorder") return orderSheet();
+  if (a === "sendorder2") {
+    const m = shopMod; if (!m) return;
+    const fd = new FormData();
+    fd.append("meta", JSON.stringify({ kind: "order", items: m.getCart().map(i => ({ id: i.id, qty: i.qty })), dueH: 4 }));
+    const d = await run(() => api("/api/jobs", { method: "POST", body: fd }));
+    if (!d) return;
+    m.clear(); close(); await refresh(); return toast(`Sent to the group \u00b7 Rs ${d.amt}`);
+  }
   if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false }; return addSheet() }
   if (a === "run" || a === "more") {
     if (a === "run" && myRun().length) return showRun()
@@ -707,7 +750,7 @@ document.addEventListener("click", async e => {
     if (drop?.ws) { drop.ws.close(); drop = null }
     toast("Preparing files\u2026");
     const files = [], missing = [];
-    await Promise.all(myRun().map(async x => { const r = x.hasfile ? await getFile(x.id) : null, buf = r && await r.arrayBuffer().catch(() => null); buf ? files.push({ j: x, buf }) : missing.push(x.file) })); // parallel: the code shows after the slowest file, not the sum
+    await Promise.all(myRun().map(async x => { if (isOrder(x)) return; const r = x.hasfile ? await getFile(x.id) : null, buf = r && await r.arrayBuffer().catch(() => null); buf ? files.push({ j: x, buf }) : missing.push(x.file) })); // parallel: the code shows after the slowest file, not the sum
     if (!files.length) return toast("No files left to send. Ask owners to repost.");
     const d = await run(() => api("/api/drops", { method: "POST", json: { ids: files.map(f => f.j.id) } })); if (!d) return;
     drop = { code: d.code, exp: d.exp, ids: myRun().map(x => x.id).sort(), status: "Waiting for the PC\u2026" };

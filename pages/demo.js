@@ -1,6 +1,6 @@
 // Demo mode: fake API + WebSocket in the browser. No server needed. Data resets on reload.
 // On when config.js API is still the placeholder, or URL has ?demo
-import { API, WSB, cost, bill, payers } from "./core.js";
+import { API, WSB, ITEMS, cost, bill, payers } from "./core.js";
 window.__demo = 1; try { localStorage.setItem("pl-token", "demo") } catch (_) { }
 const H = 36e5, now = () => Date.now(), real = window.fetch.bind(window), RealWS = window.WebSocket;
 const ME = { id: "u1", email: "aarav@student.sfit.ac.in", name: "Aarav Mehta", upi: "aarav@okbank", branch: "EXTC", yr: "TE", sec: "B", gid: "TE-EXTC-B" };
@@ -72,7 +72,14 @@ async function route(p, o = {}) {
   }
   if (p === "/api/drops") return R({ code: String(100000 + Math.floor(Math.random() * 899999)), exp: now() + 3e5 });
   if (p === "/api/jobs" && m === "POST") {
-    const f = b.get("file"), mt = JSON.parse(b.get("meta")), id = "d" + Math.random().toString(36).slice(2, 7);
+    const mt = JSON.parse(b.get("meta")), id = "d" + Math.random().toString(36).slice(2, 7);
+    if (mt.kind === "order") { // same shape the worker makes: no file, one price for the cart
+      const picked = (mt.items || []).map(i => ({ it: ITEMS.find(x => x.id === i.id), qty: i.qty })).filter(i => i.it);
+      const amt = picked.reduce((s, i) => s + i.it.price * i.qty, 0);
+      const note = picked.map(i => `${i.qty}\u00d7 ${i.it.name}`).join(", ");
+      jobs.push(mk(id, "u1", "Shop order", 1, mt.dueH || 4, { note, amt, hasfile: false })); simulate(id); return R({ id, amt });
+    }
+    const f = b.get("file");
     jobs.push(mk(id, "u1", mt.file || f.name, mt.pages, mt.dueH, { colour: !!mt.colour, two: !!mt.two, copies: mt.copies, note: mt.note })); simulate(id); return R({ id });
   }
   let x;

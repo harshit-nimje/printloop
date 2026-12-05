@@ -1,5 +1,5 @@
 // PrintLoop API v2.2: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
-import { L, T, bill, cost as costOf } from "../pages/core.js";
+import { ITEMS, L, T, bill, cost as costOf } from "../pages/core.js";
 const VER = "2.2.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
@@ -310,18 +310,33 @@ export default {
       if (p === "/api/jobs" && req.method === "POST") {
         if (await limit("up:" + me.id, 40, 3600000)) return J({ error: "Slow down a little." }, 429);
         const f = await req.formData(), m = JSON.parse(f.get("meta") || "{}"), file = f.get("file");
+        if ((await env.DB.prepare("SELECT COUNT(*) n FROM jobs WHERE owner=? AND status IN ('open','taken','printed')").bind(me.id).first()).n >= 10) return J({ error: "Too many active jobs" }, 429);
+        const id = rnd(6), due = now + Math.min(72, Math.max(1, +m.dueH || 4)) * 36e5;
+        // a shop order: no file to print, and one price for the whole cart, worked out here from the same
+        // list the page renders — the browser never sends an amount
+        if (m.kind === "order") {
+          const picked = (Array.isArray(m.items) ? m.items : []).slice(0, 20)
+            .map(i => ({ it: ITEMS.find(x => x.id === String(i.id)), qty: Math.min(50, Math.max(0, i.qty | 0)) }))
+            .filter(i => i.it && i.qty > 0);
+          if (!picked.length) return J({ error: "Your cart is empty" }, 400);
+          const amt = picked.reduce((s, i) => s + i.it.price * i.qty, 0);
+          if (amt > CAP) return J({ error: `A single order stays under Rs ${CAP}` }, 400);
+          const note = picked.map(i => `${i.qty}\u00d7 ${i.it.name}`).join(", ").slice(0, 120);
+          await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,amt,hasfile,created) VALUES(?,?,?,'Shop order',1,?,0,0,1,?,'open',?,0,?)").bind(id, gid, me.id, due, note, amt, now).run();
+          ping(gid, { k: "new", id, owner: me.id, actor: me.id });
+          return J({ id, amt });
+        }
         if (!file || typeof file === "string") return J({ error: "Pick a file" }, 400);
         if (file.size > MAXFILE) return J({ error: "Pick a file under 20 MB" }, 400);
         if (!file.size) return J({ error: "That file is empty" }, 400);
         const buf = await file.arrayBuffer(), name = String(m.file || file.name).slice(0, 120), type = looks(buf, name);
         if (!type) return J({ error: "That file type isn't supported. Use a PDF, DOCX or image." }, 415);
-        if ((await env.DB.prepare("SELECT COUNT(*) n FROM jobs WHERE owner=? AND status IN ('open','taken','printed')").bind(me.id).first()).n >= 10) return J({ error: "Too many active prints" }, 429);
         // never price below what the file holds. shortcut: only PDFs up to 8 MB (free plan has 10 ms CPU), and pages
         // inside compressed object streams aren't seen; above that we keep the app's count. Upgrade: count in the app and sign it.
         const real = type === "application/pdf" && buf.byteLength <= 8 << 20 ? pdfPages(new Uint8Array(buf)) : 0;
-        const id = rnd(6), pages = Math.min(500, Math.max(1, m.pages | 0, real)), copies = Math.min(50, Math.max(1, m.copies | 0));
+        const pages = Math.min(500, Math.max(1, m.pages | 0, real)), copies = Math.min(50, Math.max(1, m.copies | 0));
         await env.FILES.put("f:" + id, buf, { expirationTtl: FILE_TTL, metadata: { type } });
-        await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created) VALUES(?,?,?,?,?,?,?,?,?,?,'open',1,?)").bind(id, gid, me.id, name, pages, now + Math.min(72, Math.max(1, +m.dueH || 4)) * 36e5, m.colour ? 1 : 0, m.two ? 1 : 0, copies, String(m.note || "").slice(0, 120), now).run();
+        await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created) VALUES(?,?,?,?,?,?,?,?,?,?,'open',1,?)").bind(id, gid, me.id, name, pages, due, m.colour ? 1 : 0, m.two ? 1 : 0, copies, String(m.note || "").slice(0, 120), now).run();
         ping(gid, { k: "new", id, owner: me.id, actor: me.id });
         return J({ id });
       }
@@ -393,7 +408,7 @@ async function actOn(env, gid, me, id, act, b) {
     if (j.owner === me.id) return { error: "That's your own print", code: 400 };
     if (j.status !== "open") return { error: "Someone already took it", code: 409 };
     // cap + claim in one statement: two runners can't both slip under Rs 200
-    r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=? WHERE id=? AND gid=? AND status='open' AND owner<>? AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(${CE("t")}),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
+    r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=? WHERE id=? AND gid=? AND status='open' AND owner<>? AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(COALESCE(t.amt, ${CE("t")})),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
       .bind(me.id, id, gid, me.id, j.copies, j.wants || "{}", cost(j), me.id).run();
     if (!r.meta.changes) {
       const now2 = await env.DB.prepare("SELECT status FROM jobs WHERE id=?").bind(id).first();
