@@ -15,8 +15,8 @@ export const ITEMS = [
   { id: "assign", name: "Assignment Header Page", price: 10, hue: "#E8590C", img: "" },
   { id: "exp", name: "Experiment Header Page", price: 10, hue: "#1B7F4B", img: "" },
   { id: "blank", name: "SFIT One-Side Blank Sheets", price: 10, hue: "#7048E8", img: "" },
-  { id: "cert", name: "Certificate Page", price: 2, hue: "#D9480F", img: "" },
-  { id: "index", name: "Index Page", price: 2, hue: "#0C8599", img: "" },
+  { id: "cert", name: "Certificate Page", price: 1, hue: "#D9480F", img: "" },
+  { id: "index", name: "Index Page", price: 1, hue: "#0C8599", img: "" },
 ];
 // what a cart costs, in paise-free rupees: [{id, qty}] -> total
 export const orderTotal = items => (items || []).reduce((s, i) => { const it = ITEMS.find(x => x.id === i.id); return it ? s + it.price * i.qty : s }, 0);

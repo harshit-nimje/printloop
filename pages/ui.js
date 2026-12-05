@@ -77,3 +77,29 @@ export function list(host, items) {
   }
   for (const n of have.values()) n.remove();
 }
+
+/* ---- file tiles: one drawing per type, coloured on the tile ---- */
+const PAGE = "M7 3h6l5 5v13H7z M13 3v5h5";
+const ICON = {
+  pdf: PAGE + " M10 12h6 M10 16h6",
+  doc: PAGE + " M10 11h6 M10 14h6 M10 17h6",
+  xls: PAGE + " M10 11h7v7h-7z M13.5 11v7 M10 14.5h7",
+  ppt: PAGE + " M10 18v-3 M13 18v-6 M16 18v-4",
+  txt: "M4 7h16 M4 11h16 M4 15h10 M4 19h13",
+  img: "M4 5h16v14H4z M4 15l4-4 4 4 3-3 5 5 M9.5 9a1.3 1.3 0 11-2.6 0 1.3 1.3 0 012.6 0",
+  zip: PAGE + " M10.5 4v1.6 M12.5 5.6v1.6 M10.5 7.2v1.6 M12.5 8.8v1.6 M10.5 10.4v1.6 M12.5 12v1.6",
+  audio: "M9 17V6l8-1.6v10.4 M9 17a2 2 0 11-4 0 2 2 0 014 0 M17 15a2 2 0 11-4 0 2 2 0 014 0",
+  video: "M4 6h16v12H4z M10 9.4l5 2.6-5 2.6z",
+  shop: "M5 8h14l-1 12H6z M9 8V6.2A3 3 0 0112 3a3 3 0 013 3.2V8",
+  other: PAGE,
+};
+const TYPE = [[/^shop order$/i, "shop"], [/\.pdf$/i, "pdf"], [/\.(docx?|rtf|odt|pages)$/i, "doc"], [/\.(xlsx?|csv|tsv|ods|numbers)$/i, "xls"],
+  [/\.(pptx?|odp|key)$/i, "ppt"], [/\.(png|jpe?g|webp|gif|bmp|heic|avif|svg)$/i, "img"], [/\.(zip|rar|7z|tar|gz)$/i, "zip"],
+  [/\.(txt|md|log|json)$/i, "txt"], [/\.(mp3|wav|m4a|aac|ogg|flac)$/i, "audio"], [/\.(mp4|mov|webm|mkv|avi)$/i, "video"]];
+const HUE = { pdf: "#E5484D", doc: "#2447F5", xls: "#1B7F4B", ppt: "#E8590C", img: "#0C8599", zip: "#7048E8", txt: "#5B6270", audio: "#D9480F", video: "#D9480F", shop: "#2447F5", other: "#5B6270" };
+export const fileType = n => (TYPE.find(([re]) => re.test(String(n))) || [0, "other"])[1];
+export const fileIco = n => {
+  const t = fileType(n);
+  return h("div", { class: "ico", style: `--c:${HUE[t]}` },
+    h("svg", { width: 21, height: 21, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: ICON[t] })));
+};

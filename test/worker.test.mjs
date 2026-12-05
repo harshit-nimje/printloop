@@ -372,13 +372,13 @@ test("a shop order is priced by the server, and paid as one amount", { skip }, a
 
   const r = await json(await order({ items: [{ id: "sheets", qty: 5 }, { id: "cert", qty: 1 }] }));
   assert.equal(r.status, 200, JSON.stringify(r));
-  assert.equal(r.amt, 52, "5 x Rs 10 + 1 x Rs 2, priced on the server");
+  assert.equal(r.amt, 51, "5 x Rs 10 + 1 x Rs 1, priced on the server");
   const row = api.db.prepare("SELECT file, amt, hasfile FROM jobs WHERE id=?").get(r.id);
-  assert.deepEqual({ ...row }, { file: "Shop order", amt: 52, hasfile: 0 }, "no file, one amount");
+  assert.deepEqual({ ...row }, { file: "Shop order", amt: 51, hasfile: 0 }, "no file, one amount");
 
   // the browser cannot set the price, invent an item, or ask for 999 of something
   const r2 = await json(await order({ amt: 1, items: [{ id: "sheets", qty: 2 }, { id: "nope", qty: 9 }, { id: "cert", qty: 999 }] }));
-  assert.equal(r2.amt, 2 * 10 + 50 * 2, "fake id dropped, quantity capped at 50, amount ignored");
+  assert.equal(r2.amt, 2 * 10 + 50 * 1, "fake id dropped, quantity capped at 50, amount ignored");
   assert.equal((await json(await order({ items: [] }))).status, 400, "an empty cart is refused");
   assert.equal((await json(await order({ items: [{ id: "sheets", qty: 21 }] }))).status, 400, "one order stays under the Rs 200 cap");
 
@@ -387,7 +387,7 @@ test("a shop order is priced by the server, and paid as one amount", { skip }, a
   await req(api, api.ctx, `/api/jobs/${r.id}/printed`, { method: "POST", token: b, body: {} });
   assert.equal((await json(await req(api, api.ctx, `/api/jobs/${r.id}/paid`, { method: "POST", token: a, body: { mode: "cash" } }))).status, 200);
   const done = api.db.prepare("SELECT status, amt FROM jobs WHERE id=?").get(r.id);
-  assert.deepEqual({ ...done }, { status: "paid", amt: 52 }, "recorded as the cart total, not pages x rate");
+  assert.deepEqual({ ...done }, { status: "paid", amt: 51 }, "recorded as the cart total, not pages x rate");
 });
 
 test("withdraw removes the job and the file", { skip }, async () => {

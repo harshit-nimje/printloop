@@ -1,5 +1,5 @@
-import { parseRange, kind } from "./core.js";
-import { h, mountAll } from "./ui.js";
+import { parseRange } from "./core.js";
+import { h, mountAll, fileIco } from "./ui.js";
 let P = null; // pdf-lib loaded on first use, not on page load
 const lib = () => P || (P = new Promise((res, rej) => {
   if (window.PDFLib) return res(window.PDFLib);
@@ -259,7 +259,7 @@ export function mount(root, { onPrint, toast, preview, onBack }) {
   };
 
   const fileRow = (f, i) => h("div", { class: "frow" },
-    h("div", { class: "ico" }, kind(f.name) === "pdf" ? "PDF" : "IMG"),
+    fileIco(f.name),
     h("div", { class: "grow" }, h("div", { class: "fn" }, f.name), h("div", { class: "sub" }, kb(f.size))),
     tool && BY[tool].multi && files.length > 1 ? [
       h("button", { class: "fb", "data-up": i, disabled: i === 0, "aria-label": "Move up" }, svg("M6 15l6-6 6 6", 18, 2)),
@@ -288,7 +288,7 @@ export function mount(root, { onPrint, toast, preview, onBack }) {
         err ? h("div", { class: "warn" }, err) : null,
         out ? h("div", { class: "job tres" },
           h("div", { class: "tdone" }, h("span", { class: "ck" }, svg("M5 12l5 5 9-10", 16, 2.4)), "Done"),
-          h("div", { class: "file" }, h("div", { class: "ico" }, kind(out.name) === "pdf" ? "PDF" : "IMG"), h("div", { class: "grow" }, h("div", { class: "fn" }, out.name), h("div", { class: "tnote" }, [kb(out.size), out.note].filter(Boolean).join(" \u00b7 ")))),
+          h("div", { class: "file" }, fileIco(out.name), h("div", { class: "grow" }, h("div", { class: "fn" }, out.name), h("div", { class: "tnote" }, [kb(out.size), out.note].filter(Boolean).join(" \u00b7 ")))),
           h("div", { class: "two" }, h("a", { class: "big green", href: out.url, download: out.name }, "Download"), h("button", { class: "big ghost", "data-preview": "1" }, "Preview")),
           t.noPrint ? null : h("button", { class: "big", "data-print": "1" }, "Send to print")) : null),
     ];

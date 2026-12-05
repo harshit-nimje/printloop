@@ -1,5 +1,5 @@
-import { WSB, ice, kind } from "./core.js";
-import { h, mount, list } from "./ui.js";
+import { WSB, ice } from "./core.js";
+import { h, mount, list, fileIco } from "./ui.js";
 const $ = s => document.querySelector(s), AUTO_CLEAR = 10 * 60000;
 const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M15 5l-7 7 7 7" }));
 const fileType = n => /\.pdf$/i.test(n) ? "application/pdf" : /\.(png|jpe?g)$/i.test(n) ? "image/" + n.split(".").pop().toLowerCase().replace("jpg", "jpeg") : "application/octet-stream";
@@ -29,7 +29,7 @@ export function shopView() {
     list(fl, files.map((f, i) => ({
       k: "f" + i, v: h("div", { class: "job" },
         h("div", { class: "file" },
-          h("div", { class: "ico" }, kind(f.name) === "pdf" ? "PDF" : "IMG"),
+          fileIco(f.name),
           h("div", { class: "grow" }, h("div", { class: "fn" }, f.name), h("div", { class: "sub" }, `${f.owner} \u00b7 ${f.pages} pages`))),
         h("div", { class: "chips" }, h("span", { class: "chip due" }, f.copies + "\u00d7 copy"), h("span", { class: "spec" }, `${f.colour ? "Colour" : "B&W"} \u00b7 ${f.two ? "2-sided" : "1-sided"}`)),
         f.note ? h("div", { class: "note" }, f.note) : null,

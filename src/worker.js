@@ -335,7 +335,7 @@ export default {
         if (file.size > MAXFILE) return J({ error: "Pick a file under 20 MB" }, 400);
         if (!file.size) return J({ error: "That file is empty" }, 400);
         const buf = await file.arrayBuffer(), name = String(m.file || file.name).slice(0, 120), type = looks(buf, name);
-        if (!type) return J({ error: "That file type isn't supported. Use a PDF, DOCX or image." }, 415);
+        if (!type) return J({ error: "That file type isn't supported. Use a PDF, Office file, text file or image." }, 415);
         // never price below what the file holds. shortcut: only PDFs up to 8 MB (free plan has 10 ms CPU), and pages
         // inside compressed object streams aren't seen; above that we keep the app's count. Upgrade: count in the app and sign it.
         const real = type === "application/pdf" && buf.byteLength <= 8 << 20 ? pdfPages(new Uint8Array(buf)) : 0;

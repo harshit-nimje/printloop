@@ -1,5 +1,5 @@
 import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind, left } from "./core.js";
-import { h, mount, mountAll, list } from "./ui.js";
+import { h, mount, mountAll, list, fileIco } from "./ui.js";
 if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
 
 const $ = s => document.querySelector(s);
@@ -220,7 +220,7 @@ function cardV(j) {
       mine ? null : h("div", { class: "who" }, nm(j.owner)),
       h("div", { class: "card" + (flash === j.id ? " flash" : "") },
         h("div", { class: "file" },
-          h("div", { class: "ico" }, isOrder(j) ? "SHOP" : kind(j.file) === "pdf" ? "PDF" : kind(j.file) === "img" ? "IMG" : "FILE"),
+          fileIco(isOrder(j) ? "Shop order" : j.file),
           h("div", { class: "grow" }, h("div", { class: "fn", title: j.file }, j.file), h("div", { class: "sub" }, isOrder(j) ? "Rs " + cost(j) + " \u00b7 to buy" : j.pages + " pages")),
           j.hasfile ? h("button", { class: "ib", "data-act": "pv", "data-id": j.id, "aria-label": "Preview " + j.file, title: "Preview" }, EYE) : null),
         chipsV(j), plusV(j),
@@ -230,10 +230,15 @@ function cardV(j) {
 }
 function syncFeed() {
   const items = []; let last = "";
-  for (const j of jobs.slice().sort((a, b) => a.due - b.due)) {
+  const live = jobs.filter(j => j.status !== "paid"), done = jobs.filter(j => j.status === "paid");
+  for (const j of live.slice().sort((a, b) => a.due - b.due)) {
     const b = bucket(j); if (b !== last) { items.push({ k: "s:" + b, v: h("div", { class: "sep" }, b) }); last = b }
     items.push({ k: "j:" + j.id, v: cardV(j) });
   }
+  // finished jobs fold away, newest first: they still matter, but not enough to push a live print down the screen
+  if (done.length) items.push({ k: "s:done", v: h("details", { class: "cmp" },
+    h("summary", null, h("span", null, "Completed"), h("em", null, String(done.length))),
+    h("div", { class: "cmpl" }, ...done.sort((a, b) => (b.done || 0) - (a.done || 0)).map(j => cardV(j)))) });
   if (!items.length) items.push({ k: "s:empty", v: h("div", { class: "empty" }, h("div", null, "No prints queued."), h("div", null, "Add one.")) });
   list(feedEl, items);
 }
@@ -321,10 +326,10 @@ function addSheet() {
   open([
     h("h2", null, "Add print"),
     h("label", { class: "drop" },
-      h("div", { class: "ico" }, d.file ? (kind(d.file) === "pdf" ? "PDF" : "IMG") : "+"),
+      d.file ? fileIco(d.file) : h("div", { class: "ico" }, "+"),
       h("div", { class: "grow" }, h("div", { class: "fn" }, d.file || "Choose file"),
-        h("div", { class: "sub" }, !d.file ? `PDF, DOC or image \u00b7 up to ${Math.round(L.maxFile / 1048576)} MB` : d.counting ? "Reading pages\u2026" : d.pages === 1 ? "1 page" : d.pages + " pages")),
-      h("input", { type: "file", id: "fi", accept: ".pdf,image/*,.doc,.docx", hidden: true })),
+        h("div", { class: "sub" }, !d.file ? `PDF, Word, Excel, slides or image \u00b7 up to ${Math.round(L.maxFile / 1048576)} MB` : d.counting ? "Reading pages\u2026" : d.pages === 1 ? "1 page" : d.pages + " pages")),
+      h("input", { type: "file", id: "fi", accept: ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.rtf,.txt,.md,.csv,image/*", hidden: true })),
     d.fileObj ? h("button", { class: "act ghost", style: "align-self:flex-start", "data-act": "pvdraft" }, "Preview file") : null,
     h("div", { class: "lbl" }, "Needed by"), h("div", { class: "opts" }, o("due", 1, "1 hour"), o("due", 4, "Today"), o("due", 24, "Tomorrow")),
     h("div", { class: "lbl" }, "Print"), h("div", { class: "opts" }, o("colour", false, "B&W"), o("colour", true, "Colour"), o("two", true, "2-sided"), o("two", false, "1-sided")),
@@ -585,7 +590,7 @@ function renderPay() {
         h("h2", { style: "font-size:24px;font-weight:600" }, "Paid " + T$),
         h("div", { class: "sub" }, `to ${p.who} \u00b7 ${p.mode === "cash" ? "cash" : "UPI"}`)),
       h("div", { class: "job" }, h("div", { class: "file" },
-        h("div", { class: "ico" }, p.file === "Shop order" ? "SHOP" : kind(p.file) === "pdf" ? "PDF" : "IMG"),
+        fileIco(p.file),
         h("div", { class: "grow" }, h("div", { class: "fn" }, p.file), h("div", { class: "sub" }, p.pages + " pages")))),
       h("div", { class: "bill" },
         h("div", { class: "lbl", style: "margin:0 0 4px" }, "Bill details"),
@@ -601,8 +606,12 @@ function renderPay() {
       h("button", { class: "big ghost", "data-act": "cash" }, "Pay cash")),
     h("div", { class: "bar", "data-s": "upi" },
       h("div", { class: "sub center", id: "okh", role: "status" }, "Finish in your UPI app and enter your UPI PIN there. PrintLoop never sees it."),
-      h("button", { class: "big green", id: "ok", "data-act": "confirm", disabled: true }, "Payment done"),
+      h("button", { class: "big green", id: "ok", "data-act": "sure", disabled: true }, "Payment done"),
       h("button", { class: "big ghost", "data-act": "again" }, "Back")),
+    h("div", { class: "bar", "data-s": "sure" },
+      h("div", { class: "sub center" }, `Confirm only if the money actually left your account for ${p.who}.`),
+      h("button", { class: "big green", "data-act": "confirm" }, `Yes, I paid ${T$}`),
+      h("button", { class: "big ghost", "data-act": "again" }, "No, not yet")),
     h("div", { class: "bar", "data-s": "cash" },
       h("div", { class: "sub center" }, `Hand ${T$} to ${p.who}, then confirm.`),
       h("button", { class: "big green", "data-act": "confirm" }, `I\u2019ve handed over ${T$}`),
@@ -752,6 +761,7 @@ document.addEventListener("click", async e => {
     return;
   }
   if (a === "cash") { pay.mode = "cash"; return payStep("cash") }
+  if (a === "sure") return payStep("sure");
   if (a === "again") { clearTimeout(pay.t); return payStep("pick") }
   if (a === "confirm") {
     const p = pay; if (!p || p.busy) return; p.busy = true; t.disabled = true;
