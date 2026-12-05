@@ -6,6 +6,9 @@ const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
 const DOMAIN = /^[a-z0-9._-]+@student\.sfit\.ac\.in$/, UPI = /^[\w.\-]{2,}@[\w.]{2,}$/;
 const { RB, RC, XR, FEE, CAP } = L, MAXFILE = 20 * 1024 * 1024, FILE_TTL = 172800;
+// a claim is a loan, not a deed: the runner has this long to finish, then this long to hand over, and
+// after that the job goes back to the group instead of sitting locked forever
+const LEASE_TAKE = 30 * 60000, LEASE_HAND = 30 * 60000;
 const enc = new TextEncoder();
 const sha = async s => [...new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s)))].map(b => b.toString(16).padStart(2, "0")).join("");
 const rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join("");
@@ -47,7 +50,7 @@ const cost = j => costOf(row(j));
 // `_done` is when the last payer paid. It travels inside the pays JSON so an existing
 // database needs no schema change; it is stripped before anything leaves the server.
 const paysOf = r => { try { const p = JSON.parse(r.pays || "{}"), d = +p._done || null; delete p._done; return [p, d] } catch { return [{}, null] } };
-const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays, done, created: r.created, upi: r.status === "printed" && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
+const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, created: r.created, upi: r.status === "printed" && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
 const meOut = u => ({ id: u.id, email: u.email, name: u.name, upi: u.upi, branch: u.branch, yr: u.yr, sec: u.sec, gid: u.gid });
 
 // sniff the first bytes so a renamed .exe can't sit in KV wearing a .pdf hat
@@ -281,6 +284,8 @@ export default {
       const gid = me.gid;
 
       if (p === "/api/state") {
+        // claims that outlived their lease go back to the group before anyone reads the feed
+        if (maySweep(env)) try { await sweep(env, now, ctx) } catch (e) { console.error("sweep", e && e.message) }
         const g = await env.DB.prepare("SELECT * FROM groups WHERE id=?").bind(gid).first();
         const ms = await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all();
         const js = await env.DB.prepare("SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND (j.status!='paid' OR j.owner=? OR j.runner=?) ORDER BY j.due LIMIT 300").bind(gid, now - 7 * 864e5, me.id, me.id).all();
@@ -394,6 +399,7 @@ export default {
   },
   async scheduled(_, env, ctx) {
     const now = Date.now();
+    ctx.waitUntil(sweep(env, now, ctx).catch(() => 0));
     ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM jobs WHERE created<?").bind(now - 35 * 864e5)]));
   }
 };
@@ -408,17 +414,17 @@ async function actOn(env, gid, me, id, act, b) {
     if (j.owner === me.id) return { error: "That's your own print", code: 400 };
     if (j.status !== "open") return { error: "Someone already took it", code: 409 };
     // cap + claim in one statement: two runners can't both slip under Rs 200
-    r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=? WHERE id=? AND gid=? AND status='open' AND owner<>? AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(COALESCE(t.amt, ${CE("t")})),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
-      .bind(me.id, id, gid, me.id, j.copies, j.wants || "{}", cost(j), me.id).run();
+    r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=?,lease=? WHERE id=? AND gid=? AND status='open' AND owner<>? AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(COALESCE(t.amt, ${CE("t")})),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
+      .bind(me.id, Date.now() + LEASE_TAKE, id, gid, me.id, j.copies, j.wants || "{}", cost(j), me.id).run();
     if (!r.meta.changes) {
       const now2 = await env.DB.prepare("SELECT status FROM jobs WHERE id=?").bind(id).first();
       return { error: now2?.status === "open" ? `Run cap is Rs ${CAP}` : "Someone already took it", code: 409 };
     }
     ev.runner = me.id;
   } else if (act === "release") {
-    r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0 WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run(); ev.k = "cancel";
+    r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run(); ev.k = "cancel";
   } else if (act === "printed") {
-    r = await env.DB.prepare("UPDATE jobs SET status='printed' WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run();
+    r = await env.DB.prepare("UPDATE jobs SET status='printed',lease=? WHERE id=? AND runner=? AND status='taken'").bind(Date.now() + LEASE_HAND, id, me.id).run();
   } else if (act === "paid") { // owner or a +1 classmate pays their own share; the amount is computed here, never taken from the client
     const ws = wantsOf(j), raw = j.pays || "{}", ps = JSON.parse(raw);
     if (j.status !== "printed" || !(me.id === j.owner || ws[me.id]) || ps[me.id]) return { error: "Nothing to pay on this one", code: 409 };
@@ -426,7 +432,7 @@ async function actOn(env, gid, me, id, act, b) {
     const all = [j.owner, ...Object.keys(ws)].every(u => ps[u]);
     const total = Object.values(ps).reduce((s, x) => s + ((x && x.a) || 0), 0); // before _done joins the map
     if (all) ps._done = Date.now();
-    r = await env.DB.prepare("UPDATE jobs SET pays=?,status=?,amt=?,hasfile=? WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), all ? "paid" : "printed", all ? total : null, all ? 0 : j.hasfile, id, raw).run();
+    r = await env.DB.prepare("UPDATE jobs SET pays=?,status=?,amt=?,hasfile=?,lease=? WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), all ? "paid" : "printed", all ? total : null, all ? 0 : j.hasfile, all ? null : j.lease || null, id, raw).run();
     if (r.meta.changes) { if (all) await env.FILES.delete("f:" + id); ev.amt = ps[me.id].a; ev.mode = ps[me.id].m } else return { error: "Someone else paid at the same time. Refresh.", code: 409 };
   } else if (act === "copies") {
     r = await env.DB.prepare("UPDATE jobs SET copies=? WHERE id=? AND owner=? AND status='open'").bind(Math.min(50, Math.max(1, b.n | 0)), id, me.id).run();
@@ -445,6 +451,24 @@ async function actOn(env, gid, me, id, act, b) {
   if (!r || !r.meta.changes) return { error: "That job changed. Refresh.", code: 409 };
   return { ev };
 }
+
+/* A claim is a loan. Every runner gets 30 minutes to finish and 30 more to hand over; past that the
+   job returns to the group instead of sitting locked. A printed job nobody has paid on is reopened —
+   one that someone has already paid stays put, because undoing a real payment is worse than a stuck row. */
+async function sweep(env, now, ctx) {
+  const rs = (await env.DB.prepare("SELECT id,gid,owner,runner,file,status,pays FROM jobs WHERE status IN ('taken','printed') AND lease IS NOT NULL AND lease < ? LIMIT 50").bind(now).all()).results;
+  for (const j of rs) {
+    if (j.status === "printed" && j.pays && j.pays !== "{}") continue; // somebody paid: leave it alone
+    const r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL WHERE id=? AND status=? AND lease<?").bind(j.id, j.status, now).run();
+    if (!r.meta.changes) continue;
+    try { ctx.waitUntil(env.HUB.get(env.HUB.idFromName("g:" + j.gid)).fetch("https://h/ping", { method: "POST", body: JSON.stringify({ k: "expired", id: j.id, file: j.file, owner: j.owner, runner: j.runner, actor: j.runner }) })) } catch { }
+  }
+  return rs.length;
+}
+// one sweep per isolate every 20 seconds: /api/state is polled by the whole class, and a write per poll
+// would cost more than the feature is worth
+const swept = new WeakMap();
+const maySweep = env => { const gap = env.SWEEP_GAP_MS == null ? 20000 : Number(env.SWEEP_GAP_MS), t = swept.get(env) || 0, n = Date.now(); if (n - t < gap) return false; swept.set(env, n); return true };
 
 // server-side copy of the price of one job row, same formula as pages/core.js bill()
 const CE = t => `(${t}.pages*(CASE ${t}.colour WHEN 1 THEN ${RC} ELSE ${RB} END)+(${t}.copies-1+COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${t}.wants)),0))*${t}.pages*(CASE ${t}.colour WHEN 1 THEN ${RC} ELSE ${XR} END)+${FEE})`;

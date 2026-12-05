@@ -1,4 +1,4 @@
-import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind } from "./core.js";
+import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind, left } from "./core.js";
 import { h, mount, mountAll, list } from "./ui.js";
 if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
 
@@ -153,7 +153,7 @@ function notify(ev) {
   if (!me || ev.actor === me.id) return;
   const g = ev.k === "gone" && jobs.find(x => x.id === ev.id); if (g?.wants?.[me.id]) return toast(`${nm(g.owner)} withdrew ${g.file}`);
   const a = nm(ev.actor), plus = jobs.find(x => x.id === ev.id)?.wants?.[me.id]; let t = "";
-  if (ev.owner === me.id || plus) t = ev.k === "wants" && ev.owner !== me.id ? "" : ({ take: `${a} accepted ${ev.file}`, printing: `${a} is printing ${ev.file}`, printed: `${ev.file} printed \u00b7 collect from ${a}`, cancel: `${a} cancelled \u00b7 ${ev.file} is back in the queue`, wants: `More copies requested for ${ev.file}` }[ev.k] || "");
+  if (ev.owner === me.id || plus) t = ev.k === "wants" && ev.owner !== me.id ? "" : ({ take: `${a} accepted ${ev.file}`, printing: `${a} is printing ${ev.file}`, printed: `${ev.file} printed \u00b7 collect from ${a}`, cancel: `${a} cancelled \u00b7 ${ev.file} is back in the queue`, expired: `${ev.file} is back in the queue \u00b7 ${a} ran out of time`, wants: `More copies requested for ${ev.file}` }[ev.k] || "");
   if (ev.runner === me.id && ev.k === "paid") t = `${a} paid Rs ${ev.amt} ${ev.mode === "cash" ? "in cash" : "by UPI"} \u00b7 ${ev.file}`;
   if (t) { toast(t); flash = ev.id; sync() }
 }
@@ -200,12 +200,15 @@ function actionV(j) {
 }
 const plusV = j => { const e = Object.entries(j.wants || {}); return e.length ? h("div", { class: "sub" }, "+1 copies \u00b7 " + e.map(([u, n]) => `${u === me.id ? "You" : nm(u)} \u00d7${n}`).join(", ")) : null };
 const clearsIn = d => { const left = d + 864e5 - Date.now(); return "Clears in " + Math.max(1, Math.round(left / 36e5)) + "h" };
+// a claim has a clock, and showing it is what makes it real: "24m left" on the runner's own card
+const leaseChip = j => { const m = left(j); return m == null || (j.status !== "taken" && j.status !== "printed") ? null : h("span", { class: "chip " + (m <= 5 ? "urgent" : "") }, m <= 0 ? "expiring" : m + "m left"); };
 function chipsV(j) {
   const [dt, dc] = due(j);
   const head = j.status === "paid" && j.done ? h("span", { class: "chip done" }, clearsIn(j.done)) : h("span", { class: "chip " + dc }, dt);
-  if (isOrder(j)) return h("div", { class: "chips" }, head, h("span", { class: "chip" }, "Shop \u00b7 Rs " + cost(j)));
+  if (isOrder(j)) return h("div", { class: "chips" }, head, h("span", { class: "chip" }, "Shop \u00b7 Rs " + cost(j)), leaseChip(j));
   return h("div", { class: "chips" },
     head,
+    leaseChip(j),
     h("span", { class: "chip" }, j.colour ? "Colour" : "B&W"),
     h("span", { class: "chip" }, j.two ? "2-sided" : "1-sided"),
     h("span", { class: "chip" }, T(j) + "\u00d7 copy"));

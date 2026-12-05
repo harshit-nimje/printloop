@@ -122,6 +122,7 @@ accounts Google itself hosts for the college are accepted.
 ```bash
 npx wrangler d1 execute printloop --remote --file=schema.sql      # adds `rl`, safe to re-run
 npx wrangler d1 execute printloop --remote --file=migrate-v2.2.sql # adds users.google_sub, run once
+npx wrangler d1 execute printloop --remote --file=migrate-v2.3.sql # adds jobs.lease, run once
 ```
 
 `migrate-v2.2.sql` is the only non-idempotent file — `ALTER TABLE` cannot be re-run, so it is kept
@@ -154,7 +155,9 @@ first time someone with those values signs up.
 6. **Shop** tab: add sheets and header pages to the cart; the bar above the dock sends the order to the
 group, priced on the server from the same item list (`ITEMS` in `pages/core.js`), so a classmate brings
 them back and is paid the cart total.
-7. Runner slides **Job done** → owner and every +1 classmate get a green **Received** → full-screen checkout → **Pay with UPI** (opens the UPI app; confirm unlocks only after returning from it) or **Pay cash**. Trust based.
+7. A claim is a loan, not a deed: the runner has 30 minutes to finish, 30 more to hand over, and the
+job goes back to the group after that (a job someone already paid on is never reopened).
+8. Runner slides **Job done** → owner and every +1 classmate get a green **Received** → full-screen checkout → **Pay with UPI** (opens the UPI app; confirm unlocks only after returning from it) or **Pay cash**. Trust based.
 
 Pricing (one source: `bill()` in `pages/core.js`, imported by `src/worker.js` so the screen and the
 recorded amount cannot drift): original print Rs 2/page
