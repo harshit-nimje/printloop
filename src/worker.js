@@ -1,10 +1,11 @@
 // PrintLoop API v2.2: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
+import { L, T, bill, cost as costOf } from "../pages/core.js";
 const VER = "2.2.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
 const DOMAIN = /^[a-z0-9._-]+@student\.sfit\.ac\.in$/, UPI = /^[\w.\-]{2,}@[\w.]{2,}$/;
-const RB = 2, RC = 8, XR = 2, FEE = 3, CAP = 200, MAXFILE = 20 * 1024 * 1024, FILE_TTL = 172800;
+const { RB, RC, XR, FEE, CAP } = L, MAXFILE = 20 * 1024 * 1024, FILE_TTL = 172800;
 const enc = new TextEncoder();
 const sha = async s => [...new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s)))].map(b => b.toString(16).padStart(2, "0")).join("");
 const rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join("");
@@ -38,12 +39,11 @@ export class Hub {
   webSocketError(ws) { try { this.webSocketClose(ws) } catch { } }
 }
 
-/* ---- money rules: the single source is pages/core.js bill(); these mirror it for server-side totals ---- */
+/* ---- money rules: one source, pages/core.js. A DB row keeps wants as JSON text, so parse it first ---- */
 const wantsOf = j => { try { return JSON.parse(j.wants || "{}") } catch { return {} } };
-const tot = j => j.copies + Object.values(wantsOf(j)).reduce((a, b) => a + b, 0);
-const cr = j => j.colour ? RC : XR;
-const share = (j, u) => { const o = u === j.owner, n = o ? j.copies - 1 : wantsOf(j)[u] || 0; return (o ? j.pages * (j.colour ? RC : RB) + FEE : 0) + n * j.pages * cr(j) };
-const cost = j => j.amt ?? j.pages * (j.colour ? RC : RB) + (tot(j) - 1) * j.pages * cr(j) + FEE;
+const row = j => ({ ...j, colour: !!j.colour, wants: wantsOf(j) });
+const share = (j, u) => bill(row(j), u).total;
+const cost = j => costOf(row(j));
 // `_done` is when the last payer paid. It travels inside the pays JSON so an existing
 // database needs no schema change; it is stripped before anything leaves the server.
 const paysOf = r => { try { const p = JSON.parse(r.pays || "{}"), d = +p._done || null; delete p._done; return [p, d] } catch { return [{}, null] } };
@@ -51,7 +51,7 @@ const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, owne
 const meOut = u => ({ id: u.id, email: u.email, name: u.name, upi: u.upi, branch: u.branch, yr: u.yr, sec: u.sec, gid: u.gid });
 
 // sniff the first bytes so a renamed .exe can't sit in KV wearing a .pdf hat
-const looks = (b, type, name) => {
+const looks = (b, name) => {
   const h = new Uint8Array(b.slice(0, 1024));
   const has = (sig, off = 0) => sig.every((x, i) => h[off + i] === x);
   if (/%PDF/.test(new TextDecoder("latin1").decode(h))) return "application/pdf";
@@ -59,10 +59,21 @@ const looks = (b, type, name) => {
   if (has([0xff, 0xd8, 0xff])) return "image/jpeg";
   if (has([0x47, 0x49, 0x46, 0x38])) return "image/gif";
   if (has([0x52, 0x49, 0x46, 0x46]) && new TextDecoder("latin1").decode(h.slice(8, 12)) === "WEBP") return "image/webp";
-  if (/\.(docx?|pptx?|xlsx?|odt|rtf)$/i.test(name) && /^(PK|\xd0\xcf\x11\xe0|{)/.test(new TextDecoder("latin1").decode(h.slice(0, 4)))) return type || "application/octet-stream";
+  if (/\.(docx?|pptx?|xlsx?|odt|rtf)$/i.test(name) && /^(PK|\xd0\xcf\x11\xe0|{)/.test(new TextDecoder("latin1").decode(h.slice(0, 4)))) return "application/octet-stream"; // never the browser's type: "text/html" would render
   // plain text: printable, previewable, and it has no signature to check — so require it to look like text
   if (/\.(txt|md|csv|tsv|log|json)$/i.test(name) && !h.includes(0) && !/[\x00-\x08\x0e-\x1f]/.test(new TextDecoder("latin1").decode(h))) return "text/plain";
   return "";
+};
+
+// count "/Type /Page" (not "/Pages") without turning the file into a string: ~0.65 ms per MB
+const pdfPages = b => {
+  let c = 0;
+  for (let i = b.indexOf(80); i > 0 && i < b.length - 5; i = b.indexOf(80, i + 1)) { // 80 = "P"
+    if (b[i + 1] !== 97 || b[i + 2] !== 103 || b[i + 3] !== 101 || b[i - 1] !== 47 || (b[i + 4] >= 65 && b[i + 4] <= 122)) continue;
+    let j = i - 2; while (b[j] === 32 || b[j] === 10 || b[j] === 13) j--;
+    if (b[j] === 101 && b[j - 1] === 112 && b[j - 2] === 121 && b[j - 3] === 84 && b[j - 4] === 47) c++;
+  }
+  return c;
 };
 
 // where to send the browser back to: only an origin we actually serve
@@ -93,16 +104,14 @@ export default {
       const p = url.pathname, ip = req.headers.get("cf-connecting-ip") || "0", now = Date.now();
       const hub = name => env.HUB.get(env.HUB.idFromName(name));
       const ping = (gid, ev) => ctx.waitUntil(hub("g:" + gid).fetch("https://h/ping", { method: "POST", body: JSON.stringify(ev) }));
-      const limit = async (k, max, win) => {
-        const c = await env.DB.prepare("SELECT COUNT(*) n FROM rl WHERE k=? AND ts>?").bind(k, now - win).first();
-        if (c.n >= max) return true;
-        await env.DB.prepare("INSERT INTO rl(k,ts) VALUES(?,?)").bind(k, now).run();
-        return false;
-      };
+      const recent = async (k, win) => (await env.DB.prepare("SELECT COUNT(*) n FROM rl WHERE k=? AND ts>?").bind(k, now - win).first()).n;
+      // write first, then count: two requests at the same moment can't both slip under the limit
+      const limit = async (k, max, win) => { await env.DB.prepare("INSERT INTO rl(k,ts) VALUES(?,?)").bind(k, now).run(); return await recent(k, win) > max };
       const tk = (req.headers.get("authorization") || "").replace(/^Bearer /, "") || url.searchParams.get("t") || "";
-      let me = null, uid = "";
-      if (tk && !tk.startsWith("wt_")) me = await env.DB.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.hash=? AND s.exp>?").bind(await sha(tk), now).first();
-      else if (tk.startsWith("wt_")) { uid = (await env.FILES.get("wt:" + tk)) || ""; if (uid) me = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(uid).first() }
+      let me = null;
+      // a ws ticket is stored as hash("ws:"+ticket), so it opens sockets only and never works as a session
+      const wsTk = tk.startsWith("wt_");
+      if (tk && (!wsTk || p.startsWith("/ws/"))) me = await env.DB.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.hash=? AND s.exp>?").bind(await sha(wsTk ? "ws:" + tk : tk), now).first();
 
       if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", branches: BRANCHES, years: YEARS, divs: DIVS, limits: { RB, RC, XR, FEE, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
       if (p === "/api/health") {
@@ -158,11 +167,12 @@ export default {
         const sub = String(claims.sub || "");
         let u = sub ? await env.DB.prepare("SELECT * FROM users WHERE google_sub=?").bind(sub).first() : null;
         if (!u) {
-          u = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(email).first();
+          // link by email only if the row has no Google account yet; a recycled address must not inherit someone's account
+          u = await env.DB.prepare("SELECT * FROM users WHERE email=? AND google_sub IS NULL").bind(email).first();
           if (u) await env.DB.prepare("UPDATE users SET google_sub=? WHERE id=?").bind(sub || null, u.id).run();
           else {
             await env.DB.prepare("INSERT OR IGNORE INTO users(id,email,google_sub,name,created) VALUES(?,?,?,?,?)").bind(rnd(8), email, sub || null, String(claims.name || "").slice(0, 40), now).run();
-            u = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(email).first();
+            u = await env.DB.prepare("SELECT * FROM users WHERE email=? AND google_sub IS ?").bind(email, sub || null).first();
           }
         }
         if (!u) return back(env, ret, "token");
@@ -212,20 +222,23 @@ export default {
         if (!me) return J({ error: "Please sign in" }, 401);
         if (await limit("wt:" + me.id, 60, 600000)) return J({ error: "Too many connections. Try again." }, 429);
         const ticket = "wt_" + rnd(16), exp = now + 120000;
-        await env.FILES.put("wt:" + ticket, me.id, { expirationTtl: 120 });
+        await env.DB.prepare("INSERT INTO sessions(hash,uid,exp) VALUES(?,?,?)").bind(await sha("ws:" + ticket), me.id, exp).run(); // D1, not KV: KV free tier is 1,000 writes/day
         return J({ ticket, exp });
       }
 
       if (p === "/ws/d") {
         const code = url.searchParams.get("code") || "", role = url.searchParams.get("role");
-        if (await limit("wsd:" + ip, 12, 300000)) return J({ error: "Too many tries. Wait 5 minutes." }, 429);
+        // only wrong codes count: a whole college Wi-Fi or one shop PC shares an IP, and right codes must never be blocked
+        if (await recent("wsd:" + ip, 300000) >= 12) return J({ error: "Too many tries. Wait 5 minutes." }, 429);
         const d = await env.DB.prepare("SELECT * FROM drops WHERE code=? AND exp>?").bind(code, now).first();
-        if (!d || (role === "phone" && (!me || me.id !== d.uid)) || (role === "pc" && d.used)) return J({ error: d?.used ? "Code already used" : "Invalid or expired code" }, 400);
-        if (role === "pc") await env.DB.prepare("UPDATE drops SET used=1 WHERE code=?").bind(code).run();
+        // the PC gets 3 tries per code, so a failed WebRTC connection can be retried
+        if (!d || (role === "phone" && (!me || me.id !== d.uid)) || (role === "pc" && d.used >= 3)) { await limit("wsd:" + ip, 12, 300000); return J({ error: d?.used >= 3 ? "Code already used" : "Invalid or expired code" }, 400) }
+        if (role === "pc") await env.DB.prepare("UPDATE drops SET used=used+1 WHERE code=?").bind(code).run();
         return hub("d:" + code).fetch(new Request("https://h/ws?k=d", req));
       }
       if (p === "/ws/g") { if (!me?.gid) return J({ error: "Sign in" }, 401); return hub("g:" + me.gid).fetch(new Request("https://h/ws?k=g", req)) }
 
+      if (p === "/api/logout" && req.method === "POST") { if (tk && !wsTk) await env.DB.prepare("DELETE FROM sessions WHERE hash=?").bind(await sha(tk)).run(); return J({ ok: true }) }
       if (!me) return J({ error: "Please sign in" }, 401);
       if (p === "/api/ai" && req.method === "POST") {
         if (!env.GEMINI_KEY) return J({ error: "AI edit isn\u2019t switched on for this deployment." }, 503);
@@ -270,7 +283,7 @@ export default {
         const st = new Map(ms.map(m => [m.id, { id: m.id, name: m.name || "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }]));
         const get = id => { if (!st.has(id)) st.set(id, { id, name: "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }); return st.get(id) };
         for (const j of js) {
-          const w = wantsOf(j), tot = j.copies + Object.values(w).reduce((a, b) => a + b, 0), pg = j.pages * tot;
+          const w = wantsOf(j), pg = j.pages * T(row(j));
           const o = get(j.owner); o.sent++; o.sentPages += pg; if (j.status === "open") o.active++;
           if (j.runner) { const r = get(j.runner); r.carried++; r.carriedPages += pg }
           for (const u of Object.keys(w)) get(u).joined++;
@@ -286,10 +299,13 @@ export default {
         if (!file || typeof file === "string") return J({ error: "Pick a file" }, 400);
         if (file.size > MAXFILE) return J({ error: "Pick a file under 20 MB" }, 400);
         if (!file.size) return J({ error: "That file is empty" }, 400);
-        const buf = await file.arrayBuffer(), name = String(m.file || file.name).slice(0, 120), type = looks(buf, file.type, name);
+        const buf = await file.arrayBuffer(), name = String(m.file || file.name).slice(0, 120), type = looks(buf, name);
         if (!type) return J({ error: "That file type isn't supported. Use a PDF, DOCX or image." }, 415);
         if ((await env.DB.prepare("SELECT COUNT(*) n FROM jobs WHERE owner=? AND status IN ('open','taken','printed')").bind(me.id).first()).n >= 10) return J({ error: "Too many active prints" }, 429);
-        const id = rnd(6), pages = Math.min(500, Math.max(1, m.pages | 0)), copies = Math.min(50, Math.max(1, m.copies | 0));
+        // never price below what the file holds. shortcut: only PDFs up to 8 MB (free plan has 10 ms CPU), and pages
+        // inside compressed object streams aren't seen; above that we keep the app's count. Upgrade: count in the app and sign it.
+        const real = type === "application/pdf" && buf.byteLength <= 8 << 20 ? pdfPages(new Uint8Array(buf)) : 0;
+        const id = rnd(6), pages = Math.min(500, Math.max(1, m.pages | 0, real)), copies = Math.min(50, Math.max(1, m.copies | 0));
         await env.FILES.put("f:" + id, buf, { expirationTtl: FILE_TTL, metadata: { type } });
         await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created) VALUES(?,?,?,?,?,?,?,?,?,?,'open',1,?)").bind(id, gid, me.id, name, pages, now + Math.min(72, Math.max(1, +m.dueH || 4)) * 36e5, m.colour ? 1 : 0, m.two ? 1 : 0, copies, String(m.note || "").slice(0, 120), now).run();
         ping(gid, { k: "new", id, owner: me.id, actor: me.id });
@@ -349,7 +365,7 @@ export default {
   },
   async scheduled(_, env, ctx) {
     const now = Date.now();
-    ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM fails WHERE ts<?").bind(now - 3600000), env.DB.prepare("DELETE FROM jobs WHERE created<?").bind(now - 35 * 864e5)]));
+    ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM jobs WHERE created<?").bind(now - 35 * 864e5)]));
   }
 };
 
