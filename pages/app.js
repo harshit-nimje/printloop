@@ -424,6 +424,10 @@ async function setPage(p) {
   }
   app.dataset.page = p;
   markNav(p);
+  // a page is a place, not an overlay: give it one history entry so the phone's back gesture returns
+  // to chat instead of leaving the app (which is the one thing the layers list exists to prevent)
+  if (p === "chat") popLayer("page");
+  else if (!layers.some(l => l.id === "page")) pushLayer("page", () => setPage("chat"));
 }
 const showPay = () => { payEl.classList.add("on"); pushLayer("pay", () => { pay = null; payEl.classList.remove("on") }) };
 const hidePay = () => { clearTimeout(pay?.t); if (!popLayer("pay")) { pay = null; payEl.classList.remove("on") } };
