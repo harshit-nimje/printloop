@@ -216,8 +216,8 @@ const CSS = `
 .tc:hover{border-color:color-mix(in srgb,var(--c) 45%,var(--line));box-shadow:0 6px 18px color-mix(in srgb,var(--c) 10%,transparent)}.tc:active{transform:scale(.97)}
 .ti{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;flex:none;background:color-mix(in srgb,var(--c) 13%,transparent);color:var(--c)}
 .tc b{display:block;font-size:14px;font-weight:600;line-height:1.25}.tc small{display:block;font-size:12px;color:var(--muted);line-height:1.35;margin-top:2px}
-.tfeat{display:flex;align-items:center;gap:14px;text-align:left;padding:16px;border-radius:20px;background:var(--accent);color:var(--on);box-shadow:0 8px 20px color-mix(in srgb,var(--accent) 28%,transparent);transition:transform .12s var(--ease)}.tfeat:active{transform:scale(.98)}
-.tfeat .ti{background:color-mix(in srgb,var(--on) 20%,transparent);color:var(--on);width:46px;height:46px}.tfeat b{display:block;font-size:15px;font-weight:600}.tfeat small{display:block;font-size:12px;opacity:.85;margin-top:2px}
+.trow{display:flex;align-items:center;gap:12px;text-align:left;padding:12px 14px;border-radius:14px;background:var(--surface);border:1px solid var(--line);transition:background .15s,border-color .15s}.trow:hover{border-color:color-mix(in srgb,var(--c) 45%,var(--line))}.trow:active{background:var(--chip)}
+.trow .ti{width:34px;height:34px;border-radius:10px}.trow b{display:block;font-size:14px;font-weight:600}.trow small{display:block;font-size:12px;color:var(--muted);margin-top:1px}.trow .cv{margin-left:auto;color:var(--muted);flex:none;display:grid;place-items:center}
 .tpriv{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);justify-content:center;padding:8px 0 4px}
 #tools #runbody>*{flex-shrink:0}
 .tstep{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin-top:6px}.tstep i{width:22px;height:22px;border-radius:99px;background:var(--accent);color:var(--on);display:grid;place-items:center;font-size:12px;font-style:normal;font-variant-numeric:tabular-nums}
@@ -244,7 +244,7 @@ export function mount(root, { onPrint, toast, preview, onBack }) {
   const hub = () => [
     h("header", { class: "top" }, h("div", null, h("h1", null, "Tools"), h("p", null, "Everything runs on your phone"))),
     h("div", { id: "runbody" },
-      h("button", { class: "tfeat", "data-open": "nup" }, h("div", { class: "ti" }, svg(BY.nup.ic, 24)), h("div", null, h("b", null, "Cut your print bill"), h("small", null, "Fit 2 or 4 pages on one sheet before you post"))),
+      h("button", { class: "trow", style: "--c:var(--accent)", "data-open": "nup" }, h("div", { class: "ti" }, svg(BY.nup.ic, 20)), h("div", null, h("b", null, "Print fewer pages"), h("small", null, "Fit 2 or 4 pages on one sheet")), h("span", { class: "cv" }, svg("M9 5l7 7-7 7", 18, 2))),
       ...Object.entries(CATS).flatMap(([c, [label, color]]) => [
         h("div", { class: "tcat", style: `--c:${color}` }, h("i"), label, h("em", null, String(TL.filter(t => t.cat === c).length))),
         h("div", { class: "tg" }, ...TL.filter(t => t.cat === c).map(card))]),

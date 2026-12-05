@@ -31,7 +31,7 @@ export function shopView() {
         h("div", { class: "file" },
           h("div", { class: "ico" }, kind(f.name) === "pdf" ? "PDF" : "IMG"),
           h("div", { class: "grow" }, h("div", { class: "fn" }, f.name), h("div", { class: "sub" }, `${f.owner} \u00b7 ${f.pages} pages`))),
-        h("div", { class: "chips" }, h("span", { class: "chip" }, f.colour ? "Colour" : "B&W"), h("span", { class: "chip" }, f.two ? "2-sided" : "1-sided"), h("span", { class: "chip due" }, f.copies + "\u00d7 copy")),
+        h("div", { class: "chips" }, h("span", { class: "chip due" }, f.copies + "\u00d7 copy"), h("span", { class: "spec" }, `${f.colour ? "Colour" : "B&W"} \u00b7 ${f.two ? "2-sided" : "1-sided"}`)),
         f.note ? h("div", { class: "note" }, f.note) : null,
         f.state === "recv" ? h("div", { class: "prog" }, h("i")) : null,
         f.state === "recv" ? h("div", { class: "sub" }, `Receiving\u2026 ${Math.round((f.bytes / Math.max(1, f.size)) * 100)}%`) : null,

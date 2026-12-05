@@ -46,12 +46,15 @@ a{color:var(--accent)}
 @keyframes fl{0%{outline:2px solid var(--accent)}100%{outline:2px solid transparent}}
 .file{display:flex;gap:12px;align-items:center;min-width:0}
 .ico{width:36px;height:44px;border-radius:6px;border:1px solid var(--line);background:var(--bg);display:grid;place-items:center;font-size:10px;font-weight:600;color:var(--accent);flex:none;text-transform:uppercase}
-.fn{font-weight:500;word-break:break-all}.sub{font-size:12px;color:var(--muted)}
-.chips{display:flex;flex-wrap:wrap;gap:4px}
+.fn{font-weight:500;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.sub{font-size:12px;color:var(--muted)}
+.chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.spec{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .chip{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--chip);color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 .chip.due{color:var(--ink);font-weight:500}.chip.urgent{background:var(--ubg);color:var(--urgent);font-weight:500}.chip.done{background:var(--dbg);color:var(--done);font-weight:500}
 .note{font-size:14px;padding:8px 12px;border-radius:10px;background:var(--chip)}
-.tl{display:flex;flex-direction:column;gap:4px}
+.tl{display:flex;flex-direction:column;gap:6px}
+.tl .status{font-size:13px;color:var(--ink);font-weight:500;line-height:1.35}
+.tl .bars i{height:3px}
 .bars{display:flex;gap:4px}.bars i{flex:1;height:4px;border-radius:99px;background:var(--line);transition:background .25s}
 .bars i.on{background:var(--accent)}.bars.paid i.on{background:var(--done)}
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;flex-wrap:wrap}

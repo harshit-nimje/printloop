@@ -163,8 +163,8 @@ function tlV(j) {
   const i = { open: 0, taken: 1, printed: 2, paid: 3 }[j.status] ?? 0;
   const l = ["Waiting for a runner", j.sent ? ["Printing \u00b7 ", h("b", null, nm(j.runner))] : ["Accepted by ", h("b", null, nm(j.runner))], ["Printed \u00b7 collect from ", h("b", null, nm(j.runner))], `Paid \u00b7 Rs ${cost(j)}`][i];
   return h("div", { class: "tl" },
-    h("div", { class: "bars" + (i === 3 ? " paid" : "") }, ...[0, 1, 2, 3].map(n => h("i", { class: n <= i ? "on" : "" }))),
-    h("div", { class: "status" }, ...(Array.isArray(l) ? l : [l])));
+    h("div", { class: "status" }, ...(Array.isArray(l) ? l : [l])),
+    h("div", { class: "bars" + (i === 3 ? " paid" : "") }, ...[0, 1, 2, 3].map(n => h("i", { class: n <= i ? "on" : "" }))));
 }
 function actionV(j) {
   const mine = j.owner === me.id, id = j.id;
@@ -206,12 +206,11 @@ function chipsV(j) {
   const [dt, dc] = due(j);
   const head = j.status === "paid" && j.done ? h("span", { class: "chip done" }, clearsIn(j.done)) : h("span", { class: "chip " + dc }, dt);
   if (isOrder(j)) return h("div", { class: "chips" }, head, h("span", { class: "chip" }, "Shop \u00b7 Rs " + cost(j)), leaseChip(j));
+  // only state stays a pill: deadline, the runner's clock, how long until it clears. Specs are one muted line.
   return h("div", { class: "chips" },
     head,
     leaseChip(j),
-    h("span", { class: "chip" }, j.colour ? "Colour" : "B&W"),
-    h("span", { class: "chip" }, j.two ? "2-sided" : "1-sided"),
-    h("span", { class: "chip" }, T(j) + "\u00d7 copy"));
+    h("span", { class: "spec" }, `${j.colour ? "Colour" : "B&W"} \u00b7 ${j.two ? "2-sided" : "1-sided"} \u00b7 ${T(j)}\u00d7 copy`));
 }
 function cardV(j) {
   const mine = j.owner === me.id;
@@ -222,7 +221,7 @@ function cardV(j) {
       h("div", { class: "card" + (flash === j.id ? " flash" : "") },
         h("div", { class: "file" },
           h("div", { class: "ico" }, isOrder(j) ? "SHOP" : kind(j.file) === "pdf" ? "PDF" : kind(j.file) === "img" ? "IMG" : "FILE"),
-          h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, isOrder(j) ? "Rs " + cost(j) + " \u00b7 to buy" : j.pages + " pages")),
+          h("div", { class: "grow" }, h("div", { class: "fn", title: j.file }, j.file), h("div", { class: "sub" }, isOrder(j) ? "Rs " + cost(j) + " \u00b7 to buy" : j.pages + " pages")),
           j.hasfile ? h("button", { class: "ib", "data-act": "pv", "data-id": j.id, "aria-label": "Preview " + j.file, title: "Preview" }, EYE) : null),
         chipsV(j), plusV(j),
         j.note ? h("div", { class: "note" }, j.note) : null,
