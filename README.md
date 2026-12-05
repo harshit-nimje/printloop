@@ -155,6 +155,7 @@ pages/app.js       feed, sheets, run, preview, checkout
 pages/core.js      pure rules, tested
 pages/shop.js      loads only on #shop
 pages/tools.js     loads on Tools tap; pdf-lib from cdnjs on first use
+pages/preview.js   Word/Excel/CSV/text preview; mammoth + SheetJS from cdnjs on first use
 pages/demo.js      fake backend for ?demo
 pages/sw.js        app shell cache
 ```

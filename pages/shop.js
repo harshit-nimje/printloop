@@ -21,7 +21,7 @@ export function shopView() {
   [input, go, res, fl, nx] = ["#sc", "#go", "#sres", "#fl", "#nx"].map(s => $(s)); // h() gives vnodes; wire the real elements
 
   go.onclick = () => { const c = input.value.trim(); /^\d{6}$/.test(c) ? receive(c) : (res.textContent = "Enter the 6 digits") };
-  input.onkeydown = e => e.key === "Enter" && go.click();
+  input.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); go.click() } }; // must not return false: an on* handler that returns false cancels the keystroke
   nx.onclick = reset;
   input.focus();
 

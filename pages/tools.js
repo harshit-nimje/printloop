@@ -31,7 +31,7 @@ async function textPdf(text) {
   return d.save();
 }
 
-export function mount(root, { onPrint, toast, api, preview }) {
+export function mount(root, { onPrint, toast, api, preview, onBack }) {
   let tool = "merge", files = [], rg = "", q = .7, txt = "", ins = "", res = "", busy = false, err = "", out = null, outUrl = "";
   const $ = s => root.querySelector(s);
 
@@ -102,7 +102,7 @@ export function mount(root, { onPrint, toast, api, preview }) {
 
   root.onclick = async e => {
     const t = e.target.closest("button,a,label"); if (!t) return;
-    if (t.id === "tb") return root.classList.remove("on");
+    if (t.id === "tb") return onBack ? onBack() : root.classList.remove("on");
     if (t.dataset.t) { tool = t.dataset.t; files = []; res = ""; err = ""; out = null; return draw() }
     if (t.dataset.q) { q = +t.dataset.q; return draw() }
     if (t.dataset.i) { txt = $("#tx").value; ins = t.dataset.i; return draw() }

@@ -6,15 +6,18 @@ const create = tag => SVG.has(tag) ? document.createElementNS(NS, tag) : documen
 
 export const h = (tag, props, ...kids) => ({ tag, props: props || {}, kids: kids.flat(9).filter(k => k != null && k !== false && k !== "") });
 
+// real boolean attributes map to a property; everything else keeps its value as text.
+// (data-v="true" used to collapse to data-v="" — which is how the print options broke.)
+const BOOL = new Set(["disabled", "checked", "selected", "hidden", "readonly", "multiple", "required"]);
 const set = (el, k, v) => {
   if (k === "class") { const s = v == null ? "" : String(v); if (el.className !== s) el.className = s; return }
   if (k === "style") { const s = v == null ? "" : String(v); if (el.getAttribute("style") !== s) el.setAttribute("style", s); return }
   if (k === "value") { if (document.activeElement !== el && el.value !== String(v ?? "")) el.value = String(v ?? ""); return }
-  if (k === "checked" || k === "disabled" || k === "selected") { el[k] = !!v; return }
+  if (BOOL.has(k)) { el[k] = !!v; return }
   if (k.startsWith("on") && typeof v === "function") { el[k] = v; return }
-  if (v == null || v === false) { el.removeAttribute(k); return }
-  if (v === true) { el.setAttribute(k, ""); return }
-  if (el.getAttribute(k) !== String(v)) el.setAttribute(k, String(v));
+  if (v == null) { el.removeAttribute(k); return }
+  const s = String(v);
+  if (el.getAttribute(k) !== s) el.setAttribute(k, s);
 };
 
 export function patch(el, v) {

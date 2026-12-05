@@ -8,7 +8,7 @@ const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none
 const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z" }), h("circle", { cx: 12, cy: 12, r: 3 }));
 const OPEN = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M14 4h6v6M20 4l-9 9M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4" }));
 
-let token = "", me = null, group = null, members = {}, jobs = [], cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null;
+let token = "", me = null, group = null, members = {}, jobs = [], cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0;
 const pend = {};
 try { token = localStorage.getItem("pl-token") || "" } catch (_) { }
 
@@ -87,6 +87,7 @@ function logout() {
   try { localStorage.removeItem("pl-token") } catch (_) { }
   token = ""; me = null; online = true;
   if (ws) { ws.onclose = null; ws.close(); ws = null }
+  layers.splice(0).forEach(l => l.close()); // drop every open overlay without fighting history
   runEl.classList.remove("on"); toolsEl.classList.remove("on"); payEl.classList.remove("on"); pay = null; close();
   if (pvEl.open) pvEl.close();
   cfg?.auth === "google" ? authStart() : authEmail();
@@ -180,10 +181,11 @@ function actionV(j) {
   return [h("span", { class: "status" }, `${j.pages * T(j)} pages`)];
 }
 const plusV = j => { const e = Object.entries(j.wants || {}); return e.length ? h("div", { class: "sub" }, "+1 copies \u00b7 " + e.map(([u, n]) => `${u === me.id ? "You" : nm(u)} \u00d7${n}`).join(", ")) : null };
+const clearsIn = d => { const left = d + 864e5 - Date.now(); return "Clears in " + Math.max(1, Math.round(left / 36e5)) + "h" };
 function chipsV(j) {
   const [dt, dc] = due(j);
   return h("div", { class: "chips" },
-    h("span", { class: "chip " + dc }, dt),
+    j.status === "paid" && j.done ? h("span", { class: "chip done" }, clearsIn(j.done)) : h("span", { class: "chip " + dc }, dt),
     h("span", { class: "chip" }, j.colour ? "Colour" : "B&W"),
     h("span", { class: "chip" }, j.two ? "2-sided" : "1-sided"),
     h("span", { class: "chip" }, T(j) + "\u00d7 copy"));
@@ -242,6 +244,30 @@ function bump(j, k, d) {
   }, 400);
 }
 
+/* ---------- history: the back button and the swipe-back gesture close what is open ---------- */
+// every overlay that opens pushes one history entry; closing it pops that entry. Without this,
+// a back gesture leaves the app entirely, which is the one thing a phone-shaped site must not do.
+const layers = [];
+let backGuard = 0;
+function pushLayer(id, close) {
+  if (layers.some(l => l.id === id)) return; // already open, do not stack entries
+  layers.push({ id, close });
+  try { history.pushState({ pl: layers.length }, "") } catch (_) { }
+}
+function popLayer(id, fromPop) {
+  const i = layers.findIndex(l => l.id === id);
+  if (i < 0) return false;
+  const l = layers.splice(i, 1)[0];
+  if (!fromPop) { backGuard++; try { history.back() } catch (_) { backGuard-- } }
+  l.close();
+  return true;
+}
+addEventListener("popstate", () => {
+  if (backGuard > 0) { backGuard--; return } // our own history.back(), not the user's
+  const l = layers.pop();
+  if (l) l.close();
+});
+
 /* ---------- sheet (native <dialog>: focus trap, Esc, inert page) ---------- */
 function open(v) {
   clearTimeout(closeT); sh.classList.remove("closing");
@@ -249,17 +275,21 @@ function open(v) {
   mount(sh, h("div", null, h("div", { class: "grab" }), ...(Array.isArray(v) ? v : [v])));
   sh.setAttribute("aria-label", sh.querySelector("h2")?.textContent || "Dialog");
   if (!was) { sh.tabIndex = -1; sh.showModal(); sh.focus({ preventScroll: true }) } else sh.scrollTop = k;
+  pushLayer("sheet", closeSheet); // no-op when already tracked; covers reopening mid-close
   if (f?.act) sh.querySelector(`[data-act="${f.act}"]` + (f.k ? `[data-k="${f.k}"]` : "") + (f.v ? `[data-v="${f.v}"]` : "") + (f.id ? `[data-id="${f.id}"]` : ""))?.focus();
 }
 let closeT = 0;
-function close() {
+function closeSheet() {
   clearInterval(timer);
   if (!sh.open) return;
   sh.classList.add("closing");
   clearTimeout(closeT);
   closeT = setTimeout(() => { sh.classList.remove("closing"); sh.close() }, 160);
 }
-sh.addEventListener("close", () => { clearInterval(timer); sh.classList.remove("closing") });
+function close() {
+  if (!popLayer("sheet")) closeSheet(); // closed by something else: just make sure it is shut
+}
+sh.addEventListener("close", () => { clearInterval(timer); sh.classList.remove("closing"); popLayer("sheet") }); // covers Esc and a backdrop tap
 sh.addEventListener("click", e => { if (e.target === sh) close() });
 
 function addSheet() {
@@ -270,16 +300,16 @@ function addSheet() {
     h("h2", null, "Add print"),
     h("label", { class: "drop" },
       h("div", { class: "ico" }, d.file ? (kind(d.file) === "pdf" ? "PDF" : "IMG") : "+"),
-      h("div", { class: "grow" }, h("div", { class: "fn" }, d.file || "Choose file"), h("div", { class: "sub" }, d.file ? d.pages + " pages" : `PDF, DOC or image \u00b7 up to ${Math.round(L.maxFile / 1048576)} MB`)),
+      h("div", { class: "grow" }, h("div", { class: "fn" }, d.file || "Choose file"),
+        h("div", { class: "sub" }, !d.file ? `PDF, DOC or image \u00b7 up to ${Math.round(L.maxFile / 1048576)} MB` : d.counting ? "Reading pages\u2026" : d.pages === 1 ? "1 page" : d.pages + " pages")),
       h("input", { type: "file", id: "fi", accept: ".pdf,image/*,.doc,.docx", hidden: true })),
     d.fileObj ? h("button", { class: "act ghost", style: "align-self:flex-start", "data-act": "pvdraft" }, "Preview file") : null,
-    h("div", { class: "lbl" }, "Pages"), stepperV(d.pages, "dp"),
     h("div", { class: "lbl" }, "Needed by"), h("div", { class: "opts" }, o("due", 1, "1 hour"), o("due", 4, "Today"), o("due", 24, "Tomorrow")),
     h("div", { class: "lbl" }, "Print"), h("div", { class: "opts" }, o("colour", false, "B&W"), o("colour", true, "Colour"), o("two", true, "2-sided"), o("two", false, "1-sided")),
     h("div", { class: "lbl" }, "Copies"), stepperV(d.copies, "dc"),
     h("div", { class: "lbl" }, "Note (optional)"),
     h("input", { type: "text", id: "nt", maxlength: "120", placeholder: "Stapled, pages 3\u20135 only\u2026", value: d.note }),
-    h("button", { class: "big", style: "margin-top:16px", "data-act": "send", disabled: !d.file || d.busy }, d.busy ? "Uploading\u2026" : "Send to group"),
+    h("button", { class: "big", style: "margin-top:16px", "data-act": "send", disabled: !d.file || d.busy || d.counting }, d.busy ? "Uploading\u2026" : d.counting ? "Reading pages\u2026" : "Send to group"),
   ]);
 }
 async function countPages(f) {
@@ -287,10 +317,10 @@ async function countPages(f) {
   try { return clamp(await (await import("./tools.js")).pdfPages(f), 1, L.maxPages) } catch (_) { return 1 }
 }
 async function startDraft(f) {
-  draft = { file: f.name, fileObj: f, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false };
+  draft = { file: f.name, fileObj: f, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: /pdf$/i.test(f.name) };
   addSheet();
   const d = draft, n = await countPages(f);
-  if (draft === d) { d.pages = n; if (sh.open) addSheet() }
+  if (draft === d) { d.pages = n; d.counting = false; if (sh.open) addSheet() }
 }
 
 function pickSheet() {
@@ -308,6 +338,50 @@ function pickSheet() {
     h("button", { class: "big", "data-act": "take", disabled: !(S.length && sum <= L.CAP) }, sum > L.CAP ? "Over Rs " + L.CAP + " cap" : `Take ${S.length} job${S.length === 1 ? "" : "s"}`),
   ]);
 }
+/* ---------- group leaderboard ---------- */
+const lbLine = (k, v) => h("div", null, h("span", null, k), h("b", null, v));
+const pl = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+async function openBoard() {
+  const seq = ++boardSeq, stale = !board || Date.now() - boardAt > 30000;
+  if (stale) boardSheet(true);
+  if (stale) {
+    const d = await run(() => api("/api/leaderboard"), 0, true);
+    // a slow reply must not reopen a sheet the user already closed, or clobber a different one
+    if (seq !== boardSeq || !sh.open || sh.querySelector("h2")?.textContent !== "Group") return;
+    if (d) { board = d; boardAt = Date.now() } else if (!board) board = { rows: [], failed: true };
+  }
+  boardSheet(false);
+}
+function boardSheet(loading) {
+  const rows = board?.rows || [], max = Math.max(1, ...rows.map(r => r.carriedPages));
+  open([
+    h("h2", null, "Group"),
+    h("div", { class: "sub" }, `${group?.name || ""} \u00b7 ${Object.keys(members).length} classmates \u00b7 last 30 days`),
+    loading ? h("div", { class: "skel", style: "margin-top:16px" }) : null,
+    loading ? h("div", { class: "skel", style: "margin-top:8px" }) : null,
+    !loading && board?.failed ? h("div", { class: "warn", style: "margin-top:16px" }, "Couldn't load the leaderboard. Try again in a moment.") : null,
+    !loading && !board?.failed && !rows.length ? h("div", { class: "empty", style: "padding:24px" }, "Nothing printed yet.") : null,
+    !loading && rows.length ? h("div", { class: "lbhead" }, h("span", null, "Most carried"), h("span", null, "pages")) : null,
+    ...(loading ? [] : rows.map((r, i) => {
+      const ex = boardOpen.has(r.id), mine = r.id === me.id;
+      return h("div", { class: "lb" + (mine ? " self" : "") },
+        h("button", { class: "lbrow", "data-act": "bd", "data-id": r.id, "aria-expanded": String(ex) },
+          h("span", { class: "lbrank" + (i < 3 && r.carriedPages ? " podium" : "") }, String(i + 1)),
+          h("span", { class: "av sm", style: `--c:${col(r.id)}` }, (r.name || "?")[0]),
+          h("span", { class: "lbnm" }, r.name, mine ? h("small", null, " you") : null),
+          h("span", { class: "lbnum" }, r.carriedPages ? r.carriedPages + " pg" : "\u2014"),
+          h("span", { class: "lbchev" + (ex ? " up" : "") }, "\u203a")),
+        h("div", { class: "lbbar" }, h("i", { style: `width:${Math.round((r.carriedPages / max) * 100)}%` })),
+        ex ? h("div", { class: "lbdet" },
+          lbLine("Carried to the xerox", pl(r.carried, "job") + ` \u00b7 ${r.carriedPages} pages`),
+          lbLine("Sent for printing", pl(r.sent, "job") + ` \u00b7 ${r.sentPages} pages`),
+          r.joined ? lbLine("Extra copies joined", String(r.joined)) : null,
+          lbLine("Paid to runners", "Rs " + r.spent),
+          r.active ? lbLine("Open right now", pl(r.active, "print") + " waiting") : null) : null);
+    }))
+  ]);
+}
+
 const meSheet = () => open([
   h("h2", null, me.name), h("div", { class: "sub" }, `${me.email} \u00b7 ${group?.name || ""}`),
   h("div", { class: "lbl" }, "UPI ID (owners pay you here)"),
@@ -317,6 +391,14 @@ const meSheet = () => open([
   h("a", { class: "sub", style: "display:block;text-align:center;margin-top:16px", href: "#shop" }, "Open shop PC view"),
   h("div", { class: "sub", style: "text-align:center;margin-top:8px;opacity:.7" }, "PrintLoop v" + VER),
 ]);
+
+/* ---------- panels ---------- */
+const showRun = () => { runEl.classList.add("on"); pushLayer("run", () => runEl.classList.remove("on")); syncRun() };
+const hideRun = () => { if (!popLayer("run")) runEl.classList.remove("on") };
+const showTools = () => { toolsEl.classList.add("on"); pushLayer("tools", () => toolsEl.classList.remove("on")) };
+const hideTools = () => { if (!popLayer("tools")) toolsEl.classList.remove("on") };
+const showPay = () => { payEl.classList.add("on"); pushLayer("pay", () => { pay = null; payEl.classList.remove("on") }) };
+const hidePay = () => { clearTimeout(pay?.t); if (!popLayer("pay")) { pay = null; payEl.classList.remove("on") } };
 
 /* ---------- run page ---------- */
 function runV() {
@@ -345,14 +427,23 @@ function runV() {
             : h("div", { class: "warn" }, "File expired. Ask " + nm(j.owner) + " to repost.")))),
       J.length ? null : h("div", { class: "empty", style: "padding:24px" }, "Nothing in your run.")),
     h("div", { class: "bar" },
-      h("button", { class: "big", "data-act": "share", disabled: !J.length }, live ? "Show code again" : "Share all files to PC"),
-      h("div", { class: "slide", role: "group", "aria-label": "Finish job" },
-        h("span", { class: "slt" }, "Slide to finish job"),
-        h("button", { class: "knob", id: "kn", "aria-label": "Finish job. Press Enter, or slide" }, "\u2192")),
-      h("button", { class: "big ghost", "data-act": "cancelask" }, "Cancel run")),
+      h("button", { class: "big", "data-act": "share", disabled: !J.length || finishing }, live ? "Show code again" : "Share all files to PC"),
+      finishing
+        ? h("div", { class: "slide busy", role: "status", "aria-live": "polite" },
+            h("span", { class: "slt" }, "Finishing\u2026"),
+            h("div", { class: "sprog" }, h("i")))
+        : h("div", { class: "slide", role: "group", "aria-label": "Finish job" },
+            h("span", { class: "slt" }, "Slide to finish job"),
+            h("button", { class: "knob", id: "kn", "aria-label": "Finish job. Press Enter, or slide" }, "\u2192")),
+      h("button", { class: "big ghost", "data-act": "cancelask", disabled: finishing }, "Cancel run")),
   ];
 }
-const syncRun = () => mountAll(runEl, runV());
+const syncRun = () => {
+  sd = null; // a re-render invalidates any drag in flight
+  mountAll(runEl, runV());
+  const k = runEl.querySelector("#kn");
+  if (k) { k.style.transform = ""; k.classList.remove("drag") } // the vnode has no style prop, so patch() leaves an inline transform alone
+};
 
 function codeSheet() {
   const f = () => { const s = Math.max(0, Math.round((drop.exp - Date.now()) / 1e3)); return s > 0 ? `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "Code expired \u00b7 share again" };
@@ -370,44 +461,62 @@ function codeSheet() {
 }
 const setSt = t => { if (drop) drop.status = t; const e = $("#st"); if (e) e.textContent = t };
 
-/* ---------- document preview ---------- */
-const pvCache = new Map(); let pvLocal = "", pvId = "";
-function pvShow(v) {
+/* ---------- document preview: PDF, images, Word, Excel, CSV, text ---------- */
+const pvCache = new Map(); let pvLocal = "", pvSeq = 0;
+const pvDoc = n => !!n && /\b(docx|xl|txt)\b/.test(n.className || "");
+function pvShell(v) {
   mount(pvEl, h("div", { class: "pv" },
     h("header", { class: "top" },
       h("button", { class: "ib", "data-act": "pvclose", "aria-label": "Close preview" }, BACK),
-      h("div", { class: "grow" }, h("h1", null, v.name || "Preview"), h("p", null, v.pages ? v.pages + " pages" : "")),
+      h("div", { class: "grow" }, h("h1", null, v.name || "Preview"), h("p", null, v.pages ? `${v.pages} page${v.pages === 1 ? "" : "s"} to print` : "")),
       v.url ? h("a", { class: "ib", href: v.url, target: "_blank", rel: "noopener", "aria-label": "Open in a new tab", title: "Open in a new tab" }, OPEN) : null),
-    v.loading ? h("div", { class: "pvbody" }, h("div", { class: "spin" }))
-      : v.error ? h("div", { class: "pvbody" }, h("div", { class: "warn" }, v.error))
-        : v.url && kind(v.name) === "pdf" ? h("div", { class: "pvbody" }, h("iframe", { src: v.url + "#view=FitH&toolbar=0", title: v.name }))
-          : v.url && kind(v.name) === "img" ? h("div", { class: "pvbody" }, h("img", { src: v.url, alt: v.name }))
-            : h("div", { class: "pvbody" }, h("div", { class: "sub" }, "No preview for this file type.")),
-    v.url && kind(v.name) === "other" ? h("div", { class: "pvnote" }, h("a", { class: "pvbtn", href: v.url, download: v.name }, "Download to view")) : null));
-  if (!pvEl.open) { pvEl.tabIndex = -1; pvEl.showModal(); pvEl.focus({ preventScroll: true }) }
+    h("div", { class: "pvbody" + (pvDoc(v.node) ? " doc" : ""), id: "pvb" },
+      v.loading ? h("div", { class: "spin" }) : null,
+      v.error ? h("div", { class: "warn" }, v.error) : null),
+    v.note ? h("div", { class: "pvnote" }, h("span", null, v.note), v.url ? h("a", { class: "pvbtn", href: v.url, download: v.name }, "Download") : null) : null));
+  if (!pvEl.open) { pvEl.tabIndex = -1; pvEl.showModal(); pvEl.focus({ preventScroll: true }); pushLayer("pv", () => { if (pvEl.open) pvEl.close() }) }
+  if (v.node) pvEl.querySelector("#pvb").appendChild(v.node);
+}
+async function pvPaint(seq, v) {
+  if (seq !== pvSeq) return;
+  const k = kind(v.name);
+  if (k === "pdf" || k === "img") { // nothing to load: the browser draws these itself
+    const node = document.createElement(k === "pdf" ? "iframe" : "img");
+    if (k === "pdf") { node.src = v.url + "#view=FitH&toolbar=0"; node.title = v.name }
+    else { node.src = v.url; node.alt = v.name }
+    return pvShell({ ...v, node });
+  }
+  pvShell({ ...v, loading: true });
+  let node = null, note = null;
+  try {
+    const mod = await import("./preview.js"); // Word/Excel readers live here, and only load when needed
+    if (seq !== pvSeq) return;
+    node = await mod.render(v);
+  } catch (e) { note = e.message || "Couldn\u2019t read this file." }
+  if (seq !== pvSeq) return;
+  pvShell({ ...v, node, note: note || (node ? null : "This format can\u2019t be shown in the browser.") });
 }
 async function previewJob(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
-  pvId = id;
-  const hit = pvCache.get(id);
-  if (hit) return pvShow({ name: j.file, pages: j.pages, url: hit.url });
-  pvShow({ name: j.file, pages: j.pages, loading: true });
+  const seq = ++pvSeq, hit = pvCache.get(id);
+  if (hit) return pvPaint(seq, { name: j.file, pages: j.pages, url: hit.url, blob: hit.blob });
+  pvShell({ name: j.file, pages: j.pages, loading: true });
   try {
     const r = await getFile(id);
     if (!r) throw new Error("File expired. Ask " + nm(j.owner) + " to repost.");
-    const b = await r.blob(), url = URL.createObjectURL(b), o = { url, type: b.type };
-    pvCache.set(id, o);
-    if (pvId === id) pvShow({ name: j.file, pages: j.pages, url });
-  } catch (e) { if (pvId === id) pvShow({ name: j.file, error: e.message || "Couldn\u2019t open the file" }) }
+    const blob = await r.blob(), url = URL.createObjectURL(blob);
+    pvCache.set(id, { url, blob });
+    await pvPaint(seq, { name: j.file, pages: j.pages, url, blob });
+  } catch (e) { if (seq === pvSeq) pvShell({ name: j.file, error: e.message || "Couldn\u2019t open the file" }) }
 }
 function previewFile(f, pages) {
-  pvId = "";
+  const seq = ++pvSeq;
   if (pvLocal) URL.revokeObjectURL(pvLocal);
   pvLocal = URL.createObjectURL(f);
-  pvShow({ name: f.name, pages, url: pvLocal });
+  pvPaint(seq, { name: f.name, pages, url: pvLocal, blob: f });
 }
 pvEl.addEventListener("click", e => { if (e.target === pvEl) pvEl.close() });
-pvEl.addEventListener("close", () => { pvId = ""; if (pvLocal) { URL.revokeObjectURL(pvLocal); pvLocal = "" } });
+pvEl.addEventListener("close", () => { pvSeq++; popLayer("pv"); if (pvLocal) { URL.revokeObjectURL(pvLocal); pvLocal = "" } });
 
 /* ---------- checkout: bill -> UPI or cash -> receipt. Trust based: PrintLoop never touches the money ---------- */
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -417,7 +526,7 @@ function openPay(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
   pay = { id, step: "pick", mode: "", b: bill(j, me.id), file: j.file, pages: j.pages, who: nm(j.runner), upi: j.upi || "", left: false, busy: false, t: 0 };
   payEl.dataset.step = "pick";
-  renderPay(); payEl.classList.add("on");
+  renderPay(); showPay();
   setTimeout(() => payEl.querySelector(".ib")?.focus(), 60);
 }
 const payStep = s => { pay.step = s; payEl.dataset.step = s; setTimeout(() => payEl.querySelector(`.bar[data-s="${s}"] .big:not([disabled])`)?.focus(), 60) };
@@ -481,7 +590,7 @@ async function startSender(files) {
       if (pc) pc.close(); setSt("PC found \u00b7 connecting\u2026");
       pc = new RTCPeerConnection({ iceServers: servers }); const dc = pc.createDataChannel("f"); dc.binaryType = "arraybuffer";
       pc.onicecandidate = ev => ev.candidate && w.send(JSON.stringify({ t: "ice", c: ev.candidate }));
-      pc.onconnectionstatechange = () => { if (pc.connectionState === "failed" && drop) { drop.exp = 0; w.close(); setSt("Connection blocked \u00b7 switch to mobile data, then Share again") } }; // PC already spent the code, so retry needs a new one
+      pc.onconnectionstatechange = () => { if (pc.connectionState === "failed" && drop) { drop.exp = 0; w.close(); setSt("Connection blocked \u00b7 switch to mobile data, then Share again") } }; // the PC already spent the code, so a retry needs a new one
       dc.onopen = () => sendAll(dc, files, pc.sctp?.maxMessageSize); await pc.setLocalDescription(await pc.createOffer()); w.send(JSON.stringify({ t: "sdp", d: pc.localDescription }));
     } else if (m.t === "sdp" && pc) await pc.setRemoteDescription(m.d);
     else if (m.t === "ice" && pc) try { await addCand(pc, m.c) } catch (_) { }
@@ -527,17 +636,19 @@ document.addEventListener("click", async e => {
     return d ? run(boot) : null;
   }
   if (a === "me") return meSheet();
+  if (a === "board") return openBoard();
+  if (a === "bd") { const u = t.dataset.id; boardOpen.has(u) ? boardOpen.delete(u) : boardOpen.add(u); return boardSheet(false) }
   if (a === "saveupi") { const d = await run(() => api("/api/profile", { method: "PUT", json: { ...me, upi: $("#mu").value } })); if (d) { me = d.me; close(); toast("UPI ID saved") } return }
   if (a === "logout") return logout();
-  if (a === "tools") { const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (!m) return; m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile }); return toolsEl.classList.add("on") }
-  if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false }; return addSheet() }
+  if (a === "tools") { const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (!m) return; m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: hideTools }); return showTools() }
+  if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false }; return addSheet() }
   if (a === "run" || a === "more") {
-    if (a === "run" && myRun().length) { runEl.classList.add("on"); return syncRun() }
+    if (a === "run" && myRun().length) return showRun()
     picks.clear(); return pickSheet();
   }
-  if (a === "back") return runEl.classList.remove("on");
+  if (a === "back") return hideRun();
   if (a === "set") { draft.note = $("#nt").value; const v = t.dataset.v; draft[t.dataset.k] = t.dataset.k === "due" ? +v : v === "true"; return addSheet() }
-  if (/^d[pc][+-]$/.test(a)) { draft.note = $("#nt").value; const k = a[1] === "p" ? "pages" : "copies"; draft[k] = clamp(draft[k] + (a[2] === "+" ? 1 : -1), 1, k === "pages" ? L.maxPages : L.maxCopies); return addSheet() }
+  if (/^dc[+-]$/.test(a)) { draft.note = $("#nt").value; draft.copies = clamp(draft.copies + (a[2] === "+" ? 1 : -1), 1, L.maxCopies); return addSheet() }
   if (a === "send") {
     draft.note = $("#nt").value.trim(); draft.busy = true; addSheet();
     const fd = new FormData();
@@ -552,7 +663,7 @@ document.addEventListener("click", async e => {
     const d = await run(() => api("/api/jobs/batch", { method: "POST", json: { act: "take", ids } }));
     await refresh();
     if (d && d.failed?.length) toast(`${d.failed.length} job${d.failed.length === 1 ? "" : "s"} already gone`);
-    if (myRun().length) { runEl.classList.add("on"); syncRun() }
+    if (myRun().length) showRun()
     return;
   }
   if (a === "share") {
@@ -574,10 +685,10 @@ document.addEventListener("click", async e => {
     const ids = myRun().map(x => x.id);
     await run(() => api("/api/jobs/batch", { method: "POST", json: { act: "release", ids } }));
     if (drop?.ws) drop.ws.close(); drop = null; close(); await refresh();
-    return runEl.classList.remove("on");
+    return hideRun();
   }
   if (a === "pay") return openPay(id);
-  if (a === "pclose") { clearTimeout(pay?.t); pay = null; return payEl.classList.remove("on") }
+  if (a === "pclose") return hidePay();
   if (a === "upi") {
     const p = pay; p.mode = "upi"; p.left = false; payStep("upi");
     const k = $("#ok"); if (k) k.disabled = true;
@@ -605,38 +716,56 @@ document.addEventListener("click", async e => {
 });
 // slide-to-finish (accidental taps can't end a run); Enter/Space on the knob is the keyboard path
 async function finishRun() {
+  if (finishing) return;
   const ids = myRun().map(x => x.id);
-  const d = await run(() => api("/api/jobs/batch", { method: "POST", json: { act: "printed", ids } }));
-  if (drop?.ws) drop.ws.close(); drop = null; await refresh();
-  if (myRun().length) return syncRun();
-  runEl.classList.remove("on"); toast("Job done \u00b7 classmates notified");
-  if (!d) return;
+  if (!ids.length) return;
+  finishing = true; syncRun();                       // the bar says "Finishing" on the tap, not on the reply
+  let d = null;
+  try { d = await api("/api/jobs/batch", { method: "POST", json: { act: "printed", ids } }) }
+  catch (e) { toast(e.message || "Couldn't finish the job") }
+  if (drop?.ws) { drop.ws.close(); drop = null }
+  finishing = false;
+  if (d) for (const id of d.done) { const j = jobs.find(x => x.id === id); if (j) j.status = "printed" } // move the screen now, reconcile after
+  const left = myRun().length;
+  if (!left) hideRun();
+  sync();
+  if (!left && d) toast(d.failed?.length ? `${d.done.length} finished \u00b7 ${d.failed.length} already gone` : "Job done \u00b7 classmates notified");
+  await refresh();
 }
-let sd = null;
 document.addEventListener("pointerdown", e => {
-  const k = e.target.closest("#kn"); if (!k) return;
-  sd = { x: e.clientX, k, d: 0, max: k.parentNode.clientWidth - k.offsetWidth - 8 };
+  const k = e.target.closest("#kn"); if (!k || finishing) return;
+  sd = { x: e.clientX, k, d: 0, max: Math.max(0, k.parentNode.clientWidth - k.offsetWidth - 8) };
   k.setPointerCapture(e.pointerId); k.classList.add("drag");
 });
-document.addEventListener("pointermove", e => { if (!sd) return; sd.d = clamp(e.clientX - sd.x, 0, sd.max); sd.k.style.transform = `translateX(${sd.d}px)` });
+// one style write per frame, not one per pointer event
+document.addEventListener("pointermove", e => {
+  if (!sd) return;
+  sd.d = clamp(e.clientX - sd.x, 0, sd.max);
+  if (!slideRaf) slideRaf = requestAnimationFrame(() => { slideRaf = 0; if (sd) sd.k.style.transform = `translateX(${sd.d}px)` });
+});
 const slideEnd = () => {
-  if (!sd) return; const s = sd; sd = null; s.k.classList.remove("drag");
-  if (s.d >= s.max * .9) { s.k.style.transform = `translateX(${s.max}px)`; finishRun() } else s.k.style.transform = "";
+  if (!sd) return;
+  const s = sd; sd = null;
+  if (slideRaf) { cancelAnimationFrame(slideRaf); slideRaf = 0 }
+  s.k.classList.remove("drag");
+  if (s.d >= s.max * .9) { s.k.style.transform = `translateX(${s.max}px)`; finishRun() }
+  else s.k.style.transform = "";
 };
 document.addEventListener("pointerup", slideEnd);
 document.addEventListener("pointercancel", slideEnd);
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !sh.open && !pvEl.open && pay) payEl.querySelector('[data-act="pclose"]')?.click();
   if (e.target.id === "kn" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); finishRun() }
+  if (e.target.dataset?.act === "board" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.target.click() }
 });
 document.addEventListener("change", async e => {
   if (e.target.id === "fi" && e.target.files[0]) {
     const f = e.target.files[0];
     if (f.size > L.maxFile) return toast("Max " + Math.round(L.maxFile / 1048576) + " MB");
     draft.note = $("#nt")?.value ?? draft.note;
-    draft.file = f.name; draft.fileObj = f; draft.pages = 1; addSheet();
+    draft.file = f.name; draft.fileObj = f; draft.pages = 1; draft.counting = /pdf$/i.test(f.name); addSheet();
     const d = draft, n = await countPages(f);
-    if (draft === d) { d.pages = n; if (sh.open) addSheet() }
+    if (draft === d) { d.pages = n; d.counting = false; if (sh.open) addSheet() }
   }
   if (e.target.dataset.act === "pk") { const i = e.target.dataset.id; e.target.checked ? picks.add(i) : picks.delete(i); pickSheet() }
 });

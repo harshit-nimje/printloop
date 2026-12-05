@@ -216,3 +216,107 @@ test("ai route is wired and fails loudly without a key", { skip }, async () => {
   assert.equal(r.status, 503);
   assert.match(r.error, /AI/);
 });
+
+test("leaderboard aggregates what state deliberately hides", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const c = await signup(api, "c@student.sfit.ac.in", { name: "Kabir", upi: "kabir@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  await signup(api, "d@student.sfit.ac.in", { name: "Sneha", upi: "sneha@okbank", branch: "COMP", yr: "SE", sec: "A" }); // posts nothing
+
+  const j1 = (await postJob(api, a, { name: "big.pdf", pages: 10 })).id;          // 10 pages
+  const j2 = (await postJob(api, a, { name: "small.pdf", pages: 2 })).id;         // 2 pages, +2 copies from C
+  await req(api, api.ctx, `/api/jobs/${j2}/wants`, { method: "POST", token: c, body: { n: 2 } });
+
+  await req(api, api.ctx, `/api/jobs/${j1}/take`, { method: "POST", token: b, body: {} });
+  await req(api, api.ctx, `/api/jobs/${j1}/printed`, { method: "POST", token: b, body: {} });
+  await req(api, api.ctx, `/api/jobs/${j1}/paid`, { method: "POST", token: a, body: { mode: "upi" } }); // 10x2 + 3 = 23
+  await req(api, api.ctx, `/api/jobs/${j2}/take`, { method: "POST", token: b, body: {} });
+  await req(api, api.ctx, `/api/jobs/${j2}/printed`, { method: "POST", token: b, body: {} });
+
+  const lb = await json(await req(api, api.ctx, "/api/leaderboard", { token: a }));
+  assert.equal(lb.status, 200);
+  const by = Object.fromEntries(lb.rows.map(r => [r.name, r]));
+
+  // Riya carried both jobs: 10 pages, then 2 pages x 3 copies = 6 -> 16
+  assert.equal(by.Riya.carried, 2);
+  assert.equal(by.Riya.carriedPages, 16);
+  assert.equal(lb.rows[0].name, "Riya", "most carried sorts first");
+
+  // Aarav sent both: 10 + (2 x 3) = 16 pages, and paid Rs 23 on the first
+  assert.equal(by.Aarav.sent, 2);
+  assert.equal(by.Aarav.sentPages, 16);
+  assert.equal(by.Aarav.spent, 23);
+
+  // Kabir joined one job, carried none
+  assert.equal(by.Kabir.joined, 1);
+  assert.equal(by.Kabir.carriedPages, 0);
+
+  // someone who did nothing still appears, at the bottom, with zeros
+  assert.equal(by.Sneha.sent, 0);
+  assert.equal(lb.rows[lb.rows.length - 1].name, "Sneha");
+
+  // a paid job is still counted, even though /api/state hides it from everyone else
+  const st = await json(await req(api, api.ctx, "/api/state", { token: c }));
+  assert.ok(!st.jobs.find(j => j.id === j1), "state hides the paid job from Kabir");
+  assert.equal(by.Riya.carried, 2, "but the leaderboard still counts it");
+});
+
+test("uploads: text is allowed, a renamed binary is not", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+
+  const csv = Buffer.from("Roll,Name,Marks\nEXTC01,Aarav,88\n");
+  const good = await postJob(api, a, { name: "class.csv", bytes: new Uint8Array(csv) });
+  assert.equal(good.status, 200, JSON.stringify(good));
+  const r = await req(api, api.ctx, `/api/jobs/${good.id}/file`, { token: a });
+  assert.equal(r.headers.get("content-type"), "text/plain");
+
+  const txt = await postJob(api, a, { name: "notes.txt", bytes: new Uint8Array(Buffer.from("hello there")) });
+  assert.equal(txt.status, 200);
+
+  // binary bytes wearing a .txt hat are refused
+  const evil = await postJob(api, a, { name: "evil.txt", bytes: new Uint8Array([0x4d, 0x5a, 0x00, 0x01, 0x02]) });
+  assert.equal(evil.status, 415);
+
+  // and an unsupported extension is still refused
+  const exe = await postJob(api, a, { name: "setup.exe", bytes: new Uint8Array([0x4d, 0x5a, 0x90, 0x00]) });
+  assert.equal(exe.status, 415);
+});
+
+test("a finished run leaves the feed after 24h, and only then", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id } = await postJob(api, a, { name: "done.pdf", pages: 4 });
+
+  await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
+  await req(api, api.ctx, `/api/jobs/${id}/printed`, { method: "POST", token: b, body: {} });
+  const pay = await json(await req(api, api.ctx, `/api/jobs/${id}/paid`, { method: "POST", token: a, body: { mode: "upi" } }));
+  assert.equal(pay.status, 200);
+
+  // freshly paid: still in the feed, with a completion time and no _done leaking into pays
+  let st = await json(await req(api, api.ctx, "/api/state", { token: a }));
+  let j = st.jobs.find(x => x.id === id);
+  assert.ok(j, "a job paid a moment ago is still visible");
+  assert.equal(j.status, "paid");
+  assert.ok(j.done > Date.now() - 60000, "done is stamped");
+  assert.equal(j.pays._done, undefined, "the stamp never leaks into pays");
+
+  // the leaderboard must not invent a member called "_done"
+  const lb = await json(await req(api, api.ctx, "/api/leaderboard", { token: a }));
+  assert.ok(!lb.rows.some(r => r.id === "_done" || r.name === "_done"), JSON.stringify(lb.rows.map(r => r.id)));
+  assert.equal(lb.rows.find(r => r.name === "Aarav").spent, 11, "the amount is still right");
+
+  // wind the clock back past the window
+  const raw = api.db.prepare("SELECT pays FROM jobs WHERE id=?").get(id).pays;
+  const ps = JSON.parse(raw); ps._done = Date.now() - 25 * 36e5;
+  api.db.prepare("UPDATE jobs SET pays=? WHERE id=?").run(JSON.stringify(ps), id);
+
+  st = await json(await req(api, api.ctx, "/api/state", { token: a }));
+  assert.ok(!st.jobs.find(x => x.id === id), "25h later it is gone from the owner's feed too");
+
+  // the row survives for the leaderboard, which reports on 30 days
+  const lb2 = await json(await req(api, api.ctx, "/api/leaderboard", { token: a }));
+  assert.equal(lb2.rows.find(r => r.name === "Riya").carried, 1, "history is kept after the feed forgets");
+});

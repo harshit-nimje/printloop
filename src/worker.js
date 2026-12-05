@@ -44,7 +44,10 @@ const tot = j => j.copies + Object.values(wantsOf(j)).reduce((a, b) => a + b, 0)
 const cr = j => j.colour ? RC : XR;
 const share = (j, u) => { const o = u === j.owner, n = o ? j.copies - 1 : wantsOf(j)[u] || 0; return (o ? j.pages * (j.colour ? RC : RB) + FEE : 0) + n * j.pages * cr(j) };
 const cost = j => j.amt ?? j.pages * (j.colour ? RC : RB) + (tot(j) - 1) * j.pages * cr(j) + FEE;
-const pj = (r, me) => ({ id: r.id, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays: (() => { try { return JSON.parse(r.pays || "{}") } catch { return {} } })(), upi: r.status === "printed" && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null });
+// `_done` is when the last payer paid. It travels inside the pays JSON so an existing
+// database needs no schema change; it is stripped before anything leaves the server.
+const paysOf = r => { try { const p = JSON.parse(r.pays || "{}"), d = +p._done || null; delete p._done; return [p, d] } catch { return [{}, null] } };
+const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays, done, created: r.created, upi: r.status === "printed" && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
 const meOut = u => ({ id: u.id, email: u.email, name: u.name, upi: u.upi, branch: u.branch, yr: u.yr, sec: u.sec, gid: u.gid });
 
 // sniff the first bytes so a renamed .exe can't sit in KV wearing a .pdf hat
@@ -56,7 +59,9 @@ const looks = (b, type, name) => {
   if (has([0xff, 0xd8, 0xff])) return "image/jpeg";
   if (has([0x47, 0x49, 0x46, 0x38])) return "image/gif";
   if (has([0x52, 0x49, 0x46, 0x46]) && new TextDecoder("latin1").decode(h.slice(8, 12)) === "WEBP") return "image/webp";
-  if (/\.(docx?|pptx?|xlsx?|odt|rtf|txt)$/i.test(name) && /^(PK|\xd0\xcf\x11\xe0|{)/.test(new TextDecoder("latin1").decode(h.slice(0, 4)))) return type || "application/octet-stream";
+  if (/\.(docx?|pptx?|xlsx?|odt|rtf)$/i.test(name) && /^(PK|\xd0\xcf\x11\xe0|{)/.test(new TextDecoder("latin1").decode(h.slice(0, 4)))) return type || "application/octet-stream";
+  // plain text: printable, previewable, and it has no signature to check — so require it to look like text
+  if (/\.(txt|md|csv|tsv|log|json)$/i.test(name) && !h.includes(0) && !/[\x00-\x08\x0e-\x1f]/.test(new TextDecoder("latin1").decode(h))) return "text/plain";
   return "";
 };
 
@@ -252,7 +257,28 @@ export default {
         const g = await env.DB.prepare("SELECT * FROM groups WHERE id=?").bind(gid).first();
         const ms = await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all();
         const js = await env.DB.prepare("SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND (j.status!='paid' OR j.owner=? OR j.runner=?) ORDER BY j.due LIMIT 300").bind(gid, now - 7 * 864e5, me.id, me.id).all();
-        return J({ ver: VER, me: meOut(me), group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), jobs: js.results.map(r => pj(r, me.id)) });
+        // a finished run is only worth showing for a day; the row stays for the leaderboard
+        const live = js.results.map(r => pj(r, me.id)).filter(j => j.status !== "paid" || (j.done || j.created || 0) > now - 864e5);
+        return J({ ver: VER, me: meOut(me), group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), jobs: live });
+      }
+      // one row per classmate, over the last 30 days. Aggregated here because /api/state deliberately
+      // hides other people's finished jobs — a leaderboard built from it would be wrong.
+      if (p === "/api/leaderboard") {
+        const since = now - 30 * 864e5;
+        const js = (await env.DB.prepare("SELECT owner,runner,pages,copies,wants,pays,status FROM jobs WHERE gid=? AND created>?").bind(gid, since).all()).results;
+        const ms = (await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all()).results;
+        const st = new Map(ms.map(m => [m.id, { id: m.id, name: m.name || "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }]));
+        const get = id => { if (!st.has(id)) st.set(id, { id, name: "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }); return st.get(id) };
+        for (const j of js) {
+          const w = wantsOf(j), tot = j.copies + Object.values(w).reduce((a, b) => a + b, 0), pg = j.pages * tot;
+          const o = get(j.owner); o.sent++; o.sentPages += pg; if (j.status === "open") o.active++;
+          if (j.runner) { const r = get(j.runner); r.carried++; r.carriedPages += pg }
+          for (const u of Object.keys(w)) get(u).joined++;
+          const [ps] = paysOf(j); // never let the _done stamp turn into a phantom member
+          for (const [u, v] of Object.entries(ps)) get(u).spent += (v && v.a) || 0;
+        }
+        const rows = [...st.values()].sort((a, b) => b.carriedPages - a.carriedPages || b.sentPages - a.sentPages || String(a.name).localeCompare(String(b.name)));
+        return J({ since, rows });
       }
       if (p === "/api/jobs" && req.method === "POST") {
         if (await limit("up:" + me.id, 40, 3600000)) return J({ error: "Slow down a little." }, 429);
@@ -323,7 +349,7 @@ export default {
   },
   async scheduled(_, env, ctx) {
     const now = Date.now();
-    ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM fails WHERE ts<?").bind(now - 3600000), env.DB.prepare("DELETE FROM jobs WHERE created<?").bind(now - 14 * 864e5)]));
+    ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM fails WHERE ts<?").bind(now - 3600000), env.DB.prepare("DELETE FROM jobs WHERE created<?").bind(now - 35 * 864e5)]));
   }
 };
 
@@ -353,7 +379,9 @@ async function actOn(env, gid, me, id, act, b) {
     if (j.status !== "printed" || !(me.id === j.owner || ws[me.id]) || ps[me.id]) return { error: "Nothing to pay on this one", code: 409 };
     ps[me.id] = { a: share(j, me.id), m: b.mode === "cash" ? "cash" : "upi" };
     const all = [j.owner, ...Object.keys(ws)].every(u => ps[u]);
-    r = await env.DB.prepare("UPDATE jobs SET pays=?,status=?,amt=?,hasfile=? WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), all ? "paid" : "printed", all ? Object.values(ps).reduce((s, x) => s + x.a, 0) : null, all ? 0 : j.hasfile, id, raw).run();
+    const total = Object.values(ps).reduce((s, x) => s + ((x && x.a) || 0), 0); // before _done joins the map
+    if (all) ps._done = Date.now();
+    r = await env.DB.prepare("UPDATE jobs SET pays=?,status=?,amt=?,hasfile=? WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), all ? "paid" : "printed", all ? total : null, all ? 0 : j.hasfile, id, raw).run();
     if (r.meta.changes) { if (all) await env.FILES.delete("f:" + id); ev.amt = ps[me.id].a; ev.mode = ps[me.id].m } else return { error: "Someone else paid at the same time. Refresh.", code: 409 };
   } else if (act === "copies") {
     r = await env.DB.prepare("UPDATE jobs SET copies=? WHERE id=? AND owner=? AND status='open'").bind(Math.min(50, Math.max(1, b.n | 0)), id, me.id).run();

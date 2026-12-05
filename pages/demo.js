@@ -12,11 +12,18 @@ let jobs = [
   mk("a3", "u4", "EXTC_Notes_Unit2.pdf", 28, 26, { copies: 2 }),
   mk("a4", "u2", "Viva_Questions.pdf", 6, 3, { status: "printed", runner: "u3", sent: true, upi: "kabir@okicici", wants: { u1: 1 } }),
   mk("a5", "u1", "Lab_Report_Exp4.pdf", 9, 2, { copies: 2, note: "Spiral bind if possible" }),
+  mk("a6", "u4", "Viva_Questions.docx", 3, 6, { note: "Word doc, check the preview" }),
+  mk("a7", "u2", "Marks_Sheet.csv", 1, 8, { note: "CSV of the class list" }),
+  mk("a8", "u1", "Viva_Answers.pdf", 6, -2, { status: "paid", runner: "u4", amt: 15, hasfile: false, pays: { u1: { a: 15, m: "upi" }, _done: now() - 2 * H } }),
+  mk("a9", "u1", "Old_Submission.pdf", 4, -30, { status: "paid", runner: "u2", amt: 11, hasfile: false, pays: { u1: { a: 11, m: "cash" }, _done: now() - 26 * H } }),
 ];
 const sockets = new Set(), emit = ev => sockets.forEach(s => s.onmessage?.({ data: JSON.stringify(ev) }));
+const DOCX = "UEsDBBQAAAAIAKYJhV3JTxqw6wAAAK4BAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbH1QvU7DMBDeeQrLK4odGBBCSTrwMwJDeYCTfUks7LPlc0v79jht6YAK4933q69b7YIXW8zsIvXyRrVSIJloHU29/Fi/NPdScAGy4CNhL/fIcjVcdet9QhZVTNzLuZT0oDWbGQOwigmpImPMAUo986QTmE+YUN+27Z02kQpSacriIYfuCUfY+CKed/V9LJLRsxSPR+KS1UtIyTsDpeJ6S/ZXSnNKUFV54PDsEl9XgtQXExbk74CT7q0uk51F8Q65vEKoLP0Vs9U2mk2oSvW/zYWecRydwbN+cUs5GmSukwevzkgARz/99WHu4RtQSwMEFAAAAAgApgmFXbmBRHGwAAAAKgEAAAsAAABfcmVscy8ucmVsc43POw7CMAwG4J1TRN5pWgaEUJMuCKkrKgeIEjeNaB5KwqO3JwMDIAZG278/y233sDO5YUzGOwZNVQNBJ70yTjM4D8f1DkjKwikxe4cMFkzQ8VV7wlnkspMmExIpiEsMppzDntIkJ7QiVT6gK5PRRytyKaOmQciL0Eg3db2l8d0A/mGSXjGIvWqADEvAf2w/jkbiwcurRZd/nPhKFFlEjZnB3UdF1atdFRYob+nHi/wJUEsDBBQAAAAIAKYJhV1BqZYj6wAAAK4BAAARAAAAd29yZC9kb2N1bWVudC54bWydkN1KxEAMhV8lzP12qoJIabssyF4vrD7AdCa2A50fJtmt9emdjqgIeuPNCSHky8lp969uhismssF34qaqBaDXwVg/duL56bh7EECsvFFz8NiJFUns+3ZpTNAXh54hAzw1Sycm5thISXpCp6gKEX2evYTkFOc2jXIJycQUNBJlvpvlbV3fS6esFxtyCGbdatwkFTmVMsi+lV9dOdlQVDr7iQkJ0xVF/3g+wSGDR19s3W0b/LFXNP5E/0WxpBMyAluHQCsxOoL8P/CE8LbjpDxtP1X/458vg7MMA2YGwjFZo9bfUPIzDvkddf8OUEsBAhQDFAAAAAgApgmFXclPGrDrAAAArgEAABMAAAAAAAAAAAAAAIABAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwECFAMUAAAACACmCYVduYFEcbAAAAAqAQAACwAAAAAAAAAAAAAAgAEcAQAAX3JlbHMvLnJlbHNQSwECFAMUAAAACACmCYVdQamWI+sAAACuAQAAEQAAAAAAAAAAAAAAgAH1AQAAd29yZC9kb2N1bWVudC54bWxQSwUGAAAAAAMAAwC5AAAADwMAAAAA";
+const docxBytes = () => Uint8Array.from(atob(DOCX), c => c.charCodeAt(0));
+const CSV = "Roll,Name,Marks\nEXTC01,Aarav,88\nEXTC02,Riya,91\nEXTC03,Kabir,74\n";
 const PDF = () => new Blob(["%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>endobj trailer<</Root 1 0 R>>"], { type: "application/pdf" });
 const R = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json" } });
-const out = j => ({ ...j, upi: (j.owner === "u1" || j.wants.u1) && j.status === "printed" ? j.upi || "kabir@okicici" : null });
+const out = j => { const { _done, ...pays } = j.pays || {}; return { ...j, pays, done: _done || null, upi: (j.owner === "u1" || j.wants.u1) && j.status === "printed" ? j.upi || "kabir@okicici" : null } };
 function settle(j, u, mode) { j.pays[u] = { a: bill(j, u).total, m: mode === "cash" ? "cash" : "upi" }; if (payers(j).every(x => j.pays[x])) Object.assign(j, { status: "paid", amt: Object.values(j.pays).reduce((s, p) => s + p.a, 0), hasfile: false }) }
 const after = (ms, f) => setTimeout(f, ms);
 
@@ -48,15 +55,33 @@ async function route(p, o = {}) {
   if (p === "/api/otp") return R({ ok: true, dev_code: "123456" });
   if (p === "/api/verify") return R({ token: "demo", me: ME, needsProfile: false });
   if (p === "/api/profile") { Object.assign(ME, b); return R({ me: ME }) }
-  if (p === "/api/state") return R({ me: ME, group: { id: ME.gid, name: "TE · EXTC · B" }, members, jobs: jobs.map(out) });
+  if (p === "/api/state") return R({ me: ME, group: { id: ME.gid, name: "TE · EXTC · B" }, members, jobs: jobs.filter(j => j.status !== "paid" || ((j.pays && j.pays._done) || 0) > now() - 864e5).map(out) });
   if (p === "/api/ai") return R({ text: `(Demo) ${b.instruction}:\n\n` + b.text.replace(/\s+/g, " ").trim() });
+  if (p === "/api/leaderboard") {
+    const st = new Map(Object.entries(members).map(([id, name]) => [id, { id, name, sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }]));
+    const get = id => st.get(id) || (st.set(id, { id, name: "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }), st.get(id));
+    for (const j of jobs) {
+      const tot = j.copies + Object.values(j.wants || {}).reduce((a, b) => a + b, 0), pg = j.pages * tot;
+      const o = get(j.owner); o.sent++; o.sentPages += pg; if (j.status === "open") o.active++;
+      if (j.runner) { const r = get(j.runner); r.carried++; r.carriedPages += pg }
+      for (const u of Object.keys(j.wants || {})) get(u).joined++;
+      for (const [u, v] of Object.entries(j.pays || {})) if (u !== "_done") get(u).spent += (v && v.a) || 0;
+    }
+    const rows = [...st.values()].sort((a, b) => b.carriedPages - a.carriedPages || b.sentPages - a.sentPages || a.name.localeCompare(b.name));
+    return R({ since: now() - 30 * 864e5, rows });
+  }
   if (p === "/api/drops") return R({ code: String(100000 + Math.floor(Math.random() * 899999)), exp: now() + 3e5 });
   if (p === "/api/jobs" && m === "POST") {
     const f = b.get("file"), mt = JSON.parse(b.get("meta")), id = "d" + Math.random().toString(36).slice(2, 7);
     jobs.push(mk(id, "u1", mt.file || f.name, mt.pages, mt.dueH, { colour: !!mt.colour, two: !!mt.two, copies: mt.copies, note: mt.note })); simulate(id); return R({ id });
   }
   let x;
-  if ((x = p.match(/^\/api\/jobs\/(\w+)\/file$/))) return new Response(PDF(), { headers: { "content-type": "application/pdf" } });
+  if ((x = p.match(/^\/api\/jobs\/(\w+)\/file$/))) {
+    const n = String(jobs.find(v => v.id === x[1])?.file || "");
+    if (/\.docx$/i.test(n)) return new Response(docxBytes(), { headers: { "content-type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document" } });
+    if (/\.csv$/i.test(n)) return new Response(CSV, { headers: { "content-type": "text/plain; charset=utf-8" } });
+    return new Response(PDF(), { headers: { "content-type": "application/pdf" } });
+  }
   if ((x = p.match(/^\/api\/jobs\/(\w+)$/)) && m === "DELETE") { jobs = jobs.filter(j => j.id !== x[1]); emit({ k: "gone", id: x[1], actor: "u1" }); return R({ ok: true }) }
   if ((x = p.match(/^\/api\/jobs\/(\w+)\/(take|release|printed|paid|copies|wants)$/))) {
     const j = jobs.find(v => v.id === x[1]); if (!j) return R({ error: "Not found" }, 404); const a = x[2];
