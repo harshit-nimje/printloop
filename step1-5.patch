@@ -1,0 +1,336 @@
+diff --git a/pages/app.js b/pages/app.js
+index a6e8a59..4dc1d83 100644
+--- a/pages/app.js
++++ b/pages/app.js
+@@ -3,7 +3,7 @@ import { h, mount, mountAll, list } from "./ui.js";
+ if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
+ 
+ const $ = s => document.querySelector(s);
+-const sh = $("#sheet"), pvEl = $("#pv"), feedEl = $("#feed"), runEl = $("#run"), toolsEl = $("#tools"), payEl = $("#pay"), authEl = $("#auth"), runPill = $("#runpill");
++const sh = $("#sheet"), pvEl = $("#pv"), feedEl = $("#feed"), runEl = $("#run"), toolsEl = $("#tools"), cartEl = $("#cart"), payEl = $("#pay"), authEl = $("#auth"), runPill = $("#runpill");
+ const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M15 5l-7 7 7 7" }));
+ const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z" }), h("circle", { cx: 12, cy: 12, r: 3 }));
+ const OPEN = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M14 4h6v6M20 4l-9 9M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4" }));
+@@ -91,7 +91,7 @@ function logout() {
+   token = ""; me = null; online = true;
+   if (ws) { ws.onclose = null; ws.close(); ws = null }
+   layers.splice(0).forEach(l => l.close()); // drop every open overlay without fighting history
+-  runEl.classList.remove("on"); toolsEl.classList.remove("on"); payEl.classList.remove("on"); pay = null; close();
++  runEl.classList.remove("on"); payEl.classList.remove("on"); pay = null; close(); toolsReady = false; toolsEl.innerHTML = ""; shopMod?.clear(); $("#app").dataset.page = "chat"; markNav("chat");
+   if (pvEl.open) pvEl.close();
+   cfg?.auth === "google" ? authStart() : authEmail();
+ }
+@@ -401,8 +401,30 @@ const meSheet = () => open([
+ /* ---------- panels ---------- */
+ const showRun = () => { runEl.classList.add("on"); pushLayer("run", () => runEl.classList.remove("on")); syncRun() };
+ const hideRun = () => { if (!popLayer("run")) runEl.classList.remove("on") };
+-const showTools = () => { toolsEl.classList.add("on"); pushLayer("tools", () => toolsEl.classList.remove("on")) };
+-const hideTools = () => { if (!popLayer("tools")) toolsEl.classList.remove("on") };
++/* bottom-nav pages: chat | shop | tools. Overlays (run, pay, sheet, preview) still sit on top of whichever page is open. */
++let toolsReady = false, shopMod = null, cartReady = false;
++const showCart = () => { cartEl.classList.add("on"); pushLayer("cart", () => cartEl.classList.remove("on")) };
++const hideCart = () => { if (!popLayer("cart")) cartEl.classList.remove("on") };
++const markNav = p => document.querySelectorAll(".nb").forEach(b => b.dataset.p === p ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
++async function setPage(p) {
++  const app = $("#app");
++  if (p === "tools" && !toolsReady) {
++    const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (!m) return;
++    m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat") }); toolsReady = true;
++  }
++  if (p === "shop" && !shopMod) {
++    const m = await run(() => import("./store.js"), "Couldn\u2019t load shop"); if (!m) return;
++    m.mount($("#pgshop .pgbody")); shopMod = m;
++    const cb = $(".cartb"), bd = $(".cbadge");
++    m.onChange(() => {
++      const n = m.count(); bd.hidden = !n; bd.textContent = n > 99 ? "99+" : n;
++      cb.setAttribute("aria-label", n ? `Cart, ${n} item${n === 1 ? "" : "s"}` : "Cart, empty");
++      bd.classList.remove("bump"); void bd.offsetWidth; if (n) bd.classList.add("bump");
++    });
++  }
++  app.dataset.page = p;
++  markNav(p);
++}
+ const showPay = () => { payEl.classList.add("on"); pushLayer("pay", () => { pay = null; payEl.classList.remove("on") }) };
+ const hidePay = () => { clearTimeout(pay?.t); if (!popLayer("pay")) { pay = null; payEl.classList.remove("on") } };
+ 
+@@ -647,7 +669,8 @@ document.addEventListener("click", async e => {
+   if (a === "bd") { const u = t.dataset.id; boardOpen.has(u) ? boardOpen.delete(u) : boardOpen.add(u); return boardSheet(false) }
+   if (a === "saveupi") { const d = await run(() => api("/api/profile", { method: "PUT", json: { ...me, upi: $("#mu").value } })); if (d) { me = d.me; close(); toast("UPI ID saved") } return }
+   if (a === "logout") return logout();
+-  if (a === "tools") { const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (!m) return; m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: hideTools }); return showTools() }
++  if (a === "nav") return setPage(t.dataset.p);
++  if (a === "cart") { if (!shopMod) return; if (!cartReady) { shopMod.mountCart(cartEl, { onBack: hideCart }); cartReady = true } return showCart() }
+   if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false }; return addSheet() }
+   if (a === "run" || a === "more") {
+     if (a === "run" && myRun().length) return showRun()
+diff --git a/pages/index.html b/pages/index.html
+index 4d34475..1f90a7a 100644
+--- a/pages/index.html
++++ b/pages/index.html
+@@ -26,8 +26,7 @@ a{color:var(--accent)}
+ .top>div{flex:1;min-width:0}
+ .top h1{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top p{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px}
+ .sp{flex:1}
+-.live{width:6px;height:6px;border-radius:99px;background:var(--done);animation:pulse 2s infinite}
+-@keyframes pulse{50%{opacity:.3}}
++.live{width:6px;height:6px;border-radius:99px;background:var(--done);box-shadow:0 0 0 3px color-mix(in srgb,var(--done) 18%,transparent)}
+ .av{width:40px;height:40px;border-radius:99px;display:grid;place-items:center;font-weight:600;flex:none;background:color-mix(in srgb,var(--c) 18%,transparent);color:var(--c)}
+ .av.sm{width:28px;height:28px;font-size:12px;align-self:flex-end}
+ .ib{width:44px;height:44px;border-radius:99px;display:grid;place-items:center;color:var(--muted);flex:none;transition:background .15s}
+@@ -67,6 +66,7 @@ a{color:var(--accent)}
+ .pill{flex:1;height:52px;border-radius:99px;font-weight:600;font-size:15px;display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);background:var(--surface)}
+ .pill.main{flex:1.4;background:var(--accent);color:var(--on);border-color:var(--accent)}
+ .pill.on{border-color:var(--accent);color:var(--accent)}
++.pill .badge{margin-left:6px}
+ .badge{min-width:20px;height:20px;padding:0 6px;border-radius:99px;background:var(--accent);color:var(--on);font-size:12px;display:inline-grid;place-items:center;font-variant-numeric:tabular-nums}
+ [hidden]{display:none!important}
+ /* full-height panels slide in instead of popping: the page never repaints under them */
+@@ -148,8 +148,7 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
+ .act:active,.pill:active,.big:active,.opt:active{transform:scale(.97)}
+ #runbody{width:100%;max-width:640px;margin-inline:auto}
+ .pill:not(.main){flex:none;padding:0 16px}
+-.pill.main{flex:1;justify-content:flex-start;gap:12px;padding:0 6px;background:var(--surface);border-color:var(--line);color:var(--muted);font-weight:500}
+-.plusc{width:40px;height:40px;border-radius:99px;background:var(--accent);color:var(--on);display:grid;place-items:center;font-size:22px;font-weight:500}
++.pill.main{flex:1;justify-content:center;gap:8px;padding:0 20px;background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600;box-shadow:0 6px 16px color-mix(in srgb,var(--accent) 28%,transparent)}
+ .hero{background:var(--accent);color:var(--on);border-radius:20px;padding:16px 20px;display:flex;justify-content:space-between;align-items:flex-end;gap:12px}
+ .hero b{display:block;font-size:34px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}.hero span{font-size:12px;opacity:.85}.hero div:last-child{text-align:right}.hero div:last-child b{font-size:20px}
+ .stop{position:relative;padding-left:40px}.no{position:absolute;left:0;top:12px;width:28px;height:28px;border-radius:99px;background:var(--accent);color:var(--on);display:grid;place-items:center;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+@@ -205,8 +204,72 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
+ @keyframes ind{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
+ .skel{height:64px;border-radius:14px;background:linear-gradient(90deg,var(--chip),var(--line),var(--chip));background-size:200% 100%;animation:sk 1.2s linear infinite}
+ @keyframes sk{to{background-position:-200% 0}}
++
++/* ---------- bottom nav: floating fluid pill ---------- */
++:root{--navh:calc(80px + env(safe-area-inset-bottom,0px))}
++.nav{margin-top:auto;display:flex;justify-content:center;align-items:flex-start;height:var(--navh);padding:8px 16px 0;flex:none;background:var(--bg)}
++.navpill{position:relative;display:grid;grid-template-columns:repeat(3,84px);padding:4px;height:60px;border-radius:99px;background:var(--surface);border:1px solid var(--line);box-shadow:0 8px 24px rgba(20,23,28,.08),0 1px 2px rgba(20,23,28,.06)}
++.ind{position:absolute;top:4px;left:4px;width:84px;height:calc(100% - 8px);border-radius:99px;background:color-mix(in srgb,var(--accent) 14%,transparent);transition:transform .5s cubic-bezier(.34,1.45,.5,1)}
++#app[data-page=shop] .ind{transform:translateX(100%)}
++#app[data-page=tools] .ind{transform:translateX(200%)}
++.nb{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border-radius:99px;color:var(--muted);font-size:10.5px;font-weight:600;letter-spacing:.01em;transition:color .2s}
++.nb svg{display:block;transition:transform .45s cubic-bezier(.34,1.8,.5,1)}
++.nb .f{fill:currentColor;fill-opacity:0;transition:fill-opacity .25s}
++.nb:active svg{transform:scale(.88)}
++.nb[aria-current=page]{color:var(--accent)}
++.nb[aria-current=page] svg{transform:translateY(-1px) scale(1.06)}
++.nb[aria-current=page] .f{fill-opacity:.22}
++.dock{border-top:0;padding-top:8px;padding-bottom:8px}
++.page{flex:1;display:none;flex-direction:column;min-height:0}
++.pgbody{flex:1;overflow-y:auto;padding:16px;overscroll-behavior:contain}
++#app[data-page=shop] #pgshop{display:flex}
++#app:not([data-page=chat])>:is(.top,#feed,.dock){display:none}
++#app[data-page=shop] #pgshop .top{display:flex}
++/* shop cards */
++.scard{--t:var(--accent);transition:border-color .2s,box-shadow .2s}
++.scard.has{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
++.simg{overflow:hidden;background:color-mix(in srgb,var(--t) 15%,var(--surface));color:var(--t);display:grid;place-items:center}
++.simg svg,.simg img{width:100%;height:100%;display:block;object-fit:cover}
++.sname{font-weight:500;font-size:14px;line-height:1.25;min-height:35px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
++.sprice{font-weight:600;font-variant-numeric:tabular-nums}
++.sctl{display:flex;justify-content:flex-end;align-items:center;min-width:92px;height:36px}
++.sadd{width:36px;height:36px;border-radius:99px;background:var(--accent);color:var(--on);font-size:22px;line-height:1;display:grid;place-items:center;transition:transform .12s var(--ease)}
++.sadd:active{transform:scale(.9)}
++.sq{display:none;align-items:center;background:var(--chip);border-radius:99px;padding:2px}
++.sq button{width:32px;height:32px;border-radius:99px;font-size:18px;line-height:1;transition:background .12s,transform .12s var(--ease)}
++.sq button:active{background:var(--line);transform:scale(.92)}
++.sq button:disabled{opacity:.35}
++.sq b{min-width:24px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
++.scard:not([data-q="0"]) .sadd{display:none}
++.scard:not([data-q="0"]) .sq{display:inline-flex}
++.cartb{position:relative;color:var(--ink)}
++.cbadge{position:absolute;top:1px;right:-2px;min-width:20px;height:20px;padding:0 5px;border-radius:99px;background:var(--accent);color:var(--on);font-size:11px;font-weight:600;line-height:1;display:grid;place-items:center;font-variant-numeric:tabular-nums;box-shadow:0 0 0 2px var(--bg);box-sizing:border-box}
++.cbadge.bump{animation:bump .35s var(--ease)}
++@keyframes bump{40%{transform:scale(1.35)}}
++/* cart page */
++.cartwrap{display:flex;flex-direction:column;height:100%;min-height:0}
++.cbody{flex:1;overflow-y:auto;padding:16px max(16px,env(safe-area-inset-left,0px)) calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:12px;overscroll-behavior:contain;width:100%;max-width:640px;margin-inline:auto;font-variant-numeric:tabular-nums}
++.crow{--t:var(--accent);display:flex;gap:12px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:10px}
++.cthumb{width:64px;height:64px;border-radius:12px;flex:none;overflow:hidden;background:color-mix(in srgb,var(--t) 15%,var(--surface));color:var(--t)}
++.cthumb svg,.cthumb img{width:100%;height:100%;display:block;object-fit:cover}
++.cinfo{flex:1;min-width:0}.cinfo .sname{min-height:0}
++.cside{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none}
++.cside .sq{display:inline-flex}
++.ctot{font-weight:600}
++/* shop grid skeleton */
++.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
++.scard{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:10px;display:flex;flex-direction:column;gap:10px}
++.simg{aspect-ratio:4/3;height:auto;border-radius:12px}
++.sl{height:12px;border-radius:99px}
++.srow{display:flex;align-items:center;justify-content:space-between;gap:8px}
++.sstep{width:76px;height:36px;border-radius:99px}
++/* Tools is a page now, not an overlay: sits above the nav, no slide, no back button */
++#app #tools.panel{left:0;right:0;bottom:var(--navh);width:auto;border-left:0;box-shadow:none;transform:none;z-index:3;visibility:hidden}
++#app[data-page=tools] #tools.panel{visibility:visible}
++#tools #tb{display:none}
++#toast{bottom:calc(168px + env(safe-area-inset-bottom,0px))}
+ @media (prefers-reduced-motion:reduce){
+- .in,.okmark,.flash,.live,#sheet[open],#pv[open],#auth.on,.prog i,.sprog i,.skel{animation:none}
++ .in,.okmark,.flash,.cbadge.bump,#sheet[open],#pv[open],#auth.on,.prog i,.sprog i,.skel{animation:none}
+  .panel{transition:none}
+  .act,.pill,.big,.opt,.step button,.knob{transition:none}
+ }
+@@ -223,7 +286,7 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
+  #pv{inset:50% auto auto 50%;transform:translate(-50%,-50%);width:min(920px,92vw);height:88dvh;max-height:88dvh;border-radius:20px;border:1px solid var(--line)}
+ }
+ </style></head><body>
+-<div id="app">
++<div id="app" data-page="chat">
+   <header class="top">
+     <button class="av" id="hav" data-act="me" aria-label="Profile and UPI ID"></button>
+     <div class="ghead" id="ghead" data-act="board" role="button" tabindex="0" aria-label="Group and leaderboard">
+@@ -236,9 +299,15 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
+   <main id="feed"></main>
+   <nav class="dock">
+     <button class="pill" id="runpill" data-act="run"></button>
+-    <button class="pill" data-act="tools">Tools</button>
+-    <button class="pill main" data-act="add"><span class="plusc">+</span>Add a print</button>
++    <button class="pill main" data-act="add"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>Add a print</button>
+   </nav>
++  <section id="pgshop" class="page" aria-label="Shop"><header class="top"><div><h1>Shop</h1><p>Xerox essentials, pay the runner</p></div><button class="ib cartb" data-act="cart" aria-label="Cart, empty"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2.2a1 1 0 0 1 1 .8L7 8.5"/><path d="M7 8.5h12.2a1 1 0 0 1 1 1.2l-1.1 5.3a2 2 0 0 1-2 1.6H9.3a2 2 0 0 1-2-1.6L7 8.5z"/><circle cx="9.5" cy="20" r="1.3"/><circle cx="16.5" cy="20" r="1.3"/></svg><span class="cbadge" hidden>0</span></button></header><div class="pgbody"><div class="sgrid"><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div></div></div></section>
++  <nav class="nav" aria-label="Pages"><div class="navpill"><i class="ind" aria-hidden="true"></i>
++    <button class="nb" data-act="nav" data-p="chat" aria-current="page"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="f" d="M7 4h10a4 4 0 0 1 4 4v5a4 4 0 0 1-4 4h-5l-4.2 3.2a.6.6 0 0 1-1-.5V17A4 4 0 0 1 3 13V8a4 4 0 0 1 4-4z"/><circle cx="8.5" cy="10.5" r=".9" fill="currentColor" stroke="none"/><circle cx="12" cy="10.5" r=".9" fill="currentColor" stroke="none"/><circle cx="15.5" cy="10.5" r=".9" fill="currentColor" stroke="none"/></svg><span>Chat</span></button>
++    <button class="nb" data-act="nav" data-p="shop"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="f" d="M5.6 8.5h12.8l1 10a2 2 0 0 1-2 2.2H6.6a2 2 0 0 1-2-2.2l1-10z"/><path d="M8.8 8.5V7.6a3.2 3.2 0 0 1 6.4 0v.9"/><path d="M9.6 13.4c.6.8 1.4 1.2 2.4 1.2s1.8-.4 2.4-1.2"/></svg><span>Shop</span></button>
++    <button class="nb" data-act="nav" data-p="tools"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="f" d="M10.5 3.5l1.7 4.6 4.6 1.7-4.6 1.7-1.7 4.6-1.7-4.6L4.2 9.8l4.6-1.7 1.7-4.6z"/><path d="M18.5 14.2l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8.8-2.1z"/></svg><span>Tools</span></button>
++  </div></nav>
++  <section id="cart" class="panel" aria-label="Cart"></section>
+   <section id="run" class="panel" aria-label="Active run"></section>
+   <section id="tools" class="panel" aria-label="PDF tools"></section>
+   <section id="pay" class="panel" aria-label="Checkout"></section>
+diff --git a/pages/store.js b/pages/store.js
+new file mode 100644
+index 0000000..df21b74
+--- /dev/null
++++ b/pages/store.js
+@@ -0,0 +1,119 @@
++import { h, mount as vmount } from "./ui.js";
++// store.js: the Shop page. Preset xerox items as cards with a live +/- counter.
++// Cart lives here (in memory); the cart page and "Send to group" read it through getCart().
++// EDIT PRICES / NAMES HERE. Set `img` to a path (e.g. "img/sheets.jpg") to use a real photo instead of the drawing.
++export const ITEMS = [
++  { id: "sheets", name: "SFIT Sheets", price: 10, hue: "#2447F5", img: "" },
++  { id: "assign", name: "Assignment Header Page", price: 10, hue: "#E8590C", img: "" },
++  { id: "exp", name: "Experiment Header Page", price: 10, hue: "#1B7F4B", img: "" },
++  { id: "blank", name: "SFIT One-Side Blank Sheets", price: 10, hue: "#7048E8", img: "" },
++  { id: "cert", name: "Certificate Page", price: 2, hue: "#D9480F", img: "" },
++  { id: "index", name: "Index Page", price: 2, hue: "#0C8599", img: "" },
++];
++const MAX = 50, cart = new Map(), subs = new Set();
++let root = null;
++
++export const getCart = () => ITEMS.filter(i => cart.get(i.id)).map(i => ({ ...i, qty: cart.get(i.id) }));
++export const count = () => [...cart.values()].reduce((a, b) => a + b, 0);
++export const total = () => getCart().reduce((a, i) => a + i.qty * i.price, 0);
++export const onChange = fn => (subs.add(fn), () => subs.delete(fn));
++const emit = () => subs.forEach(f => f());
++
++function paint(card) {
++  const q = cart.get(card.dataset.id) || 0;
++  card.dataset.q = q;
++  card.classList.toggle("has", q > 0);
++  card.querySelector("b").textContent = q;
++  card.querySelector(".sminus").disabled = q === 0;
++  card.querySelector(".splus").disabled = q >= MAX;
++}
++export function setQty(id, q) {
++  q = Math.max(0, Math.min(MAX, q));
++  q ? cart.set(id, q) : cart.delete(id);
++  const card = root?.querySelector(`[data-id="${id}"]`); if (card) paint(card);
++  emit();
++}
++export function clear() { cart.clear(); root?.querySelectorAll(".scard").forEach(paint); emit() }
++
++/* ---- drawings: stand-ins for photos. 160x120, drawn in the item's own colour via currentColor ---- */
++const PG = '<rect x="48" y="12" width="64" height="96" rx="5" fill="#fff" stroke="#14171C" stroke-opacity=".12"/>';
++const BAND = '<path d="M48 28V17a5 5 0 0 1 5-5h54a5 5 0 0 1 5 5v11z" fill="currentColor"/><circle cx="58" cy="20" r="3.2" fill="#fff" fill-opacity=".9"/><rect x="66" y="18" width="22" height="3.4" rx="1.7" fill="#fff" fill-opacity=".8"/>';
++const ln = (d, o = .3) => `<path d="${d}" stroke="currentColor" stroke-opacity="${o}" stroke-width="1.8" stroke-linecap="round"/>`;
++const ART = {
++  sheets: `<g transform="rotate(-7 80 60)"><rect x="48" y="12" width="64" height="96" rx="5" fill="#fff" stroke="#14171C" stroke-opacity=".1"/></g>${PG}${BAND}${ln("M56 42h48M56 52h48M56 62h48M56 72h48M56 82h48M56 92h48", .25)}<path d="M62 34v68" stroke="#E5484D" stroke-opacity=".55" stroke-width="1.4"/>`,
++  assign: `${PG}<rect x="58" y="22" width="44" height="8" rx="4" fill="currentColor"/><rect x="66" y="35" width="28" height="3.4" rx="1.7" fill="currentColor" fill-opacity=".4"/>${ln("M70 60h32M70 74h32M70 88h32")}<rect x="58" y="57" width="8" height="5" rx="1.5" fill="currentColor" fill-opacity=".5"/><rect x="58" y="71" width="8" height="5" rx="1.5" fill="currentColor" fill-opacity=".5"/><rect x="58" y="85" width="8" height="5" rx="1.5" fill="currentColor" fill-opacity=".5"/><g transform="rotate(32 116 84)"><rect x="112" y="58" width="8" height="34" rx="2" fill="#F59F00"/><rect x="112" y="58" width="8" height="6" rx="2" fill="#FF8787"/><path d="M112 92l4 9 4-9z" fill="#FFD8A8"/></g>`,
++  exp: `${PG}<rect x="56" y="20" width="26" height="7" rx="3.5" fill="currentColor"/><rect x="88" y="19" width="16" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/>${ln("M56 38h48", .3)}<path d="M74 50h12M76.5 50v14l-9.5 17a4.5 4.5 0 0 0 4 6.5h18a4.5 4.5 0 0 0 4-6.5L83.5 64V50" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M70.5 80h19l3.2 5.8a3 3 0 0 1-2.6 4.5H70a3 3 0 0 1-2.6-4.5z" fill="currentColor" fill-opacity=".45"/><circle cx="78" cy="74" r="1.6" fill="currentColor" fill-opacity=".6"/><circle cx="84" cy="69" r="1.2" fill="currentColor" fill-opacity=".6"/>`,
++  blank: `<rect x="40" y="20" width="64" height="92" rx="5" fill="#fff" stroke="#14171C" stroke-opacity=".08"/><rect x="46" y="15" width="64" height="92" rx="5" fill="#fff" stroke="#14171C" stroke-opacity=".1"/><rect x="52" y="10" width="64" height="92" rx="5" fill="#fff" stroke="#14171C" stroke-opacity=".14"/><circle cx="62" cy="21" r="3.4" fill="currentColor"/><rect x="69" y="19.3" width="16" height="3.4" rx="1.7" fill="currentColor" fill-opacity=".35"/>`,
++  cert: `<rect x="20" y="22" width="120" height="82" rx="6" fill="#fff" stroke="#14171C" stroke-opacity=".12"/><rect x="27" y="29" width="106" height="68" rx="3" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-dasharray="3 3"/><rect x="52" y="38" width="56" height="7" rx="3.5" fill="currentColor"/>${ln("M60 54h40M66 62h28", .3)}${ln("M40 86h32", .35)}<path d="M104 90l-4 12 8-4 8 4-4-12z" fill="currentColor" fill-opacity=".6"/><circle cx="108" cy="82" r="10" fill="currentColor"/><path d="M108 76.5l1.7 3.5 3.8.5-2.8 2.6.7 3.8-3.4-1.8-3.4 1.8.7-3.8-2.8-2.6 3.8-.5z" fill="#fff"/>`,
++  index: `${PG}<rect x="56" y="20" width="30" height="7" rx="3.5" fill="currentColor"/><rect x="56" y="34" width="48" height="64" rx="3" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.4"/><rect x="56" y="34" width="48" height="12" rx="3" fill="currentColor" fill-opacity=".18"/>${ln("M56 58h48M56 70h48M56 82h48", .3)}<path d="M66 34v64M92 34v64" stroke="currentColor" stroke-opacity=".3" stroke-width="1.4"/>`,
++};
++
++const card = it => {
++  const art = it.img ? `<img src="${it.img}" alt="" loading="lazy">` : `<svg viewBox="0 0 160 120" aria-hidden="true">${ART[it.id] || ""}</svg>`;
++  return `<article class="scard" data-id="${it.id}" data-q="0" style="--t:${it.hue}">
++  <div class="simg">${art}</div>
++  <div class="sname">${it.name}</div>
++  <div class="srow"><span class="sprice">Rs ${it.price}</span>
++    <div class="sctl"><button class="sadd splus" data-d="1" aria-label="Add ${it.name}">+</button>
++      <div class="sq" role="group" aria-label="${it.name} quantity"><button class="sminus" data-d="-1" aria-label="One less">\u2212</button><b aria-live="polite">0</b><button class="splus" data-d="1" aria-label="One more">+</button></div>
++    </div></div></article>`;
++};
++
++export function mount(host) {
++  root = host;
++  host.innerHTML = `<div class="sgrid">${ITEMS.map(card).join("")}</div>`;
++  host.querySelectorAll(".scard").forEach(paint);
++  host.onclick = e => {
++    const b = e.target.closest("[data-d]"); if (!b || b.disabled) return;
++    const id = b.closest(".scard").dataset.id;
++    setQty(id, (cart.get(id) || 0) + +b.dataset.d);
++  };
++}
++
++/* ---------- cart page: item list + bill, patched in place so taps never jump or lose focus ---------- */
++const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M15 5l-7 7 7 7" }));
++const R = n => "Rs " + n;
++function sprite() {
++  if (document.getElementById("art-sprite")) return;
++  const d = document.createElement("div");
++  d.innerHTML = `<svg id="art-sprite" width="0" height="0" style="position:absolute" aria-hidden="true"><defs>${Object.entries(ART).map(([k, v]) => `<symbol id="art-${k}" viewBox="0 0 160 120">${v}</symbol>`).join("")}</defs></svg>`;
++  document.body.appendChild(d.firstChild);
++}
++const thumb = it => h("div", { class: "cthumb", style: `--t:${it.hue}` },
++  it.img ? h("img", { src: it.img, alt: "" }) : h("svg", { viewBox: "0 0 160 120", "aria-hidden": "true" }, h("use", { href: "#art-" + it.id })));
++const row = it => h("div", { class: "crow", style: `--t:${it.hue}` },
++  thumb(it),
++  h("div", { class: "cinfo" }, h("div", { class: "sname" }, it.name), h("div", { class: "sub" }, R(it.price) + " each")),
++  h("div", { class: "cside" },
++    h("div", { class: "sq" },
++      h("button", { "data-d": "-1", "data-id": it.id, "aria-label": "One less " + it.name }, "\u2212"),
++      h("b", null, it.qty),
++      h("button", { "data-d": "1", "data-id": it.id, "aria-label": "One more " + it.name, disabled: it.qty >= MAX }, "+")),
++    h("b", { class: "ctot" }, R(it.qty * it.price))));
++
++export function mountCart(host, { onBack }) {
++  sprite();
++  const render = () => {
++    const L = getCart(), n = count();
++    vmount(host, h("div", { class: "cartwrap" },
++      h("header", { class: "top" },
++        h("button", { class: "ib", "data-c": "back", "aria-label": "Back to shop" }, BACK),
++        h("div", null, h("h1", null, "Cart"), h("p", null, n ? `${n} item${n === 1 ? "" : "s"} \u00b7 ${R(total())}` : "Nothing yet"))),
++      h("div", { class: "cbody" },
++        !L.length
++          ? [h("div", { class: "empty" }, "Your cart is empty", h("div", { class: "sub" }, "Add something from the shop")), h("button", { class: "big ghost", "data-c": "back" }, "Browse shop")]
++          : [h("div", { class: "lbl", style: "margin:0" }, "Items"),
++             ...L.map(row),
++             h("div", { class: "lbl", style: "margin:4px 0 0" }, "Bill"),
++             h("div", { class: "bill" },
++               ...L.map(i => h("div", { class: "bl" }, h("div", null, i.name, h("small", null, `${R(i.price)} \u00d7 ${i.qty}`)), h("span", null, R(i.qty * i.price)))),
++               h("div", { class: "bl tot" }, h("span", null, "Total"), h("span", null, R(total())))),
++             h("button", { class: "big ghost", "data-c": "clear" }, "Clear cart")])));
++  };
++  host.onclick = e => {
++    const c = e.target.closest("[data-c]"), b = e.target.closest("[data-d]");
++    if (c) return c.dataset.c === "back" ? onBack() : clear();
++    if (b && !b.disabled) setQty(b.dataset.id, (cart.get(b.dataset.id) || 0) + +b.dataset.d);
++  };
++  onChange(render); render();
++}
+diff --git a/pages/sw.js b/pages/sw.js
+index d4ce37e..221e028 100644
+--- a/pages/sw.js
++++ b/pages/sw.js
+@@ -1,6 +1,6 @@
+ // App shell cached, network preferred for pages. API calls (other origin) are never cached.
+-const C = "pl-v23";
+-const S = ["./", "index.html", "app.js", "ui.js", "core.js", "tools.js", "shop.js", "preview.js", "demo.js", "config.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
++const C = "pl-v28";
++const S = ["./", "index.html", "app.js", "ui.js", "core.js", "tools.js", "shop.js", "store.js", "preview.js", "demo.js", "config.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
+ 
+ self.addEventListener("install", e => e.waitUntil(
+   caches.open(C).then(c => c.addAll(S)).catch(() => { }).then(() => self.skipWaiting())));

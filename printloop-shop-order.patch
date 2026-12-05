@@ -1,0 +1,435 @@
+From 4bc8809719642f6ccccc3ab3422f55a2c224ec0e Mon Sep 17 00:00:00 2001
+From: Harshit Nimje <harshitnimje08@gmail.com>
+Date: Sat, 5 Dec 2026 13:56:09 +0000
+Subject: [PATCH] feat(shop): a bar above the dock that sends the cart to the
+ group
+
+The shop sells pages the xerox hands over, so an order is bought, not printed. The bar shows as
+soon as the cart has one item, only on the Shop page, and posts the whole cart as one job.
+
+- pages/core.js owns the item list now, so the worker prices an order itself: the browser sends
+  item ids and quantities, never an amount. `bill()` treats a fixed amount as one line, so the
+  checkout shows the cart total instead of pages x rate.
+- the worker accepts `kind: "order"`: no file, `amt` set, and the Rs 200 cap counts the order
+  total (both when taking one and for jobs already in the runner's hands).
+- the feed, run page and checkout show a shop order as one amount with no page chips, no
+  preview and no "file expired" warning; Share to PC is disabled for a run of orders.
+- demo mode makes orders too, so ?demo still works.
+---
+ README.md            |  5 +++-
+ pages/app.js         | 65 ++++++++++++++++++++++++++++++++++++--------
+ pages/core.js        | 15 ++++++++++
+ pages/demo.js        | 11 ++++++--
+ pages/index.html     | 12 ++++++++
+ pages/store.js       | 12 ++------
+ pages/sw.js          |  2 +-
+ src/worker.js        | 25 +++++++++++++----
+ test/core.test.mjs   |  1 +
+ test/worker.test.mjs | 30 ++++++++++++++++++++
+ 10 files changed, 149 insertions(+), 29 deletions(-)
+
+diff --git a/README.md b/README.md
+index 6fe4154..63bf7de 100644
+--- a/README.md
++++ b/README.md
+@@ -151,7 +151,10 @@ first time someone with those values signs up.
+ 3. Anyone can **preview** a posted file before taking it.
+ 4. Runner takes jobs (atomic, no double-claim, Rs 200 cap) → "Share all files to PC": the phone downloads the files and shows a 6-digit code.
+ 5. Shop PC opens `https://<site>/#shop`, types the code, files stream phone → PC over WebRTC (the server only relays the handshake).
+-6. Runner slides **Job done** → owner and every +1 classmate get a green **Received** → full-screen checkout → **Pay with UPI** (opens the UPI app; confirm unlocks only after returning from it) or **Pay cash**. Trust based.
++6. **Shop** tab: add sheets and header pages to the cart; the bar above the dock sends the order to the
++group, priced on the server from the same item list (`ITEMS` in `pages/core.js`), so a classmate brings
++them back and is paid the cart total.
++7. Runner slides **Job done** → owner and every +1 classmate get a green **Received** → full-screen checkout → **Pay with UPI** (opens the UPI app; confirm unlocks only after returning from it) or **Pay cash**. Trust based.
+ 
+ Pricing (one source: `bill()` in `pages/core.js`, imported by `src/worker.js` so the screen and the
+ recorded amount cannot drift): original print Rs 2/page
+diff --git a/pages/app.js b/pages/app.js
+index 36f822b..550f35b 100644
+--- a/pages/app.js
++++ b/pages/app.js
+@@ -16,6 +16,8 @@ const nm = id => members[id] || "Someone";
+ const col = id => { let x = 0; for (const c of String(id)) x = (x * 31 + c.charCodeAt(0)) % 360; return `hsl(${x} 55% 45%)` };
+ const avV = (id, c = "") => h("span", { class: "av " + c, style: `--c:${col(id)}` }, nm(id)[0] || "?");
+ const myRun = () => jobs.filter(j => j.runner === me.id && j.status === "taken");
++// a shop order rides the job table (no file, one price) — the server names it exactly this
++const isOrder = j => j.file === "Shop order";
+ // a shared code is reusable only while it covers exactly the jobs in the run right now
+ const codeCovers = J => !!drop && drop.exp > Date.now() && (drop.ids || []).join() === J.map(x => x.id).sort().join();
+ const stepperV = (v, k, id = "") => h("span", { class: "step" },
+@@ -166,6 +168,16 @@ function tlV(j) {
+ }
+ function actionV(j) {
+   const mine = j.owner === me.id, id = j.id;
++  if (isOrder(j)) {
++    // you buy the whole cart or nothing: no +1 copies, no page stepper
++    if (j.status === "open") return mine
++      ? [h("span", { class: "status" }, "Waiting for a classmate"), h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw")]
++      : [h("span", { class: "status" }, "Rs " + cost(j) + " to buy · pick it up in your run")];
++    if (j.status === "taken") return j.runner === me.id
++      ? [h("span", { class: "status" }, "In your run"), h("button", { class: "act ghost", "data-act": "run" }, "Open run")]
++      : [h("span", { class: "status" }, "Being brought by " + nm(j.runner))];
++    return [h("span", { class: "status" }, "Rs " + cost(j))];
++  }
+   if (j.status === "open") {
+     if (mine) return [h("span", { class: "status" }, "Copies"), stepperV(j.copies, "mc", id), h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw")];
+     const w = j.wants?.[me.id];
+@@ -190,8 +202,10 @@ const plusV = j => { const e = Object.entries(j.wants || {}); return e.length ?
+ const clearsIn = d => { const left = d + 864e5 - Date.now(); return "Clears in " + Math.max(1, Math.round(left / 36e5)) + "h" };
+ function chipsV(j) {
+   const [dt, dc] = due(j);
++  const head = j.status === "paid" && j.done ? h("span", { class: "chip done" }, clearsIn(j.done)) : h("span", { class: "chip " + dc }, dt);
++  if (isOrder(j)) return h("div", { class: "chips" }, head, h("span", { class: "chip" }, "Shop \u00b7 Rs " + cost(j)));
+   return h("div", { class: "chips" },
+-    j.status === "paid" && j.done ? h("span", { class: "chip done" }, clearsIn(j.done)) : h("span", { class: "chip " + dc }, dt),
++    head,
+     h("span", { class: "chip" }, j.colour ? "Colour" : "B&W"),
+     h("span", { class: "chip" }, j.two ? "2-sided" : "1-sided"),
+     h("span", { class: "chip" }, T(j) + "\u00d7 copy"));
+@@ -204,8 +218,8 @@ function cardV(j) {
+       mine ? null : h("div", { class: "who" }, nm(j.owner)),
+       h("div", { class: "card" + (flash === j.id ? " flash" : "") },
+         h("div", { class: "file" },
+-          h("div", { class: "ico" }, kind(j.file) === "pdf" ? "PDF" : kind(j.file) === "img" ? "IMG" : "FILE"),
+-          h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, j.pages + " pages")),
++          h("div", { class: "ico" }, isOrder(j) ? "SHOP" : kind(j.file) === "pdf" ? "PDF" : kind(j.file) === "img" ? "IMG" : "FILE"),
++          h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, isOrder(j) ? "Rs " + cost(j) + " \u00b7 to buy" : j.pages + " pages")),
+           j.hasfile ? h("button", { class: "ib", "data-act": "pv", "data-id": j.id, "aria-label": "Preview " + j.file, title: "Preview" }, EYE) : null),
+         chipsV(j), plusV(j),
+         j.note ? h("div", { class: "note" }, j.note) : null,
+@@ -388,6 +402,21 @@ function boardSheet(loading) {
+   ]);
+ }
+ 
++/* ---------- shop order: the bar above the dock posts the cart to the group ---------- */
++function orderSheet() {
++  const m = shopMod, L = m?.getCart() || [];
++  if (!L.length) return toast("Your cart is empty");
++  open([
++    h("h2", null, "Send to the group?"),
++    h("div", { class: "sub" }, "A classmate going to the xerox brings these back. You pay them directly."),
++    h("div", { class: "bill", style: "margin-top:12px" },
++      ...L.map(i => h("div", { class: "bl" }, h("div", null, i.name, h("small", null, `Rs ${i.price} \u00d7 ${i.qty}`)), h("span", null, "Rs " + i.qty * i.price))),
++      h("div", { class: "bl tot" }, h("span", null, "Total"), h("span", null, "Rs " + m.total()))),
++    h("button", { class: "big", style: "margin-top:16px", "data-act": "sendorder2" }, "Send to group \u00b7 Rs " + m.total()),
++    h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "close" }, "Not now"),
++  ]);
++}
++
+ const meSheet = () => open([
+   h("h2", null, me.name), h("div", { class: "sub" }, `${me.email} \u00b7 ${group?.name || ""}`),
+   h("div", { class: "lbl" }, "UPI ID (owners pay you here)"),
+@@ -415,12 +444,16 @@ async function setPage(p) {
+   if (p === "shop" && !shopMod) {
+     const m = await run(() => import("./store.js"), "Couldn\u2019t load shop"); if (!m) return;
+     m.mount($("#pgshop .pgbody")); shopMod = m;
+-    const cb = $(".cartb"), bd = $(".cbadge");
+-    m.onChange(() => {
++    const cb = $(".cartb"), bd = $(".cbadge"), bar = $(".cartbar"), bn = $(".cbn"), bt = $(".cbt");
++    const paint = () => {
+       const n = m.count(); bd.hidden = !n; bd.textContent = n > 99 ? "99+" : n;
+       cb.setAttribute("aria-label", n ? `Cart, ${n} item${n === 1 ? "" : "s"}` : "Cart, empty");
+       bd.classList.remove("bump"); void bd.offsetWidth; if (n) bd.classList.add("bump");
+-    });
++      // the order bar lives above the dock, and only the shop page shows it
++      bar.hidden = !n;
++      if (n) { bn.textContent = `${n} item${n === 1 ? "" : "s"}`; bt.textContent = "Rs " + m.total(); }
++    };
++    m.onChange(paint); paint();
+   }
+   app.dataset.page = p;
+   markNav(p);
+@@ -434,7 +467,7 @@ const hidePay = () => { clearTimeout(pay?.t); if (!popLayer("pay")) { pay = null
+ 
+ /* ---------- run page ---------- */
+ function runV() {
+-  const J = myRun(), pg = J.reduce((a, j) => a + j.pages * T(j), 0), sum = J.reduce((a, j) => a + cost(j), 0), live = codeCovers(J);
++  const J = myRun(), pg = J.reduce((a, j) => a + (isOrder(j) ? 0 : j.pages * T(j)), 0), sum = J.reduce((a, j) => a + cost(j), 0), live = codeCovers(J), paper = J.some(j => !isOrder(j));
+   return [
+     h("header", { class: "top" },
+       h("button", { class: "ib", "data-act": "back", "aria-label": "Back" }, BACK),
+@@ -450,16 +483,17 @@ function runV() {
+         h("div", { class: "job" },
+           h("div", { class: "file" }, avV(j.owner, "sm"),
+             h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, nm(j.owner))),
+-            h("b", null, `${j.pages * T(j)} pg`)),
++            h("b", null, isOrder(j) ? "Rs " + cost(j) : `${j.pages * T(j)} pg`)),
+           chipsV(j),
+           h("div", { class: "sub" }, "Collect \u00b7 " + payers(j).map(u => `${u === me.id ? "You" : nm(u)} Rs ${bill(j, u).total}`).join(" \u00b7 ")),
+           j.note ? h("div", { class: "note" }, j.note) : null,
+           j.hasfile
+             ? h("button", { class: "act ghost", style: "align-self:flex-start", "data-act": "pv", "data-id": j.id }, "Preview file")
++            : isOrder(j) ? null
+             : h("div", { class: "warn" }, "File expired. Ask " + nm(j.owner) + " to repost.")))),
+       J.length ? null : h("div", { class: "empty", style: "padding:24px" }, "Nothing in your run.")),
+     h("div", { class: "bar" },
+-      h("button", { class: "big", "data-act": "share", disabled: !J.length || finishing }, live ? "Show code again" : "Share all files to PC"),
++      h("button", { class: "big", "data-act": "share", disabled: !paper || finishing }, live ? "Show code again" : "Share all files to PC"),
+       finishing
+         ? h("div", { class: "slide busy", role: "status", "aria-live": "polite" },
+             h("span", { class: "slt" }, "Finishing\u2026"),
+@@ -578,7 +612,7 @@ function renderPay() {
+         h("h2", { style: "font-size:24px;font-weight:600" }, "Paid " + T$),
+         h("div", { class: "sub" }, `to ${p.who} \u00b7 ${p.mode === "cash" ? "cash" : "UPI"}`)),
+       h("div", { class: "job" }, h("div", { class: "file" },
+-        h("div", { class: "ico" }, kind(p.file) === "pdf" ? "PDF" : "IMG"),
++        h("div", { class: "ico" }, p.file === "Shop order" ? "SHOP" : kind(p.file) === "pdf" ? "PDF" : "IMG"),
+         h("div", { class: "grow" }, h("div", { class: "fn" }, p.file), h("div", { class: "sub" }, p.pages + " pages")))),
+       h("div", { class: "bill" },
+         h("div", { class: "lbl", style: "margin:0 0 4px" }, "Bill details"),
+@@ -675,6 +709,15 @@ document.addEventListener("click", async e => {
+   if (a === "logout") return logout();
+   if (a === "nav") return setPage(t.dataset.p);
+   if (a === "cart") { if (!shopMod) return; if (!cartReady) { shopMod.mountCart(cartEl, { onBack: hideCart }); cartReady = true } return showCart() }
++  if (a === "sendorder") return orderSheet();
++  if (a === "sendorder2") {
++    const m = shopMod; if (!m) return;
++    const fd = new FormData();
++    fd.append("meta", JSON.stringify({ kind: "order", items: m.getCart().map(i => ({ id: i.id, qty: i.qty })), dueH: 4 }));
++    const d = await run(() => api("/api/jobs", { method: "POST", body: fd }));
++    if (!d) return;
++    m.clear(); close(); await refresh(); return toast(`Sent to the group \u00b7 Rs ${d.amt}`);
++  }
+   if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false }; return addSheet() }
+   if (a === "run" || a === "more") {
+     if (a === "run" && myRun().length) return showRun()
+@@ -707,7 +750,7 @@ document.addEventListener("click", async e => {
+     if (drop?.ws) { drop.ws.close(); drop = null }
+     toast("Preparing files\u2026");
+     const files = [], missing = [];
+-    await Promise.all(myRun().map(async x => { const r = x.hasfile ? await getFile(x.id) : null, buf = r && await r.arrayBuffer().catch(() => null); buf ? files.push({ j: x, buf }) : missing.push(x.file) })); // parallel: the code shows after the slowest file, not the sum
++    await Promise.all(myRun().map(async x => { if (isOrder(x)) return; const r = x.hasfile ? await getFile(x.id) : null, buf = r && await r.arrayBuffer().catch(() => null); buf ? files.push({ j: x, buf }) : missing.push(x.file) })); // parallel: the code shows after the slowest file, not the sum
+     if (!files.length) return toast("No files left to send. Ask owners to repost.");
+     const d = await run(() => api("/api/drops", { method: "POST", json: { ids: files.map(f => f.j.id) } })); if (!d) return;
+     drop = { code: d.code, exp: d.exp, ids: myRun().map(x => x.id).sort(), status: "Waiting for the PC\u2026" };
+diff --git a/pages/core.js b/pages/core.js
+index cd1e461..65c49ff 100644
+--- a/pages/core.js
++++ b/pages/core.js
+@@ -8,8 +8,23 @@ export const T = j => j.copies + Object.values(j.wants || {}).reduce((a, b) => a
+ // Original = print rate. Every extra copy (owner extras + classmates' +1) = xerox, per page (one side = one page).
+ export const rate = j => j.colour ? L.RC : L.RB, cr = j => j.colour ? L.RC : L.XR, unit = j => j.pages * cr(j);
+ export const payers = j => [j.owner, ...Object.keys(j.wants || {})];
++// The Shop page sells pages the xerox hands over. The list lives here so the worker can price an order
++// itself instead of trusting a total sent by the browser.
++export const ITEMS = [
++  { id: "sheets", name: "SFIT Sheets", price: 10, hue: "#2447F5", img: "" },
++  { id: "assign", name: "Assignment Header Page", price: 10, hue: "#E8590C", img: "" },
++  { id: "exp", name: "Experiment Header Page", price: 10, hue: "#1B7F4B", img: "" },
++  { id: "blank", name: "SFIT One-Side Blank Sheets", price: 10, hue: "#7048E8", img: "" },
++  { id: "cert", name: "Certificate Page", price: 2, hue: "#D9480F", img: "" },
++  { id: "index", name: "Index Page", price: 2, hue: "#0C8599", img: "" },
++];
++// what a cart costs, in paise-free rupees: [{id, qty}] -> total
++export const orderTotal = items => (items || []).reduce((s, i) => { const it = ITEMS.find(x => x.id === i.id); return it ? s + it.price * i.qty : s }, 0);
++
+ // what one person owes the runner: owner = print + extra copies + runner fee, +1 classmate = xerox copies only
+ export const bill = (j, u) => {
++  // a shop order has one price for the whole cart, so it is one line — never pages × rate
++  if (j.amt) return { ls: [{ t: "Shop order", d: "", a: j.amt }], total: j.amt };
+   const o = u === j.owner, n = o ? j.copies - 1 : j.wants?.[u] || 0, ls = [];
+   if (o) ls.push({ t: "Print", d: `${j.pages} pg × Rs ${rate(j)}`, a: j.pages * rate(j) });
+   if (n) ls.push({ t: o ? "Extra copies · xerox" : "+1 copies · xerox", d: `${n} × ${j.pages} pg × Rs ${cr(j)}`, a: n * unit(j) });
+diff --git a/pages/demo.js b/pages/demo.js
+index f49b50e..1290874 100644
+--- a/pages/demo.js
++++ b/pages/demo.js
+@@ -1,6 +1,6 @@
+ // Demo mode: fake API + WebSocket in the browser. No server needed. Data resets on reload.
+ // On when config.js API is still the placeholder, or URL has ?demo
+-import { API, WSB, cost, bill, payers } from "./core.js";
++import { API, WSB, ITEMS, cost, bill, payers } from "./core.js";
+ window.__demo = 1; try { localStorage.setItem("pl-token", "demo") } catch (_) { }
+ const H = 36e5, now = () => Date.now(), real = window.fetch.bind(window), RealWS = window.WebSocket;
+ const ME = { id: "u1", email: "aarav@student.sfit.ac.in", name: "Aarav Mehta", upi: "aarav@okbank", branch: "EXTC", yr: "TE", sec: "B", gid: "TE-EXTC-B" };
+@@ -72,7 +72,14 @@ async function route(p, o = {}) {
+   }
+   if (p === "/api/drops") return R({ code: String(100000 + Math.floor(Math.random() * 899999)), exp: now() + 3e5 });
+   if (p === "/api/jobs" && m === "POST") {
+-    const f = b.get("file"), mt = JSON.parse(b.get("meta")), id = "d" + Math.random().toString(36).slice(2, 7);
++    const mt = JSON.parse(b.get("meta")), id = "d" + Math.random().toString(36).slice(2, 7);
++    if (mt.kind === "order") { // same shape the worker makes: no file, one price for the cart
++      const picked = (mt.items || []).map(i => ({ it: ITEMS.find(x => x.id === i.id), qty: i.qty })).filter(i => i.it);
++      const amt = picked.reduce((s, i) => s + i.it.price * i.qty, 0);
++      const note = picked.map(i => `${i.qty}\u00d7 ${i.it.name}`).join(", ");
++      jobs.push(mk(id, "u1", "Shop order", 1, mt.dueH || 4, { note, amt, hasfile: false })); simulate(id); return R({ id, amt });
++    }
++    const f = b.get("file");
+     jobs.push(mk(id, "u1", mt.file || f.name, mt.pages, mt.dueH, { colour: !!mt.colour, two: !!mt.two, copies: mt.copies, note: mt.note })); simulate(id); return R({ id });
+   }
+   let x;
+diff --git a/pages/index.html b/pages/index.html
+index 1f90a7a..a6450df 100644
+--- a/pages/index.html
++++ b/pages/index.html
+@@ -220,6 +220,14 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
+ .nb[aria-current=page] svg{transform:translateY(-1px) scale(1.06)}
+ .nb[aria-current=page] .f{fill-opacity:.22}
+ .dock{border-top:0;padding-top:8px;padding-bottom:8px}
++/* the cart bar: above the dock, only on the shop page, only while the cart has something */
++.cartbar{display:flex;align-items:center;gap:12px;margin:0 16px 8px;padding:8px 8px 8px 16px;border-radius:18px;background:var(--accent);color:var(--on);box-shadow:0 10px 24px color-mix(in srgb,var(--accent) 30%,transparent);flex:none;text-align:left;animation:cardIn .2s var(--ease)}
++.cbcol{display:flex;flex-direction:column;min-width:0}
++.cbn{font-size:12px;opacity:.8;line-height:1.2}
++.cbt{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2}
++.cbb{margin-left:auto;height:40px;padding:0 14px;border-radius:99px;background:var(--on);color:var(--accent);font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
++#app:not([data-page=shop]) .cartbar{display:none}
++
+ .page{flex:1;display:none;flex-direction:column;min-height:0}
+ .pgbody{flex:1;overflow-y:auto;padding:16px;overscroll-behavior:contain}
+ #app[data-page=shop] #pgshop{display:flex}
+@@ -297,6 +305,10 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
+     <button class="ib" data-act="theme" aria-label="Switch theme"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+   </header>
+   <main id="feed"></main>
++  <button class="cartbar" data-act="sendorder" hidden aria-label="Send the cart to the group">
++    <span class="cbcol"><span class="cbn">0 items</span><span class="cbt">Rs 0</span></span>
++    <span class="cbb">Send to group<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
++  </button>
+   <nav class="dock">
+     <button class="pill" id="runpill" data-act="run"></button>
+     <button class="pill main" data-act="add"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>Add a print</button>
+diff --git a/pages/store.js b/pages/store.js
+index df21b74..0bf5fae 100644
+--- a/pages/store.js
++++ b/pages/store.js
+@@ -1,15 +1,9 @@
+ import { h, mount as vmount } from "./ui.js";
++import { ITEMS } from "./core.js";
+ // store.js: the Shop page. Preset xerox items as cards with a live +/- counter.
+ // Cart lives here (in memory); the cart page and "Send to group" read it through getCart().
+-// EDIT PRICES / NAMES HERE. Set `img` to a path (e.g. "img/sheets.jpg") to use a real photo instead of the drawing.
+-export const ITEMS = [
+-  { id: "sheets", name: "SFIT Sheets", price: 10, hue: "#2447F5", img: "" },
+-  { id: "assign", name: "Assignment Header Page", price: 10, hue: "#E8590C", img: "" },
+-  { id: "exp", name: "Experiment Header Page", price: 10, hue: "#1B7F4B", img: "" },
+-  { id: "blank", name: "SFIT One-Side Blank Sheets", price: 10, hue: "#7048E8", img: "" },
+-  { id: "cert", name: "Certificate Page", price: 2, hue: "#D9480F", img: "" },
+-  { id: "index", name: "Index Page", price: 2, hue: "#0C8599", img: "" },
+-];
++// The items and their prices live in core.js, so the worker can price an order from the same list.
++// Set `img` on an item to a path (e.g. "img/sheets.jpg") to use a real photo instead of the drawing.
+ const MAX = 50, cart = new Map(), subs = new Set();
+ let root = null;
+ 
+diff --git a/pages/sw.js b/pages/sw.js
+index 221e028..2b8d93a 100644
+--- a/pages/sw.js
++++ b/pages/sw.js
+@@ -1,5 +1,5 @@
+ // App shell cached, network preferred for pages. API calls (other origin) are never cached.
+-const C = "pl-v28";
++const C = "pl-v29";
+ const S = ["./", "index.html", "app.js", "ui.js", "core.js", "tools.js", "shop.js", "store.js", "preview.js", "demo.js", "config.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
+ 
+ self.addEventListener("install", e => e.waitUntil(
+diff --git a/src/worker.js b/src/worker.js
+index 6443931..7004314 100644
+--- a/src/worker.js
++++ b/src/worker.js
+@@ -1,5 +1,5 @@
+ // PrintLoop API v2.2: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
+-import { L, T, bill, cost as costOf } from "../pages/core.js";
++import { ITEMS, L, T, bill, cost as costOf } from "../pages/core.js";
+ const VER = "2.2.0";
+ const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
+ const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
+@@ -310,18 +310,33 @@ export default {
+       if (p === "/api/jobs" && req.method === "POST") {
+         if (await limit("up:" + me.id, 40, 3600000)) return J({ error: "Slow down a little." }, 429);
+         const f = await req.formData(), m = JSON.parse(f.get("meta") || "{}"), file = f.get("file");
++        if ((await env.DB.prepare("SELECT COUNT(*) n FROM jobs WHERE owner=? AND status IN ('open','taken','printed')").bind(me.id).first()).n >= 10) return J({ error: "Too many active jobs" }, 429);
++        const id = rnd(6), due = now + Math.min(72, Math.max(1, +m.dueH || 4)) * 36e5;
++        // a shop order: no file to print, and one price for the whole cart, worked out here from the same
++        // list the page renders — the browser never sends an amount
++        if (m.kind === "order") {
++          const picked = (Array.isArray(m.items) ? m.items : []).slice(0, 20)
++            .map(i => ({ it: ITEMS.find(x => x.id === String(i.id)), qty: Math.min(50, Math.max(0, i.qty | 0)) }))
++            .filter(i => i.it && i.qty > 0);
++          if (!picked.length) return J({ error: "Your cart is empty" }, 400);
++          const amt = picked.reduce((s, i) => s + i.it.price * i.qty, 0);
++          if (amt > CAP) return J({ error: `A single order stays under Rs ${CAP}` }, 400);
++          const note = picked.map(i => `${i.qty}\u00d7 ${i.it.name}`).join(", ").slice(0, 120);
++          await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,amt,hasfile,created) VALUES(?,?,?,'Shop order',1,?,0,0,1,?,'open',?,0,?)").bind(id, gid, me.id, due, note, amt, now).run();
++          ping(gid, { k: "new", id, owner: me.id, actor: me.id });
++          return J({ id, amt });
++        }
+         if (!file || typeof file === "string") return J({ error: "Pick a file" }, 400);
+         if (file.size > MAXFILE) return J({ error: "Pick a file under 20 MB" }, 400);
+         if (!file.size) return J({ error: "That file is empty" }, 400);
+         const buf = await file.arrayBuffer(), name = String(m.file || file.name).slice(0, 120), type = looks(buf, name);
+         if (!type) return J({ error: "That file type isn't supported. Use a PDF, DOCX or image." }, 415);
+-        if ((await env.DB.prepare("SELECT COUNT(*) n FROM jobs WHERE owner=? AND status IN ('open','taken','printed')").bind(me.id).first()).n >= 10) return J({ error: "Too many active prints" }, 429);
+         // never price below what the file holds. shortcut: only PDFs up to 8 MB (free plan has 10 ms CPU), and pages
+         // inside compressed object streams aren't seen; above that we keep the app's count. Upgrade: count in the app and sign it.
+         const real = type === "application/pdf" && buf.byteLength <= 8 << 20 ? pdfPages(new Uint8Array(buf)) : 0;
+-        const id = rnd(6), pages = Math.min(500, Math.max(1, m.pages | 0, real)), copies = Math.min(50, Math.max(1, m.copies | 0));
++        const pages = Math.min(500, Math.max(1, m.pages | 0, real)), copies = Math.min(50, Math.max(1, m.copies | 0));
+         await env.FILES.put("f:" + id, buf, { expirationTtl: FILE_TTL, metadata: { type } });
+-        await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created) VALUES(?,?,?,?,?,?,?,?,?,?,'open',1,?)").bind(id, gid, me.id, name, pages, now + Math.min(72, Math.max(1, +m.dueH || 4)) * 36e5, m.colour ? 1 : 0, m.two ? 1 : 0, copies, String(m.note || "").slice(0, 120), now).run();
++        await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created) VALUES(?,?,?,?,?,?,?,?,?,?,'open',1,?)").bind(id, gid, me.id, name, pages, due, m.colour ? 1 : 0, m.two ? 1 : 0, copies, String(m.note || "").slice(0, 120), now).run();
+         ping(gid, { k: "new", id, owner: me.id, actor: me.id });
+         return J({ id });
+       }
+@@ -393,7 +408,7 @@ async function actOn(env, gid, me, id, act, b) {
+     if (j.owner === me.id) return { error: "That's your own print", code: 400 };
+     if (j.status !== "open") return { error: "Someone already took it", code: 409 };
+     // cap + claim in one statement: two runners can't both slip under Rs 200
+-    r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=? WHERE id=? AND gid=? AND status='open' AND owner<>? AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(${CE("t")}),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
++    r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=? WHERE id=? AND gid=? AND status='open' AND owner<>? AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(COALESCE(t.amt, ${CE("t")})),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
+       .bind(me.id, id, gid, me.id, j.copies, j.wants || "{}", cost(j), me.id).run();
+     if (!r.meta.changes) {
+       const now2 = await env.DB.prepare("SELECT status FROM jobs WHERE id=?").bind(id).first();
+diff --git a/test/core.test.mjs b/test/core.test.mjs
+index 976220d..69c235a 100644
+--- a/test/core.test.mjs
++++ b/test/core.test.mjs
+@@ -11,4 +11,5 @@ test("parseRange", () => { assert.deepEqual(parseRange("1-3,5", 10), [0, 1, 2, 4
+ test("bill: owner pays print + extra xerox + fee", () => { const b = bill(j({ copies: 2 }), "o"); assert.deepEqual(b.ls.map(l => l.a), [20, 20, 3]); assert.equal(b.total, 43) });
+ test("bill: +1 classmate pays xerox only, Rs2 per page, no fee", () => assert.equal(bill(j({ wants: { a: 3 } }), "a").total, 3 * 10 * 2));
+ test("bill: colour copies use the colour rate", () => assert.equal(bill(j({ colour: true, wants: { a: 1 } }), "a").total, 80));
++test("bill: a shop order is one line at its fixed amount, not pages x rate", () => { const o = j({ amt: 52, pages: 1 }); assert.equal(bill(o, "o").total, 52); assert.equal(bill(o, "o").ls.length, 1); assert.equal(cost(o), 52) });
+ test("everyone's bills add up to cost()", () => { const x = j({ copies: 2, wants: { a: 1, b: 2 }, colour: true }); assert.equal(payers(x).reduce((s, u) => s + bill(x, u).total, 0), cost(x)) });
+diff --git a/test/worker.test.mjs b/test/worker.test.mjs
+index ce002e9..c061004 100644
+--- a/test/worker.test.mjs
++++ b/test/worker.test.mjs
+@@ -304,6 +304,36 @@ test("a whole class behind one campus IP can still sign in", { skip }, async ()
+   }
+ });
+ 
++test("a shop order is priced by the server, and paid as one amount", { skip }, async () => {
++  const api = await load();
++  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
++  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
++  const order = meta => {
++    const fd = new FormData();
++    fd.append("meta", JSON.stringify({ kind: "order", dueH: 4, ...meta }));
++    return req(api, api.ctx, "/api/jobs", { method: "POST", token: a, body: fd, raw: true });
++  };
++
++  const r = await json(await order({ items: [{ id: "sheets", qty: 5 }, { id: "cert", qty: 1 }] }));
++  assert.equal(r.status, 200, JSON.stringify(r));
++  assert.equal(r.amt, 52, "5 x Rs 10 + 1 x Rs 2, priced on the server");
++  const row = api.db.prepare("SELECT file, amt, hasfile FROM jobs WHERE id=?").get(r.id);
++  assert.deepEqual({ ...row }, { file: "Shop order", amt: 52, hasfile: 0 }, "no file, one amount");
++
++  // the browser cannot set the price, invent an item, or ask for 999 of something
++  const r2 = await json(await order({ amt: 1, items: [{ id: "sheets", qty: 2 }, { id: "nope", qty: 9 }, { id: "cert", qty: 999 }] }));
++  assert.equal(r2.amt, 2 * 10 + 50 * 2, "fake id dropped, quantity capped at 50, amount ignored");
++  assert.equal((await json(await order({ items: [] }))).status, 400, "an empty cart is refused");
++  assert.equal((await json(await order({ items: [{ id: "sheets", qty: 21 }] }))).status, 400, "one order stays under the Rs 200 cap");
++
++  // a runner takes it, the owner pays exactly the cart total
++  assert.equal((await req(api, api.ctx, `/api/jobs/${r.id}/take`, { method: "POST", token: b, body: {} })).status, 200);
++  await req(api, api.ctx, `/api/jobs/${r.id}/printed`, { method: "POST", token: b, body: {} });
++  assert.equal((await json(await req(api, api.ctx, `/api/jobs/${r.id}/paid`, { method: "POST", token: a, body: { mode: "cash" } }))).status, 200);
++  const done = api.db.prepare("SELECT status, amt FROM jobs WHERE id=?").get(r.id);
++  assert.deepEqual({ ...done }, { status: "paid", amt: 52 }, "recorded as the cart total, not pages x rate");
++});
++
+ test("withdraw removes the job and the file", { skip }, async () => {
+   const api = await load();
+   const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+-- 
+2.39.5
+

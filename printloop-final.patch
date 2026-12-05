@@ -1,0 +1,491 @@
+From 137ea483407d60d91675f11f9333d5b59f80ef7b Mon Sep 17 00:00:00 2001
+From: Harshit Nimje <harshitnimje08@gmail.com>
+Date: Sat, 5 Dec 2026 12:40:25 +0000
+Subject: [PATCH] fix: transfer-room auth, per-code transfer limits, honest
+ page count, plus the rest of the audit
+
+Builds on the backend fixes in #2 and closes what that PR left open.
+
+From the audit, still open after #2:
+- /ws/d accepted any role other than phone/pc, so a stranger with a 6-digit code joined the
+  room without signing in and without spending the code. Now exactly two roles are checked,
+  and the PC's 3 tries are claimed atomically (UPDATE ... WHERE used<3).
+- Wrong shop codes were counted per IP. A class shares one campus NAT, so 12 mistyped digits
+  blocked every runner for 5 minutes, including the runner's own phone. Guesses are counted
+  against the code that was typed (12), with a wide per-IP budget (60) for a script.
+- /api/otp allowed 20 codes an hour per IP: student #21 behind the campus NAT was blocked for
+  an hour. The tight limit is per address; /api/verify the same.
+- share reused a live code even when the run had grown, so a job taken after sharing was never
+  sent to the PC and was still finished as printed. A code is reused only while it covers the run.
+- CDN scripts (mammoth, SheetJS, pdf-lib) ran without integrity checks next to the session
+  token. SRI hashes added.
+- Smaller: preview cache capped at 3 blobs, websocket backoff to 30 s, dead esc() and the
+  addCand wrapper removed, one version number (the worker's), "Due tomorrow" only when it is.
+
+Fixes for #2 itself:
+- The page scan counted the words "/Type /Page" in a text stream, billing a 2-page file as 3.
+  It now skips the gap after "/Page" and rejects a following word.
+- A recycled email bounced with autherr=token, which the app showed as "Google sign-in failed.
+  Try again." forever. It has its own error code and a real message.
+
+Tests: 42 (was 41), adding the transfer-room roles, 30 sign-ins from one campus IP, the
+per-code limit, and the text-stream page count.
+---
+ .github/workflows/deploy.yml |  3 +++
+ README.md                    | 20 ++++++++++++----
+ package.json                 |  1 +
+ pages/app.js                 | 33 +++++++++++++++++----------
+ pages/core.js                |  6 ++---
+ pages/preview.js             | 10 ++++----
+ pages/tools.js               |  2 ++
+ src/worker.js                | 30 +++++++++++++++++-------
+ test/auth.test.mjs           |  2 +-
+ test/core.test.mjs           |  5 ++--
+ test/worker.test.mjs         | 44 +++++++++++++++++++++++++++++++++++-
+ 11 files changed, 119 insertions(+), 37 deletions(-)
+
+diff --git a/.github/workflows/deploy.yml b/.github/workflows/deploy.yml
+index 8c003fe..e0d26e4 100644
+--- a/.github/workflows/deploy.yml
++++ b/.github/workflows/deploy.yml
+@@ -5,6 +5,9 @@ on:
+     branches: [main]
+   pull_request:
+ 
++permissions:
++  contents: read
++
+ jobs:
+   test:
+     runs-on: ubuntu-latest
+diff --git a/README.md b/README.md
+index 3f4fa19..6fe4154 100644
+--- a/README.md
++++ b/README.md
+@@ -47,6 +47,7 @@ with a small patch-in-place renderer (`pages/ui.js`): only the node that changed
+ - `GET /api/health` — checks D1, KV and the Durable Object in one call. Hit this right after deploying.
+ - `GET /api/jobs/:id/file` — readable by any member of the group, which is what makes preview-before-accept possible. Runner and owner are no longer the only ones.
+ - `POST /api/ai` — the Tools → AI edit route, now actually implemented (needs `GEMINI_KEY`).
++- `POST /api/logout` — deletes the session row, so a signed-out device (or a copied token) stops working.
+ - Uploads are sniffed by magic bytes; a renamed `.exe` is refused with 415.
+ 
+ ### Bugs fixed
+@@ -64,6 +65,16 @@ with a small patch-in-place renderer (`pages/ui.js`): only the node that changed
+ | `state` returned an unbounded job list | `LIMIT 300` |
+ | Shop PC's "Clear files" button showed while `hidden` | `[hidden]{display:none!important}` |
+ | Sheet reopened while closing could close itself | Close timer cleared on open |
++| Page count trusted from the app (a 100-page file sent as `pages: 1`) | The server counts `/Type /Page` in PDFs ≤ 8 MB and never goes below the app's number |
++| Every WebSocket ticket was a KV write, against a 1,000/day free tier | Tickets are 2-minute `sessions` rows in D1, scoped to `/ws/*` |
++| Any `role` other than `phone`/`pc` joined a transfer room unauthenticated, code unspent | Two roles only; unknown roles are refused and the PC's 3 tries are claimed atomically |
++| 20 sign-in codes per hour for a whole campus behind one NAT | Per-address limit, wide per-IP budget |
++| 12 wrong codes from one campus IP blocked every runner for 5 minutes | Wrong guesses are counted against the code, not the IP |
++| A recycled email relinked a Google account | Link by email only when `google_sub IS NULL`, and say why when it is refused |
++| Jobs taken after sharing never reached the PC, then finished as printed | A code is reused only while it covers the whole run |
++| A signed-out device kept a working token for a year | `POST /api/logout` deletes the session row |
++| CDN scripts ran without integrity checks | SRI hashes on mammoth, SheetJS and pdf-lib |
++| `fails` table was created, cleaned, and never written | Removed |
+ 
+ ## Deploy (about 10 minutes)
+ 
+@@ -142,7 +153,8 @@ first time someone with those values signs up.
+ 5. Shop PC opens `https://<site>/#shop`, types the code, files stream phone → PC over WebRTC (the server only relays the handshake).
+ 6. Runner slides **Job done** → owner and every +1 classmate get a green **Received** → full-screen checkout → **Pay with UPI** (opens the UPI app; confirm unlocks only after returning from it) or **Pay cash**. Trust based.
+ 
+-Pricing (one source: `bill()` in `pages/core.js`, mirrored in `src/worker.js`): original print Rs 2/page
++Pricing (one source: `bill()` in `pages/core.js`, imported by `src/worker.js` so the screen and the
++recorded amount cannot drift): original print Rs 2/page
+ B&W, Rs 8 colour; every extra copy and every +1 is xerox at Rs 2 per page (one side = one page;
+ colour copies Rs 8); Rs 3 runner fee, charged to the owner only.
+ 
+@@ -152,7 +164,7 @@ colour copies Rs 8); Rs 3 runner fee, charged to the owner only.
+ pages/index.html   shell + CSS
+ pages/ui.js        ~60-line patch-in-place renderer (h / patch / mount / list)
+ pages/app.js       feed, sheets, run, preview, checkout
+-pages/core.js      pure rules, tested
++pages/core.js      pure rules, shared with the worker, tested
+ pages/shop.js      loads only on #shop
+ pages/tools.js     loads on Tools tap; pdf-lib from cdnjs on first use
+ pages/preview.js   Word/Excel/CSV/text preview; mammoth + SheetJS from cdnjs on first use
+@@ -167,7 +179,7 @@ Also auto-on while `config.js` still has the placeholder API.
+ 
+ ```bash
+ npm install          # only devDependency is better-sqlite3
+-npm test             # 33 tests: pricing rules + a full API run against real SQLite
++npm test             # 42 tests: pricing rules + a full API run against real SQLite
+ ```
+ 
+ `test/auth.test.mjs` drives the whole Google flow with a stubbed token endpoint: PKCE challenge,
+@@ -182,7 +194,7 @@ behind the D1 API, so the SQL — including the cap check — is the SQL that sh
+ ## Notes for whoever hosts this
+ 
+ - Everything runs on Cloudflare's free tier at classroom scale: D1 writes are the only cost, roughly one per tap after a 400 ms debounce.
+-- The Durable Object holds two kinds of socket: `g:` one per group (server push only) and `d:` one per transfer code, capped at two peers.
++- The Durable Object holds two kinds of socket: `g:` one per group (server push only) and `d:` one per transfer code, capped at two peers: the runner's signed-in phone, and one shop PC that spends the code (3 tries, so a failed connection can be retried).
+ - Sign-in needs one secret (`GOOGLE_CLIENT_SECRET`) and one public client id. No mail provider, no per-user cost, nothing to expire.
+ - Files live in KV with a 48-hour TTL and are deleted the moment everyone has paid. Preview makes them readable by the whole group — that is the same set of people who can already take the job and download the file to print it.
+ - `wrangler.toml` has `[observability] enabled = true`, so `npx wrangler tail` shows the logged errors.
+diff --git a/package.json b/package.json
+index 6a7d253..080c3e8 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,7 @@
+ {
+   "name": "printloop",
+   "private": true,
++  "type": "module",
+   "version": "2.2.0",
+   "scripts": {
+     "test": "node --test test/",
+diff --git a/pages/app.js b/pages/app.js
+index b395f18..a6e8a59 100644
+--- a/pages/app.js
++++ b/pages/app.js
+@@ -1,6 +1,6 @@
+-import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind, VER } from "./core.js";
++import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind } from "./core.js";
+ import { h, mount, mountAll, list } from "./ui.js";
+-if (/YOUR-SUBDOMAIN/.test(API) || /[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
++if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
+ 
+ const $ = s => document.querySelector(s);
+ const sh = $("#sheet"), pvEl = $("#pv"), feedEl = $("#feed"), runEl = $("#run"), toolsEl = $("#tools"), payEl = $("#pay"), authEl = $("#auth"), runPill = $("#runpill");
+@@ -16,6 +16,8 @@ const nm = id => members[id] || "Someone";
+ const col = id => { let x = 0; for (const c of String(id)) x = (x * 31 + c.charCodeAt(0)) % 360; return `hsl(${x} 55% 45%)` };
+ const avV = (id, c = "") => h("span", { class: "av " + c, style: `--c:${col(id)}` }, nm(id)[0] || "?");
+ const myRun = () => jobs.filter(j => j.runner === me.id && j.status === "taken");
++// a shared code is reusable only while it covers exactly the jobs in the run right now
++const codeCovers = J => !!drop && drop.exp > Date.now() && (drop.ids || []).join() === J.map(x => x.id).sort().join();
+ const stepperV = (v, k, id = "") => h("span", { class: "step" },
+   h("button", { "data-act": k + "-", "data-id": id, "aria-label": "One less" }, "\u2212"),
+   h("b", null, String(v)),
+@@ -41,7 +43,7 @@ function toast(t) {
+ /* ---------- auth ---------- */
+ const authShow = v => { authEl.classList.add("on"); mount(authEl, h("div", null, ...v)) };
+ const googleHref = () => API + "/api/auth/google/start?return=" + encodeURIComponent(location.origin + location.pathname);
+-const AUTH_ERR = { badstate: "That sign-in link expired. Try again.", denied: "Sign-in cancelled.", domain: "Use your @student.sfit.ac.in Google account.", unverified: "Google hasn\u2019t verified that email address.", token: "Google sign-in failed. Try again.", nogoogle: "Google sign-in isn\u2019t set up on this deployment." };
++const AUTH_ERR = { badstate: "That sign-in link expired. Try again.", denied: "Sign-in cancelled.", domain: "Use your @student.sfit.ac.in Google account.", unverified: "Google hasn\u2019t verified that email address.", token: "Google sign-in failed. Try again.", emailtaken: "That college address is already linked to a different Google account. Ask your class admin.", nogoogle: "Google sign-in isn\u2019t set up on this deployment." };
+ const authStart = (err = "") => authShow([
+   h("div", { class: "av", style: "--c:var(--accent);width:56px;height:56px;font-size:24px" }, "P"),
+   h("h2", { style: "font-size:28px;font-weight:600" }, "PrintLoop"),
+@@ -135,13 +137,16 @@ const kick = () => { clearTimeout(rt); rt = setTimeout(refresh, 260) };
+ async function connect() {
+   if (ws || !token) return;
+   let t = "";
+-  try { t = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { online = false; syncHead(); return setTimeout(connect, 4000) }
++  try { t = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { online = false; syncHead(); return setTimeout(connect, backoff()) }
+   ws = new WebSocket(WSB + "/ws/g?t=" + encodeURIComponent(t));
+-  ws.onopen = () => { online = true; syncHead() };
++  ws.onopen = () => { wsTries = 0; online = true; syncHead() };
+   ws.onmessage = e => { let ev; try { ev = JSON.parse(e.data) } catch (_) { return } kick(); notify(ev) };
+-  ws.onclose = () => { ws = null; online = false; syncHead(); if (token) setTimeout(connect, 1200 + Math.random() * 2500) };
++  ws.onclose = () => { ws = null; online = false; syncHead(); if (token) setTimeout(connect, backoff()) };
+   ws.onerror = () => { };
+ }
++// a phone in a pocket with no signal used to retry every ~2 s all day: back off to 30 s and stay there
++let wsTries = 0;
++const backoff = () => Math.min(30000, 1200 * 2 ** Math.min(++wsTries, 5)) + Math.random() * 800;
+ function notify(ev) {
+   if (!me || ev.actor === me.id) return;
+   const g = ev.k === "gone" && jobs.find(x => x.id === ev.id); if (g?.wants?.[me.id]) return toast(`${nm(g.owner)} withdrew ${g.file}`);
+@@ -390,7 +395,7 @@ const meSheet = () => open([
+   h("button", { class: "big", style: "margin-top:16px", "data-act": "saveupi" }, "Save"),
+   h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "logout" }, "Sign out"),
+   h("a", { class: "sub", style: "display:block;text-align:center;margin-top:16px", href: "#shop" }, "Open shop PC view"),
+-  h("div", { class: "sub", style: "text-align:center;margin-top:8px;opacity:.7" }, "PrintLoop v" + VER),
++  h("div", { class: "sub", style: "text-align:center;margin-top:8px;opacity:.7" }, "PrintLoop v" + (cfg?.ver || "")),
+ ]);
+ 
+ /* ---------- panels ---------- */
+@@ -403,7 +408,7 @@ const hidePay = () => { clearTimeout(pay?.t); if (!popLayer("pay")) { pay = null
+ 
+ /* ---------- run page ---------- */
+ function runV() {
+-  const J = myRun(), pg = J.reduce((a, j) => a + j.pages * T(j), 0), sum = J.reduce((a, j) => a + cost(j), 0), live = drop && drop.exp > Date.now();
++  const J = myRun(), pg = J.reduce((a, j) => a + j.pages * T(j), 0), sum = J.reduce((a, j) => a + cost(j), 0), live = codeCovers(J);
+   return [
+     h("header", { class: "top" },
+       h("button", { class: "ib", "data-act": "back", "aria-label": "Back" }, BACK),
+@@ -507,6 +512,8 @@ async function previewJob(id) {
+     if (!r) throw new Error("File expired. Ask " + nm(j.owner) + " to repost.");
+     const blob = await r.blob(), url = URL.createObjectURL(blob);
+     pvCache.set(id, { url, blob });
++    // keep the last three previews; a phone holding ten 20 MB scans will lose the tab
++    while (pvCache.size > 3) { const [k, v] = pvCache.entries().next().value; URL.revokeObjectURL(v.url); pvCache.delete(k) }
+     await pvPaint(seq, { name: j.file, pages: j.pages, url, blob });
+   } catch (e) { if (seq === pvSeq) pvShell({ name: j.file, error: e.message || "Couldn\u2019t open the file" }) }
+ }
+@@ -594,12 +601,11 @@ async function startSender(files) {
+       pc.onconnectionstatechange = () => { if (pc.connectionState === "failed" && drop) { drop.exp = 0; w.close(); setSt("Connection blocked \u00b7 switch to mobile data, then Share again") } }; // the PC already spent the code, so a retry needs a new one
+       dc.onopen = () => sendAll(dc, files, pc.sctp?.maxMessageSize); await pc.setLocalDescription(await pc.createOffer()); w.send(JSON.stringify({ t: "sdp", d: pc.localDescription }));
+     } else if (m.t === "sdp" && pc) await pc.setRemoteDescription(m.d);
+-    else if (m.t === "ice" && pc) try { await addCand(pc, m.c) } catch (_) { }
++    else if (m.t === "ice" && pc) try { await pc.addIceCandidate(m.c) } catch (_) { }
+     else if (m.t === "left") setSt("PC disconnected");
+   };
+   w.onerror = () => setSt("Couldn\u2019t reach server"); w.onopen = () => setSt("Waiting for the PC\u2026");
+ }
+-const addCand = (pc, c) => pc.addIceCandidate(c);
+ 
+ /* ---------- actions ---------- */
+ const post = (id, a, json = {}) => api(`/api/jobs/${id}/${a}`, { method: "POST", json });
+@@ -668,13 +674,16 @@ document.addEventListener("click", async e => {
+     return;
+   }
+   if (a === "share") {
+-    if (drop && drop.exp > Date.now()) return codeSheet();
++    // a live code is only reusable when it already covers the whole run. A job taken after sharing was
++    // never sent, and finishing the run still marks every taken job printed — so share again instead.
++    if (codeCovers(myRun())) return codeSheet();
++    if (drop?.ws) { drop.ws.close(); drop = null }
+     toast("Preparing files\u2026");
+     const files = [], missing = [];
+     await Promise.all(myRun().map(async x => { const r = x.hasfile ? await getFile(x.id) : null, buf = r && await r.arrayBuffer().catch(() => null); buf ? files.push({ j: x, buf }) : missing.push(x.file) })); // parallel: the code shows after the slowest file, not the sum
+     if (!files.length) return toast("No files left to send. Ask owners to repost.");
+     const d = await run(() => api("/api/drops", { method: "POST", json: { ids: files.map(f => f.j.id) } })); if (!d) return;
+-    drop = { code: d.code, exp: d.exp, status: "Waiting for the PC\u2026" };
++    drop = { code: d.code, exp: d.exp, ids: myRun().map(x => x.id).sort(), status: "Waiting for the PC\u2026" };
+     startSender(files); codeSheet();
+     if (missing.length) toast("Skipped, file expired: " + missing.join(", "));
+     return;
+diff --git a/pages/core.js b/pages/core.js
+index d09a7b4..cd1e461 100644
+--- a/pages/core.js
++++ b/pages/core.js
+@@ -1,10 +1,8 @@
+-// Pure helpers + shared rules. Importable by app, shop, tools and tests.
+-export const VER = "2.1.0";
++// Pure helpers + shared rules. Importable by app, shop, tools, tests — and by the worker, so the price rules exist once.
+ export const API = (globalThis.PL && globalThis.PL.API) || "", WSB = API.replace(/^http/, "ws");
+ const DEF = { RB: 2, RC: 8, XR: 2, FEE: 3, CAP: 200, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: 20 * 1024 * 1024 };
+ export const L = { ...DEF }; // overwritten by /api/config -> limits
+ export const setLimits = c => { for (const k in DEF) if (c && Number.isFinite(c[k])) L[k] = c[k] };
+-export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+ export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+ export const T = j => j.copies + Object.values(j.wants || {}).reduce((a, b) => a + b, 0);
+ // Original = print rate. Every extra copy (owner extras + classmates' +1) = xerox, per page (one side = one page).
+@@ -20,7 +18,7 @@ export const bill = (j, u) => {
+ };
+ export const cost = j => j.amt ?? payers(j).reduce((s, u) => s + bill(j, u).total, 0);
+ const M = 60000;
+-export const due = (j, now = Date.now()) => { const d = j.due - now; if (d < 0) return ["Overdue", "urgent"]; if (d < 60 * M) return ["Due in " + Math.max(1, Math.round(d / M)) + "m", "urgent"]; if (d < 864e5) return ["Due in " + Math.round(d / 36e5) + "h", "due"]; return ["Due tomorrow", "due"] };
++export const due = (j, now = Date.now()) => { const d = j.due - now; if (d < 0) return ["Overdue", "urgent"]; if (d < 60 * M) return ["Due in " + Math.max(1, Math.round(d / M)) + "m", "urgent"]; if (d < 864e5) return ["Due in " + Math.round(d / 36e5) + "h", "due"]; if (d < 2 * 864e5) return ["Due tomorrow", "due"]; return ["Due in " + Math.round(d / 864e5) + "d", "due"] };
+ export const bucket = (j, now = Date.now()) => { const d = j.due - now; return d < 60 * M ? "Due soon" : d < 864e5 ? "Today" : "Later" };
+ // "1-3,5" -> [0,1,2,4] (0-based, in order, no repeats, within n pages)
+ export const parseRange = (s, n) => { const o = [], seen = new Set(); for (const part of String(s).split(",")) { const m = part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/); if (!m) continue; let a = +m[1], b = +(m[2] ?? m[1]); const step = a <= b ? 1 : -1; for (let i = a; step > 0 ? i <= b : i >= b; i += step) if (i >= 1 && i <= n && !seen.has(i)) { seen.add(i); o.push(i - 1) } } return o };
+diff --git a/pages/preview.js b/pages/preview.js
+index 19ae963..c278c11 100644
+--- a/pages/preview.js
++++ b/pages/preview.js
+@@ -3,18 +3,20 @@
+ // Nothing here ever writes document text as HTML: every value goes in through textContent,
+ // and mammoth's output is walked and stripped before it touches the page.
+ 
++// Every script here carries an SRI hash: a wrong or swapped file on the CDN is refused instead of
++// running with access to the session token in localStorage.
+ const CDN = {
+-  docx: "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js",
+-  sheet: "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js",
++  docx: { src: "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js", sri: "sha384-/cXAMbzovUIKbBERjPmR3SnPTh8siWr5lsvFYj1Uq4XP0yaJUZJmsh0YXyGv5P0y" },
++  sheet: { src: "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js", sri: "sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw" },
+ };
+ const pending = {};
+ 
+-function load(key, src, ready) {
++function load(key, { src, sri }, ready) {
+   if (ready()) return Promise.resolve();
+   if (pending[key]) return pending[key];
+   return (pending[key] = new Promise((res, rej) => {
+     const s = document.createElement("script");
+-    s.src = src;
++    s.src = src; s.integrity = sri; s.crossOrigin = "anonymous";
+     s.onload = () => (ready() ? res() : rej(new Error("Reader loaded but didn't start.")));
+     s.onerror = () => { pending[key] = null; rej(new Error("Couldn't load the " + (key === "docx" ? "Word" : "Excel") + " reader. Check your connection.")) };
+     document.head.appendChild(s);
+diff --git a/pages/tools.js b/pages/tools.js
+index 3b44948..e00a484 100644
+--- a/pages/tools.js
++++ b/pages/tools.js
+@@ -3,7 +3,9 @@ import { h, mountAll } from "./ui.js";
+ let P = null; // pdf-lib loaded on first use, not on page load
+ const lib = () => P || (P = new Promise((res, rej) => {
+   if (window.PDFLib) return res(window.PDFLib);
++  // pinned version + SRI, so a swapped file on the CDN is refused instead of running next to the session token
+   const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js";
++  s.integrity = "sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI"; s.crossOrigin = "anonymous";
+   s.onload = () => res(window.PDFLib); s.onerror = () => { P = null; rej(new Error("Couldn\u2019t load the PDF engine. Check your connection.")) }; document.head.appendChild(s);
+ }));
+ export const pdfPages = async f => (await (await lib()).PDFDocument.load(await f.arrayBuffer(), { ignoreEncryption: true })).getPageCount();
+diff --git a/src/worker.js b/src/worker.js
+index 0afca98..6443931 100644
+--- a/src/worker.js
++++ b/src/worker.js
+@@ -66,10 +66,15 @@ const looks = (b, name) => {
+ };
+ 
+ // count "/Type /Page" (not "/Pages") without turning the file into a string: ~0.65 ms per MB
++// limit: a page object the file no longer uses (an incremental update, an editor's leftover) still counts,
++// so this can read a little high. It never reads low, and the count only ever wins when it is above the app's.
+ const pdfPages = b => {
+   let c = 0;
+   for (let i = b.indexOf(80); i > 0 && i < b.length - 5; i = b.indexOf(80, i + 1)) { // 80 = "P"
+-    if (b[i + 1] !== 97 || b[i + 2] !== 103 || b[i + 3] !== 101 || b[i - 1] !== 47 || (b[i + 4] >= 65 && b[i + 4] <= 122)) continue;
++    if (b[i + 1] !== 97 || b[i + 2] !== 103 || b[i + 3] !== 101 || b[i - 1] !== 47) continue; // "/Page"
++    // skip the gap, then reject a word: "/Pages", or the words "/Page to add a page" in a text stream
++    let k = i + 4; while (b[k] === 32 || b[k] === 10 || b[k] === 13) k++;
++    if (b[k] >= 65 && b[k] <= 122) continue;
+     let j = i - 2; while (b[j] === 32 || b[j] === 10 || b[j] === 13) j--;
+     if (b[j] === 101 && b[j - 1] === 112 && b[j - 2] === 121 && b[j - 3] === 84 && b[j - 4] === 47) c++;
+   }
+@@ -171,6 +176,8 @@ export default {
+           u = await env.DB.prepare("SELECT * FROM users WHERE email=? AND google_sub IS NULL").bind(email).first();
+           if (u) await env.DB.prepare("UPDATE users SET google_sub=? WHERE id=?").bind(sub || null, u.id).run();
+           else {
++            // the address already belongs to a different Google account: say so instead of looping on "try again"
++            if (await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(email).first()) return back(env, ret, "emailtaken");
+             await env.DB.prepare("INSERT OR IGNORE INTO users(id,email,google_sub,name,created) VALUES(?,?,?,?,?)").bind(rnd(8), email, sub || null, String(claims.name || "").slice(0, 40), now).run();
+             u = await env.DB.prepare("SELECT * FROM users WHERE email=? AND google_sub IS ?").bind(email, sub || null).first();
+           }
+@@ -193,9 +200,11 @@ export default {
+         return J({ token: t, me: meOut(u), needsProfile: !u.name || !u.gid });
+       }
+       if (p === "/api/otp" && req.method === "POST") {
+-        if (await limit("otp:" + ip, 20, 3600000)) return J({ error: "Too many codes from this network. Try later." }, 429, { "retry-after": "600" });
+         const e = String((await req.json()).email || "").trim().toLowerCase();
+         if (!DOMAIN.test(e)) return J({ error: "Use your @student.sfit.ac.in email" }, 400);
++        // a whole class arrives behind one campus NAT, so the tight limit is per address and the IP
++        // budget only exists to stop a single machine walking through the domain
++        if (await limit("otp:" + ip, 300, 3600000)) return J({ error: "Too many codes from this network. Try later." }, 429, { "retry-after": "600" });
+         const c = await env.DB.prepare("SELECT COUNT(*) n FROM otps WHERE email=? AND created>?").bind(e, now - 600000).first();
+         if (c.n >= 3) return J({ error: "Too many codes. Try again in 10 minutes." }, 429);
+         const code = num();
+@@ -207,7 +216,8 @@ export default {
+       }
+       if (p === "/api/verify" && req.method === "POST") {
+         const b = await req.json(), e = String(b.email || "").trim().toLowerCase();
+-        if (await limit("vf:" + ip, 30, 600000)) return J({ error: "Too many tries. Wait a few minutes." }, 429);
++        if (await limit("vf:" + e, 20, 3600000)) return J({ error: "Too many tries. Wait a few minutes." }, 429);
++        if (await limit("vfip:" + ip, 600, 600000)) return J({ error: "Too many tries from this network. Wait a few minutes." }, 429);
+         const o = await env.DB.prepare("SELECT rowid r,* FROM otps WHERE email=? AND exp>? ORDER BY created DESC LIMIT 1").bind(e, now).first();
+         if (!o || o.tries >= 5) return J({ error: "Code expired. Ask for a new one." }, 400);
+         if (o.hash !== await sha(String(b.code || "") + ":" + e)) { await env.DB.prepare("UPDATE otps SET tries=tries+1 WHERE rowid=?").bind(o.r).run(); return J({ error: "Wrong code" }, 400) }
+@@ -228,12 +238,16 @@ export default {
+ 
+       if (p === "/ws/d") {
+         const code = url.searchParams.get("code") || "", role = url.searchParams.get("role");
+-        // only wrong codes count: a whole college Wi-Fi or one shop PC shares an IP, and right codes must never be blocked
+-        if (await recent("wsd:" + ip, 300000) >= 12) return J({ error: "Too many tries. Wait 5 minutes." }, 429);
++        // wrong guesses are counted against the code that was typed, not against the IP: a whole college
++        // shares one NAT, so an IP budget here locks every runner out over one mistyped digit
++        if (await recent("wsd:" + code, 300000) >= 12 || await recent("wsdi:" + ip, 300000) >= 60) return J({ error: "Too many tries. Wait 5 minutes." }, 429);
+         const d = await env.DB.prepare("SELECT * FROM drops WHERE code=? AND exp>?").bind(code, now).first();
+-        // the PC gets 3 tries per code, so a failed WebRTC connection can be retried
+-        if (!d || (role === "phone" && (!me || me.id !== d.uid)) || (role === "pc" && d.used >= 3)) { await limit("wsd:" + ip, 12, 300000); return J({ error: d?.used >= 3 ? "Code already used" : "Invalid or expired code" }, 400) }
+-        if (role === "pc") await env.DB.prepare("UPDATE drops SET used=used+1 WHERE code=?").bind(code).run();
++        // exactly two roles, and both are checked here: the runner's phone (signed in, owns the drop) and
++        // the shop PC (no account, so an unused code is its only credential, 3 tries so a failed WebRTC
++        // connection can be retried). Anything else used to fall through both checks and join the room.
++        const bad = !d || (role !== "phone" && role !== "pc") || (role === "phone" && (!me || me.id !== d.uid)) || (role === "pc" && d.used >= 3);
++        if (bad) { await limit("wsd:" + code, 12, 300000); await limit("wsdi:" + ip, 60, 300000); return J({ error: d?.used >= 3 ? "Code already used" : "Invalid or expired code" }, 400) }
++        if (role === "pc" && !(await env.DB.prepare("UPDATE drops SET used=used+1 WHERE code=? AND used<3").bind(code).run()).meta.changes) return J({ error: "Code already used" }, 400);
+         return hub("d:" + code).fetch(new Request("https://h/ws?k=d", req));
+       }
+       if (p === "/ws/g") { if (!me?.gid) return J({ error: "Sign in" }, 401); return hub("g:" + me.gid).fetch(new Request("https://h/ws?k=g", req)) }
+diff --git a/test/auth.test.mjs b/test/auth.test.mjs
+index 6edcd7e..a9c3489 100644
+--- a/test/auth.test.mjs
++++ b/test/auth.test.mjs
+@@ -109,7 +109,7 @@ test("a recycled email can't take over an account that belongs to another Google
+     return (await withGoogle(claims, () => req(api, api.ctx, `/api/auth/google/callback?state=${loc.searchParams.get("state")}&code=x`))).headers.get("location");
+   };
+   assert.match(await signIn(CLAIMS), /#login=/);
+-  assert.match(await signIn({ ...CLAIMS, sub: "999" }), /#autherr=token$/, "same email, different Google account");
++  assert.match(await signIn({ ...CLAIMS, sub: "999" }), /#autherr=emailtaken$/, "same email, different Google account, and it says so");
+   assert.equal(api.db.prepare("SELECT google_sub FROM users").get().google_sub, CLAIMS.sub, "the owner keeps the account");
+   // an account made with an email code (no Google id yet) still links on first Google sign-in
+   api.db.prepare("INSERT INTO users(id,email,created) VALUES('u2','riya@student.sfit.ac.in',0)").run();
+diff --git a/test/core.test.mjs b/test/core.test.mjs
+index a2099fe..976220d 100644
+--- a/test/core.test.mjs
++++ b/test/core.test.mjs
+@@ -1,14 +1,13 @@
+ import test from "node:test"; import assert from "node:assert/strict";
+-import { cost, bill, payers, T, due, bucket, parseRange, esc, setLimits, L } from "../pages/core.js";
++import { cost, bill, payers, T, due, bucket, parseRange, setLimits, L } from "../pages/core.js";
+ const j = (o = {}) => ({ owner: "o", pages: 10, copies: 1, wants: {}, colour: false, due: 0, ...o });
+ test("cost: B&W 10p x2 copies = 43", () => assert.equal(cost(j({ copies: 2 })), 10 * 2 * 2 + 3));
+ test("cost: colour + wants counted", () => assert.equal(cost(j({ colour: true, wants: { a: 2 } })), 10 * 3 * 8 + 3));
+ test("cost: final amt wins", () => assert.equal(cost(j({ amt: 99 })), 99));
+ test("T sums wants", () => assert.equal(T(j({ copies: 2, wants: { a: 1, b: 3 } })), 6));
+ test("limits from server override defaults", () => { setLimits({ RB: 3, bogus: 1 }); assert.equal(L.RB, 3); assert.equal(L.bogus, undefined); setLimits({ RB: 2 }) });
+-test("due chips", () => { const n = 1e12; assert.deepEqual(due({ due: n - 1 }, n), ["Overdue", "urgent"]); assert.deepEqual(due({ due: n + 30 * 6e4 }, n), ["Due in 30m", "urgent"]); assert.deepEqual(due({ due: n + 5 * 36e5 }, n), ["Due in 5h", "due"]); assert.equal(bucket({ due: n + 2 * 864e5 }, n), "Later") });
++test("due chips", () => { const n = 1e12; assert.deepEqual(due({ due: n - 1 }, n), ["Overdue", "urgent"]); assert.deepEqual(due({ due: n + 30 * 6e4 }, n), ["Due in 30m", "urgent"]); assert.deepEqual(due({ due: n + 5 * 36e5 }, n), ["Due in 5h", "due"]); assert.deepEqual(due({ due: n + 30 * 36e5 }, n), ["Due tomorrow", "due"]); assert.deepEqual(due({ due: n + 72 * 36e5 }, n), ["Due in 3d", "due"]); assert.equal(bucket({ due: n + 2 * 864e5 }, n), "Later") });
+ test("parseRange", () => { assert.deepEqual(parseRange("1-3,5", 10), [0, 1, 2, 4]); assert.deepEqual(parseRange("4,2", 5), [3, 1]); assert.deepEqual(parseRange("2-2,2,9", 5), [1]); assert.deepEqual(parseRange("3-1", 5), [2, 1, 0]); assert.deepEqual(parseRange("x", 5), []) });
+-test("esc blocks markup", () => assert.equal(esc('<img onerror="x">'), "&lt;img onerror=&quot;x&quot;&gt;"));
+ test("bill: owner pays print + extra xerox + fee", () => { const b = bill(j({ copies: 2 }), "o"); assert.deepEqual(b.ls.map(l => l.a), [20, 20, 3]); assert.equal(b.total, 43) });
+ test("bill: +1 classmate pays xerox only, Rs2 per page, no fee", () => assert.equal(bill(j({ wants: { a: 3 } }), "a").total, 3 * 10 * 2));
+ test("bill: colour copies use the colour rate", () => assert.equal(bill(j({ colour: true, wants: { a: 1 } }), "a").total, 80));
+diff --git a/test/worker.test.mjs b/test/worker.test.mjs
+index d9a1c80..ce002e9 100644
+--- a/test/worker.test.mjs
++++ b/test/worker.test.mjs
+@@ -231,6 +231,10 @@ test("PDF page count comes from the file, not from the app", { skip }, async ()
+   assert.equal(api.db.prepare("SELECT pages FROM jobs WHERE id=?").get(id).pages, 4, "the app said 1, the file holds 4");
+   const { id: id2 } = await postJob(api, a, { pages: 9, bytes: pdf });
+   assert.equal(api.db.prepare("SELECT pages FROM jobs WHERE id=?").get(id2).pages, 9, "a higher app count is kept");
++  // a text stream that talks about pages is not a page: the scan must not bill for the words
++  const talk = new TextEncoder().encode("%PDF-1.4\n1 0 obj<</Type/Page>>endobj\n2 0 obj<</Length 44>>stream\nBT (write /Type /Page to add a page) Tj ET\nendstream endobj\n");
++  const { id: id3 } = await postJob(api, a, { pages: 1, bytes: talk });
++  assert.equal(api.db.prepare("SELECT pages FROM jobs WHERE id=?").get(id3).pages, 1, "the words in a text stream are not a page");
+ });
+ 
+ test("an Office file never keeps the type the browser sent", { skip }, async () => {
+@@ -259,7 +263,45 @@ test("shop code: wrong codes are limited, right codes never are, and the PC gets
+   const used = await drop(); for (let k = 0; k < 3; k++) await pc(used);
+   assert.equal((await json(await pc(used))).error, "Code already used", "a 4th try is refused");
+   for (let i = 0; i < 11; i++) assert.equal((await pc("000000")).status, 400);
+-  assert.equal((await pc("000000")).status, 429, "guessing is still stopped");
++  assert.equal((await pc("000000")).status, 400, "the 12th wrong guess is still answered, and counted");
++  assert.equal((await pc("000000")).status, 429, "guessing one code is stopped");
++  // the point of counting per code: one mistyped digit must not lock the whole campus out of transfers
++  const fresh = await drop();
++  assert.equal((await pc(fresh)).status, 200, "a real code from the same campus IP still works");
++});
++
++test("a drop code opens only for the runner's phone and the shop PC", { skip }, async () => {
++  const api = await load();
++  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
++  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
++  const { id } = await postJob(api, a);
++  await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
++  const c = (await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id] } }))).code;
++  const join = (q, token) => req(api, api.ctx, `/ws/d?code=${c}${q}`, token ? { token } : {});
++
++  // an unknown role, or none at all, used to slip past both checks and join the room
++  assert.equal((await join("&role=x")).status, 400);
++  assert.equal((await join("")).status, 400);
++  // the phone has to be the runner who made the code
++  assert.equal((await join("&role=phone", a)).status, 400);
++  assert.equal((await join("&role=phone")).status, 400);
++  assert.equal(api.db.prepare("SELECT used FROM drops WHERE code=?").get(c).used, 0, "a refused join must not spend the code");
++  assert.equal((await join("&role=phone", b)).status, 200);
++
++  // the shop PC still gets its three tries, and no more
++  for (let k = 0; k < 3; k++) assert.equal((await join("&role=pc")).status, 200, "pc try " + (k + 1));
++  assert.equal((await join("&role=pc")).status, 400);
++});
++
++test("a whole class behind one campus IP can still sign in", { skip }, async () => {
++  const api = await load(), ip = { "cf-connecting-ip": "203.0.113.9" }; // one NAT for everybody, as on campus
++  for (let i = 0; i < 30; i++) {
++    const email = `s${i}@student.sfit.ac.in`;
++    const o = await json(await req(api, api.ctx, "/api/otp", { method: "POST", headers: ip, body: { email } }));
++    assert.equal(o.status, 200, `student ${i + 1} was blocked: ${o.error}`);
++    const v = await json(await req(api, api.ctx, "/api/verify", { method: "POST", headers: ip, body: { email, code: o.dev_code } }));
++    assert.equal(v.status, 200, `student ${i + 1} could not verify: ${v.error}`);
++  }
+ });
+ 
+ test("withdraw removes the job and the file", { skip }, async () => {
+-- 
+2.39.5
+

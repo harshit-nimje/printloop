@@ -3,7 +3,7 @@ import { h, mount, mountAll, list } from "./ui.js";
 if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
 
 const $ = s => document.querySelector(s);
-const sh = $("#sheet"), pvEl = $("#pv"), feedEl = $("#feed"), runEl = $("#run"), toolsEl = $("#tools"), payEl = $("#pay"), authEl = $("#auth"), runPill = $("#runpill");
+const sh = $("#sheet"), pvEl = $("#pv"), feedEl = $("#feed"), runEl = $("#run"), toolsEl = $("#tools"), cartEl = $("#cart"), payEl = $("#pay"), authEl = $("#auth"), runPill = $("#runpill");
 const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M15 5l-7 7 7 7" }));
 const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z" }), h("circle", { cx: 12, cy: 12, r: 3 }));
 const OPEN = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M14 4h6v6M20 4l-9 9M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4" }));
@@ -91,7 +91,7 @@ function logout() {
   token = ""; me = null; online = true;
   if (ws) { ws.onclose = null; ws.close(); ws = null }
   layers.splice(0).forEach(l => l.close()); // drop every open overlay without fighting history
-  runEl.classList.remove("on"); toolsEl.classList.remove("on"); payEl.classList.remove("on"); pay = null; close();
+  runEl.classList.remove("on"); payEl.classList.remove("on"); pay = null; close(); toolsReady = false; toolsEl.innerHTML = ""; shopMod?.clear(); $("#app").dataset.page = "chat"; markNav("chat");
   if (pvEl.open) pvEl.close();
   cfg?.auth === "google" ? authStart() : authEmail();
 }
@@ -401,8 +401,30 @@ const meSheet = () => open([
 /* ---------- panels ---------- */
 const showRun = () => { runEl.classList.add("on"); pushLayer("run", () => runEl.classList.remove("on")); syncRun() };
 const hideRun = () => { if (!popLayer("run")) runEl.classList.remove("on") };
-const showTools = () => { toolsEl.classList.add("on"); pushLayer("tools", () => toolsEl.classList.remove("on")) };
-const hideTools = () => { if (!popLayer("tools")) toolsEl.classList.remove("on") };
+/* bottom-nav pages: chat | shop | tools. Overlays (run, pay, sheet, preview) still sit on top of whichever page is open. */
+let toolsReady = false, shopMod = null, cartReady = false;
+const showCart = () => { cartEl.classList.add("on"); pushLayer("cart", () => cartEl.classList.remove("on")) };
+const hideCart = () => { if (!popLayer("cart")) cartEl.classList.remove("on") };
+const markNav = p => document.querySelectorAll(".nb").forEach(b => b.dataset.p === p ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+async function setPage(p) {
+  const app = $("#app");
+  if (p === "tools" && !toolsReady) {
+    const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (!m) return;
+    m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat") }); toolsReady = true;
+  }
+  if (p === "shop" && !shopMod) {
+    const m = await run(() => import("./store.js"), "Couldn\u2019t load shop"); if (!m) return;
+    m.mount($("#pgshop .pgbody")); shopMod = m;
+    const cb = $(".cartb"), bd = $(".cbadge");
+    m.onChange(() => {
+      const n = m.count(); bd.hidden = !n; bd.textContent = n > 99 ? "99+" : n;
+      cb.setAttribute("aria-label", n ? `Cart, ${n} item${n === 1 ? "" : "s"}` : "Cart, empty");
+      bd.classList.remove("bump"); void bd.offsetWidth; if (n) bd.classList.add("bump");
+    });
+  }
+  app.dataset.page = p;
+  markNav(p);
+}
 const showPay = () => { payEl.classList.add("on"); pushLayer("pay", () => { pay = null; payEl.classList.remove("on") }) };
 const hidePay = () => { clearTimeout(pay?.t); if (!popLayer("pay")) { pay = null; payEl.classList.remove("on") } };
 
@@ -647,7 +669,8 @@ document.addEventListener("click", async e => {
   if (a === "bd") { const u = t.dataset.id; boardOpen.has(u) ? boardOpen.delete(u) : boardOpen.add(u); return boardSheet(false) }
   if (a === "saveupi") { const d = await run(() => api("/api/profile", { method: "PUT", json: { ...me, upi: $("#mu").value } })); if (d) { me = d.me; close(); toast("UPI ID saved") } return }
   if (a === "logout") return logout();
-  if (a === "tools") { const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (!m) return; m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: hideTools }); return showTools() }
+  if (a === "nav") return setPage(t.dataset.p);
+  if (a === "cart") { if (!shopMod) return; if (!cartReady) { shopMod.mountCart(cartEl, { onBack: hideCart }); cartReady = true } return showCart() }
   if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false }; return addSheet() }
   if (a === "run" || a === "more") {
     if (a === "run" && myRun().length) return showRun()
