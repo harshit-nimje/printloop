@@ -3,18 +3,20 @@
 // Nothing here ever writes document text as HTML: every value goes in through textContent,
 // and mammoth's output is walked and stripped before it touches the page.
 
+// Every script here carries an SRI hash: a wrong or swapped file on the CDN is refused instead of
+// running with access to the session token in localStorage.
 const CDN = {
-  docx: "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js",
-  sheet: "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js",
+  docx: { src: "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js", sri: "sha384-/cXAMbzovUIKbBERjPmR3SnPTh8siWr5lsvFYj1Uq4XP0yaJUZJmsh0YXyGv5P0y" },
+  sheet: { src: "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js", sri: "sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw" },
 };
 const pending = {};
 
-function load(key, src, ready) {
+function load(key, { src, sri }, ready) {
   if (ready()) return Promise.resolve();
   if (pending[key]) return pending[key];
   return (pending[key] = new Promise((res, rej) => {
     const s = document.createElement("script");
-    s.src = src;
+    s.src = src; s.integrity = sri; s.crossOrigin = "anonymous";
     s.onload = () => (ready() ? res() : rej(new Error("Reader loaded but didn't start.")));
     s.onerror = () => { pending[key] = null; rej(new Error("Couldn't load the " + (key === "docx" ? "Word" : "Excel") + " reader. Check your connection.")) };
     document.head.appendChild(s);

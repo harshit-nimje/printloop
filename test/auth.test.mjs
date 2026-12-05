@@ -109,7 +109,7 @@ test("a recycled email can't take over an account that belongs to another Google
     return (await withGoogle(claims, () => req(api, api.ctx, `/api/auth/google/callback?state=${loc.searchParams.get("state")}&code=x`))).headers.get("location");
   };
   assert.match(await signIn(CLAIMS), /#login=/);
-  assert.match(await signIn({ ...CLAIMS, sub: "999" }), /#autherr=token$/, "same email, different Google account");
+  assert.match(await signIn({ ...CLAIMS, sub: "999" }), /#autherr=emailtaken$/, "same email, different Google account, and it says so");
   assert.equal(api.db.prepare("SELECT google_sub FROM users").get().google_sub, CLAIMS.sub, "the owner keeps the account");
   // an account made with an email code (no Google id yet) still links on first Google sign-in
   api.db.prepare("INSERT INTO users(id,email,created) VALUES('u2','riya@student.sfit.ac.in',0)").run();
