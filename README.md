@@ -114,8 +114,13 @@ instead (set `BREVO_API_KEY` + `MAIL_FROM`, or `DEV_OTP = "1"` to see the code a
 `DEV_OTP` back to `"0"` before real use.
 
 With Google on, the sign-in screen still offers "Use an email code instead". Codes go out through
-Brevo first (~300/day free) and fall back to the Gmail API (~500/day free) when Brevo fails or hits
-its cap. A sender with no secrets is skipped. To set up Gmail sending:
+Brevo first (~300/day free), then the Gmail API (~500/day free), then Mailjet (~200/day free): each
+one is tried only when the one before fails or hits its cap. A sender with no secrets is skipped.
+
+Mailjet: make a free account, verify the `MAIL_FROM` address as a sender, then
+`npx wrangler secret put MJ_KEY` and `MJ_SECRET` with the API key and secret key.
+
+To set up Gmail sending:
 
 1. Make a PrintLoop Gmail account. In the Google Cloud project, enable the Gmail API and add the
    `https://www.googleapis.com/auth/gmail.send` scope to the OAuth consent screen. Keep the app

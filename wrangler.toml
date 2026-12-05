@@ -16,6 +16,7 @@ REQUIRE_HD = "0"
 #   Brevo (~300/day):  wrangler secret put BREVO_API_KEY, plus MAIL_FROM (a Brevo-verified sender)
 #   Gmail (~500/day):  wrangler secret put GMAIL_REFRESH_TOKEN, a refresh token with the gmail.send scope.
 #   GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET are optional; without them the Google sign-in client is used.
+#   Mailjet (~200/day): wrangler secret put MJ_KEY and MJ_SECRET; MAIL_FROM must be verified in Mailjet too
 
 [observability]
 enabled = true
