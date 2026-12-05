@@ -364,44 +364,15 @@ function pickSheet() {
 /* ---------- group leaderboard ---------- */
 const lbLine = (k, v) => h("div", null, h("span", null, k), h("b", null, v));
 const pl = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-async function openBoard() {
-  const seq = ++boardSeq, stale = !board || Date.now() - boardAt > 30000;
-  if (stale) boardSheet(true);
-  if (stale) {
-    const d = await run(() => api("/api/leaderboard"), 0, true);
-    // a slow reply must not reopen a sheet the user already closed, or clobber a different one
-    if (seq !== boardSeq || !sh.open || sh.querySelector("h2")?.textContent !== "Group") return;
-    if (d) { board = d; boardAt = Date.now() } else if (!board) board = { rows: [], failed: true };
-  }
-  boardSheet(false);
-}
-function boardSheet(loading) {
-  const rows = board?.rows || [], max = Math.max(1, ...rows.map(r => r.carriedPages));
+function openBoard() { boardSheet() }
+function boardSheet() {
+  const ids = Object.keys(members).sort((x, y) => (x === me.id ? -1 : y === me.id ? 1 : nm(x).localeCompare(nm(y))));
   open([
     h("h2", null, "Group"),
-    h("div", { class: "sub" }, `${group?.name || ""} \u00b7 ${Object.keys(members).length} classmates \u00b7 last 30 days`),
-    loading ? h("div", { class: "skel", style: "margin-top:16px" }) : null,
-    loading ? h("div", { class: "skel", style: "margin-top:8px" }) : null,
-    !loading && board?.failed ? h("div", { class: "warn", style: "margin-top:16px" }, "Couldn't load the leaderboard. Try again in a moment.") : null,
-    !loading && !board?.failed && !rows.length ? h("div", { class: "empty", style: "padding:24px" }, "Nothing printed yet.") : null,
-    !loading && rows.length ? h("div", { class: "lbhead" }, h("span", null, "Most carried"), h("span", null, "pages")) : null,
-    ...(loading ? [] : rows.map((r, i) => {
-      const ex = boardOpen.has(r.id), mine = r.id === me.id;
-      return h("div", { class: "lb" + (mine ? " self" : "") },
-        h("button", { class: "lbrow", "data-act": "bd", "data-id": r.id, "aria-expanded": String(ex) },
-          h("span", { class: "lbrank" + (i < 3 && r.carriedPages ? " podium" : "") }, String(i + 1)),
-          h("span", { class: "av sm", style: `--c:${col(r.id)}` }, (r.name || "?")[0]),
-          h("span", { class: "lbnm" }, r.name, mine ? h("small", null, " you") : null),
-          h("span", { class: "lbnum" }, r.carriedPages ? r.carriedPages + " pg" : "\u2014"),
-          h("span", { class: "lbchev" + (ex ? " up" : "") }, "\u203a")),
-        h("div", { class: "lbbar" }, h("i", { style: `width:${Math.round((r.carriedPages / max) * 100)}%` })),
-        ex ? h("div", { class: "lbdet" },
-          lbLine("Carried to the xerox", pl(r.carried, "job") + ` \u00b7 ${r.carriedPages} pages`),
-          lbLine("Sent for printing", pl(r.sent, "job") + ` \u00b7 ${r.sentPages} pages`),
-          r.joined ? lbLine("Extra copies joined", String(r.joined)) : null,
-          lbLine("Paid to runners", "Rs " + r.spent),
-          r.active ? lbLine("Open right now", pl(r.active, "print") + " waiting") : null) : null);
-    }))
+    h("div", { class: "sub" }, `${group?.name || ""} \u00b7 ${ids.length} classmates`),
+    h("div", { style: "margin-top:8px" }, ...ids.map(id => h("div", { class: "lb", style: "display:flex;align-items:center;gap:12px;padding:10px 0" },
+      h("span", { class: "av sm", style: `--c:${col(id)}` }, (nm(id) || "?")[0]),
+      h("span", { class: "lbnm" }, nm(id), id === me.id ? h("small", null, " you") : null)))),
   ]);
 }
 
@@ -707,7 +678,6 @@ document.addEventListener("click", async e => {
   }
   if (a === "me") return meSheet();
   if (a === "board") return openBoard();
-  if (a === "bd") { const u = t.dataset.id; boardOpen.has(u) ? boardOpen.delete(u) : boardOpen.add(u); return boardSheet(false) }
   if (a === "saveupi") { const d = await run(() => api("/api/profile", { method: "PUT", json: { ...me, upi: $("#mu").value } })); if (d) { me = d.me; close(); toast("UPI ID saved") } return }
   if (a === "logout") return logout();
   if (a === "nav") return setPage(t.dataset.p);
