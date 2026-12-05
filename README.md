@@ -47,6 +47,7 @@ with a small patch-in-place renderer (`pages/ui.js`): only the node that changed
 - `GET /api/health` — checks D1, KV and the Durable Object in one call. Hit this right after deploying.
 - `GET /api/jobs/:id/file` — readable by any member of the group, which is what makes preview-before-accept possible. Runner and owner are no longer the only ones.
 - `POST /api/ai` — the Tools → AI edit route, now actually implemented (needs `GEMINI_KEY`).
+- `POST /api/logout` — deletes the session row, so a signed-out device (or a copied token) stops working.
 - Uploads are sniffed by magic bytes; a renamed `.exe` is refused with 415.
 
 ### Bugs fixed
@@ -64,6 +65,16 @@ with a small patch-in-place renderer (`pages/ui.js`): only the node that changed
 | `state` returned an unbounded job list | `LIMIT 300` |
 | Shop PC's "Clear files" button showed while `hidden` | `[hidden]{display:none!important}` |
 | Sheet reopened while closing could close itself | Close timer cleared on open |
+| Page count trusted from the app (a 100-page file sent as `pages: 1`) | The server counts `/Type /Page` in PDFs ≤ 8 MB and never goes below the app's number |
+| Every WebSocket ticket was a KV write, against a 1,000/day free tier | Tickets are 2-minute `sessions` rows in D1, scoped to `/ws/*` |
+| Any `role` other than `phone`/`pc` joined a transfer room unauthenticated, code unspent | Two roles only; unknown roles are refused and the PC's 3 tries are claimed atomically |
+| 20 sign-in codes per hour for a whole campus behind one NAT | Per-address limit, wide per-IP budget |
+| 12 wrong codes from one campus IP blocked every runner for 5 minutes | Wrong guesses are counted against the code, not the IP |
+| A recycled email relinked a Google account | Link by email only when `google_sub IS NULL`, and say why when it is refused |
+| Jobs taken after sharing never reached the PC, then finished as printed | A code is reused only while it covers the whole run |
+| A signed-out device kept a working token for a year | `POST /api/logout` deletes the session row |
+| CDN scripts ran without integrity checks | SRI hashes on mammoth, SheetJS and pdf-lib |
+| `fails` table was created, cleaned, and never written | Removed |
 
 ## Deploy (about 10 minutes)
 
@@ -142,7 +153,8 @@ first time someone with those values signs up.
 5. Shop PC opens `https://<site>/#shop`, types the code, files stream phone → PC over WebRTC (the server only relays the handshake).
 6. Runner slides **Job done** → owner and every +1 classmate get a green **Received** → full-screen checkout → **Pay with UPI** (opens the UPI app; confirm unlocks only after returning from it) or **Pay cash**. Trust based.
 
-Pricing (one source: `bill()` in `pages/core.js`, mirrored in `src/worker.js`): original print Rs 2/page
+Pricing (one source: `bill()` in `pages/core.js`, imported by `src/worker.js` so the screen and the
+recorded amount cannot drift): original print Rs 2/page
 B&W, Rs 8 colour; every extra copy and every +1 is xerox at Rs 2 per page (one side = one page;
 colour copies Rs 8); Rs 3 runner fee, charged to the owner only.
 
@@ -152,7 +164,7 @@ colour copies Rs 8); Rs 3 runner fee, charged to the owner only.
 pages/index.html   shell + CSS
 pages/ui.js        ~60-line patch-in-place renderer (h / patch / mount / list)
 pages/app.js       feed, sheets, run, preview, checkout
-pages/core.js      pure rules, tested
+pages/core.js      pure rules, shared with the worker, tested
 pages/shop.js      loads only on #shop
 pages/tools.js     loads on Tools tap; pdf-lib from cdnjs on first use
 pages/preview.js   Word/Excel/CSV/text preview; mammoth + SheetJS from cdnjs on first use
@@ -167,7 +179,7 @@ Also auto-on while `config.js` still has the placeholder API.
 
 ```bash
 npm install          # only devDependency is better-sqlite3
-npm test             # 33 tests: pricing rules + a full API run against real SQLite
+npm test             # 42 tests: pricing rules + a full API run against real SQLite
 ```
 
 `test/auth.test.mjs` drives the whole Google flow with a stubbed token endpoint: PKCE challenge,
@@ -182,7 +194,7 @@ behind the D1 API, so the SQL — including the cap check — is the SQL that sh
 ## Notes for whoever hosts this
 
 - Everything runs on Cloudflare's free tier at classroom scale: D1 writes are the only cost, roughly one per tap after a 400 ms debounce.
-- The Durable Object holds two kinds of socket: `g:` one per group (server push only) and `d:` one per transfer code, capped at two peers.
+- The Durable Object holds two kinds of socket: `g:` one per group (server push only) and `d:` one per transfer code, capped at two peers: the runner's signed-in phone, and one shop PC that spends the code (3 tries, so a failed connection can be retried).
 - Sign-in needs one secret (`GOOGLE_CLIENT_SECRET`) and one public client id. No mail provider, no per-user cost, nothing to expire.
 - Files live in KV with a 48-hour TTL and are deleted the moment everyone has paid. Preview makes them readable by the whole group — that is the same set of people who can already take the job and download the file to print it.
 - `wrangler.toml` has `[observability] enabled = true`, so `npx wrangler tail` shows the logged errors.

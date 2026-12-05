@@ -231,6 +231,10 @@ test("PDF page count comes from the file, not from the app", { skip }, async () 
   assert.equal(api.db.prepare("SELECT pages FROM jobs WHERE id=?").get(id).pages, 4, "the app said 1, the file holds 4");
   const { id: id2 } = await postJob(api, a, { pages: 9, bytes: pdf });
   assert.equal(api.db.prepare("SELECT pages FROM jobs WHERE id=?").get(id2).pages, 9, "a higher app count is kept");
+  // a text stream that talks about pages is not a page: the scan must not bill for the words
+  const talk = new TextEncoder().encode("%PDF-1.4\n1 0 obj<</Type/Page>>endobj\n2 0 obj<</Length 44>>stream\nBT (write /Type /Page to add a page) Tj ET\nendstream endobj\n");
+  const { id: id3 } = await postJob(api, a, { pages: 1, bytes: talk });
+  assert.equal(api.db.prepare("SELECT pages FROM jobs WHERE id=?").get(id3).pages, 1, "the words in a text stream are not a page");
 });
 
 test("an Office file never keeps the type the browser sent", { skip }, async () => {
@@ -259,7 +263,45 @@ test("shop code: wrong codes are limited, right codes never are, and the PC gets
   const used = await drop(); for (let k = 0; k < 3; k++) await pc(used);
   assert.equal((await json(await pc(used))).error, "Code already used", "a 4th try is refused");
   for (let i = 0; i < 11; i++) assert.equal((await pc("000000")).status, 400);
-  assert.equal((await pc("000000")).status, 429, "guessing is still stopped");
+  assert.equal((await pc("000000")).status, 400, "the 12th wrong guess is still answered, and counted");
+  assert.equal((await pc("000000")).status, 429, "guessing one code is stopped");
+  // the point of counting per code: one mistyped digit must not lock the whole campus out of transfers
+  const fresh = await drop();
+  assert.equal((await pc(fresh)).status, 200, "a real code from the same campus IP still works");
+});
+
+test("a drop code opens only for the runner's phone and the shop PC", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id } = await postJob(api, a);
+  await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
+  const c = (await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id] } }))).code;
+  const join = (q, token) => req(api, api.ctx, `/ws/d?code=${c}${q}`, token ? { token } : {});
+
+  // an unknown role, or none at all, used to slip past both checks and join the room
+  assert.equal((await join("&role=x")).status, 400);
+  assert.equal((await join("")).status, 400);
+  // the phone has to be the runner who made the code
+  assert.equal((await join("&role=phone", a)).status, 400);
+  assert.equal((await join("&role=phone")).status, 400);
+  assert.equal(api.db.prepare("SELECT used FROM drops WHERE code=?").get(c).used, 0, "a refused join must not spend the code");
+  assert.equal((await join("&role=phone", b)).status, 200);
+
+  // the shop PC still gets its three tries, and no more
+  for (let k = 0; k < 3; k++) assert.equal((await join("&role=pc")).status, 200, "pc try " + (k + 1));
+  assert.equal((await join("&role=pc")).status, 400);
+});
+
+test("a whole class behind one campus IP can still sign in", { skip }, async () => {
+  const api = await load(), ip = { "cf-connecting-ip": "203.0.113.9" }; // one NAT for everybody, as on campus
+  for (let i = 0; i < 30; i++) {
+    const email = `s${i}@student.sfit.ac.in`;
+    const o = await json(await req(api, api.ctx, "/api/otp", { method: "POST", headers: ip, body: { email } }));
+    assert.equal(o.status, 200, `student ${i + 1} was blocked: ${o.error}`);
+    const v = await json(await req(api, api.ctx, "/api/verify", { method: "POST", headers: ip, body: { email, code: o.dev_code } }));
+    assert.equal(v.status, 200, `student ${i + 1} could not verify: ${v.error}`);
+  }
 });
 
 test("withdraw removes the job and the file", { skip }, async () => {

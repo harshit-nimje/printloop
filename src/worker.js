@@ -66,10 +66,15 @@ const looks = (b, name) => {
 };
 
 // count "/Type /Page" (not "/Pages") without turning the file into a string: ~0.65 ms per MB
+// limit: a page object the file no longer uses (an incremental update, an editor's leftover) still counts,
+// so this can read a little high. It never reads low, and the count only ever wins when it is above the app's.
 const pdfPages = b => {
   let c = 0;
   for (let i = b.indexOf(80); i > 0 && i < b.length - 5; i = b.indexOf(80, i + 1)) { // 80 = "P"
-    if (b[i + 1] !== 97 || b[i + 2] !== 103 || b[i + 3] !== 101 || b[i - 1] !== 47 || (b[i + 4] >= 65 && b[i + 4] <= 122)) continue;
+    if (b[i + 1] !== 97 || b[i + 2] !== 103 || b[i + 3] !== 101 || b[i - 1] !== 47) continue; // "/Page"
+    // skip the gap, then reject a word: "/Pages", or the words "/Page to add a page" in a text stream
+    let k = i + 4; while (b[k] === 32 || b[k] === 10 || b[k] === 13) k++;
+    if (b[k] >= 65 && b[k] <= 122) continue;
     let j = i - 2; while (b[j] === 32 || b[j] === 10 || b[j] === 13) j--;
     if (b[j] === 101 && b[j - 1] === 112 && b[j - 2] === 121 && b[j - 3] === 84 && b[j - 4] === 47) c++;
   }
@@ -171,6 +176,8 @@ export default {
           u = await env.DB.prepare("SELECT * FROM users WHERE email=? AND google_sub IS NULL").bind(email).first();
           if (u) await env.DB.prepare("UPDATE users SET google_sub=? WHERE id=?").bind(sub || null, u.id).run();
           else {
+            // the address already belongs to a different Google account: say so instead of looping on "try again"
+            if (await env.DB.prepare("SELECT id FROM users WHERE email=?").bind(email).first()) return back(env, ret, "emailtaken");
             await env.DB.prepare("INSERT OR IGNORE INTO users(id,email,google_sub,name,created) VALUES(?,?,?,?,?)").bind(rnd(8), email, sub || null, String(claims.name || "").slice(0, 40), now).run();
             u = await env.DB.prepare("SELECT * FROM users WHERE email=? AND google_sub IS ?").bind(email, sub || null).first();
           }
@@ -193,9 +200,11 @@ export default {
         return J({ token: t, me: meOut(u), needsProfile: !u.name || !u.gid });
       }
       if (p === "/api/otp" && req.method === "POST") {
-        if (await limit("otp:" + ip, 20, 3600000)) return J({ error: "Too many codes from this network. Try later." }, 429, { "retry-after": "600" });
         const e = String((await req.json()).email || "").trim().toLowerCase();
         if (!DOMAIN.test(e)) return J({ error: "Use your @student.sfit.ac.in email" }, 400);
+        // a whole class arrives behind one campus NAT, so the tight limit is per address and the IP
+        // budget only exists to stop a single machine walking through the domain
+        if (await limit("otp:" + ip, 300, 3600000)) return J({ error: "Too many codes from this network. Try later." }, 429, { "retry-after": "600" });
         const c = await env.DB.prepare("SELECT COUNT(*) n FROM otps WHERE email=? AND created>?").bind(e, now - 600000).first();
         if (c.n >= 3) return J({ error: "Too many codes. Try again in 10 minutes." }, 429);
         const code = num();
@@ -207,7 +216,8 @@ export default {
       }
       if (p === "/api/verify" && req.method === "POST") {
         const b = await req.json(), e = String(b.email || "").trim().toLowerCase();
-        if (await limit("vf:" + ip, 30, 600000)) return J({ error: "Too many tries. Wait a few minutes." }, 429);
+        if (await limit("vf:" + e, 20, 3600000)) return J({ error: "Too many tries. Wait a few minutes." }, 429);
+        if (await limit("vfip:" + ip, 600, 600000)) return J({ error: "Too many tries from this network. Wait a few minutes." }, 429);
         const o = await env.DB.prepare("SELECT rowid r,* FROM otps WHERE email=? AND exp>? ORDER BY created DESC LIMIT 1").bind(e, now).first();
         if (!o || o.tries >= 5) return J({ error: "Code expired. Ask for a new one." }, 400);
         if (o.hash !== await sha(String(b.code || "") + ":" + e)) { await env.DB.prepare("UPDATE otps SET tries=tries+1 WHERE rowid=?").bind(o.r).run(); return J({ error: "Wrong code" }, 400) }
@@ -228,12 +238,16 @@ export default {
 
       if (p === "/ws/d") {
         const code = url.searchParams.get("code") || "", role = url.searchParams.get("role");
-        // only wrong codes count: a whole college Wi-Fi or one shop PC shares an IP, and right codes must never be blocked
-        if (await recent("wsd:" + ip, 300000) >= 12) return J({ error: "Too many tries. Wait 5 minutes." }, 429);
+        // wrong guesses are counted against the code that was typed, not against the IP: a whole college
+        // shares one NAT, so an IP budget here locks every runner out over one mistyped digit
+        if (await recent("wsd:" + code, 300000) >= 12 || await recent("wsdi:" + ip, 300000) >= 60) return J({ error: "Too many tries. Wait 5 minutes." }, 429);
         const d = await env.DB.prepare("SELECT * FROM drops WHERE code=? AND exp>?").bind(code, now).first();
-        // the PC gets 3 tries per code, so a failed WebRTC connection can be retried
-        if (!d || (role === "phone" && (!me || me.id !== d.uid)) || (role === "pc" && d.used >= 3)) { await limit("wsd:" + ip, 12, 300000); return J({ error: d?.used >= 3 ? "Code already used" : "Invalid or expired code" }, 400) }
-        if (role === "pc") await env.DB.prepare("UPDATE drops SET used=used+1 WHERE code=?").bind(code).run();
+        // exactly two roles, and both are checked here: the runner's phone (signed in, owns the drop) and
+        // the shop PC (no account, so an unused code is its only credential, 3 tries so a failed WebRTC
+        // connection can be retried). Anything else used to fall through both checks and join the room.
+        const bad = !d || (role !== "phone" && role !== "pc") || (role === "phone" && (!me || me.id !== d.uid)) || (role === "pc" && d.used >= 3);
+        if (bad) { await limit("wsd:" + code, 12, 300000); await limit("wsdi:" + ip, 60, 300000); return J({ error: d?.used >= 3 ? "Code already used" : "Invalid or expired code" }, 400) }
+        if (role === "pc" && !(await env.DB.prepare("UPDATE drops SET used=used+1 WHERE code=? AND used<3").bind(code).run()).meta.changes) return J({ error: "Code already used" }, 400);
         return hub("d:" + code).fetch(new Request("https://h/ws?k=d", req));
       }
       if (p === "/ws/g") { if (!me?.gid) return J({ error: "Sign in" }, 401); return hub("g:" + me.gid).fetch(new Request("https://h/ws?k=g", req)) }

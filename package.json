@@ -1,6 +1,7 @@
 {
   "name": "printloop",
   "private": true,
+  "type": "module",
   "version": "2.2.0",
   "scripts": {
     "test": "node --test test/",

@@ -1,6 +1,6 @@
-import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind, VER } from "./core.js";
+import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind } from "./core.js";
 import { h, mount, mountAll, list } from "./ui.js";
-if (/YOUR-SUBDOMAIN/.test(API) || /[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
+if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
 
 const $ = s => document.querySelector(s);
 const sh = $("#sheet"), pvEl = $("#pv"), feedEl = $("#feed"), runEl = $("#run"), toolsEl = $("#tools"), payEl = $("#pay"), authEl = $("#auth"), runPill = $("#runpill");
@@ -16,6 +16,8 @@ const nm = id => members[id] || "Someone";
 const col = id => { let x = 0; for (const c of String(id)) x = (x * 31 + c.charCodeAt(0)) % 360; return `hsl(${x} 55% 45%)` };
 const avV = (id, c = "") => h("span", { class: "av " + c, style: `--c:${col(id)}` }, nm(id)[0] || "?");
 const myRun = () => jobs.filter(j => j.runner === me.id && j.status === "taken");
+// a shared code is reusable only while it covers exactly the jobs in the run right now
+const codeCovers = J => !!drop && drop.exp > Date.now() && (drop.ids || []).join() === J.map(x => x.id).sort().join();
 const stepperV = (v, k, id = "") => h("span", { class: "step" },
   h("button", { "data-act": k + "-", "data-id": id, "aria-label": "One less" }, "\u2212"),
   h("b", null, String(v)),
@@ -41,7 +43,7 @@ function toast(t) {
 /* ---------- auth ---------- */
 const authShow = v => { authEl.classList.add("on"); mount(authEl, h("div", null, ...v)) };
 const googleHref = () => API + "/api/auth/google/start?return=" + encodeURIComponent(location.origin + location.pathname);
-const AUTH_ERR = { badstate: "That sign-in link expired. Try again.", denied: "Sign-in cancelled.", domain: "Use your @student.sfit.ac.in Google account.", unverified: "Google hasn\u2019t verified that email address.", token: "Google sign-in failed. Try again.", nogoogle: "Google sign-in isn\u2019t set up on this deployment." };
+const AUTH_ERR = { badstate: "That sign-in link expired. Try again.", denied: "Sign-in cancelled.", domain: "Use your @student.sfit.ac.in Google account.", unverified: "Google hasn\u2019t verified that email address.", token: "Google sign-in failed. Try again.", emailtaken: "That college address is already linked to a different Google account. Ask your class admin.", nogoogle: "Google sign-in isn\u2019t set up on this deployment." };
 const authStart = (err = "") => authShow([
   h("div", { class: "av", style: "--c:var(--accent);width:56px;height:56px;font-size:24px" }, "P"),
   h("h2", { style: "font-size:28px;font-weight:600" }, "PrintLoop"),
@@ -135,13 +137,16 @@ const kick = () => { clearTimeout(rt); rt = setTimeout(refresh, 260) };
 async function connect() {
   if (ws || !token) return;
   let t = "";
-  try { t = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { online = false; syncHead(); return setTimeout(connect, 4000) }
+  try { t = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { online = false; syncHead(); return setTimeout(connect, backoff()) }
   ws = new WebSocket(WSB + "/ws/g?t=" + encodeURIComponent(t));
-  ws.onopen = () => { online = true; syncHead() };
+  ws.onopen = () => { wsTries = 0; online = true; syncHead() };
   ws.onmessage = e => { let ev; try { ev = JSON.parse(e.data) } catch (_) { return } kick(); notify(ev) };
-  ws.onclose = () => { ws = null; online = false; syncHead(); if (token) setTimeout(connect, 1200 + Math.random() * 2500) };
+  ws.onclose = () => { ws = null; online = false; syncHead(); if (token) setTimeout(connect, backoff()) };
   ws.onerror = () => { };
 }
+// a phone in a pocket with no signal used to retry every ~2 s all day: back off to 30 s and stay there
+let wsTries = 0;
+const backoff = () => Math.min(30000, 1200 * 2 ** Math.min(++wsTries, 5)) + Math.random() * 800;
 function notify(ev) {
   if (!me || ev.actor === me.id) return;
   const g = ev.k === "gone" && jobs.find(x => x.id === ev.id); if (g?.wants?.[me.id]) return toast(`${nm(g.owner)} withdrew ${g.file}`);
@@ -390,7 +395,7 @@ const meSheet = () => open([
   h("button", { class: "big", style: "margin-top:16px", "data-act": "saveupi" }, "Save"),
   h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "logout" }, "Sign out"),
   h("a", { class: "sub", style: "display:block;text-align:center;margin-top:16px", href: "#shop" }, "Open shop PC view"),
-  h("div", { class: "sub", style: "text-align:center;margin-top:8px;opacity:.7" }, "PrintLoop v" + VER),
+  h("div", { class: "sub", style: "text-align:center;margin-top:8px;opacity:.7" }, "PrintLoop v" + (cfg?.ver || "")),
 ]);
 
 /* ---------- panels ---------- */
@@ -403,7 +408,7 @@ const hidePay = () => { clearTimeout(pay?.t); if (!popLayer("pay")) { pay = null
 
 /* ---------- run page ---------- */
 function runV() {
-  const J = myRun(), pg = J.reduce((a, j) => a + j.pages * T(j), 0), sum = J.reduce((a, j) => a + cost(j), 0), live = drop && drop.exp > Date.now();
+  const J = myRun(), pg = J.reduce((a, j) => a + j.pages * T(j), 0), sum = J.reduce((a, j) => a + cost(j), 0), live = codeCovers(J);
   return [
     h("header", { class: "top" },
       h("button", { class: "ib", "data-act": "back", "aria-label": "Back" }, BACK),
@@ -507,6 +512,8 @@ async function previewJob(id) {
     if (!r) throw new Error("File expired. Ask " + nm(j.owner) + " to repost.");
     const blob = await r.blob(), url = URL.createObjectURL(blob);
     pvCache.set(id, { url, blob });
+    // keep the last three previews; a phone holding ten 20 MB scans will lose the tab
+    while (pvCache.size > 3) { const [k, v] = pvCache.entries().next().value; URL.revokeObjectURL(v.url); pvCache.delete(k) }
     await pvPaint(seq, { name: j.file, pages: j.pages, url, blob });
   } catch (e) { if (seq === pvSeq) pvShell({ name: j.file, error: e.message || "Couldn\u2019t open the file" }) }
 }
@@ -594,12 +601,11 @@ async function startSender(files) {
       pc.onconnectionstatechange = () => { if (pc.connectionState === "failed" && drop) { drop.exp = 0; w.close(); setSt("Connection blocked \u00b7 switch to mobile data, then Share again") } }; // the PC already spent the code, so a retry needs a new one
       dc.onopen = () => sendAll(dc, files, pc.sctp?.maxMessageSize); await pc.setLocalDescription(await pc.createOffer()); w.send(JSON.stringify({ t: "sdp", d: pc.localDescription }));
     } else if (m.t === "sdp" && pc) await pc.setRemoteDescription(m.d);
-    else if (m.t === "ice" && pc) try { await addCand(pc, m.c) } catch (_) { }
+    else if (m.t === "ice" && pc) try { await pc.addIceCandidate(m.c) } catch (_) { }
     else if (m.t === "left") setSt("PC disconnected");
   };
   w.onerror = () => setSt("Couldn\u2019t reach server"); w.onopen = () => setSt("Waiting for the PC\u2026");
 }
-const addCand = (pc, c) => pc.addIceCandidate(c);
 
 /* ---------- actions ---------- */
 const post = (id, a, json = {}) => api(`/api/jobs/${id}/${a}`, { method: "POST", json });
@@ -668,13 +674,16 @@ document.addEventListener("click", async e => {
     return;
   }
   if (a === "share") {
-    if (drop && drop.exp > Date.now()) return codeSheet();
+    // a live code is only reusable when it already covers the whole run. A job taken after sharing was
+    // never sent, and finishing the run still marks every taken job printed — so share again instead.
+    if (codeCovers(myRun())) return codeSheet();
+    if (drop?.ws) { drop.ws.close(); drop = null }
     toast("Preparing files\u2026");
     const files = [], missing = [];
     await Promise.all(myRun().map(async x => { const r = x.hasfile ? await getFile(x.id) : null, buf = r && await r.arrayBuffer().catch(() => null); buf ? files.push({ j: x, buf }) : missing.push(x.file) })); // parallel: the code shows after the slowest file, not the sum
     if (!files.length) return toast("No files left to send. Ask owners to repost.");
     const d = await run(() => api("/api/drops", { method: "POST", json: { ids: files.map(f => f.j.id) } })); if (!d) return;
-    drop = { code: d.code, exp: d.exp, status: "Waiting for the PC\u2026" };
+    drop = { code: d.code, exp: d.exp, ids: myRun().map(x => x.id).sort(), status: "Waiting for the PC\u2026" };
     startSender(files); codeSheet();
     if (missing.length) toast("Skipped, file expired: " + missing.join(", "));
     return;
