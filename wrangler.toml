@@ -12,6 +12,11 @@ GOOGLE_CLIENT_ID = "1095108634062-q8m0884d3kjuedu3l441m5o5a00neu0c.apps.googleus
 # "1" = only accounts Google itself hosts for the college (Workspace); "0" = any verified @student.sfit.ac.in Google account
 REQUIRE_HD = "0"
 
+# Email codes try each sender in turn (src/worker.js SENDERS); one without its secrets is skipped.
+#   Brevo (~300/day):  wrangler secret put BREVO_API_KEY, plus MAIL_FROM (a Brevo-verified sender)
+#   Gmail (~500/day):  wrangler secret put GMAIL_REFRESH_TOKEN, a refresh token with the gmail.send scope.
+#   GMAIL_CLIENT_ID / GMAIL_CLIENT_SECRET are optional; without them the Google sign-in client is used.
+
 [observability]
 enabled = true
 

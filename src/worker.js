@@ -51,6 +51,27 @@ const cost = j => costOf(row(j));
 // database needs no schema change; it is stripped before anything leaves the server.
 const paysOf = r => { try { const p = JSON.parse(r.pays || "{}"), d = +p._done || null; delete p._done; return [p, d] } catch { return [{}, null] } };
 const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, created: r.created, upi: r.status === "printed" && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
+/* ---- code email: try each free sender in turn, so one provider's daily cap (Brevo 300, Gmail ~500) isn't the app's.
+   A sender without its secrets is skipped. ---- */
+const SENDERS = [
+  ["brevo", env => env.BREVO_API_KEY, (env, to, subject, text) => fetch("https://api.brevo.com/v3/smtp/email", { method: "POST", headers: { "api-key": env.BREVO_API_KEY, "content-type": "application/json" }, body: JSON.stringify({ sender: { email: env.MAIL_FROM, name: "PrintLoop" }, to: [{ email: to }], subject, textContent: text }) })],
+  // Gmail API as the account that granted the refresh token (gmail.send scope); the client defaults to the sign-in one
+  ["gmail", env => env.GMAIL_REFRESH_TOKEN, async (env, to, subject, text) => {
+    const t = await fetch(GOOGLE_TOKEN, { method: "POST", body: new URLSearchParams({ client_id: env.GMAIL_CLIENT_ID || env.GOOGLE_CLIENT_ID, client_secret: env.GMAIL_CLIENT_SECRET || env.GOOGLE_CLIENT_SECRET, refresh_token: env.GMAIL_REFRESH_TOKEN, grant_type: "refresh_token" }) });
+    if (!t.ok) return t;
+    const raw = b64u(enc.encode(`To: ${to}\r\nSubject: ${subject}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${text}`));
+    return fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { authorization: "Bearer " + (await t.json()).access_token, "content-type": "application/json" }, body: JSON.stringify({ raw }) });
+  }],
+];
+async function sendCode(env, to, code) {
+  const subject = code + " is your PrintLoop code", text = `Your PrintLoop code is ${code}. It expires in 10 minutes. If you didn't ask for it, ignore this email.`;
+  for (const [name, ready, send] of SENDERS) {
+    if (!ready(env)) continue;
+    try { const r = await send(env, to, subject, text); if (r.ok) return true; console.error(name, r.status, await r.text().catch(() => "")) }
+    catch (err) { console.error(name, err) }
+  }
+  return false;
+}
 const meOut = u => ({ id: u.id, email: u.email, name: u.name, upi: u.upi, branch: u.branch, yr: u.yr, sec: u.sec, gid: u.gid });
 
 // sniff the first bytes so a renamed .exe can't sit in KV wearing a .pdf hat
@@ -213,8 +234,7 @@ export default {
         const code = num();
         await env.DB.prepare("INSERT INTO otps(email,hash,exp,created) VALUES(?,?,?,?)").bind(e, await sha(code + ":" + e), now + 600000, now).run();
         if (env.DEV_OTP === "1") return J({ ok: true, dev_code: code });
-        const r = await fetch("https://api.brevo.com/v3/smtp/email", { method: "POST", headers: { "api-key": env.BREVO_API_KEY, "content-type": "application/json" }, body: JSON.stringify({ sender: { email: env.MAIL_FROM, name: "PrintLoop" }, to: [{ email: e }], subject: code + " is your PrintLoop code", textContent: `Your PrintLoop code is ${code}. It expires in 10 minutes. If you didn't ask for it, ignore this email.` }) });
-        if (!r.ok) { console.error("brevo", r.status, await r.text().catch(() => "")); return J({ error: "Couldn't send the email. Try again." }, 502) }
+        if (!await sendCode(env, e, code)) return J({ error: "Couldn't send the email. Try again." }, 502);
         return J({ ok: true });
       }
       if (p === "/api/verify" && req.method === "POST") {
