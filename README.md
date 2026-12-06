@@ -113,6 +113,25 @@ No OAuth client yet? Leave `GOOGLE_CLIENT_ID` empty and the app serves the email
 instead (set `BREVO_API_KEY` + `MAIL_FROM`, or `DEV_OTP = "1"` to see the code as a toast). Turn
 `DEV_OTP` back to `"0"` before real use.
 
+With Google on, the sign-in screen still offers "Use an email code instead". Codes go out through
+Brevo first (~300/day free), then the Gmail API (~500/day free), then Mailjet (~200/day free): each
+one is tried only when the one before fails or hits its cap. A sender with no secrets is skipped.
+
+Mailjet: make a free account, verify the `MAIL_FROM` address as a sender, then
+`npx wrangler secret put MJ_KEY` and `MJ_SECRET` with the API key and secret key.
+
+To set up Gmail sending:
+
+1. Make a PrintLoop Gmail account. In the Google Cloud project, enable the Gmail API and add the
+   `https://www.googleapis.com/auth/gmail.send` scope to the OAuth consent screen. Keep the app
+   **In production**: in Testing mode, refresh tokens die after 7 days.
+2. Add `https://developers.google.com/oauthplayground` as a redirect URI on the OAuth client.
+3. In the [OAuth Playground](https://developers.google.com/oauthplayground), tick "Use your own
+   OAuth credentials", authorize `gmail.send` while signed in as the PrintLoop Gmail account, and
+   exchange the code for tokens.
+4. `npx wrangler secret put GMAIL_REFRESH_TOKEN` with the refresh token. The sign-in client is
+   reused; set `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` only if you made a separate client.
+
 Google does not need a Workspace tenant: students can create a Google account on their college
 address once and Google verifies it. If SFIT *does* run Workspace, set `REQUIRE_HD = "1"` and only
 accounts Google itself hosts for the college are accepted.

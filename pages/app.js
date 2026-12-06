@@ -51,7 +51,8 @@ const authStart = (err = "") => authShow([
   h("h2", { style: "font-size:28px;font-weight:600" }, "PrintLoop"),
   h("div", { class: "sub" }, "Print pooling for SFIT. Sign in with your college account."),
   h("a", { class: "big", href: googleHref(), "data-act": "gosignin", style: "margin-top:8px" }, "Continue with college Google"),
-  h("div", { class: "sub" }, "Only @student.sfit.ac.in accounts. No passwords, no codes."),
+  h("button", { class: "big ghost", "data-act": "reemail" }, "Use an email code instead"),
+  h("div", { class: "sub" }, "Only @student.sfit.ac.in accounts. No passwords."),
   err ? h("div", { class: "warn" }, err) : null,
 ]);
 const authEmail = (err = "") => authShow([
@@ -61,6 +62,7 @@ const authEmail = (err = "") => authShow([
   h("input", { type: "text", id: "em", placeholder: "you@student.sfit.ac.in", inputmode: "email", autocapitalize: "off", autocomplete: "email" }),
   h("button", { class: "big", "data-act": "otp" }, "Send code"),
   h("div", { class: "sub" }, "We\u2019ll email you a 6-digit code. No passwords."),
+  cfg?.auth === "google" ? h("a", { class: "big ghost", href: googleHref() }, "Continue with college Google") : null,
   err ? h("div", { class: "warn" }, err) : null,
 ]);
 const authCode = email => authShow([

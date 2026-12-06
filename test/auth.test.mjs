@@ -169,3 +169,38 @@ test("exchange rejects anything that is not a handoff code", { skip }, async () 
     assert.equal(r.status, 400, code);
   }
 });
+
+test("email code falls back Brevo, Gmail, Mailjet in turn, and 502s when every sender fails", { skip }, async () => {
+  const { env, ctx } = makeEnv({ devOtp: "0" });
+  Object.assign(env, { BREVO_API_KEY: "k", MAIL_FROM: "a@b.c", GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "cs", GMAIL_REFRESH_TOKEN: "rt", MJ_KEY: "mk", MJ_SECRET: "ms" });
+  const api = { default: (await import("../src/worker.js")).default, env, ctx };
+  const real = globalThis.fetch, hits = [];
+  let gmailOk = true, mjOk = true;
+  globalThis.fetch = async (u, o) => {
+    const s = String(u); hits.push(s);
+    if (s.includes("brevo")) return new Response("daily limit", { status: 429 });
+    if (s.includes("oauth2.googleapis.com")) { assert.match(String(o.body), /refresh_token=rt/); return Response.json({ access_token: "at" }) }
+    if (s.includes("gmail.googleapis.com")) {
+      assert.equal(o.headers.authorization, "Bearer at");
+      const mime = Buffer.from(JSON.parse(o.body).raw, "base64url").toString();
+      assert.match(mime, /^To: z@student\.sfit\.ac\.in\r\nSubject: \d{6} is your PrintLoop code/);
+      return new Response("{}", { status: gmailOk ? 200 : 500 });
+    }
+    if (s.includes("api.mailjet.com")) {
+      assert.equal(o.headers.authorization, "Basic " + btoa("mk:ms"));
+      assert.equal(JSON.parse(o.body).Messages[0].To[0].Email, "z@student.sfit.ac.in");
+      return new Response("{}", { status: mjOk ? 200 : 401 });
+    }
+    return real(u, o);
+  };
+  try {
+    const ok = await json(await req(api, ctx, "/api/otp", { method: "POST", body: { email: "z@student.sfit.ac.in" } }));
+    assert.equal(ok.status, 200); assert.equal(ok.dev_code, undefined);
+    assert.deepEqual(hits.map(h => new URL(h).hostname), ["api.brevo.com", "oauth2.googleapis.com", "gmail.googleapis.com"]);
+    gmailOk = false; hits.length = 0;
+    assert.equal((await json(await req(api, ctx, "/api/otp", { method: "POST", body: { email: "z@student.sfit.ac.in" } }))).status, 200);
+    assert.equal(new URL(hits.at(-1)).hostname, "api.mailjet.com");
+    mjOk = false;
+    assert.equal((await json(await req(api, ctx, "/api/otp", { method: "POST", body: { email: "z@student.sfit.ac.in" } }))).status, 502);
+  } finally { globalThis.fetch = real }
+});
