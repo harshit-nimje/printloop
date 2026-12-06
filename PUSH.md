@@ -1,4 +1,4 @@
-# Web Push — prototype 1
+# Web Push — prototype 1 (v4.0)
 
 Notifications that reach a student with the site closed. Nothing here changes how the app behaves today: with
 no VAPID secrets set, `pushReady()` is false, `/api/config` returns `push: null`, the client never asks for
