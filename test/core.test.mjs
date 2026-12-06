@@ -13,3 +13,12 @@ test("bill: +1 classmate pays xerox only, Rs2 per page, no fee", () => assert.eq
 test("bill: colour copies use the colour rate", () => assert.equal(bill(j({ colour: true, wants: { a: 1 } }), "a").total, 80));
 test("bill: a shop order is one line at its fixed amount, not pages x rate", () => { const o = j({ amt: 52, pages: 1 }); assert.equal(bill(o, "o").total, 52); assert.equal(bill(o, "o").ls.length, 1); assert.equal(cost(o), 52) });
 test("everyone's bills add up to cost()", () => { const x = j({ copies: 2, wants: { a: 1, b: 2 }, colour: true }); assert.equal(payers(x).reduce((s, u) => s + bill(x, u).total, 0), cost(x)) });
+test("overdue: stale 12h past due, deleted 3 days past due, only while open", async () => {
+  const { stale, goneAt, KEEP } = await import("../pages/core.js");
+  const n = 1e12, h = 36e5;
+  assert.equal(stale({ status: "open", due: n - 11 * h }, n), false, "11h late is not stale yet");
+  assert.equal(stale({ status: "open", due: n - 13 * h }, n), true);
+  assert.equal(stale({ status: "taken", due: n - 50 * h }, n), false, "a job in someone's run is never stale");
+  assert.equal(goneAt({ due: n }), n + KEEP);
+  assert.equal(KEEP, 3 * 24 * h);
+});

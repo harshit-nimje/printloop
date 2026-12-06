@@ -1,9 +1,10 @@
 import { startScan } from "./scan.js";
-import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind, left } from "./core.js";
+import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind, left, stale, goneAt } from "./core.js";
 import { h, mount, mountAll, list, fileIco } from "./ui.js";
 if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
 
 const $ = s => document.querySelector(s);
+let pcMod = null, pcNew = 0; // the shop PC layer, once this tab has opened it
 const sh = $("#sheet"), pvEl = $("#pv"), feedEl = $("#feed"), runEl = $("#run"), toolsEl = $("#tools"), cartEl = $("#cart"), payEl = $("#pay"), authEl = $("#auth"), runPill = $("#runpill");
 const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M15 5l-7 7 7 7" }));
 const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z" }), h("circle", { cx: 12, cy: 12, r: 3 }));
@@ -44,7 +45,8 @@ function toast(t) {
 }
 
 /* ---------- auth ---------- */
-const authShow = v => { authEl.classList.add("on"); mount(authEl, h("div", null, ...v)) };
+// on the shop PC the sign-in screen sits over a live shop screen: always offer the way back to it
+const authShow = v => { authEl.classList.add("on"); mount(authEl, h("div", null, ...v, pcMod ? h("button", { class: "big ghost", "data-act": "shoppc", style: "margin-top:8px" }, "Back to Shop PC") : null)) };
 const googleHref = () => API + "/api/auth/google/start?return=" + encodeURIComponent(location.origin + location.pathname);
 const AUTH_ERR = { badstate: "That sign-in link expired. Try again.", denied: "Sign-in cancelled.", domain: "Use your @student.sfit.ac.in Google account.", unverified: "Google hasn\u2019t verified that email address.", token: "Google sign-in failed. Try again.", emailtaken: "That college address is already linked to a different Google account. Ask your class admin.", nogoogle: "Google sign-in isn\u2019t set up on this deployment." };
 const authStart = (err = "") => authShow([
@@ -157,6 +159,7 @@ function notify(ev) {
   const g = ev.k === "gone" && jobs.find(x => x.id === ev.id); if (g?.wants?.[me.id]) return toast(`${nm(g.owner)} withdrew ${g.file}`);
   const a = nm(ev.actor), plus = jobs.find(x => x.id === ev.id)?.wants?.[me.id]; let t = "";
   if (ev.owner === me.id || plus) t = ev.k === "wants" && ev.owner !== me.id ? "" : ({ take: `${a} accepted ${ev.file}`, printing: `${a} is printing ${ev.file}`, printed: `${ev.file} printed \u00b7 collect from ${a}`, cancel: `${a} cancelled \u00b7 ${ev.file} is back in the queue`, expired: `${ev.file} is back in the queue \u00b7 ${a} ran out of time`, wants: `More copies requested for ${ev.file}` }[ev.k] || "");
+  if (ev.k === "removed" && ev.owner === me.id) t = `Removed: ${ev.file} (3 days overdue)`;
   if (ev.runner === me.id && ev.k === "paid") t = `${a} paid Rs ${ev.amt} ${ev.mode === "cash" ? "in cash" : "by UPI"} \u00b7 ${ev.file}`;
   if (t) { toast(t); flash = ev.id; sync() }
 }
@@ -171,6 +174,12 @@ function tlV(j) {
 }
 function actionV(j) {
   const mine = j.owner === me.id, id = j.id;
+  if (j.status === "open" && mine && stale(j)) {
+    const hrs = Math.max(1, Math.round((goneAt(j) - Date.now()) / 36e5));
+    return [h("span", { class: "status" }, `Overdue · deleted in ${hrs < 48 ? hrs + "h" : Math.round(hrs / 24) + "d"}`),
+      h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Remove"),
+      h("button", { class: "act", "data-act": "renew", "data-id": id }, "Renew")];
+  }
   if (isOrder(j) && j.status !== "printed") {
     // you buy the whole cart or nothing: no +1 copies, no page stepper. A printed order falls through
     // to the shared printed block, because that is where the pay button lives.
@@ -233,7 +242,9 @@ function cardV(j) {
 }
 function syncFeed() {
   const items = []; let last = "";
-  const live = jobs.filter(j => j.status !== "paid"), done = jobs.filter(j => j.status === "paid");
+  // other people's stale prints fold away like finished ones; your own stay up top so you can act on them
+  const old = j => stale(j) && j.owner !== me.id;
+  const live = jobs.filter(j => j.status !== "paid" && !old(j)), done = jobs.filter(j => j.status === "paid"), quiet = jobs.filter(old);
   for (const j of live.slice().sort((a, b) => a.due - b.due)) {
     const b = bucket(j); if (b !== last) { items.push({ k: "s:" + b, v: h("div", { class: "sep" }, b) }); last = b }
     items.push({ k: "j:" + j.id, v: cardV(j) });
@@ -242,6 +253,9 @@ function syncFeed() {
   if (done.length) items.push({ k: "s:done", v: h("details", { class: "cmp" },
     h("summary", null, h("span", null, "Completed"), h("em", null, String(done.length))),
     h("div", { class: "cmpl" }, ...done.sort((a, b) => (b.done || 0) - (a.done || 0)).map(j => cardV(j)))) });
+  if (quiet.length) items.push({ k: "s:stale", v: h("details", { class: "cmp" },
+    h("summary", null, h("span", null, "Overdue"), h("em", null, String(quiet.length))),
+    h("div", { class: "cmpl" }, ...quiet.sort((a, b) => a.due - b.due).map(j => cardV(j)))) });
   if (!items.length) items.push({ k: "s:empty", v: h("div", { class: "empty" }, h("div", null, "No prints queued."), h("div", null, "Add one.")) });
   list(feedEl, items);
 }
@@ -832,6 +846,8 @@ document.addEventListener("click", async e => {
     }
     clearTimeout(p.t); payStep("done"); renderPay(); return refresh();
   }
+  if (a === "shoppc") { location.hash = "#shop"; return }
+  if (a === "renew") { t.disabled = true; const d = await run(() => post(id, "renew")); t.disabled = false; if (d) { await refresh(); toast("Renewed · due in 24h") } return }
   if (a === "wd") { await run(() => api("/api/jobs/" + id, { method: "DELETE" })); await refresh(); return toast("Withdrawn") }
   if (j && /^m[c][+-]$|^w[c][+-]$/.test(a)) return bump(j, a.slice(0, 2), a[2] === "+" ? 1 : -1);
 });
@@ -895,8 +911,25 @@ document.addEventListener("visibilitychange", () => {
   if (pay?.step === "upi") { if (document.hidden) pay.left = true; else if (pay.left) unlock() }
   if (!document.hidden && me) kick();
 });
+/* ---------- shop PC <-> class feed: one tab, both alive, no reload ---------- */
+async function toShop(on) {
+  if (on && !pcMod) {
+    pcMod = await import("./shop.js");
+    pcMod.shopView({
+      preview: (blob, name, pages) => previewFile(new File([blob], name, { type: blob.type }), pages),
+      onFile: () => { if ($("#shoppc")?.hidden) { pcNew++; syncPcBtn(); toast(`Shop PC \u00b7 ${pcNew} new file${pcNew === 1 ? "" : "s"}`) } },
+    });
+  }
+  pcMod?.showShop(on);
+  if (on) { pcNew = 0; syncPcBtn(); return }
+  syncPcBtn();
+  if (!me) start(); // first visit to the class side on this tab, or redraw sign-in with "Back to Shop PC"
+}
+const syncPcBtn = () => { const b = $("#pcbtn"); if (!b) return; b.hidden = !pcMod; b.textContent = pcNew ? `Shop PC \u00b7 ${pcNew}` : "Shop PC" };
 addEventListener("hashchange", async () => {
-  if (location.hash === "#shop" || location.hash === "") return location.reload();
+  if (location.hash === "#shop") return toShop(true);
+  if (location.hash === "" && pcMod) return toShop(false);
+  if (location.hash === "") return location.reload();
   const h = new URLSearchParams(location.hash.slice(1));
   if ((h.has("login") || h.has("autherr")) && !(await finishLogin(h))) start();
 });
@@ -905,7 +938,7 @@ addEventListener("online", () => { toast("Back online"); kick(); if (!ws) connec
 setInterval(() => { if (me && !document.hidden && !sh.open && !pay) refresh() }, 45000);
 try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { }) } catch (_) { } // private mode can throw here; never take the app down with it
 (async () => {
-  if (location.hash === "#shop") return (await import("./shop.js")).shopView();
+  if (location.hash === "#shop") return toShop(true);
   const h = new URLSearchParams(location.hash.slice(1));
   if ((h.has("login") || h.has("autherr")) && await finishLogin(h)) return;
   start();

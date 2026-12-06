@@ -21,6 +21,7 @@ Everything below is served by the single Worker in `src/worker.js`. Bindings: `D
 | POST | `/api/jobs` | session | multipart: `meta` JSON + `file` |
 | GET | `/api/jobs/:id/file` | session | file bytes, any member of the group |
 | DELETE | `/api/jobs/:id` | session | withdraw an open job (owner only) |
+| POST | `/api/jobs/:id/renew` | session | owner, open job: due again in 24 h, file kept until 3 days past the new due |
 | POST | `/api/jobs/:id/:act` | session | `take`, `release`, `printed`, `paid`, `copies`, `wants` |
 | POST | `/api/jobs/batch` | session | `{act, ids}` for a whole run in one call |
 | POST | `/api/drops` | session | 6-digit transfer code, 5 minutes |

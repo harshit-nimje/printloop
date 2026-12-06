@@ -14,6 +14,8 @@ let jobs = [
   mk("a5", "u1", "Lab_Report_Exp4.pdf", 9, 2, { copies: 2, note: "Spiral bind if possible" }),
   mk("a6", "u4", "Viva_Questions.docx", 3, 6, { note: "Word doc, check the preview" }),
   mk("a7", "u2", "Marks_Sheet.csv", 1, 8, { note: "CSV of the class list" }),
+  mk("a9", "u1", "Old_Lab_Notes.pdf", 5, -30, { note: "Overdue: shows Remove / Renew" }),
+  mk("a10", "u3", "Seminar_Slides.pdf", 8, -20),
   mk("a8", "u1", "Viva_Answers.pdf", 6, -2, { status: "paid", runner: "u4", amt: 15, hasfile: false, pays: { u1: { a: 15, m: "upi" }, _done: now() - 2 * H } }),
   mk("a9", "u1", "Old_Submission.pdf", 4, -30, { status: "paid", runner: "u2", amt: 11, hasfile: false, pays: { u1: { a: 11, m: "cash" }, _done: now() - 26 * H } }),
 ];
@@ -69,6 +71,7 @@ async function route(p, o = {}) {
     const rows = [...st.values()].sort((a, b) => b.carriedPages - a.carriedPages || b.sentPages - a.sentPages || a.name.localeCompare(b.name));
     return R({ since: now() - 30 * 864e5, rows });
   }
+  if (p === "/api/pair") return R(m === "POST" ? { code: "246810", exp: now() + 6e5 } : { peers: 1, exp: now() + 6e5 }); // demo shop PC: no real room
   if (p === "/api/drops") return R({ code: String(100000 + Math.floor(Math.random() * 899999)), exp: now() + 3e5 });
   if (p === "/api/jobs" && m === "POST") {
     const mt = JSON.parse(b.get("meta")), id = "d" + Math.random().toString(36).slice(2, 7);
@@ -89,6 +92,7 @@ async function route(p, o = {}) {
     return new Response(PDF(), { headers: { "content-type": "application/pdf" } });
   }
   if ((x = p.match(/^\/api\/jobs\/(\w+)$/)) && m === "DELETE") { jobs = jobs.filter(j => j.id !== x[1]); emit({ k: "gone", id: x[1], actor: "u1" }); return R({ ok: true }) }
+  if ((x = p.match(/^\/api\/jobs\/(\w+)\/renew$/))) { const j = jobs.find(y => y.id === x[1]); if (!j) return R({ error: "Not found" }, 404); j.due = now() + 24 * H; j.created = now(); emit({ k: "renew", id: j.id, actor: "u1" }); return R({ ok: true }) }
   if ((x = p.match(/^\/api\/jobs\/(\w+)\/(take|release|printed|paid|copies|wants)$/))) {
     const j = jobs.find(v => v.id === x[1]); if (!j) return R({ error: "Not found" }, 404); const a = x[2];
     if (a === "take") { if (j.status !== "open") return R({ error: "Someone already took it" }, 409); const mine = jobs.filter(v => v.runner === "u1" && v.status === "taken").reduce((s, v) => s + cost(v), 0); if (mine + cost(j) > 200) return R({ error: "Run cap is Rs 200" }, 400); Object.assign(j, { status: "taken", runner: "u1" }) }

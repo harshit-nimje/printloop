@@ -93,6 +93,7 @@ a{color:var(--accent)}
 .okmark{width:72px;height:72px;border-radius:99px;background:var(--dbg);color:var(--done);display:grid;place-items:center;font-size:36px;animation:pop .4s var(--ease)}
 @keyframes pop{from{transform:scale(.4);opacity:0}}
 a.big{display:flex;align-items:center;justify-content:center;text-decoration:none}
+#shoppc{position:absolute;inset:0;z-index:8;background:var(--bg);display:flex;flex-direction:column;overflow:hidden}#shoppc[hidden]{display:none}
 #auth{position:absolute;inset:0;z-index:8;padding:48px 16px 24px;gap:12px;overflow-y:auto;background:var(--bg);display:none;flex-direction:column}
 #auth.on{display:flex;animation:cardIn .2s var(--ease)}
 #auth>div{display:flex;flex-direction:column;gap:12px}
@@ -321,6 +322,7 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
       <p><span class="live"></span><span id="meta"></span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></p>
     </div>
     <span class="sp"></span>
+    <button class="act ghost" id="pcbtn" data-act="shoppc" hidden>Shop PC</button>
     <button class="ib" data-act="theme" aria-label="Switch theme"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
   </header>
   <main id="feed"></main>

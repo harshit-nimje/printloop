@@ -44,7 +44,9 @@ or cash. No money passes through PrintLoop.
 
 1. **Sign in** with the `@student.sfit.ac.in` Google account → name, UPI, branch, year, div. No mail,
    no code to type, device stays signed in for a year.
-2. **Post a file** — stored in KV, auto-deleted after 48 h and the moment everyone has paid.
+2. **Post a file** — stored in KV until its job is deleted (3 days past due), or the moment everyone has paid.
+   12 h past due the owner gets **Remove** or **Renew** (due again in 24 h); 3 days past due an untaken
+   print is deleted with its file. Classmates see overdue prints folded under "Overdue".
 3. **Anyone in the class can preview** a posted file before taking it.
 4. **A runner takes jobs** (atomic claim, no double-take, Rs 200 cap) and taps *Send to PC*, then scans the QR on the shop PC (or types its six digits).
 5. **Pair with the shop PC** — the PC shows a QR and six digits, the phone scans or types them. Files
@@ -71,11 +73,15 @@ or cash. No money passes through PrintLoop.
 - Files arrive with owner, pages, copies and colour on each card. Per file: copies stepper, page range,
   **Print** (copies and range are baked into a fresh PDF; colour and 2-sided are the printer driver's).
   "Print all" merges the lot. "Clear · next runner" gets a fresh code; it also happens after 10 minutes.
+- **Preview** shows each file exactly as it will print (copies and range applied); Word and Excel as sent.
+- **Class feed** switches to the class page in the same tab and back with **Shop PC**; the code, the room
+  and the received files stay. The PC needs no account: the class side just asks to sign in, with a way back.
 
 **Everyone**
 - **Tools** (10, all client-side): fit on sheet, merge, pick pages, remove pages, rotate, page
   numbers, watermark, images → PDF, clean scan, passport photos.
-- **Leaderboard** — pages carried and money collected, per classmate.
+- **Leaderboard** — pages carried and money collected, per classmate. Paid jobs are deleted a day after
+  the last payment, so it only counts jobs still in the database.
 
 ## Money rules
 
@@ -121,7 +127,7 @@ pages/index.html     shell + CSS
 pages/ui.js          ~60-line patch-in-place renderer (h / patch / mount / list)
 pages/app.js         feed, sheets, run, checkout
 pages/core.js        pure rules — imported by the browser *and* the worker
-pages/shop.js        the shop PC end (loads only on #shop)
+pages/shop.js        the shop PC end (loads on #shop, a layer over the class app)
 pages/tools.js       the 10 PDF tools (loads on first use)
 pages/preview.js     Word/Excel/CSV/text preview (mammoth + SheetJS on first use)
 pages/_headers       security headers for Pages
@@ -138,7 +144,7 @@ Nothing is bundled. The browser loads `core.js`, `ui.js` and `app.js` (≈29 KB 
   over an account. Email codes remain a fallback but cannot open a Google-linked account.
 - **Membership** — `roster(email, gid)`. The roster decides; without a row, a class is chosen once.
 - **Sessions** — 1 year, revocable with `POST /api/logout`, never accepted in a URL.
-- **Files** — group-scoped, magic-byte sniffed, 48 h TTL, deleted on payment.
+- **Files** — group-scoped, magic-byte sniffed, live until 3 days past due (renew extends), deleted on payment.
 - **Transfers** — a 6-digit code with two roles only (the runner's signed-in phone, and the first shop PC
   socket, since the code sits on a public screen), a 10-minute life, and an atomic claim.
 - **Abuse** — rate limits keyed per address where a campus NAT would otherwise lock the class out.
