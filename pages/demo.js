@@ -67,6 +67,8 @@ async function route(p, o = {}) {
     runs.push({ id, gid: ME.gid, runner: ME.id, starts: +b.starts, note: b.note || "", status: "open", created: now(), n: 0, sum: 0 });
     return R({ id, starts: +b.starts });
   }
+  const rm = p.match(/^\/api\/runs\/(\w+)\/(start|cancel)$/);
+  if (rm) { const i = runs.findIndex(r => r.id === rm[1]); if (i > -1) runs.splice(i, 1); return R(rm[2] === "start" ? { done: [], failed: [] } : { ok: true }) }
   if (p === "/api/state") return R({ runs, me: ME, group: { id: ME.gid, name: "TE · EXTC · B" }, members, jobs: jobs.filter(j => j.status !== "paid" || ((j.pays && j.pays._done) || 0) > now() - 864e5).map(out) });
   if (p === "/api/leaderboard") {
     const st = new Map(Object.entries(members).map(([id, name]) => [id, { id, name, sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }]));

@@ -243,28 +243,8 @@ function cardV(j) {
         h("div", { class: "row" }, ...actionV(j)))));
 }
 const clock = ts => new Date(ts).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
-// an announced run: coordination, not a job. It carries no print of its own until someone joins.
-function runCardV(r) {
-  const mine = r.runner === me.id, left = Math.round((r.starts - Date.now()) / 60000);
-  return h("div", { class: "line1" + (mine ? " me" : "") },
-    mine ? null : avV(r.runner, "sm"),
-    h("div", { class: "col" },
-      mine ? null : h("div", { class: "who" }, nm(r.runner)),
-      h("div", { class: "card" },
-        h("div", { class: "file" },
-          h("div", { class: "ico", style: "--c:var(--accent)" }, h("svg", { width: 21, height: 21, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M4 7h16l-1.4 12.3a2 2 0 01-2 1.7H7.4a2 2 0 01-2-1.7zM8 7V5.2A4 4 0 0112 1a4 4 0 014 4.2V7" }))),
-          h("div", { class: "grow" },
-            h("div", { class: "fn" }, "Xerox at " + clock(r.starts)),
-            h("div", { class: "sub" }, `${r.n} file${r.n === 1 ? "" : "s"}${r.n ? " \u00b7 Rs " + r.sum : ""}${r.note ? " \u00b7 " + r.note : ""}`))),
-        h("div", { class: "chips" }, h("span", { class: "chip " + (left <= 15 ? "urgent" : "due") }, left <= 0 ? "Starting now" : "in " + left + " min")),
-        h("div", { class: "row" }, mine
-          ? [h("button", { class: "act", "data-act": "runstart", "data-id": r.id }, r.n ? `Start \u00b7 take ${r.n}` : "Start run"), h("button", { class: "act ghost", "data-act": "runcancel", "data-id": r.id }, "Cancel")]
-          : [h("button", { class: "act", "data-act": "runjoin", "data-id": r.id }, "Print with this run")]))));
-}
 function syncFeed() {
   const items = []; let last = "";
-  // runs sit above the prints: they are what people coordinate around
-  for (const r of runs) items.push({ k: "r:" + r.id, v: runCardV(r) });
   // other people's stale prints fold away like finished ones; your own stay up top so you can act on them
   const old = j => stale(j) && j.owner !== me.id;
   const live = jobs.filter(j => j.status !== "paid" && !old(j)), done = jobs.filter(j => j.status === "paid"), quiet = jobs.filter(old);
@@ -292,10 +272,16 @@ function syncHead() {
   runPill.className = "rlab" + (n ? " on" : "");
   syncPin();
   const badge = n ? h("span", { class: "badge" }, String(n)) : o ? h("span", { class: "badge" }, String(o)) : null;
-  const was = runPill.dataset.n;
-  if (badge && was !== undefined && was !== String(n || o)) { badge.props.class = "badge bump"; setTimeout(() => { const b = runPill.querySelector(".badge"); if (b) b.className = "badge" }, 360) }
-  runPill.dataset.n = String(n || o || "");
-  mount(runPill, h("span", { class: "rl" }, n ? "Run" : "Run", badge));
+  const was = runPill.dataset.n, now = String(n || o || "");
+  runPill.dataset.n = now;
+  mount(runPill, h("span", { class: "rl" }, "Run", badge));
+  if (badge && was !== undefined && was !== now) replay(runPill.querySelector(".badge"), "bump");
+}
+// restart a one-shot CSS animation on a live node; the class comes off by itself, so the renderer never sees it
+function replay(el, cls) {
+  if (!el) return;
+  el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
+  el.addEventListener("animationend", () => el.classList.remove(cls), { once: true });
 }
 function sync() {
   if (!me) return;
@@ -308,6 +294,7 @@ function bump(j, k, d) {
   if (k === "mc") j.copies = clamp(j.copies + d, 1, L.maxCopies);
   else { const w = j.wants || (j.wants = {}), v = clamp((w[me.id] || 0) + d, 0, L.maxWants); v ? w[me.id] = v : delete w[me.id] }
   syncFeed();
+  replay(feedEl.querySelector(`button[data-act="${k}+"][data-id="${j.id}"]`)?.closest(".step")?.querySelector("b"), "tick");
   const key = j.id + k; clearTimeout(pend[key]);
   pend[key] = setTimeout(async () => {
     delete pend[key];
@@ -470,17 +457,44 @@ async function renderProfile() {
   }
 }
 
-// who is out when: one pinned chip under the group name, accent-filled when it is your own run and close
+// who is out when: a pill pinned above the feed (outside the scroller, so it never moves).
+// Several open runs cycle on tap, like WhatsApp's pinned messages. Your own run gets Cancel, and Start once it is close.
+let pinId = "", armed = { id: "", t: 0 };
+const SOON = 15 * 60000;
+const eta = ms => {
+  const m = Math.round(ms / 60000);
+  if (m <= 0) return m > -2 ? "now" : -m + " min ago";
+  return m < 60 ? "in " + m + " min" : "in " + Math.floor(m / 60) + "h" + (m % 60 ? " " + (m % 60) + "m" : "");
+};
+const PINICO = h("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M9 3.5h6l-1.3 5.2 3.3 3.1V14H7v-2.2l3.3-3.1z" }), h("path", { d: "M12 14v6.5" }));
+function openRuns() {
+  // the server already sends only open runs; the owner keeps theirs pinned a while after the start time so Start/Cancel never vanish
+  const t = Date.now();
+  return runs.filter(r => r.runner === me.id ? r.starts > t - 18e5 : r.starts > t - 9e5).sort((a, b) => a.starts - b.starts);
+}
 function syncPin() {
-  const el = $("#pin"); if (!el) return;
-  const open = runs.filter(r => r.status === "open" && r.starts > Date.now() - 9e5);
-  if (!open.length) { el.hidden = true; mountAll(el, []); el.removeAttribute("data-id"); return; }
-  const r = open.slice().sort((a, b) => a.starts - b.starts)[0];
-  const mine = r.runner === me.id, soon = Math.abs(r.starts - Date.now()) <= 15 * 60000;
-  el.hidden = false; el.className = "pin" + (mine && soon ? " now" : ""); el.dataset.id = r.id;
-  mountAll(el, [h("span", { class: "pinico" }, h("svg", { width: 13, height: 13, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round" }, h("path", { d: "M9 3.5h6l-1.3 5.2 3.3 3.1V14H7v-2.2l3.3-3.1z" }), h("path", { d: "M12 14v6.5" }))), h("span", null,
-    mine ? (soon ? "Your run \u00b7 " + clock(r.starts) + " \u00b7 tap to start" : "Your run at " + clock(r.starts))
-         : nm(r.runner) + " is going at " + clock(r.starts))]);
+  const wrap = $("#pinwrap"), el = $("#pin"); if (!wrap || !el || !me) return;
+  const open = openRuns();
+  if (!open.length) { wrap.classList.remove("on"); pinId = ""; return } // content stays while it slides shut
+  let i = open.findIndex(r => r.id === pinId); if (i < 0) i = 0;
+  const r = open[i]; pinId = r.id;
+  const mine = r.runner === me.id, left = r.starts - Date.now(), soon = left <= SOON, arm = armed.id === r.id && Date.now() - armed.t < 3000;
+  const files = r.n ? `${r.n} file${r.n === 1 ? "" : "s"}${mine && r.sum ? " \u00b7 Rs " + r.sum : ""}` : "no prints yet";
+  const sub = `${clock(r.starts)} \u00b7 ${eta(left)} \u00b7 ${files}`;
+  const many = open.length > 1;
+  el.className = "pin" + (mine && soon ? " now" : "");
+  mountAll(el, [
+    h(many ? "button" : "div", { class: "pbody", "data-act": many ? "pincycle" : null, "aria-label": many ? `Run ${i + 1} of ${open.length}, tap for the next` : null },
+      many ? h("span", { class: "pseg", "aria-hidden": "true" }, ...open.map((_, k) => h("i", { class: k === i ? "on" : "" }))) : null,
+      h("span", { class: "pico" }, PINICO),
+      h("span", { class: "ptx" },
+        h("span", { class: "pt", title: r.note || null }, mine ? "Your xerox run" : nm(r.runner).split(" ")[0] + " is going to xerox"),
+        h("span", { class: "ps" }, sub))),
+    mine ? h("button", { class: "pbtn ghost" + (arm ? " arm" : ""), "data-act": "runcancel", "data-id": r.id }, arm ? "Sure?" : "Cancel") : null,
+    mine && soon ? h("button", { class: "pbtn go", "data-act": "runstart", "data-id": r.id }, r.n ? "Start \u00b7 " + r.n : "Start") : null,
+    mine ? null : h("button", { class: "pbtn go", "data-act": "runjoin", "data-id": r.id }, "Add print"),
+  ].filter(Boolean)); // mountAll aligns by index, so a null slot would shift every button after it
+  wrap.classList.add("on");
 }
 async function countPages(f) {
   if (!/pdf$/i.test(f.name)) return 1;
@@ -939,11 +953,12 @@ document.addEventListener("click", async e => {
   if (a === "runset") { draft.note = $("#nt").value; draft.run = t.dataset.v; return addSheet() }
   if (a === "runnew") { runMin = 30; return runNewSheet() }
   if (a === "vis") { draft.note = $("#nt").value; draft.batch = t.dataset.v === "" ? null : +t.dataset.v; return addSheet() }
-  if (a === "pinopen") {
-    const r = runs.find(x => x.id === t.dataset.id);
-    if (!r) return;
-    if (r.runner === me.id) return showRun();
-    return feedEl.scrollTo({ top: 0, behavior: "smooth" });
+  if (a === "pincycle") {
+    const open = openRuns(), i = open.findIndex(r => r.id === pinId);
+    if (open.length < 2) return;
+    pinId = open[(i + 1) % open.length].id; syncPin();
+    const tx = $("#pin .ptx"); if (tx) { tx.classList.remove("swap"); void tx.offsetWidth; tx.classList.add("swap"); tx.addEventListener("animationend", () => tx.classList.remove("swap"), { once: true }) }
+    return;
   }
   if (a === "profback") return setPage("chat");
   if (a === "cf") { cf[t.dataset.k] = t.dataset.k === "batch" ? +t.dataset.v : t.dataset.v; return changeSheet() }
@@ -969,7 +984,7 @@ document.addEventListener("click", async e => {
     if (!(starts > Date.now() + 3e5)) return toast("Pick a time at least 5 minutes from now");
     const d = await run(() => api("/api/runs", { method: "POST", json: { starts, note } }));
     if (!d) return;
-    close(); await refresh(); return toast("Run announced \u00b7 others can join until you start");
+    pinId = d.id; close(); await refresh(); return toast("Run announced \u00b7 others can join until you start");
   }
   if (a === "runjoin") {
     if (!runs.some(r => r.id === id)) return toast("That run is gone");
@@ -982,7 +997,12 @@ document.addEventListener("click", async e => {
     if (d) { toast(d.failed?.length ? `${d.done.length} taken \u00b7 ${d.failed.length} skipped` : `Run started \u00b7 ${d.done.length} file${d.done.length === 1 ? "" : "s"}`); if (myRun().length) showRun() }
     return;
   }
-  if (a === "runcancel") { await run(() => api(`/api/runs/${id}/cancel`, { method: "POST" })); await refresh(); return toast("Run cancelled \u00b7 prints stay in the group") }
+  if (a === "runcancel") {
+    // two taps: the first arms the button for 3 s, the second cancels. One stray tap must not kill an announcement.
+    if (!(armed.id === id && Date.now() - armed.t < 3000)) { armed = { id, t: Date.now() }; syncPin(); setTimeout(syncPin, 3050); return }
+    armed = { id: "", t: 0 };
+    await run(() => api(`/api/runs/${id}/cancel`, { method: "POST" })); await refresh(); return toast("Run cancelled \u00b7 prints stay in the group");
+  }
   if (a === "set") { draft.note = $("#nt").value; const v = t.dataset.v; draft[t.dataset.k] = t.dataset.k === "due" ? +v : v === "true"; return addSheet() }
   if (/^d[cp][+-]$/.test(a)) { draft.note = $("#nt").value; const k = a[1] === "c" ? "copies" : "pages"; draft[k] = clamp(draft[k] + (a[2] === "+" ? 1 : -1), 1, k === "copies" ? L.maxCopies : L.maxPages); return addSheet() }
   if (a === "send") {
@@ -1136,6 +1156,7 @@ addEventListener("hashchange", async () => {
 addEventListener("offline", () => { online = false; syncHead(); toast("You\u2019re offline") });
 addEventListener("online", () => { toast("Back online"); kick(); if (!ws) connect() });
 setInterval(() => { if (me && !document.hidden && !sh.open && !pay) refresh() }, 45000);
+setInterval(() => { if (me && !document.hidden) syncPin() }, 15000); // the pill's countdown and its Start button follow the clock, not the next refresh
 try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { }) } catch (_) { } // private mode can throw here; never take the app down with it
 (async () => {
   if (location.hash === "#shop") return toShop(true);

@@ -60,8 +60,12 @@ export function mountAll(host, kids) {
   while (host.childNodes.length > kids.length) host.removeChild(host.lastChild);
 }
 
-// Keyed list: keeps nodes, moves only what moved, animates only what is new.
+// Keyed list: keeps nodes, moves only what moved, animates what is new and glides what shifted (FLIP).
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 export function list(host, items) {
+  // FLIP: remember where everything is, change the DOM, then slide each node from where it was to where it is
+  const first = new Map();
+  if (host.getClientRects().length && !still()) for (const n of host.children) first.set(n, n.getBoundingClientRect().top);
   const have = new Map();
   for (const n of host.children) have.set(n.dataset.k, n);
   let ref = host.firstChild;
@@ -76,6 +80,11 @@ export function list(host, items) {
     if (n !== ref) host.insertBefore(n, ref); else ref = ref.nextSibling;
   }
   for (const n of have.values()) n.remove();
+  for (const [n, y0] of first) {
+    if (!n.isConnected || n.classList.contains("in")) continue;
+    const dy = y0 - n.getBoundingClientRect().top;
+    if (Math.abs(dy) > 1 && Math.abs(dy) < 900) n.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 260, easing: "cubic-bezier(.2,.8,.2,1)" });
+  }
 }
 
 /* ---- file tiles: one drawing per type, coloured on the tile ---- */
