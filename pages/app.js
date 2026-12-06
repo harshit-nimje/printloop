@@ -222,6 +222,7 @@ function chipsV(j) {
   return h("div", { class: "chips" },
     head,
     leaseChip(j),
+    j.batch ? h("span", { class: "chip acc" }, "Batch " + j.batch) : null,
     j.run && runs.some(x => x.id === j.run) ? h("span", { class: "chip" }, "In " + nm((runs.find(x => x.id === j.run) || {}).runner) + "\u2019s run") : null,
     h("span", { class: "spec" }, `${j.colour ? "Colour" : "B&W"} \u00b7 ${j.two ? "2-sided" : "1-sided"} \u00b7 ${T(j)}\u00d7 copy`));
 }
@@ -288,7 +289,8 @@ function syncHead() {
   $("#meta").textContent = online ? `Live \u00b7 ${Object.keys(members).length} classmates` : "Reconnecting\u2026";
   $(".live").style.background = online ? "var(--done)" : "var(--muted)";
   const n = myRun().length, o = jobs.filter(j => j.status === "open" && j.owner !== me.id).length;
-  runPill.className = "pill" + (n ? " on" : "");
+  runPill.className = "rlab" + (n ? " on" : "");
+  syncPin();
   mount(runPill, n ? h("span", null, `Run \u00b7 ${n}`) : h("span", null, "Run", o ? h("span", { class: "badge" }, String(o)) : null));
 }
 function sync() {
@@ -378,6 +380,10 @@ function addSheet() {
     h("div", { class: "lbl" }, "Copies"), stepperV(d.copies, "dc"),
     h("div", { class: "lbl" }, "Note (optional)"),
     h("input", { type: "text", id: "nt", maxlength: "120", placeholder: "Stapled, pages 3\u20135 only\u2026", value: d.note }),
+    me.batch ? [h("div", { class: "lbl" }, "Who sees it"),
+      h("div", { class: "opts" },
+        h("button", { class: "opt" + (d.batch == null ? " on" : ""), "data-act": "vis", "data-v": "" }, "Whole class"),
+        h("button", { class: "opt" + (d.batch === me.batch ? " on" : ""), "data-act": "vis", "data-v": me.batch }, "Batch " + me.batch))] : null,
     h("div", { class: "lbl" }, "Print with"),
     h("div", { class: "opts" },
       h("button", { class: "opt" + (d.run ? "" : " on"), "data-act": "runset", "data-v": "" }, "Alone"),
@@ -386,17 +392,95 @@ function addSheet() {
     h("button", { class: "big", style: "margin-top:16px", "data-act": "send", disabled: !d.file || d.busy || d.counting }, d.busy ? "Uploading\u2026" : d.counting ? "Reading pages\u2026" : d.run ? "Send with " + nm((runs.find(x => x.id === d.run) || {}).runner) : "Send to group"),
   ]);
 }
+const pad2 = n => String(n).padStart(2, "0");
+const dval = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const tval = d => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 function runNewSheet() {
-  const pick = (v, l) => h("button", { class: "opt" + (runMin === v ? " on" : ""), "data-act": "runpick", "data-v": v }, l);
+  const at = new Date(Date.now() + 30 * 60000), today = dval(new Date()), tomorrow = dval(new Date(Date.now() + 864e5));
   open([
     h("h2", null, "Announce a run"),
     h("div", { class: "sub" }, "Classmates attach their prints until you start. Then one tap takes them all \u2014 same Rs " + L.CAP + " cap as any run."),
-    h("div", { class: "lbl" }, "You leave in"),
-    h("div", { class: "opts" }, pick(15, "15 min"), pick(30, "30 min"), pick(60, "1 hour"), pick(120, "2 hours")),
+    h("div", { class: "lbl" }, "You leave at"),
+    h("div", { class: "two" },
+      h("input", { type: "date", id: "rd", value: today, min: today, max: tomorrow, style: "min-height:46px;padding:11px 14px;font:inherit;font-size:16px;color:inherit;background:var(--bg);border:1.5px solid transparent;border-radius:14px" }),
+      h("input", { type: "time", id: "rt", value: tval(at), step: "60", style: "min-height:46px;padding:11px 14px;font:inherit;font-size:16px;color:inherit;background:var(--bg);border:1.5px solid transparent;border-radius:14px" })),
+    h("div", { class: "sub" }, "Between 5 minutes and 12 hours from now."),
     h("div", { class: "lbl" }, "Note (optional)"),
     h("input", { type: "text", id: "rn", maxlength: "80", placeholder: "Main gate \u00b7 back by 5" }),
     h("button", { class: "big", style: "margin-top:16px", "data-act": "runpost" }, "Announce"),
   ]);
+}
+/* ---------- profile: a page, opened from the avatar ---------- */
+let profD = null, cf = {};
+const chipCf = (k, arr, cur) => h("div", { class: "opts" }, ...arr.map(v =>
+  h("button", { class: "opt" + (cur === v ? " on" : ""), "data-act": "cf", "data-k": k, "data-v": v }, String(v))));
+function changeSheet() {
+  cf = { branch: cf.branch ?? me.branch, yr: cf.yr ?? me.yr, sec: cf.sec ?? me.sec, batch: cf.batch ?? me.batch };
+  open([
+    h("h2", null, "Request a change"),
+    h("div", { class: "sub" }, "Your class and batch are fixed once you join, so the group stays honest. An admin decides, one request a month."),
+    h("div", { class: "lbl" }, "Branch"), chipCf("branch", cfg.branches, cf.branch),
+    h("div", { class: "lbl" }, "Year"), chipCf("yr", cfg.years, cf.yr),
+    h("div", { class: "lbl" }, "Division"), chipCf("sec", cfg.divs, cf.sec),
+    h("div", { class: "lbl" }, "Batch"), chipCf("batch", [1, 2, 3], cf.batch),
+    h("div", { class: "lbl" }, "Why (optional)"),
+    h("input", { type: "text", id: "cnote", maxlength: "200", placeholder: "Moved to another batch" }),
+    h("button", { class: "big", style: "margin-top:16px", "data-act": "reqsend" }, "Send request"),
+  ]);
+}
+function profileV(d) {
+  const st = d?.stats, ch = d?.change, pend = ch?.status === "pending";
+  if (cf.batch === undefined) cf = { batch: me.batch || null };
+  const body = h("div", { class: "profbody" },
+    h("div", { class: "pcard" }, h("div", { class: "pwho" },
+      h("div", { class: "av", style: "--c:" + col(me.id) }, (me.name || "?")[0]),
+      h("div", null, h("b", null, me.name), h("span", null, me.email)))),
+    h("div", { class: "pcard" }, h("h3", null, "Your class"),
+      h("div", { class: "prow" }, h("span", null, "Group"), h("b", null, group?.name || "Not in one")),
+      h("div", { class: "prow" }, h("span", null, "Batch"), h("b", null, me.batch ? "Batch " + me.batch : "Not set")),
+      me.batch
+        ? (pend ? h("div", { class: "sub", style: "margin-top:10px" }, "A change request is waiting for an admin.")
+                : h("button", { class: "act ghost", style: "align-self:flex-start;margin-top:10px", "data-act": "reqchange" }, "Request a change"))
+        : [h("div", { class: "sub", style: "margin:10px 0 8px" }, "Pick 1, 2 or 3. A print you post can then go to just that batch instead of the whole class."),
+           chipCf("batch", [1, 2, 3], cf.batch),
+           h("button", { class: "big", style: "margin-top:10px", "data-act": "savebatch", disabled: !cf.batch }, "Save batch")]),
+    st ? h("div", { class: "pcard" }, h("h3", null, "Your record"), h("div", { class: "pstats" },
+      h("div", { class: "pstat" }, h("b", null, String(st.posted)), h("span", null, "prints posted")),
+      h("div", { class: "pstat" }, h("b", null, String(st.carried)), h("span", null, "runs carried")),
+      h("div", { class: "pstat" }, h("b", null, String(st.pagesCarried)), h("span", null, "pages carried")),
+      h("div", { class: "pstat" }, h("b", null, "Rs " + (st.spent || 0)), h("span", null, "spent")))) : null,
+    h("div", { class: "pcard" }, h("h3", null, "Name and UPI"),
+      h("input", { type: "text", id: "pfn", value: me.name || "", maxlength: "40", placeholder: "Full name" }),
+      h("input", { type: "text", id: "pfu", value: me.upi || "", autocapitalize: "off", placeholder: "UPI ID (name@bank)" }),
+      h("button", { class: "big", style: "margin-top:2px", "data-act": "saveprofile" }, "Save")),
+    h("button", { class: "big ghost", "data-act": "logout" }, "Sign out"));
+  return [
+    h("header", { class: "top" },
+      h("button", { class: "ib", "data-act": "profback", "aria-label": "Back" }, BACK),
+      h("div", null, h("h1", null, "Profile"), h("p", null, "Your class, batch and record"))),
+    body,
+  ];
+}
+async function renderProfile() {
+  const el = $("#pgprofile"); if (!el) return;
+  mountAll(el, profileV(profD));
+  if (profD === null) {
+    try { profD = await api("/api/profile") } catch (e) { profD = { error: e.message } }
+    mountAll(el, profileV(profD));
+  }
+}
+
+// who is out when: one pinned chip under the group name, accent-filled when it is your own run and close
+function syncPin() {
+  const el = $("#pin"); if (!el) return;
+  const open = runs.filter(r => r.status === "open" && r.starts > Date.now() - 9e5);
+  if (!open.length) { el.hidden = true; mountAll(el, []); el.removeAttribute("data-id"); return; }
+  const r = open.slice().sort((a, b) => a.starts - b.starts)[0];
+  const mine = r.runner === me.id, soon = Math.abs(r.starts - Date.now()) <= 15 * 60000;
+  el.hidden = false; el.className = "pin" + (mine && soon ? " now" : ""); el.dataset.id = r.id;
+  mountAll(el, [h("span", { class: "dot" }), h("span", null,
+    mine ? (soon ? "Your run \u00b7 " + clock(r.starts) + " \u00b7 tap to start" : "Your run at " + clock(r.starts))
+         : nm(r.runner) + " is going at " + clock(r.starts))]);
 }
 async function countPages(f) {
   if (!/pdf$/i.test(f.name)) return 1;
@@ -485,6 +569,7 @@ async function setPage(p) {
     const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (!m) return;
     m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat") }); toolsReady = true;
   }
+  if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
       const m = await run(() => import("./todo.js?v=pl-v47"), "Couldn\u2019t load To-Do");
@@ -817,7 +902,7 @@ document.addEventListener("click", async e => {
     const d = await run(() => api("/api/profile", { method: "PUT", json: { name: $("#pn").value, upi: $("#pu").value, branch: pf.branch, yr: pf.yr, sec: pf.sec } }));
     return d ? run(boot) : null;
   }
-  if (a === "me") return meSheet();
+  if (a === "me") return setPage("profile");
   if (a === "board") return openBoard();
   if (a === "saveupi") { const d = await run(() => api("/api/profile", { method: "PUT", json: { ...me, upi: $("#mu").value } })); if (d) { me = d.me; close(); toast("UPI ID saved") } return }
   if (a === "logout") return logout();
@@ -832,7 +917,7 @@ document.addEventListener("click", async e => {
     if (!d) return;
     m.clear(); close(); await refresh(); return toast(`Sent to the group \u00b7 Rs ${d.amt}`);
   }
-  if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "" }; return addSheet() }
+  if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "", batch: null }; return addSheet() }
   if (a === "run" || a === "more") {
     if (a === "run" && myRun().length) return showRun()
     picks.clear(); return pickSheet();
@@ -840,16 +925,42 @@ document.addEventListener("click", async e => {
   if (a === "back") return hideRun();
   if (a === "runset") { draft.note = $("#nt").value; draft.run = t.dataset.v; return addSheet() }
   if (a === "runnew") { runMin = 30; return runNewSheet() }
+  if (a === "vis") { draft.note = $("#nt").value; draft.batch = t.dataset.v === "" ? null : +t.dataset.v; return addSheet() }
+  if (a === "pinopen") {
+    const r = runs.find(x => x.id === t.dataset.id);
+    if (!r) return;
+    if (r.runner === me.id) return showRun();
+    return feedEl.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  if (a === "profback") return setPage("chat");
+  if (a === "cf") { cf[t.dataset.k] = t.dataset.k === "batch" ? +t.dataset.v : t.dataset.v; return changeSheet() }
+  if (a === "reqchange") return changeSheet();
+  if (a === "reqsend") {
+    const d = await run(() => api("/api/profile/change", { method: "POST", json: { ...cf, note: $("#cnote")?.value || "" } }));
+    if (!d) return;
+    profD = null; close(); toast("Request sent \u00b7 an admin will decide"); return renderProfile();
+  }
+  if (a === "savebatch") {
+    const d = await run(() => api("/api/profile", { method: "PUT", json: { ...me, batch: cf.batch } }));
+    if (!d) return; me = d.me; profD = null; toast("Batch saved"); return renderProfile();
+  }
+  if (a === "saveprofile") {
+    const d = await run(() => api("/api/profile", { method: "PUT", json: { ...me, name: $("#pfn").value.trim(), upi: $("#pfu").value.trim() } }));
+    if (!d) return; me = d.me; profD = null; toast("Saved"); return renderProfile();
+  }
   if (a === "runpick") { runMin = +t.dataset.v; return runNewSheet() }
   if (a === "runpost") {
     const note = ($("#rn")?.value || "").trim();
-    const d = await run(() => api("/api/runs", { method: "POST", json: { starts: Date.now() + runMin * 60000, note } }));
+    const dv = $("#rd")?.value, tv = $("#rt")?.value;
+    const starts = dv && tv ? +new Date(dv + "T" + tv) : 0;
+    if (!(starts > Date.now() + 3e5)) return toast("Pick a time at least 5 minutes from now");
+    const d = await run(() => api("/api/runs", { method: "POST", json: { starts, note } }));
     if (!d) return;
     close(); await refresh(); return toast("Run announced \u00b7 others can join until you start");
   }
   if (a === "runjoin") {
     if (!runs.some(r => r.id === id)) return toast("That run is gone");
-    draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: id };
+    draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: id, batch: null };
     return addSheet();
   }
   if (a === "runstart") {
@@ -864,7 +975,7 @@ document.addEventListener("click", async e => {
   if (a === "send") {
     draft.note = $("#nt").value.trim(); draft.busy = true; addSheet();
     const fd = new FormData();
-    fd.append("meta", JSON.stringify({ file: draft.file, pages: draft.pages, dueH: draft.due, colour: draft.colour, two: draft.two, copies: draft.copies, note: draft.note, run: draft.run || "" }));
+    fd.append("meta", JSON.stringify({ file: draft.file, pages: draft.pages, dueH: draft.due, colour: draft.colour, two: draft.two, copies: draft.copies, note: draft.note, run: draft.run || "", batch: draft.batch ?? "" }));
     fd.append("file", draft.fileObj);
     const d = await run(() => api("/api/jobs", { method: "POST", body: fd }));
     if (!d) { draft.busy = false; return addSheet() }

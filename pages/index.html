@@ -70,6 +70,39 @@ a{color:var(--accent)}
 .pill.main{flex:1.4;background:var(--accent);color:var(--on);border-color:var(--accent)}
 .pill.on{border-color:var(--accent);color:var(--accent)}
 .pill .badge{margin-left:6px}
+/* the run pair: announce (clock) | your run, in one pill */
+.runpair{display:flex;align-items:stretch;flex:none;height:52px;border-radius:99px;border:1px solid var(--line);background:var(--surface);overflow:hidden}
+.rgo{width:48px;display:grid;place-items:center;color:var(--accent)}
+.rgo:active{background:var(--chip)}
+.rdiv{width:1px;margin:11px 0;background:var(--line);flex:none}
+.rlab{display:flex;align-items:center;gap:8px;padding:0 18px;font-weight:600;font-size:15px;color:var(--ink);white-space:nowrap}
+.rlab.on{color:var(--accent)}
+/* pinned run chip under the group name */
+.pin{display:flex;align-items:center;gap:9px;margin:0 16px 8px;padding:9px 13px;border-radius:13px;flex:none;text-align:left;
+  background:color-mix(in srgb,var(--accent) 11%,var(--surface));border:1px solid color-mix(in srgb,var(--accent) 24%,transparent);font-size:13.5px;font-weight:600;color:var(--ink)}
+.pin .dot{width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none}
+.pin.now{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.pin.now .dot{background:var(--on)}
+.pin[hidden]{display:none}
+#pgprofile{background:var(--bg)}
+.pcard input{width:100%;min-height:44px;margin-bottom:8px;padding:10px 13px;font:inherit;font-size:16px;color:inherit;background:var(--bg);border:1.5px solid transparent;border-radius:13px;outline:0}
+.pcard input:focus{border-color:var(--accent)}
+.pin span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* profile page */
+.profbody{flex:1;overflow:auto;padding:6px 16px calc(26px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px}
+.pcard{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:16px}
+.pcard>h3{margin:0 0 10px;font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.pstats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.pstat{background:var(--chip);border-radius:14px;padding:12px 14px}
+.pstat b{display:block;font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
+.pstat span{font-size:12px;color:var(--muted)}
+.pwho{display:flex;align-items:center;gap:14px}
+.pwho .av{width:54px;height:54px;font-size:22px}
+.pwho b{display:block;font-size:19px;font-weight:700;letter-spacing:-.01em}
+.pwho span{font-size:13px;color:var(--muted)}
+.prow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 0;font-size:14.5px}
+.prow span{color:var(--muted)}
+.prow b{font-weight:600}
 .badge{min-width:20px;height:20px;padding:0 6px;border-radius:99px;background:var(--accent);color:var(--on);font-size:12px;display:inline-grid;place-items:center;font-variant-numeric:tabular-nums}
 [hidden]{display:none!important}
 /* full-height panels slide in instead of popping: the page never repaints under them */
@@ -232,6 +265,8 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 #app[data-page=shop] .ind{transform:translateX(100%)}
 #app[data-page=tools] .ind{transform:translateX(200%)}
 #app[data-page=todo] .ind{transform:translateX(300%)}
+/* a page that is not a dock tab has no tab to mark */
+#app[data-page=profile] .ind{opacity:0}
 .nb{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border-radius:99px;color:var(--muted);font-size:10.5px;font-weight:600;letter-spacing:.01em;transition:color .2s}
 .nb svg{display:block;transition:transform .45s cubic-bezier(.34,1.8,.5,1)}
 .nb .f{fill:currentColor;fill-opacity:0;transition:fill-opacity .25s}
@@ -253,7 +288,8 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .pgbody{flex:1;overflow-y:auto;padding:16px;overscroll-behavior:contain}
 #app[data-page=shop] #pgshop{display:flex}
 #app[data-page=todo] #pgtodo{display:flex}
-#app:not([data-page=chat])>:is(.top,#feed,.dock){display:none}
+#app[data-page=profile] #pgprofile{display:flex}
+#app:not([data-page=chat])>:is(.top,#feed,.dock,#pin){display:none}
 #app[data-page=shop] #pgshop .top{display:flex}
 /* shop cards */
 .scard{--t:var(--accent);transition:border-color .2s,box-shadow .2s}
@@ -327,17 +363,23 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
     <button class="act ghost" id="pcbtn" data-act="shoppc" hidden>Shop PC</button>
     <button class="ib" data-act="theme" aria-label="Switch theme"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
   </header>
+  <button class="pin" id="pin" data-act="pinopen" hidden></button>
   <main id="feed"></main>
   <button class="cartbar" data-act="sendorder" hidden aria-label="Send the cart to the group">
     <span class="cbcol"><span class="cbn">0 items</span><span class="cbt">Rs 0</span></span>
     <span class="cbb">Send to group<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
   </button>
   <nav class="dock">
-    <button class="pill" id="runpill" data-act="run"></button>
+    <div class="runpair">
+      <button class="rgo" data-act="runnew" aria-label="Announce a xerox run" title="Announce a xerox run"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M12 7.4V12l3.1 1.9"/></svg></button>
+      <i class="rdiv" aria-hidden="true"></i>
+      <button class="rlab" id="runpill" data-act="run"></button>
+    </div>
     <button class="pill main" data-act="add"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>Add a print</button>
   </nav>
   <section id="pgshop" class="page" aria-label="Shop"><header class="top"><div><h1>Shop</h1><p>Xerox essentials, pay the runner</p></div><button class="ib cartb" data-act="cart" aria-label="Cart, empty"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2.2a1 1 0 0 1 1 .8L7 8.5"/><path d="M7 8.5h12.2a1 1 0 0 1 1 1.2l-1.1 5.3a2 2 0 0 1-2 1.6H9.3a2 2 0 0 1-2-1.6L7 8.5z"/><circle cx="9.5" cy="20" r="1.3"/><circle cx="16.5" cy="20" r="1.3"/></svg><span class="cbadge" hidden>0</span></button></header><div class="pgbody"><div class="sgrid"><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div></div></div></section>
   <section id="pgtodo" class="page" aria-label="To-Do"></section>
+  <section id="pgprofile" class="page" aria-label="Profile"></section>
   <nav class="nav" aria-label="Pages"><div class="navpill"><i class="ind" aria-hidden="true"></i>
     <button class="nb" data-act="nav" data-p="chat" aria-current="page"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="f" d="M7 4h10a4 4 0 0 1 4 4v5a4 4 0 0 1-4 4h-5l-4.2 3.2a.6.6 0 0 1-1-.5V17A4 4 0 0 1 3 13V8a4 4 0 0 1 4-4z"/><circle cx="8.5" cy="10.5" r=".9" fill="currentColor" stroke="none"/><circle cx="12" cy="10.5" r=".9" fill="currentColor" stroke="none"/><circle cx="15.5" cy="10.5" r=".9" fill="currentColor" stroke="none"/></svg><span>Chat</span></button>
     <button class="nb" data-act="nav" data-p="shop"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="f" d="M5.6 8.5h12.8l1 10a2 2 0 0 1-2 2.2H6.6a2 2 0 0 1-2-2.2l1-10z"/><path d="M8.8 8.5V7.6a3.2 3.2 0 0 1 6.4 0v.9"/><path d="M9.6 13.4c.6.8 1.4 1.2 2.4 1.2s1.8-.4 2.4-1.2"/></svg><span>Shop</span></button>
@@ -354,5 +396,5 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 <dialog id="pv" aria-label="Document preview"></dialog>
 <div id="toast" popover="manual" role="status"></div>
 <script src="config.js"></script>
-<script type="module" src="app.js?v=pl-v47"></script>
+<script type="module" src="app.js?v=pl-v48"></script>
 </body></html>
