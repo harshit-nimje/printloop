@@ -2,6 +2,7 @@
 import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP } from "../pages/core.js";
 import { handleTodo, runDueRules } from "./todo.js";
 import { looks } from "./sniff.js";
+import { pushEvent, pushReady } from "./push.js";
 const VER = "3.6.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
@@ -133,7 +134,9 @@ export default {
     try {
       const p = url.pathname, ip = req.headers.get("cf-connecting-ip") || "0", now = Date.now();
       const hub = name => env.HUB.get(env.HUB.idFromName(name));
-      const ping = (gid, ev) => ctx.waitUntil(hub("g:" + gid).fetch("https://h/ping" + (ev.b ? "?b=" + ev.b : ""), { method: "POST", body: JSON.stringify(ev) }));
+      // a socket only reaches a tab that is open; the push fan-out is what reaches a phone in a pocket.
+      // Both hang off this one helper so no call site has to remember to do either.
+      const ping = (gid, ev) => { ctx.waitUntil(hub("g:" + gid).fetch("https://h/ping" + (ev.b ? "?b=" + ev.b : ""), { method: "POST", body: JSON.stringify(ev) })); ctx.waitUntil(pushEvent(env, ev)); };
       const recent = async (k, win) => (await env.DB.prepare("SELECT COUNT(*) n FROM rl WHERE k=? AND ts>?").bind(k, now - win).first()).n;
       // write first, then count: two requests at the same moment can't both slip under the limit
       const limit = async (k, max, win) => { await env.DB.prepare("INSERT INTO rl(k,ts) VALUES(?,?)").bind(k, now).run(); return await recent(k, win) > max };
@@ -146,7 +149,7 @@ export default {
       const wsTk = tk.startsWith("wt_");
       if (tk && (!wsTk || p.startsWith("/ws/"))) me = await env.DB.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.hash=? AND s.exp>?").bind(await sha(wsTk ? "ws:" + tk : tk), now).first();
 
-      if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", branches: BRANCHES, years: YEARS, divs: DIVS, batches: BATCHES, limits: { RB, RC, XR, FEE, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
+      if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", branches: BRANCHES, years: YEARS, divs: DIVS, batches: BATCHES, push: pushReady(env) ? env.VAPID_PUBLIC : null, limits: { RB, RC, XR, FEE, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
       if (p === "/api/health") {
         const out = { ok: true, ver: VER, time: now };
         try { await env.DB.prepare("SELECT 1 x").first(); out.d1 = true } catch { out.d1 = false; out.ok = false }
@@ -278,6 +281,29 @@ export default {
         const ticket = "wt_" + rnd(16), exp = now + 120000;
         await env.DB.prepare("INSERT INTO sessions(hash,uid,exp) VALUES(?,?,?)").bind(await sha("ws:" + ticket), me.id, exp).run(); // D1, not KV: KV free tier is 1,000 writes/day
         return J({ ticket, exp });
+      }
+
+      // Web Push: the browser's subscription is the only address that survives a closed tab. One row per
+      // device, so a phone and a laptop each get their own copy. Dormant until the VAPID secrets are set.
+      if (p === "/api/push/sub" && req.method === "POST") {
+        if (!me) return J({ error: "Please sign in" }, 401);
+        if (!pushReady(env)) return J({ error: "Notifications are not set up" }, 503);
+        const b = await req.json().catch(() => ({})), k = b.keys || {}, endpoint = String(b.endpoint || "");
+        if (!/^https:\/\//.test(endpoint) || endpoint.length > 800 || !k.p256dh || !k.auth) return J({ error: "Bad subscription" }, 400);
+        if (await limit("ps:" + me.id, 40, 3600000)) return J({ error: "Too many devices. Try again later." }, 429);
+        // an un-migrated database must answer, not 500: the secrets are set but migrate-v3.7.sql has not run
+        try { await env.DB.prepare("INSERT OR REPLACE INTO push_sub(uid,endpoint,p256dh,auth,created,fails) VALUES(?,?,?,?,?,0)").bind(me.id, endpoint, String(k.p256dh), String(k.auth), now).run() }
+        catch (e) { console.error("push sub", e && e.message); return J({ error: "Notifications are not set up" }, 503) }
+        // newest five devices per student: re-subscribing on the same browser replaces its row, so a stale one
+        // only piles up when a device is lost without unsubscribing
+        await env.DB.prepare("DELETE FROM push_sub WHERE uid=? AND endpoint NOT IN (SELECT endpoint FROM push_sub WHERE uid=? ORDER BY created DESC LIMIT 5)").bind(me.id, me.id).run();
+        return J({ ok: true });
+      }
+      if (p === "/api/push/sub" && req.method === "DELETE") {
+        if (!me) return J({ error: "Please sign in" }, 401);
+        const b = await req.json().catch(() => ({}));
+        await env.DB.prepare("DELETE FROM push_sub WHERE uid=? AND endpoint=?").bind(me.id, String(b.endpoint || "")).run();
+        return J({ ok: true });
       }
 
       // The shop PC has no account, so both pair routes sit above the sign-in wall. POST reserves a code for the
@@ -665,7 +691,9 @@ async function sweep(env, now, ctx) {
   for (const j of rs) {
     const r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL WHERE id=? AND status='taken' AND lease<?").bind(j.id, now).run();
     if (!r.meta.changes) continue;
-    try { ctx.waitUntil(env.HUB.get(env.HUB.idFromName("g:" + j.gid)).fetch("https://h/ping" + (j.batch ? "?b=" + j.batch : ""), { method: "POST", body: JSON.stringify({ k: "expired", id: j.id, file: j.file, owner: j.owner, runner: j.runner, actor: j.runner }) })) } catch { }
+    const ev = { k: "expired", id: j.id, file: j.file, owner: j.owner, runner: j.runner, actor: j.runner };
+    try { ctx.waitUntil(env.HUB.get(env.HUB.idFromName("g:" + j.gid)).fetch("https://h/ping" + (j.batch ? "?b=" + j.batch : ""), { method: "POST", body: JSON.stringify(ev) })) } catch { }
+    ctx.waitUntil(pushEvent(env, ev));
   }
   return rs.length;
 }
@@ -677,7 +705,9 @@ async function tidy(env, now, ctx) {
     const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND status='open' AND due < ?").bind(j.id, now - KEEP).run(); // not renewed in the meantime
     if (!r.meta.changes) continue;
     if (j.hasfile) await env.FILES.delete("f:" + j.id);
-    try { ctx.waitUntil(env.HUB.get(env.HUB.idFromName("g:" + j.gid)).fetch("https://h/ping" + (j.batch ? "?b=" + j.batch : ""), { method: "POST", body: JSON.stringify({ k: "removed", id: j.id, file: j.file, owner: j.owner, actor: "" }) })) } catch { }
+    const ev = { k: "removed", id: j.id, file: j.file, owner: j.owner, actor: "" };
+    try { ctx.waitUntil(env.HUB.get(env.HUB.idFromName("g:" + j.gid)).fetch("https://h/ping" + (j.batch ? "?b=" + j.batch : ""), { method: "POST", body: JSON.stringify(ev) })) } catch { }
+    ctx.waitUntil(pushEvent(env, ev));
   }
   // the paid stamp lives inside the pays JSON (_done); a row without one falls back to when it was posted
   await env.DB.prepare("DELETE FROM jobs WHERE status='paid' AND COALESCE(json_extract(pays,'$._done'), created) < ?").bind(now - DONE_KEEP).run();
