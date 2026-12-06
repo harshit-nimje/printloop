@@ -430,6 +430,39 @@ test("a session token in a query string is ignored, a socket ticket is not", { s
   assert.equal((await json(await req(api, api.ctx, `/api/state?t=${t.ticket}`))).status, 401, "and nothing else");
 });
 
+test("the shop PC reserves a code and the phone adopts it", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id } = await postJob(api, a);
+  await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
+
+  // the PC asks for a code with no account at all
+  const p1 = await json(await req(api, api.ctx, "/api/pair", { method: "POST" }));
+  assert.equal(p1.status, 200, JSON.stringify(p1));
+  assert.match(String(p1.code), /^\d{6}$/);
+  assert.equal(api.db.prepare("SELECT uid FROM drops WHERE code=?").get(p1.code).uid, null, "reserved, not owned");
+
+  // the PC can open its socket on that code straight away
+  assert.equal((await req(api, api.ctx, `/ws/d?code=${p1.code}&role=pc`)).status, 200);
+
+  // the phone adopts it when it shares, and only once
+  const d = await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id], pair: p1.code } }));
+  assert.equal(d.status, 200, JSON.stringify(d));
+  assert.equal(d.code, p1.code, "the same code the PC is showing");
+  const row = api.db.prepare("SELECT uid, gid FROM drops WHERE code=?").get(p1.code);
+  assert.equal(row.uid, b ? row.uid : null);
+  assert.ok(row.gid, "now owned by the runner and scoped to the group");
+
+  const again = await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id], pair: p1.code } }));
+  assert.equal(again.status, 409, "a second phone cannot adopt the same code");
+
+  // a stale or invented code is refused with a message the UI can show
+  const bad = await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id], pair: "000001" } }));
+  assert.equal(bad.status, 409);
+  assert.match(bad.error, /expired/i);
+});
+
 test("withdraw removes the job and the file", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });

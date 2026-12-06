@@ -170,6 +170,20 @@ export default {
         }
         return J({ iceServers });
       }
+      // the shop PC has no account, so it reserves an empty code and shows it as a QR; the phone
+      // adopts that code when it shares, instead of minting one the PC has to type
+      if (p === "/api/pair" && req.method === "POST") {
+        if (await limit("pair:" + ip, 30, 3600000)) return J({ error: "Too many codes. Try later." }, 429);
+        await env.DB.prepare("DELETE FROM drops WHERE exp<=?").bind(now).run();
+        const exp = now + 600000;
+        let code = null;
+        for (let i = 0; i < 8 && !code; i++) {
+          const c = num(), r = await env.DB.prepare("INSERT OR IGNORE INTO drops(code,uid,gid,exp) VALUES(?,NULL,NULL,?)").bind(c, exp).run();
+          if (r.meta.changes) code = c;
+        }
+        if (!code) return J({ error: "Try again" }, 503);
+        return J({ code, exp });
+      }
       /* ---- sign in with the college Google account: no mail, no code to type ---- */
       if (p === "/api/auth/google/start") {
         if (!env.GOOGLE_CLIENT_ID) return J({ error: "Google sign-in isn't set up on this deployment." }, 503);
@@ -388,13 +402,19 @@ export default {
         return J({ id });
       }
       if (p === "/api/drops" && req.method === "POST") {
-        const ids = ((await req.json()).ids || []).slice(0, 25);
+        const body = await req.json(), ids = (body.ids || []).slice(0, 25), pair = String(body.pair || "");
         if (!ids.length) return J({ error: "No jobs in your run" }, 400);
         const rs = (await env.DB.prepare(`SELECT id,owner,file FROM jobs WHERE gid=? AND runner=? AND status='taken' AND id IN (${ids.map(() => "?").join(",")})`).bind(gid, me.id, ...ids).all()).results;
         if (!rs.length) return J({ error: "No jobs in your run" }, 400);
         await env.DB.prepare("DELETE FROM drops WHERE exp<=?").bind(now).run();
         let code = null;
-        for (let i = 0; i < 8 && !code; i++) { const c = num(); const r = await env.DB.prepare("INSERT OR IGNORE INTO drops(code,uid,gid,exp) VALUES(?,?,?,?)").bind(c, me.id, gid, now + 300000).run(); if (r.meta.changes) code = c }
+        if (/^\d{6}$/.test(pair)) {
+          // claim the PC's reserved code: one statement, so two phones cannot adopt it at once
+          const r = await env.DB.prepare("UPDATE drops SET uid=?,gid=?,exp=? WHERE code=? AND uid IS NULL AND exp>?").bind(me.id, gid, now + 300000, pair, now).run();
+          if (!r.meta.changes) return J({ error: "That QR has expired. Ask the PC to show a new one." }, 409);
+          code = pair;
+        }
+        if (!code) for (let i = 0; i < 8 && !code; i++) { const c = num(); const r = await env.DB.prepare("INSERT OR IGNORE INTO drops(code,uid,gid,exp) VALUES(?,?,?,?)").bind(c, me.id, gid, now + 300000).run(); if (r.meta.changes) code = c }
         if (!code) return J({ error: "Try again" }, 503);
         for (const r of rs) { await env.DB.prepare("UPDATE jobs SET sent=1 WHERE id=?").bind(r.id).run(); ping(gid, { k: "printing", id: r.id, owner: r.owner, file: r.file, actor: me.id }) }
         return J({ code, exp: now + 300000 });

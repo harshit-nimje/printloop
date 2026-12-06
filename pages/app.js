@@ -367,6 +367,81 @@ function pickSheet() {
     h("button", { class: "big", "data-act": "take", disabled: !(S.length && sum <= L.CAP) }, sum > L.CAP ? "Over Rs " + L.CAP + " cap" : `Take ${S.length} job${S.length === 1 ? "" : "s"}`),
   ]);
 }
+/* ---------- sending to the shop PC ---------- */
+function shareSheet() {
+  open([
+    h("h2", null, "Send to the PC"),
+    h("div", { class: "sub" }, "Scan the code on the shop screen, or show your own for them to type."),
+    h("button", { class: "big", style: "margin-top:16px", "data-act": "shareqr" }, "Scan the PC\u2019s code"),
+    h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "sharecode" }, "Show my code instead"),
+  ]);
+}
+
+// camera scanning needs BarcodeDetector (Chrome on Android, most desktop Chrome). Everywhere else
+// the sheet offers the six digits, which is also what the PC can type.
+let cam = null, camStop = true;
+function stopCam() { camStop = true; if (cam) { cam.getTracks().forEach(t => { try { t.stop() } catch (_) { } }); cam = null } }
+
+function manualPair(msg) {
+  return open([
+    h("h2", null, "Type the PC\u2019s code"),
+    h("div", { class: "sub" }, msg || "The six digits are on the shop screen."),
+    h("input", { type: "text", id: "sp", inputmode: "numeric", maxlength: "6", placeholder: "000000", style: "font-size:28px;height:64px;text-align:center;letter-spacing:8px", autocomplete: "off" }),
+    h("button", { class: "big", style: "margin-top:12px", "data-act": "sharepair" }, "Connect and send"),
+    h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "sharecode" }, "Show my code instead"),
+  ]);
+}
+
+async function openScanner() {
+  const canScan = "BarcodeDetector" in window && navigator.mediaDevices && navigator.mediaDevices.getUserMedia;
+  if (!canScan) return manualPair("This browser can\u2019t use the camera here. Type the digits instead.");
+  open([
+    h("h2", null, "Scan the PC"),
+    h("div", { class: "sub" }, "Point the camera at the code on the shop screen."),
+    h("div", { class: "scanbox", id: "scanbox" }, h("div", { class: "spin" })),
+    h("div", { class: "sub center", id: "scanmsg" }, "Starting the camera\u2026"),
+  ]);
+  sh.addEventListener("close", stopCam, { once: true });
+  try {
+    cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } });
+    if (!sh.open) return stopCam();
+    const box = $("#scanbox"), msg = $("#scanmsg");
+    const v = document.createElement("video");
+    v.playsInline = true; v.muted = true; v.autoplay = true; v.srcObject = cam;
+    if (box) { box.innerHTML = ""; box.appendChild(v) }
+    if (msg) msg.textContent = "Looking for a code\u2026";
+    camStop = false;
+    const det = new BarcodeDetector({ formats: ["qr_code"] });
+    const tick = async () => {
+      if (camStop || !sh.open) return stopCam();
+      try {
+        const hits = await det.detect(v);
+        const m = hits && hits.length && String(hits[0].rawValue || "").match(/\d{6}/);
+        if (m) { stopCam(); return doShare(m[0]) }
+      } catch (_) { }
+      setTimeout(tick, 350);
+    };
+    v.onloadedmetadata = () => { v.play().catch(() => { }); tick() };
+  } catch (e) {
+    stopCam();
+    manualPair("Couldn\u2019t open the camera. Type the digits from the PC instead.");
+  }
+}
+
+async function doShare(pair) {
+  if (!pair && codeCovers(myRun())) return codeSheet(); // a fresh scan always wins over the old code
+  if (drop?.ws) { drop.ws.close(); drop = null }
+  close();
+  toast("Preparing files\u2026");
+  const files = [], missing = [];
+  await Promise.all(myRun().map(async x => { if (isOrder(x)) return; const r = x.hasfile ? await getFile(x.id) : null, buf = r && await r.arrayBuffer().catch(() => null); buf ? files.push({ j: x, buf }) : missing.push(x.file) }));
+  if (!files.length) return toast("No files left to send. Ask owners to repost.");
+  const d = await run(() => api("/api/drops", { method: "POST", json: { ids: files.map(f => f.j.id), pair } })); if (!d) return;
+  drop = { code: d.code, exp: d.exp, ids: myRun().map(x => x.id).sort(), pair: !!pair, status: "Waiting for the PC\u2026" };
+  startSender(files); codeSheet();
+  if (missing.length) toast("Skipped, file expired: " + missing.join(", "));
+}
+
 /* ---------- group leaderboard ---------- */
 const lbLine = (k, v) => h("div", null, h("span", null, k), h("b", null, v));
 const pl = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
@@ -497,8 +572,8 @@ function codeSheet() {
   const f = () => { const s = Math.max(0, Math.round((drop.exp - Date.now()) / 1e3)); return s > 0 ? `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "Code expired \u00b7 share again" };
   open([
     h("div", { class: "center" },
-      h("h2", null, "Type this on the shop PC"),
-      h("div", { class: "sub" }, "Open the site on the PC and add ", h("b", null, "#shop"), " to the link"),
+      h("h2", null, drop?.pair ? "Paired with the PC" : "Type this on the shop PC"),
+      h("div", { class: "sub" }, drop?.pair ? "Sending now \u00b7 keep this screen open" : ["Open the site on the PC and add ", h("b", null, "#shop"), " to the link"]),
       h("div", { class: "code" }, ...drop.code.split("").map(c => h("span", null, c))),
       h("div", { class: "sub", id: "cd" }, f()),
       h("div", { class: "chip due", id: "st", style: "display:inline-block;margin-top:12px" }, drop.status),
@@ -729,20 +804,12 @@ document.addEventListener("click", async e => {
     return;
   }
   if (a === "share") {
-    // a live code is only reusable when it already covers the whole run. A job taken after sharing was
-    // never sent, and finishing the run still marks every taken job printed — so share again instead.
     if (codeCovers(myRun())) return codeSheet();
-    if (drop?.ws) { drop.ws.close(); drop = null }
-    toast("Preparing files\u2026");
-    const files = [], missing = [];
-    await Promise.all(myRun().map(async x => { if (isOrder(x)) return; const r = x.hasfile ? await getFile(x.id) : null, buf = r && await r.arrayBuffer().catch(() => null); buf ? files.push({ j: x, buf }) : missing.push(x.file) })); // parallel: the code shows after the slowest file, not the sum
-    if (!files.length) return toast("No files left to send. Ask owners to repost.");
-    const d = await run(() => api("/api/drops", { method: "POST", json: { ids: files.map(f => f.j.id) } })); if (!d) return;
-    drop = { code: d.code, exp: d.exp, ids: myRun().map(x => x.id).sort(), status: "Waiting for the PC\u2026" };
-    startSender(files); codeSheet();
-    if (missing.length) toast("Skipped, file expired: " + missing.join(", "));
-    return;
+    return shareSheet();
   }
+  if (a === "sharecode") return doShare("");
+  if (a === "shareqr") return openScanner();
+  if (a === "sharepair") { const v = ($("#sp")?.value || "").trim(); return /^\d{6}$/.test(v) ? doShare(v) : toast("Enter the 6 digits from the PC"); }
   if (a === "cancelask") return open([
     h("h2", null, "Cancel this run?"), h("div", { class: "sub" }, "Jobs go back to the group feed. Owners are told."),
     h("div", { class: "two", style: "margin-top:16px" }, h("button", { class: "big ghost", "data-act": "close" }, "Keep run"), h("button", { class: "big", style: "background:var(--urgent);color:#fff", "data-act": "cancel" }, "Cancel run"))]);

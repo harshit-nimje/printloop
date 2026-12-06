@@ -70,7 +70,8 @@ async function route(p, o = {}) {
     const rows = [...st.values()].sort((a, b) => b.carriedPages - a.carriedPages || b.sentPages - a.sentPages || a.name.localeCompare(b.name));
     return R({ since: now() - 30 * 864e5, rows });
   }
-  if (p === "/api/drops") return R({ code: String(100000 + Math.floor(Math.random() * 899999)), exp: now() + 3e5 });
+  if (p === "/api/pair") return R({ code: "246810", exp: now() + 6e5 });
+  if (p === "/api/drops") return R({ code: (b && b.pair) || String(100000 + Math.floor(Math.random() * 899999)), exp: now() + 3e5 });
   if (p === "/api/jobs" && m === "POST") {
     const mt = JSON.parse(b.get("meta")), id = "d" + Math.random().toString(36).slice(2, 7);
     if (mt.kind === "order") { // same shape the worker makes: no file, one price for the cart
