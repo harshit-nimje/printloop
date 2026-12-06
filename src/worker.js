@@ -410,7 +410,7 @@ export default {
         let code = null;
         if (/^\d{6}$/.test(pair)) {
           // claim the PC's reserved code: one statement, so two phones cannot adopt it at once
-          const r = await env.DB.prepare("UPDATE drops SET uid=?,gid=?,exp=? WHERE code=? AND uid IS NULL AND exp>?").bind(me.id, gid, now + 300000, pair, now).run();
+          const r = await env.DB.prepare("UPDATE drops SET uid=?,gid=?,exp=? WHERE code=? AND (uid IS NULL OR uid=?) AND exp>?").bind(me.id, gid, now + 300000, pair, me.id, now).run();
           if (!r.meta.changes) return J({ error: "That QR has expired. Ask the PC to show a new one." }, 409);
           code = pair;
         }

@@ -371,9 +371,9 @@ function pickSheet() {
 function shareSheet() {
   open([
     h("h2", null, "Send to the PC"),
-    h("div", { class: "sub" }, "Scan the code on the shop screen, or show your own for them to type."),
-    h("button", { class: "big", style: "margin-top:16px", "data-act": "shareqr" }, "Scan the PC\u2019s code"),
-    h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "sharecode" }, "Show my code instead"),
+    h("div", { class: "sub" }, "The shop screen shows a code. Scan it, or type the six digits."),
+    h("button", { class: "big", style: "margin-top:16px", "data-act": "shareqr" }, "Scan the QR"),
+    h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "scantype" }, "Type the code"),
   ]);
 }
 
@@ -388,7 +388,7 @@ function manualPair(msg) {
     h("div", { class: "sub" }, msg || "The six digits are on the shop screen."),
     h("input", { type: "text", id: "sp", inputmode: "numeric", maxlength: "6", placeholder: "000000", style: "font-size:28px;height:64px;text-align:center;letter-spacing:8px", autocomplete: "off" }),
     h("button", { class: "big", style: "margin-top:12px", "data-act": "sharepair" }, "Connect and send"),
-    h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "sharecode" }, "Show my code instead"),
+    h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "shareqr" }, "Scan it instead"),
   ]);
 }
 
@@ -402,24 +402,49 @@ async function openScanner() {
   ]);
 }
 
+function failCam(msg) {
+  stopCam();
+  open([
+    h("h2", null, "Camera"),
+    h("div", { class: "sub" }, msg),
+    h("button", { class: "big", style: "margin-top:16px", "data-act": "scanstart" }, "Try again"),
+    h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "scantype" }, "Type the code instead"),
+  ]);
+}
+
 async function startScan() {
   open([
     h("h2", null, "Scan the PC"),
     h("div", { class: "sub" }, "Point the camera at the code on the shop screen."),
     h("div", { class: "scanbox", id: "scanbox" }, h("div", { class: "spin" })),
-    h("div", { class: "sub center", id: "scanmsg" }, "Waiting for the camera\u2026"),
+    h("div", { class: "sub center", id: "scanmsg" }, "Asking for the camera\u2026"),
   ]);
   sh.addEventListener("close", stopCam, { once: true });
-  try {
-    cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 1280 } } });
-  } catch (e) {
-    stopCam();
-    return manualPair(e && e.name === "NotAllowedError" ? "Camera access is blocked. Allow it in the address bar, or type the digits." : "Couldn\u2019t open the camera. Type the digits from the PC.");
+
+  if (!window.isSecureContext) return failCam("The camera only works on an https:// link. Open the site on its https address, or type the six digits.");
+  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return failCam("This browser has no camera API. Type the six digits instead.");
+
+  let stream = null, why = "";
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } }) }
+  catch (e1) {
+    why = (e1 && e1.name) || "";
+    // some phones reject the facing/ideal shape: ask again for any camera before giving up
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: true }) } catch (e2) { why = (e2 && e2.name) || why }
   }
+  if (!stream) {
+    let state = "";
+    try { state = (await navigator.permissions.query({ name: "camera" })).state } catch (_) { }
+    if (why === "NotAllowedError") return failCam(state === "denied"
+      ? "This site is blocked from the camera in your browser settings. Tap the padlock in the address bar \u2192 Camera \u2192 Allow, then Try again."
+      : "The camera prompt was dismissed. Tap Try again and choose Allow.");
+    return failCam(`The camera didn\u2019t start${why ? " (" + why + ")" : ""}. Type the six digits instead.`);
+  }
+  cam = stream;
   if (!sh.open) return stopCam();
+
   const box = $("#scanbox"), msg = $("#scanmsg");
   const v = document.createElement("video");
-  v.playsInline = true; v.muted = true; v.autoplay = true; v.srcObject = cam;
+  v.playsInline = true; v.muted = true; v.autoplay = true; v.srcObject = stream;
   if (box) { box.innerHTML = ""; box.appendChild(v) }
   if (msg) msg.textContent = "Looking for a code\u2026";
   camStop = false;
@@ -428,6 +453,7 @@ async function startScan() {
   if ("BarcodeDetector" in window) { try { det = new BarcodeDetector({ formats: ["qr_code"] }) } catch (_) { det = null } }
   let jsqr = null;
   if (!det) { try { jsqr = (await import("./vendor/jsqr.mjs")).default } catch (_) { } }
+  if (!det && !jsqr) { stopCam(); return failCam("This browser can\u2019t decode a QR. Type the six digits instead."); }
   const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", { willReadFrequently: true });
 
   const tick = async () => {
@@ -435,7 +461,7 @@ async function startScan() {
     try {
       let raw = "";
       if (det) { const hits = await det.detect(v); raw = hits && hits.length ? String(hits[0].rawValue || "") : "" }
-      else if (jsqr && v.videoWidth) {
+      else if (v.videoWidth) {
         canvas.width = v.videoWidth; canvas.height = v.videoHeight;
         ctx.drawImage(v, 0, 0);
         const img = ctx.getImageData(0, 0, canvas.width, canvas.height), r = jsqr(img.data, img.width, img.height);
@@ -450,7 +476,7 @@ async function startScan() {
 }
 
 async function doShare(pair) {
-  if (!pair && codeCovers(myRun())) return codeSheet(); // a fresh scan always wins over the old code
+  if (!pair) return shareSheet(); // nothing to pair with yet
   if (drop?.ws) { drop.ws.close(); drop = null }
   close();
   toast("Preparing files\u2026");
@@ -459,7 +485,7 @@ async function doShare(pair) {
   if (!files.length) return toast("No files left to send. Ask owners to repost.");
   const d = await run(() => api("/api/drops", { method: "POST", json: { ids: files.map(f => f.j.id), pair } })); if (!d) return;
   drop = { code: d.code, exp: d.exp, ids: myRun().map(x => x.id).sort(), pair: !!pair, status: "Waiting for the PC\u2026" };
-  startSender(files); codeSheet();
+  startSender(files); sendSheet();
   if (missing.length) toast("Skipped, file expired: " + missing.join(", "));
 }
 
@@ -571,7 +597,7 @@ function runV() {
             : h("div", { class: "warn" }, "File expired. Ask " + nm(j.owner) + " to repost.")))),
       J.length ? null : h("div", { class: "empty", style: "padding:24px" }, "Nothing in your run.")),
     h("div", { class: "bar" },
-      h("button", { class: "big", "data-act": "share", disabled: !paper || finishing }, live ? "Show code again" : "Share all files to PC"),
+      h("button", { class: "big", "data-act": "share", disabled: !paper || finishing }, live ? "Sending\u2026" : "Send to PC"),
       finishing
         ? h("div", { class: "slide busy", role: "status", "aria-live": "polite" },
             h("span", { class: "slt" }, "Finishing\u2026"),
@@ -589,12 +615,12 @@ const syncRun = () => {
   if (k) { k.style.transform = ""; k.classList.remove("drag") } // the vnode has no style prop, so patch() leaves an inline transform alone
 };
 
-function codeSheet() {
+function sendSheet() {
   const f = () => { const s = Math.max(0, Math.round((drop.exp - Date.now()) / 1e3)); return s > 0 ? `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "Code expired \u00b7 share again" };
   open([
     h("div", { class: "center" },
-      h("h2", null, drop?.pair ? "Paired with the PC" : "Type this on the shop PC"),
-      h("div", { class: "sub" }, drop?.pair ? "Sending now \u00b7 keep this screen open" : ["Open the site on the PC and add ", h("b", null, "#shop"), " to the link"]),
+      h("h2", null, "Sending to the PC"),
+      h("div", { class: "sub" }, "Keep this screen open until the shop PC confirms."),
       h("div", { class: "code" }, ...drop.code.split("").map(c => h("span", null, c))),
       h("div", { class: "sub", id: "cd" }, f()),
       h("div", { class: "chip due", id: "st", style: "display:inline-block;margin-top:12px" }, drop.status),
@@ -841,10 +867,9 @@ document.addEventListener("click", async e => {
     return;
   }
   if (a === "share") {
-    if (codeCovers(myRun())) return codeSheet();
+    if (drop && drop.exp > Date.now()) return codeCovers(myRun()) ? sendSheet() : doShare(drop.code); // same code, one more file
     return shareSheet();
   }
-  if (a === "sharecode") return doShare("");
   if (a === "shareqr") return openScanner();
   if (a === "scanstart") return startScan();
   if (a === "scantype") return manualPair();

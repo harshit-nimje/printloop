@@ -9,7 +9,7 @@ const AUTO_CLEAR = 10 * 60000;
 const fileType = n => /\.pdf$/i.test(n) ? "application/pdf" : /\.(png|jpe?g)$/i.test(n) ? "image/" + n.split(".").pop().toLowerCase().replace("jpg", "jpeg") : "application/octet-stream";
 const isPdf = n => /\.pdf$/i.test(String(n)), isImg = n => /\.(png|jpe?g)$/i.test(String(n));
 
-let ws = null, raf = 0, clr = 0, got = 0, status = "", files = [], code = "", qrSvg = "", busy = false, failed = false;
+let ws = null, raf = 0, clr = 0, refresh = 0, got = 0, status = "", files = [], code = "", qrSvg = "", busy = false, failed = false;
 
 export function shopView() {
   document.title = "PrintLoop \u00b7 Shop PC";
@@ -40,14 +40,10 @@ function render(app) {
         h("div", { id: "fl", style: "display:flex;flex-direction:column;gap:12px" }))
     : h("div", { class: "qrwrap" },
         h("div", { class: "qrbox", id: "qr" }),
-        h("div", { class: "sub center", id: "qrhint" }, code && qrSvg ? "Scan this with the phone that is sending" : " "),
+        code ? h("div", { class: "qrdigits" }, ...String(code).split("").map(c => h("span", null, c))) : null,
+        h("div", { class: "sub center", id: "qrhint" }, !code ? " " : qrSvg ? "Scan this, or type the digits on the phone" : "Type these digits on the phone"),
         failed ? h("button", { class: "big", "data-pc": "retry" }, "Try again") : null,
-        !failed && !qrSvg ? h("button", { class: "big ghost", "data-pc": "requeue" }, "Show a QR instead") : null,
-        h("details", { class: "orcode" },
-          h("summary", null, "Or type the code from the phone"),
-          h("div", { class: "two", style: "margin-top:8px" },
-            h("input", { type: "text", id: "sc", inputmode: "numeric", maxlength: "6", placeholder: "000000", autocomplete: "off" }),
-            h("button", { class: "big", "data-pc": "use" }, "Connect"))));
+        !failed && !qrSvg ? h("button", { class: "big ghost", "data-pc": "requeue" }, "Show a QR instead") : null);
 
   mount(app, h("div", { style: "display:flex;flex-direction:column;height:100%" }, head, h("div", { id: "runbody" }, stage)));
   const box = $("#qr"); if (box) box.innerHTML = qrSvg || '<div class="spin"></div>'; // always set it: the patcher does not remove children
@@ -59,12 +55,10 @@ function render(app) {
     if (a === "clear") return reset(app);
     if (a === "retry") return reserve(app);
     if (a === "requeue") return reset(app);
-    if (a === "use") { const v = ($("#sc")?.value || "").trim(); if (!/^\d{6}$/.test(v)) return toast("Enter the 6 digits"); return useCode(app, v); }
     if (a === "all") return printJobs(files.map((f, i) => ({ f, copies: f.copies || 1, range: rangeOf(i) })).filter(x => x.f.state === "ok")).catch(err => toast(err.message));
     if (a === "print") { const i = +t.dataset.i; return printJobs([{ f: files[i], copies: files[i].copies || 1, range: rangeOf(i) }]).catch(err => toast(err.message)); }
     if (a === "copies") { const f = files[+t.dataset.i]; f.copies = Math.max(1, Math.min(10, (f.copies || 1) + (+t.dataset.d))); return syncFiles(); }
   };
-  app.onkeydown = e => { if (e.key === "Enter" && e.target.id === "sc") { e.preventDefault(); const v = e.target.value.trim(); if (/^\d{6}$/.test(v)) useCode(app, v) } };
 }
 
 /* ---------- getting a code ---------- */
@@ -74,6 +68,7 @@ async function reserve(app) {
     const r = await fetch(API + "/api/pair", { method: "POST" });
     const d = await r.json();
     if (!d.code) throw new Error(d.error || "Couldn\u2019t get a code");
+    const exp = +d.exp || Date.now() + 600000;
     failed = false;
     code = String(d.code);
     status = "Waiting for a phone to scan";
@@ -82,14 +77,10 @@ async function reserve(app) {
     qrSvg = q.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
     render(app);
     receive(app, code);
+    // the reserved code dies after 10 minutes: roll a fresh one while the PC still has nothing
+    clearTimeout(refresh);
+    refresh = setTimeout(() => { if (!files.length) reset(app) }, Math.max(30000, exp - Date.now() - 60000));
   } catch (e) { failed = true; status = e.message || "Couldn\u2019t get a code"; render(app); toast(status); }
-}
-
-function useCode(app, v) {
-  busy = false;
-  if (ws) { ws.onclose = null; ws.close(); ws = null }
-  code = v; qrSvg = ""; status = "Waiting for the phone that owns that code\u2026"; render(app);
-  receive(app, v);
 }
 
 /* ---------- the transfer ---------- */
@@ -227,7 +218,7 @@ async function printJobs(items) {
 }
 
 function reset(app) {
-  clearTimeout(clr); files.forEach(f => f.url && URL.revokeObjectURL(f.url));
+  clearTimeout(clr); clearTimeout(refresh); files.forEach(f => f.url && URL.revokeObjectURL(f.url));
   files = []; got = 0; busy = false; qrSvg = ""; code = "";
   if (ws) { ws.onclose = null; ws.close(); ws = null }
   status = ""; render(app); reserve(app);
