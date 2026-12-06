@@ -11,6 +11,8 @@ DEV_OTP = "0"                                   # "1" returns the email code in 
 GOOGLE_CLIENT_ID = "1095108634062-q8m0884d3kjuedu3l441m5o5a00neu0c.apps.googleusercontent.com"
 # "1" = only accounts Google itself hosts for the college (Workspace); "0" = any verified @student.sfit.ac.in Google account
 REQUIRE_HD = "0"
+# who may approve class/batch change requests (GET/POST /api/admin/changes): college emails, comma separated
+ADMINS = ""
 
 # Email codes try each sender in turn (src/worker.js SENDERS); one without its secrets is skipped.
 #   Brevo (~300/day):  wrangler secret put BREVO_API_KEY, plus MAIL_FROM (a Brevo-verified sender)

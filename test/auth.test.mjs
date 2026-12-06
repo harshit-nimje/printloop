@@ -90,7 +90,7 @@ test("full sign-in: callback hands back a one-time code, exchange hands back a s
   // the session works, and the account is keyed on sub
   const s = await json(await req(api, api.ctx, "/api/state", { token: ex.token }));
   assert.equal(s.status, 403, "profile still needed");
-  const p = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: ex.token, body: { name: "Aarav Mehta", upi: "aarav@okbank", branch: "EXTC", yr: "TE", sec: "B" } }));
+  const p = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: ex.token, body: { name: "Aarav Mehta", upi: "aarav@okbank", branch: "EXTC", yr: "TE", sec: "B", batch: 2 } }));
   assert.equal(p.status, 200);
   const s2 = await json(await req(api, api.ctx, "/api/state", { token: ex.token }));
   assert.equal(s2.group.name, "TE · EXTC · B");

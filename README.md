@@ -31,6 +31,9 @@ or cash. No money passes through PrintLoop.
 - **A class is not a dropdown.** Membership is checked against `roster(email, gid)`; without a roster
   row a student picks a class once and can't change it. An admin adds or moves anyone with one SQL
   line (below).
+- **Batches.** Every student is in batch 1, 2 or 3, picked once. A print can be posted for one batch
+  only; the other batches never see it, open its file, take it or hear about it live. Changing class
+  or batch is a request an admin approves, at most one a month (`ADMINS` in `wrangler.toml`).
 - **Email codes can't open a Google account.** `/api/verify` refuses an account that already has a
   `google_sub`, matching the rule the Google path already enforced.
 - **Session tokens stay out of URLs.** `?t=` now accepts only a `wt_` socket ticket, and only on
@@ -103,10 +106,11 @@ amount cannot drift.
 | `GET /api/health` | checks D1, KV and the Durable Object in one call |
 | `POST /api/auth/google/start` · `/callback` · `POST /api/auth/exchange` | college Google sign-in with PKCE, single-use handoff code |
 | `POST /api/otp` · `POST /api/verify` | email-code fallback (Brevo → Gmail API → Mailjet), only for addresses already in `users` or `roster`; 90-day session, same as Google |
-| `PUT /api/profile` | name, UPI, class — checked against the roster |
+| `PUT /api/profile` · `GET /api/profile` | name, UPI, class and batch (checked against the roster, then fixed); your own numbers |
+| `POST /api/profile/change` · `/api/admin/changes` | class/batch change request, one a month; admins approve |
 | `GET /api/state` · `GET /api/leaderboard` | the feed (LIMIT 300) and the totals |
 | `POST /api/jobs` · `POST /api/jobs/batch` | post a file or a shop order; take/release/printed in one call |
-| `GET /api/jobs/:id/file` | group-scoped read, which is what makes preview-before-accept possible |
+| `GET /api/jobs/:id/file` | group- and batch-scoped read, which is what makes preview-before-accept possible |
 | `POST /api/pair` | public, 30/h/IP. The shop PC reserves a code (10 min, owner NULL) |
 | `GET /api/pair?code=` | public, 3000/h/IP. `{peers, exp}`: sockets in that room (PC included) |
 | `POST /api/drops` | the runner shares a run. With `pair` it adopts the PC's code (409 if taken or dead); without, it mints one |
@@ -192,16 +196,21 @@ npx wrangler d1 execute printloop --remote --file=migrate-v2.2.sql # users.googl
 npx wrangler d1 execute printloop --remote --file=migrate-v2.3.sql # jobs.lease, run once
 npx wrangler d1 execute printloop --remote --file=migrate-v2.4.sql # roster, run once
 npx wrangler d1 execute printloop --remote --file=migrate-v2.5.sql # runs table + jobs.run_id, run once
+npx wrangler d1 execute printloop --remote --file=migrate-v2.6.sql # batches + change requests, run once, BEFORE deploying v2.6
 ```
 
-`migrate-v2.2.sql` is the only non-idempotent file — `ALTER TABLE` can't be re-run. `migrate-v2.4.sql`
+`migrate-v2.2.sql` and `migrate-v2.6.sql` are not idempotent — `ALTER TABLE` can't be re-run. `migrate-v2.4.sql`
 seeds the roster from everyone already in a class, so nobody is locked out.
 
 To add or move a student:
 
 ```bash
-npx wrangler d1 execute printloop --remote --command "INSERT OR REPLACE INTO roster(email,gid) VALUES('name@student.sfit.ac.in','SE-COMP-A')"
+npx wrangler d1 execute printloop --remote --command "INSERT OR REPLACE INTO roster(email,gid,batch) VALUES('name@student.sfit.ac.in','SE-COMP-A',2)"
 ```
+
+`batch` may be left out (`NULL`): the student then picks it once. Moving someone to a new class
+(promotion) clears their batch so they pick again. Students can also ask from their profile
+(`POST /api/profile/change`); anyone listed in `ADMINS` approves with `POST /api/admin/changes/:id`.
 
 ### Email codes (when Google isn't configured)
 
