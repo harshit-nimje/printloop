@@ -370,6 +370,10 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 /* Tools is a page now, not an overlay: sits above the nav, no slide, no back button */
 #app #tools.panel{left:0;right:0;bottom:var(--navh);width:auto;border-left:0;box-shadow:none;transform:none;z-index:3;visibility:hidden}
 #app[data-page=tools] #tools.panel{visibility:visible}
+/* leaving Tools must not hold its panel over the next page: visibility is part of the panel's own
+   transition, so it stayed on top for 260 ms while the incoming page animated underneath it — a cut,
+   not a slide. Only the enter gets the transition; the exit is instant. */
+#app:not([data-page=tools]) #tools.panel{transition:none}
 #tools #tb{display:none}
 #toast{bottom:calc(168px + env(safe-area-inset-bottom,0px))}
 /* ---- micro-animation pass ---- */
@@ -454,5 +458,5 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 <dialog id="pv" aria-label="Document preview"></dialog>
 <div id="toast" popover="manual" role="status"></div>
 <script src="config.js"></script>
-<script type="module" src="app.js?v=pl-v51"></script>
+<script type="module" src="app.js?v=pl-v53"></script>
 </body></html>
