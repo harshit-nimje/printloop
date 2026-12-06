@@ -1,6 +1,7 @@
 // PrintLoop API v3.5: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
 import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP } from "../pages/core.js";
 import { handleTodo, runDueRules } from "./todo.js";
+import { looks } from "./sniff.js";
 const VER = "3.6.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
@@ -88,20 +89,6 @@ const sees = (j, me) => !j.batch || j.batch === me.batch || j.owner === me.id ||
 const SEES = "(j.batch IS NULL OR j.batch=? OR j.owner=? OR j.runner=?)";
 const admins = env => String(env.ADMINS || "").toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
 
-// sniff the first bytes so a renamed .exe can't sit in KV wearing a .pdf hat
-const looks = (b, name) => {
-  const h = new Uint8Array(b.slice(0, 1024));
-  const has = (sig, off = 0) => sig.every((x, i) => h[off + i] === x);
-  if (/%PDF/.test(new TextDecoder("latin1").decode(h))) return "application/pdf";
-  if (has([0x89, 0x50, 0x4e, 0x47])) return "image/png";
-  if (has([0xff, 0xd8, 0xff])) return "image/jpeg";
-  if (has([0x47, 0x49, 0x46, 0x38])) return "image/gif";
-  if (has([0x52, 0x49, 0x46, 0x46]) && new TextDecoder("latin1").decode(h.slice(8, 12)) === "WEBP") return "image/webp";
-  if (/\.(docx?|pptx?|xlsx?|odt|rtf)$/i.test(name) && /^(PK|\xd0\xcf\x11\xe0|{)/.test(new TextDecoder("latin1").decode(h.slice(0, 4)))) return "application/octet-stream"; // never the browser's type: "text/html" would render
-  // plain text: printable, previewable, and it has no signature to check — so require it to look like text
-  if (/\.(txt|md|csv|tsv|log|json)$/i.test(name) && !h.includes(0) && !/[\x00-\x08\x0e-\x1f]/.test(new TextDecoder("latin1").decode(h))) return "text/plain";
-  return "";
-};
 
 // count "/Type /Page" (not "/Pages") without turning the file into a string: ~0.65 ms per MB
 // limit: a page object the file no longer uses (an incremental update, an editor's leftover) still counts,
@@ -331,7 +318,12 @@ export default {
 
       if (p === "/api/logout" && req.method === "POST") { if (tk && !wsTk) await env.DB.prepare("DELETE FROM sessions WHERE hash=?").bind(await sha(tk)).run(); return J({ ok: true }) }
       if (!me) return J({ error: "Please sign in" }, 401);
-      if (p === "/api/todo" || p.startsWith("/api/todo/")) return handleTodo(req, env, me);
+      if (p === "/api/todo" || p.startsWith("/api/todo/")) {
+        // todo.js builds its own responses: without CORS the browser drops every reply from another origin
+        const r = await handleTodo(req, env, me), hd = new Headers(r.headers);
+        for (const k in cors) hd.set(k, cors[k]);
+        return new Response(r.body, { status: r.status, headers: hd });
+      }
       if (p === "/api/profile" && req.method === "PUT") {
         const b = await req.json(), name = String(b.name || "").trim(), upi = String(b.upi || "").trim();
         if (name.length < 2 || name.length > 40) return J({ error: "Enter your name" }, 400);
@@ -601,7 +593,7 @@ export default {
     const now = Date.now();
     ctx.waitUntil(sweep(env, now, ctx).catch(() => 0));
     ctx.waitUntil(tidy(env, now, ctx).catch(() => 0));
-    ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM jobs WHERE created<?").bind(now - 35 * 864e5), env.DB.prepare("UPDATE runs SET status='done' WHERE status='open' AND starts<?").bind(now - 18e5)]));
+    ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM jobs WHERE created<?").bind(now - 35 * 864e5), env.DB.prepare("UPDATE runs SET status='done' WHERE status='open' AND starts<?").bind(now - 18e5), env.DB.prepare("DELETE FROM todo_items WHERE (done=1 AND updated<?) OR (kind='reminder' AND due<?)").bind(now - 30 * 864e5, now - 30 * 864e5)]));
   }
 };
 
