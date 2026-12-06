@@ -22,6 +22,24 @@ or cash. No money passes through PrintLoop.
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
 
+## What's new in 5.0
+
+**Share, a fifth tab in the dock.** Send files straight to another device — a friend's phone, your own laptop
+— over WebRTC. The sender shows a six-digit code and a QR; the receiver types or scans it and the file crosses
+device to device. Nothing is uploaded, nothing is stored, and the server only carries the handshake. Separate
+from the shop pairing in every way that matters: its own table, its own room, no print semantics. Details in
+[`SHARE.md`](SHARE.md).
+
+**Also in this release**
+
+- **Leaving Tools now animates like every other tab.** The tools panel was hidden with `visibility`, which was
+  part of its 260 ms transition, so it stayed on top while the next page slid in underneath. The exit is
+  instant now; the enter still slides.
+- **Clear on the recently used row.** One button drops `pl-tools` and redraws the hub.
+- **The running version on the profile page.** Read from `/api/config`, so it is the version the server is
+  actually running — the README badge and `package.json` had drifted before for exactly that reason.
+- **The live/connecting dot is gone.** "Live · 42 classmates" and "Reconnecting…" already say it.
+
 ## What's new in 4.0
 
 **Notifications that arrive with the site closed.** Web Push, so a phone in a pocket still hears that its
