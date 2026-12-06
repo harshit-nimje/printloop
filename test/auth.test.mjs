@@ -39,7 +39,7 @@ test("config advertises google sign-in when a client id is set", { skip }, async
   const api = await load();
   const c = await json(await req(api, api.ctx, "/api/config"));
   assert.equal(c.auth, "google");
-  assert.equal(c.ver, "2.2.0");
+  assert.match(c.ver, /^\d+\.\d+\.\d+$/, "a version bump must not need a test edit");
 });
 
 test("start redirects to Google with PKCE and a single-use state", { skip }, async () => {
