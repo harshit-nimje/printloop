@@ -1,0 +1,206 @@
+// To-Do room backend. One user = one private room: tasks, reminders, notes, files, automations.
+// Wired into src/worker.js with a 4-line hook (see PR description). Nothing here touches other tables
+// except `jobs` (when an automation posts a file to the class group) and `users` (to find the group).
+
+// ── HOST: the only names that depend on how worker.js is set up. Verify with the grep commands in the PR. ──
+export const HOST = {
+  db: (env) => env.DB,            // D1 binding         (grep -n "binding" wrangler.toml)
+  kv: (env) => env.FILES,         // KV binding         (same)
+  jobOpen: 'open',                // status of a freshly posted job (grep -n "status" src/worker.js)
+  jobFileKey: (id) => `f:${id}`,  // src/worker.js reads env.FILES.getWithMetadata("f:" + j.id)
+  jobTtl: 349200,                 // due (24 h) + KEEP (3 days) + 1 h slack, so the file outlives its job
+};
+
+const LIM = { file: 10 * 1024 * 1024, files: 30, items: 400, title: 200, body: 20000 };
+const ID = /^[A-Za-z0-9_-]{8,40}$/;
+const KINDS = ['task', 'reminder', 'note', 'rule'];
+const now = () => Date.now();
+const J = (d, s = 200) =>
+  new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+const err = (e, s = 400) => J({ error: e }, s);
+const int = (v, lo, hi, d = 0) => (Number.isFinite(+v) && v !== null && v !== '' ? Math.min(hi, Math.max(lo, Math.trunc(+v))) : d);
+const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+const parse = (s, d = {}) => { try { return JSON.parse(s) ?? d; } catch { return d; } };
+
+function cleanMeta(kind, m = {}) {
+  m = m && typeof m === 'object' ? m : {};
+  if (kind === 'task') return { pri: int(m.pri, 0, 2), tag: str(m.tag, 24).replace(/[^\w-]/g, '') || null };
+  if (kind === 'reminder') return { fired: int(m.fired, 0, 1), fileId: ID.test(m.fileId || '') ? m.fileId : null };
+  if (kind === 'note') return { pin: int(m.pin, 0, 1) };
+  return {
+    trigger: m.trigger === 'task' ? 'task' : 'at',
+    taskId: ID.test(m.taskId || '') ? m.taskId : null,
+    fileId: ID.test(m.fileId || '') ? m.fileId : null,
+    copies: int(m.copies, 1, 50, 1), colour: int(m.colour, 0, 1), two: int(m.two, 0, 1),
+    note: str(m.note, 200), on: m.on === 0 ? 0 : 1, state: 'wait', err: null, jobId: null,
+  };
+}
+
+const outItem = (r) => ({ id: r.id, kind: r.kind, title: r.title || '', body: r.body || '', due: r.due, done: r.done, meta: parse(r.meta), created: r.created, updated: r.updated });
+const outFile = (r) => ({ id: r.id, name: r.name, mime: r.mime, size: r.size, src: r.src, ref: r.src === 'drive' ? r.ref : null, created: r.created });
+
+const countPdfPages = (bytes) => {
+  if (bytes.byteLength > 8 * 1024 * 1024) return 1;
+  const m = new TextDecoder('latin1').decode(bytes).match(/\/Type\s*\/Page[^s]/g);
+  return Math.max(1, m ? m.length : 1);
+};
+
+// ── router ───────────────────────────────────────────────────────────────────────────────────────────────
+// `user` is whatever the worker's own auth gives back: needs { id, gid }.
+export async function handleTodo(req, env, user) {
+  if (!user || !user.id) return err('auth', 401);
+  const db = HOST.db(env), kv = HOST.kv(env);
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/^\/api\/todo\/?/, '').split('/').filter(Boolean);
+  const M = req.method;
+
+  // GET /api/todo → everything this user owns
+  if (!path.length && M === 'GET') {
+    const [it, fl] = await Promise.all([
+      db.prepare('SELECT * FROM todo_items WHERE uid=? ORDER BY created DESC LIMIT ?').bind(user.id, LIM.items + 50).all(),
+      db.prepare('SELECT * FROM todo_files WHERE uid=? ORDER BY created DESC LIMIT ?').bind(user.id, LIM.files + 20).all(),
+    ]);
+    return J({ items: (it.results || []).map(outItem), files: (fl.results || []).map(outFile), lim: { file: LIM.file, files: LIM.files }, group: !!user.gid });
+  }
+
+  // POST /api/todo/items → create or update (rules are create-only; use /rules/:id/toggle)
+  if (path[0] === 'items' && !path[1] && M === 'POST') {
+    const b = await req.json().catch(() => null);
+    if (!b || !ID.test(b.id || '') || !KINDS.includes(b.kind)) return err('bad-item');
+    const n = await db.prepare('SELECT COUNT(*) c FROM todo_items WHERE uid=?').bind(user.id).first();
+    const exists = await db.prepare('SELECT 1 x FROM todo_items WHERE id=? AND uid=?').bind(b.id, user.id).first();
+    if (!exists && (n?.c || 0) >= LIM.items) return err('full', 409);
+    const meta = JSON.stringify(cleanMeta(b.kind, b.meta));
+    const due = b.due == null ? null : int(b.due, 0, 4102444800000, null);
+    const t = now();
+    if (b.kind === 'rule') {
+      if (due == null) return err('rule-needs-time');
+      const r = await db.prepare('INSERT INTO todo_items(id,uid,kind,title,body,due,done,meta,created,updated) VALUES(?,?,?,?,?,?,0,?,?,?) ON CONFLICT(id) DO NOTHING')
+        .bind(b.id, user.id, 'rule', str(b.title, LIM.title), '', due, meta, t, t).run();
+      return J({ ok: true, created: !!r.meta?.changes });
+    }
+    const r = await db.prepare(
+      `INSERT INTO todo_items(id,uid,kind,title,body,due,done,meta,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET title=excluded.title, body=excluded.body, due=excluded.due, done=excluded.done, meta=excluded.meta, updated=excluded.updated
+       WHERE todo_items.uid=excluded.uid AND todo_items.kind=excluded.kind`)
+      .bind(b.id, user.id, b.kind, str(b.title, LIM.title), str(b.body, LIM.body), due, int(b.done, 0, 1), meta, t, t).run();
+    return r.meta?.changes ? J({ ok: true }) : err('conflict', 409);
+  }
+
+  // DELETE /api/todo/items/:id
+  if (path[0] === 'items' && path[1] && M === 'DELETE') {
+    await db.prepare('DELETE FROM todo_items WHERE id=? AND uid=?').bind(path[1], user.id).run();
+    return J({ ok: true });
+  }
+
+  // POST /api/todo/rules/:id/toggle {on}   ·   POST /api/todo/rules/:id/fire
+  if (path[0] === 'rules' && path[1] && M === 'POST') {
+    const r = await db.prepare("SELECT * FROM todo_items WHERE id=? AND uid=? AND kind='rule'").bind(path[1], user.id).first();
+    if (!r) return err('not-found', 404);
+    if (path[2] === 'toggle') {
+      const b = await req.json().catch(() => ({}));
+      const m = parse(r.meta); m.on = b.on ? 1 : 0;
+      await db.prepare('UPDATE todo_items SET meta=?,updated=? WHERE id=?').bind(JSON.stringify(m), now(), r.id).run();
+      return J({ ok: true });
+    }
+    if (path[2] === 'fire') {
+      if (r.due > now() + 1500) return err('too-early', 409);
+      return J(await fireRule(env, user, r));
+    }
+  }
+
+  // POST /api/todo/files?name=x  (raw bytes)   ·   POST /api/todo/files/link {name,url}
+  if (path[0] === 'files' && !path[1] && M === 'POST') {
+    const cnt = await db.prepare('SELECT COUNT(*) c FROM todo_files WHERE uid=?').bind(user.id).first();
+    if ((cnt?.c || 0) >= LIM.files) return err('too-many-files', 409);
+    const name = str(url.searchParams.get('name'), 120).replace(/[\\/\r\n"]/g, '_') || 'file';
+    const bytes = await req.arrayBuffer();
+    if (!bytes.byteLength) return err('empty');
+    if (bytes.byteLength > LIM.file) return err('too-big', 413);
+    const head = new Uint8Array(bytes.slice(0, 4));
+    if ((head[0] === 0x4d && head[1] === 0x5a) || (head[0] === 0x7f && head[1] === 0x45 && head[2] === 0x4c)) return err('type-not-allowed', 415);
+    const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+    await kv.put(`tf:${user.id}:${id}`, bytes);
+    const row = { id, name, mime: str(req.headers.get('content-type'), 80) || 'application/octet-stream', size: bytes.byteLength, src: 'kv', ref: null, created: now() };
+    await db.prepare('INSERT INTO todo_files(id,uid,name,mime,size,src,ref,created) VALUES(?,?,?,?,?,?,?,?)')
+      .bind(id, user.id, row.name, row.mime, row.size, 'kv', null, row.created).run();
+    return J(outFile(row));
+  }
+  if (path[0] === 'files' && path[1] === 'link' && M === 'POST') {
+    const b = await req.json().catch(() => ({}));
+    let u; try { u = new URL(b.url); } catch { return err('bad-url'); }
+    if (u.protocol !== 'https:' || !/(^|\.)google\.com$/.test(u.hostname)) return err('drive-links-only');
+    const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+    const row = { id, name: str(b.name, 120) || 'Drive file', mime: str(b.mime, 80), size: int(b.size, 0, 1e12), src: 'drive', ref: u.href.slice(0, 500), created: now() };
+    await db.prepare('INSERT INTO todo_files(id,uid,name,mime,size,src,ref,created) VALUES(?,?,?,?,?,?,?,?)')
+      .bind(id, user.id, row.name, row.mime, row.size, 'drive', row.ref, row.created).run();
+    return J(outFile(row));
+  }
+
+  // GET /api/todo/files/:id/raw   ·   DELETE /api/todo/files/:id
+  if (path[0] === 'files' && path[1] && path[1] !== 'link') {
+    const f = await db.prepare('SELECT * FROM todo_files WHERE id=? AND uid=?').bind(path[1], user.id).first();
+    if (!f) return err('not-found', 404);
+    if (M === 'DELETE') {
+      if (f.src === 'kv') await kv.delete(`tf:${user.id}:${f.id}`);
+      await db.prepare('DELETE FROM todo_files WHERE id=? AND uid=?').bind(f.id, user.id).run();
+      return J({ ok: true });
+    }
+    if (M === 'GET' && path[2] === 'raw' && f.src === 'kv') {
+      const bytes = await kv.get(`tf:${user.id}:${f.id}`, 'arrayBuffer');
+      if (!bytes) return err('gone', 404);
+      const safe = /^(image\/(png|jpeg|gif|webp)|application\/pdf|text\/plain)$/.test(f.mime) ? f.mime : 'application/octet-stream';
+      return new Response(bytes, { headers: {
+        'content-type': safe, 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff',
+        'content-security-policy': 'sandbox', 'content-disposition': `inline; filename="${f.name.replace(/[^\w.\- ]/g, '_')}"`,
+      } });
+    }
+  }
+  return err('not-found', 404);
+}
+
+// ── automations ──────────────────────────────────────────────────────────────────────────────────────────
+async function postToGroup(env, user, m) {
+  const db = HOST.db(env), kv = HOST.kv(env);
+  if (!user.gid) throw new Error('no-group');
+  const f = await db.prepare('SELECT * FROM todo_files WHERE id=? AND uid=?').bind(m.fileId, user.id).first();
+  if (!f) throw new Error('file-missing');
+  if (f.src !== 'kv') throw new Error('drive-link');
+  const bytes = await kv.get(`tf:${user.id}:${f.id}`, 'arrayBuffer');
+  if (!bytes) throw new Error('file-missing');
+  const id = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+  await kv.put(HOST.jobFileKey(id), bytes, { expirationTtl: HOST.jobTtl });
+  const pages = /pdf/i.test(f.mime) || /\.pdf$/i.test(f.name) ? countPdfPages(bytes) : 1;
+  await db.prepare('INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+    .bind(id, user.gid, user.id, f.name, pages, now() + 86400000, m.colour ? 1 : 0, m.two ? 1 : 0, m.copies || 1, m.note || '', HOST.jobOpen, 1, now()).run();
+  return { jobId: id };
+}
+
+export async function fireRule(env, user, r) {
+  const db = HOST.db(env);
+  const m = parse(r.meta);
+  const claim = await db.prepare("UPDATE todo_items SET done=1,updated=? WHERE id=? AND uid=? AND kind='rule' AND done=0").bind(now(), r.id, user.id).run();
+  if (!claim.meta?.changes) return { ok: false, state: m.state || 'sent', error: 'already-fired' };
+  let state = 'sent', error = null, jobId = null;
+  try {
+    if (!m.on) state = 'skip';
+    else if (m.trigger === 'task' && m.taskId) {
+      const t = await db.prepare("SELECT done FROM todo_items WHERE id=? AND uid=? AND kind='task'").bind(m.taskId, user.id).first();
+      if (!t || t.done) state = 'skip';
+    }
+    if (state === 'sent') jobId = (await postToGroup(env, user, m)).jobId;
+  } catch (e) { state = 'fail'; error = String(e.message || e).slice(0, 80); }
+  Object.assign(m, { state, err: error, jobId });
+  await db.prepare('UPDATE todo_items SET meta=?,updated=? WHERE id=?').bind(JSON.stringify(m), now(), r.id).run();
+  return { ok: state === 'sent', state, error, jobId };
+}
+
+// Cron: call from `scheduled(event, env, ctx)` so automations still fire when nobody has the app open.
+export async function runDueRules(env, limit = 40) {
+  const rows = await HOST.db(env).prepare(
+    `SELECT r.*, u.gid AS ugid FROM todo_items r JOIN users u ON u.id=r.uid
+     WHERE r.kind='rule' AND r.done=0 AND r.due<=? ORDER BY r.due LIMIT ?`).bind(now(), limit).all();
+  let n = 0;
+  for (const r of rows.results || []) { await fireRule(env, { id: r.uid, gid: r.ugid }, r); n++; }
+  return n;
+}
