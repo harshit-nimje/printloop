@@ -29,7 +29,7 @@ async function signup(api, email, profile) {
   const v = await json(await req(api, api.ctx, "/api/verify", { method: "POST", body: { email, code: o.dev_code } }));
   assert.equal(v.status, 200, JSON.stringify(v));
   if (profile) {
-    const p = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: v.token, body: profile }));
+    const p = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: v.token, body: { batch: 1, ...profile } })); // batch 1 unless a test says otherwise
     assert.equal(p.status, 200, JSON.stringify(p));
   }
   return v.token;
@@ -410,7 +410,7 @@ test("a class is set once, and the roster overrules it", { skip }, async () => {
   const wrong = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: b, body: { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" } }));
   assert.equal(wrong.status, 403);
   assert.match(wrong.error, /TE-EXTC-B/);
-  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: b, body: { name: "Riya", upi: "riya@okbank", branch: "EXTC", yr: "TE", sec: "B" } }))).status, 200);
+  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: b, body: { name: "Riya", upi: "riya@okbank", branch: "EXTC", yr: "TE", sec: "B", batch: 2 } }))).status, 200);
 });
 
 test("an account that signs in with Google cannot be opened with an email code", { skip }, async () => {
@@ -746,4 +746,146 @@ test("a run collects prints, and Start takes them all under the usual cap", { sk
   assert.equal(row.status, "taken");
   assert.equal(row.runner, sb.me.id);
   assert.ok(row.lease > Date.now());
+});
+
+/* ---------- batches ---------- */
+const prof = (name, batch, extra = {}) => ({ name, upi: name.split(" ")[0].toLowerCase() + "@okbank", branch: "COMP", yr: "SE", sec: "A", batch, ...extra });
+async function postFor(api, token, batch) {
+  const fd = new FormData();
+  fd.append("meta", JSON.stringify({ file: "lab.pdf", pages: 2, dueH: 4, copies: 1, batch }));
+  fd.append("file", new Blob([PDF()], { type: "application/pdf" }), "lab.pdf");
+  return json(await req(api, api.ctx, "/api/jobs", { method: "POST", token, body: fd, raw: true }));
+}
+
+test("a batch-only print is invisible to the other batches everywhere, not just in the feed", { skip }, async () => {
+  const api = await load();
+  const one = await signup(api, "a@student.sfit.ac.in", prof("Aarav", 1));
+  const three = await signup(api, "c@student.sfit.ac.in", prof("Kabir", 3));
+  const three2 = await signup(api, "d@student.sfit.ac.in", prof("Sneha", 3));
+  const ids = s => s.jobs.map(j => j.id);
+
+  assert.equal((await postFor(api, one, 3)).status, 400, "you can't post to someone else's batch");
+  const { id } = await postFor(api, three, 3);
+  const all = (await postFor(api, three, null)).id;
+
+  const s1 = await json(await req(api, api.ctx, "/api/state", { token: one }));
+  assert.ok(!ids(s1).includes(id), "batch 1 does not see a batch-3 print");
+  assert.ok(ids(s1).includes(all), "but does see a whole-class one");
+  assert.ok(ids(await json(await req(api, api.ctx, "/api/state", { token: three2 }))).includes(id), "batch 3 does");
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/file`, { token: one })).status, 404, "no preview by id");
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: one, body: {} })).status, 404, "no take by id");
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/wants`, { method: "POST", token: one, body: { n: 1 } })).status, 404, "no +1 by id");
+  const batch = await json(await req(api, api.ctx, "/api/jobs/batch", { method: "POST", token: one, body: { act: "take", ids: [id] } }));
+  assert.deepEqual(batch.done, [], "nor through the batch route");
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: three2, body: {} })).status, 200, "a batch-mate can take it");
+});
+
+test("live updates for a batch-only print go to that batch's sockets only", { skip }, async () => {
+  const api = await load(), calls = [];
+  api.env.HUB = { idFromName: n => n, get: n => ({ fetch: async u => { calls.push(String(u.url || u)); return new Response("ok") } }) };
+  const three = await signup(api, "c@student.sfit.ac.in", prof("Kabir", 3));
+  await postFor(api, three, 3); await postFor(api, three, null);
+  const pings = calls.filter(u => u.includes("/ping"));
+  assert.ok(pings.some(u => u.endsWith("/ping?b=3")), "the batch print pings batch 3");
+  assert.ok(pings.some(u => u.endsWith("/ping")), "the class print pings everyone");
+
+  // and the Durable Object honours it: only sockets tagged b3 hear a ?b=3 ping
+  const { Hub } = await import("../src/worker.js");
+  const got = [], sock = tag => ({ tag, send: m => got.push(tag) });
+  const socks = [sock("b1"), sock("b3"), sock("b0")];
+  const hub = new Hub({ getWebSockets: t => t ? socks.filter(s => s.tag === t) : socks });
+  await hub.fetch(new Request("https://h/ping?b=3", { method: "POST", body: "{}" }));
+  assert.deepEqual(got, ["b3"]);
+  got.length = 0; await hub.fetch(new Request("https://h/ping", { method: "POST", body: "{}" }));
+  assert.equal(got.length, 3);
+});
+
+test("batch: picked once, fixed after, roster wins, and older accounts can pick it late", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", prof("Aarav", 2));
+  let r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", 3) }));
+  assert.equal(r.status, 403, "can't switch batch");
+  assert.match(r.error, /Request a change/);
+  r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav Mehta", undefined) }));
+  assert.equal(r.status, 200, "renaming without resending the batch is fine");
+  assert.equal(r.me.name, "Aarav Mehta"); assert.equal(r.me.batch, 2);
+
+  // an account from before batches: it works without one, and picks once
+  api.db.prepare("UPDATE users SET batch=NULL WHERE email='a@student.sfit.ac.in'").run();
+  assert.equal((await json(await req(api, api.ctx, "/api/state", { token: a }))).needsBatch, true);
+  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", undefined) }))).status, 200, "saving UPI never forces a batch");
+  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", 1) }))).me.batch, 1);
+  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", 3) }))).status, 403);
+
+  // the roster can pin a batch: it wins over the student's pick
+  api.db.prepare("INSERT INTO roster(email,gid,batch) VALUES('b@student.sfit.ac.in','SE-COMP-A',3)").run();
+  const b = await signup(api, "b@student.sfit.ac.in", null);
+  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: b, body: prof("Riya", 1) }))).status, 403);
+  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: b, body: prof("Riya", undefined) }))).me.batch, 3);
+
+  // promotion: the admin moves you to the next year's class in the roster; your batch clears and you pick again
+  api.db.prepare("INSERT INTO roster(email,gid) VALUES('a@student.sfit.ac.in','TE-COMP-A')").run();
+  r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", undefined, { yr: "TE" }) }));
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.me.gid, "TE-COMP-A"); assert.equal(r.me.batch, null); assert.equal(r.needsBatch, true);
+  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", 2, { yr: "TE" }) }))).me.batch, 2);
+});
+
+test("change requests: one a month, an admin decides, and approval moves class and batch", { skip }, async () => {
+  const api = await load();
+  api.env.ADMINS = "boss@student.sfit.ac.in";
+  const a = await signup(api, "a@student.sfit.ac.in", prof("Aarav", 1));
+  const boss = await signup(api, "boss@student.sfit.ac.in", prof("Boss", 1));
+  const ask = async body => json(await req(api, api.ctx, "/api/profile/change", { method: "POST", token: a, body }));
+
+  assert.equal((await ask({ branch: "COMP", yr: "SE", sec: "A", batch: 1 })).status, 400, "nothing to change");
+  const r = await ask({ branch: "COMP", yr: "SE", sec: "B", batch: 2, note: "moved division" });
+  assert.equal(r.status, 200, JSON.stringify(r));
+  assert.equal((await ask({ branch: "COMP", yr: "SE", sec: "C", batch: 2 })).status, 409, "one waiting request at a time");
+
+  assert.equal((await req(api, api.ctx, "/api/admin/changes", { token: a })).status, 403, "students aren't admins");
+  const list = await json(await req(api, api.ctx, "/api/admin/changes", { token: boss }));
+  assert.equal(list.changes.length, 1); assert.equal(list.changes[0].gid_to, "SE-COMP-B");
+  assert.equal((await json(await req(api, api.ctx, `/api/admin/changes/${r.id}`, { method: "POST", token: boss, body: { approve: true } }))).status, 200);
+
+  const me = (await json(await req(api, api.ctx, "/api/state", { token: a }))).me;
+  assert.equal(me.gid, "SE-COMP-B"); assert.equal(me.batch, 2);
+  assert.deepEqual({ ...api.db.prepare("SELECT gid,batch FROM roster WHERE email='a@student.sfit.ac.in'").get() }, { gid: "SE-COMP-B", batch: 2 }, "the roster keeps it");
+
+  const again = await ask({ branch: "COMP", yr: "SE", sec: "A", batch: 1 });
+  assert.equal(again.status, 429, "no second request inside a month");
+  assert.ok(again.canRequestAt > Date.now() + 29 * 864e5);
+  const p = await json(await req(api, api.ctx, "/api/profile", { token: a }));
+  assert.equal(p.change.status, "approved"); assert.ok(p.canRequestAt > Date.now());
+
+  // a month later, a rejected request changes nothing
+  api.db.prepare("UPDATE changes SET created=?").run(Date.now() - 31 * 864e5);
+  const r2 = await ask({ branch: "COMP", yr: "SE", sec: "A", batch: 1 });
+  assert.equal(r2.status, 200);
+  await req(api, api.ctx, `/api/admin/changes/${r2.id}`, { method: "POST", token: boss, body: { approve: false } });
+  assert.equal((await json(await req(api, api.ctx, "/api/state", { token: a }))).me.gid, "SE-COMP-B");
+});
+
+test("profile: your own numbers", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", prof("Aarav", 1));
+  const b = await signup(api, "b@student.sfit.ac.in", prof("Riya", 1));
+  const { id } = await postJob(api, a, { pages: 5 });
+  await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
+  await req(api, api.ctx, `/api/jobs/${id}/printed`, { method: "POST", token: b, body: {} });
+  await req(api, api.ctx, `/api/jobs/${id}/paid`, { method: "POST", token: a, body: { mode: "cash" } });
+  const pa = await json(await req(api, api.ctx, "/api/profile", { token: a })), pb = await json(await req(api, api.ctx, "/api/profile", { token: b }));
+  assert.equal(pa.stats.posted, 1); assert.equal(pa.stats.spent, 5 * 2 + 3);
+  assert.equal(pb.stats.carried, 1); assert.equal(pb.stats.pagesCarried, 5); assert.equal(pb.stats.collected, 13);
+  assert.equal(pa.change, null); assert.ok(pa.canRequestAt <= Date.now() + 1000);
+});
+
+test("a sign-up without a batch still works, and is asked for one", { skip }, async () => {
+  const api = await load();
+  known(api, "n@student.sfit.ac.in");
+  const o = await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email: "n@student.sfit.ac.in" } }));
+  const v = await json(await req(api, api.ctx, "/api/verify", { method: "POST", body: { email: "n@student.sfit.ac.in", code: o.dev_code } }));
+  assert.equal(v.needsBatch, true);
+  const p = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: v.token, body: { name: "Neha", upi: "neha@okbank", branch: "COMP", yr: "SE", sec: "A" } }));
+  assert.equal(p.status, 200, "an old frontend that doesn't send batch can still sign people up");
+  assert.equal(p.needsBatch, true);
 });

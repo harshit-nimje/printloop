@@ -16,10 +16,14 @@ Everything below is served by the single Worker in `src/worker.js`. Bindings: `D
 | POST | `/api/ws-ticket` | session | 2-minute WebSocket ticket |
 | WS | `/ws/g?t=<ticket>` | ticket | group socket, server push only |
 | WS | `/ws/d?code=<6 digits>&role=phone\|pc` | phone: session | transfer signalling, max 2 peers |
-| PUT | `/api/profile` | session | name, UPI, branch, year, div → group |
-| GET | `/api/state` | session | me, group, members, jobs (7 days, max 300) |
-| POST | `/api/jobs` | session | multipart: `meta` JSON + `file` |
-| GET | `/api/jobs/:id/file` | session | file bytes, any member of the group |
+| PUT | `/api/profile` | session | name, UPI, branch, year, div → group; `batch` (1–3) picked once, then fixed |
+| GET | `/api/profile` | session | `{me, since, stats: {posted, carried, pagesCarried, spent, collected}, change, canRequestAt}` |
+| POST | `/api/profile/change` | session | `{branch, yr, sec, batch, note}`: ask an admin to move you. One request a month, one waiting at a time (409 / 429) |
+| GET | `/api/admin/changes` | admin | waiting change requests (admins = `ADMINS` emails in `wrangler.toml`) |
+| POST | `/api/admin/changes/:id` | admin | `{approve: true\|false}`; approval moves class + batch and writes it to `roster` |
+| GET | `/api/state` | session | me, `needsBatch`, group, members, jobs (7 days, max 300, batch-filtered) |
+| POST | `/api/jobs` | session | multipart: `meta` JSON + `file`; `meta.batch` = your batch for a batch-only print, empty for the whole class |
+| GET | `/api/jobs/:id/file` | session | file bytes, any member of the group who can see the job |
 | DELETE | `/api/jobs/:id` | session | withdraw an open job (owner only) |
 | POST | `/api/jobs/:id/renew` | session | owner, open job: due again in 24 h, file kept until 3 days past the new due |
 | POST | `/api/jobs/:id/:act` | session | `take`, `release`, `printed`, `paid`, `copies`, `wants` |
@@ -46,6 +50,19 @@ The ID token is read straight from Google's token endpoint over TLS, so per OIDC
 claims are the trust anchor and no JWKS signature check is needed. Everything else is checked
 explicitly, including `aud` — without that, a token minted for another app would be accepted.
 
+## Batches
+
+Each class is split into batch 1, 2 and 3 (practicals at different times). A print posted for one
+batch is seen only by that batch, plus its owner and runner. The check is on every route that reads
+or acts on a job (feed, file, take, +1, pay, renew, batch route, runs), not only the feed, and live
+updates go only to sockets tagged with that batch.
+
+- `me.batch` is `null` until picked; `needsBatch: true` (sign-in, `/api/state`, `PUT /api/profile`)
+  tells the app to ask. Accounts without a batch see only whole-class prints.
+- Picked once, then fixed. A `roster.batch` set by the admin wins over the student's pick.
+- Promotion: when the roster moves a student to a new class, their batch clears and they pick again.
+- Any other change is a request (`POST /api/profile/change`), at most one a month, approved by an admin.
+
 ## Correctness that lives in the SQL
 
 - **Take** — the Rs 200 cap and the claim are one `UPDATE` with a correlated `SUM` over the runner's
@@ -59,7 +76,7 @@ explicitly, including `aud` — without that, a token minted for another app wou
 ## Hosting checklist
 
 1. `npx wrangler d1 create printloop` → paste `database_id` into `wrangler.toml`.
-2. `npx wrangler d1 execute printloop --remote --file=schema.sql` (idempotent; safe to re-run on an existing database).
+2. `npx wrangler d1 execute printloop --remote --file=schema.sql` (idempotent; safe to re-run on an existing database). An existing database also needs the `migrate-v*.sql` files it has not had yet, before the new worker deploys.
 3. `npx wrangler kv namespace create FILES` → paste `id`.
 4. Google OAuth client (Web application) with redirect URI
    `https://<worker>.workers.dev/api/auth/google/callback`; put the id in `wrangler.toml`, then

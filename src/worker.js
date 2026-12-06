@@ -24,14 +24,15 @@ export class Hub {
   async fetch(req) {
     const u = new URL(req.url);
     if (u.pathname === "/count") return new Response(String(this.s.getWebSockets("d").length)); // sockets in this room, PC included
-    if (u.pathname === "/ping") { const m = await req.text(); for (const w of this.s.getWebSockets()) try { w.send(m) } catch { } return new Response("ok") }
+    // a batch-only print is news for that batch alone: its sockets carry a "b<n>" tag
+    if (u.pathname === "/ping") { const m = await req.text(), b = u.searchParams.get("b"); for (const w of this.s.getWebSockets(b ? "b" + b : undefined)) try { w.send(m) } catch { } return new Response("ok") }
     if (req.headers.get("Upgrade") !== "websocket") return new Response("ws only", { status: 426 });
     const k = u.searchParams.get("k") === "d" ? "d" : "g";
     if (k === "d" && this.s.getWebSockets("d").length >= 2) return new Response("room full", { status: 409 });
     if (k === "g" && this.s.getWebSockets("g").length >= 500) return new Response("too many", { status: 503 });
     const [c, sv] = Object.values(new WebSocketPair());
     const others = this.s.getWebSockets("d");
-    this.s.acceptWebSocket(sv, [k]);
+    this.s.acceptWebSocket(sv, k === "g" ? ["g", "b" + (u.searchParams.get("b") | 0)] : [k]);
     if (k === "d" && others.length) { sv.send('{"t":"peer"}'); for (const w of others) try { w.send('{"t":"peer"}') } catch { } }
     return new Response(null, { status: 101, webSocket: c });
   }
@@ -54,7 +55,7 @@ const cost = j => costOf(row(j));
 // `_done` is when the last payer paid. It travels inside the pays JSON so an existing
 // database needs no schema change; it is stripped before anything leaves the server.
 const paysOf = r => { try { const p = JSON.parse(r.pays || "{}"), d = +p._done || null; delete p._done; return [p, d] } catch { return [{}, null] } };
-const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, upi: r.status === "printed" && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
+const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, upi: r.status === "printed" && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
 /* ---- code email: try each free sender in turn, so one provider's daily cap (Brevo 300, Gmail ~500, Mailjet 200) isn't the app's.
    A sender without its secrets is skipped. ---- */
 const SENDERS = [
@@ -78,7 +79,13 @@ async function sendCode(env, to, code) {
   }
   return false;
 }
-const meOut = u => ({ id: u.id, email: u.email, name: u.name, upi: u.upi, branch: u.branch, yr: u.yr, sec: u.sec, gid: u.gid });
+const meOut = u => ({ id: u.id, email: u.email, name: u.name, upi: u.upi, branch: u.branch, yr: u.yr, sec: u.sec, gid: u.gid, batch: u.batch || null });
+const BATCHES = [1, 2, 3], CHANGE_GAP = 30 * 864e5; // one class/batch change request a month
+const batchOf = v => BATCHES.includes(+v) ? +v : null;
+// a batch-only print is seen by its batch, plus whoever owns or carries it
+const sees = (j, me) => !j.batch || j.batch === me.batch || j.owner === me.id || j.runner === me.id;
+const SEES = "(j.batch IS NULL OR j.batch=? OR j.owner=? OR j.runner=?)";
+const admins = env => String(env.ADMINS || "").toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
 
 // sniff the first bytes so a renamed .exe can't sit in KV wearing a .pdf hat
 const looks = (b, name) => {
@@ -138,7 +145,7 @@ export default {
     try {
       const p = url.pathname, ip = req.headers.get("cf-connecting-ip") || "0", now = Date.now();
       const hub = name => env.HUB.get(env.HUB.idFromName(name));
-      const ping = (gid, ev) => ctx.waitUntil(hub("g:" + gid).fetch("https://h/ping", { method: "POST", body: JSON.stringify(ev) }));
+      const ping = (gid, ev) => ctx.waitUntil(hub("g:" + gid).fetch("https://h/ping" + (ev.b ? "?b=" + ev.b : ""), { method: "POST", body: JSON.stringify(ev) }));
       const recent = async (k, win) => (await env.DB.prepare("SELECT COUNT(*) n FROM rl WHERE k=? AND ts>?").bind(k, now - win).first()).n;
       // write first, then count: two requests at the same moment can't both slip under the limit
       const limit = async (k, max, win) => { await env.DB.prepare("INSERT INTO rl(k,ts) VALUES(?,?)").bind(k, now).run(); return await recent(k, win) > max };
@@ -151,7 +158,7 @@ export default {
       const wsTk = tk.startsWith("wt_");
       if (tk && (!wsTk || p.startsWith("/ws/"))) me = await env.DB.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.hash=? AND s.exp>?").bind(await sha(wsTk ? "ws:" + tk : tk), now).first();
 
-      if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", branches: BRANCHES, years: YEARS, divs: DIVS, limits: { RB, RC, XR, FEE, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
+      if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", branches: BRANCHES, years: YEARS, divs: DIVS, batches: BATCHES, limits: { RB, RC, XR, FEE, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
       if (p === "/api/health") {
         const out = { ok: true, ver: VER, time: now };
         try { await env.DB.prepare("SELECT 1 x").first(); out.d1 = true } catch { out.d1 = false; out.ok = false }
@@ -237,7 +244,7 @@ export default {
         if (!u) return J({ error: "Sign-in expired. Try again." }, 400);
         const t = rnd(32);
         await env.DB.prepare("INSERT INTO sessions(hash,uid,exp) VALUES(?,?,?)").bind(await sha(t), u.id, now + SESSION).run();
-        return J({ token: t, me: meOut(u), needsProfile: !u.name || !u.gid });
+        return J({ token: t, me: meOut(u), needsProfile: !u.name || !u.gid, needsBatch: !u.batch });
       }
       if (p === "/api/otp" && req.method === "POST") {
         const e = String((await req.json()).email || "").trim().toLowerCase();
@@ -274,7 +281,7 @@ export default {
         if (u.google_sub) return J({ error: "This account signs in with Google. Use the college Google sign-in." }, 403);
         const t = rnd(32);
         await env.DB.prepare("INSERT INTO sessions(hash,uid,exp) VALUES(?,?,?)").bind(await sha(t), u.id, now + SESSION).run();
-        return J({ token: t, me: meOut(u), needsProfile: !u.name || !u.gid });
+        return J({ token: t, me: meOut(u), needsProfile: !u.name || !u.gid, needsBatch: !u.batch });
       }
       // short-lived ticket: keeps the 90-day session token out of WebSocket URLs and CF logs
       if (p === "/api/ws-ticket" && req.method === "POST") {
@@ -319,7 +326,7 @@ export default {
         if (role === "pc" && !(await env.DB.prepare("UPDATE drops SET used=1 WHERE code=? AND used<1").bind(code).run()).meta.changes) return J({ error: "Code already used" }, 400);
         return hub("d:" + code).fetch(new Request("https://h/ws?k=d", req));
       }
-      if (p === "/ws/g") { if (!me?.gid) return J({ error: "Sign in" }, 401); return hub("g:" + me.gid).fetch(new Request("https://h/ws?k=g", req)) }
+      if (p === "/ws/g") { if (!me?.gid) return J({ error: "Sign in" }, 401); return hub("g:" + me.gid).fetch(new Request("https://h/ws?k=g&b=" + (me.batch || 0), req)) }
 
       if (p === "/api/logout" && req.method === "POST") { if (tk && !wsTk) await env.DB.prepare("DELETE FROM sessions WHERE hash=?").bind(await sha(tk)).run(); return J({ ok: true }) }
       if (!me) return J({ error: "Please sign in" }, 401);
@@ -332,22 +339,82 @@ export default {
         // membership is not a dropdown: the admin's roster decides it, and without one a group is
         // chosen once and then fixed — otherwise anyone with a college account joins any class
         let enrolled = null;
-        try { enrolled = await env.DB.prepare("SELECT gid FROM roster WHERE email=?").bind(me.email).first() } catch { } // database older than v2.4
-        if (enrolled && enrolled.gid !== gid) return J({ error: `You are enrolled in ${enrolled.gid}. Ask your class admin to move you.` }, 403);
-        if (!enrolled && me.gid && me.gid !== gid) return J({ error: "Your class is fixed once you join. Ask your class admin to change it." }, 403);
+        try { enrolled = await env.DB.prepare("SELECT gid,batch FROM roster WHERE email=?").bind(me.email).first() } catch { } // database older than v2.4
+        if (enrolled && enrolled.gid !== gid) return J({ error: `You are enrolled in ${enrolled.gid}. Request a change from your profile.` }, 403);
+        if (!enrolled && me.gid && me.gid !== gid) return J({ error: "Your class is fixed once you join. Request a change from your profile." }, 403);
+        // batch: the roster's if it names one, else picked once. A move to a new class (promotion) clears it.
+        const moved = !!me.gid && me.gid !== gid, want = b.batch == null || b.batch === "" ? null : batchOf(b.batch);
+        if (b.batch != null && b.batch !== "" && !want) return J({ error: "Batch is 1, 2 or 3" }, 400);
+        let batch = moved ? null : me.batch || null;
+        if (enrolled?.batch) { if (want && want !== enrolled.batch) return J({ error: `You are in batch ${enrolled.batch}. Request a change from your profile.` }, 403); batch = enrolled.batch }
+        else if (batch && want && want !== batch) return J({ error: "Your batch is fixed. Request a change from your profile." }, 403);
+        else batch = batch || want;
+        // no batch yet is allowed (needsBatch tells the app to ask): a server that demanded one would lock out
+        // every sign-up until the frontend that asks for it ships
         await env.DB.prepare("INSERT OR IGNORE INTO groups(id,name) VALUES(?,?)").bind(gid, `${b.yr} · ${b.branch} · ${b.sec}`).run();
-        await env.DB.prepare("UPDATE users SET name=?,upi=?,branch=?,yr=?,sec=?,gid=? WHERE id=?").bind(name, upi, b.branch, b.yr, b.sec, gid, me.id).run();
-        return J({ me: meOut(await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(me.id).first()) });
+        await env.DB.prepare("UPDATE users SET name=?,upi=?,branch=?,yr=?,sec=?,gid=?,batch=? WHERE id=?").bind(name, upi, b.branch, b.yr, b.sec, gid, batch, me.id).run();
+        const u = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(me.id).first();
+        return J({ me: meOut(u), needsBatch: !u.batch });
       }
       if (!me.gid) return J({ error: "Finish your profile" }, 403);
       const gid = me.gid;
+
+      /* ---- class and batch are fixed; a change is a request an admin approves, at most one a month ---- */
+      if (p === "/api/profile" && req.method === "GET") {
+        const js = (await env.DB.prepare("SELECT owner,runner,pages,copies,wants,pays,status FROM jobs WHERE owner=? OR runner=?").bind(me.id, me.id).all()).results;
+        const st = { posted: 0, carried: 0, pagesCarried: 0, spent: 0, collected: 0 };
+        for (const j of js) {
+          const [ps] = paysOf(j);
+          if (j.owner === me.id) st.posted++;
+          if (j.runner === me.id) { st.carried++; st.pagesCarried += j.pages * T(row(j)); for (const v of Object.values(ps)) st.collected += (v && v.a) || 0 }
+          if (ps[me.id]) st.spent += ps[me.id].a || 0;
+        }
+        const change = await env.DB.prepare("SELECT id,gid_to,batch_to,note,status,created,decided FROM changes WHERE uid=? ORDER BY created DESC LIMIT 1").bind(me.id).first();
+        const next = change ? Math.max(now, change.created + CHANGE_GAP) : now;
+        return J({ me: meOut(me), since: me.created, stats: st, change, canRequestAt: change?.status === "pending" ? null : next });
+      }
+      if (p === "/api/profile/change" && req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        if (!BRANCHES.includes(b.branch) || !YEARS.includes(b.yr) || !DIVS.includes(b.sec) || !batchOf(b.batch)) return J({ error: "Pick branch, year, division and batch" }, 400);
+        const to = `${b.yr}-${b.branch}-${b.sec}`, batch = batchOf(b.batch);
+        if (to === me.gid && batch === me.batch) return J({ error: "That is already your class and batch" }, 400);
+        const last = await env.DB.prepare("SELECT status,created FROM changes WHERE uid=? ORDER BY created DESC LIMIT 1").bind(me.id).first();
+        if (last?.status === "pending") return J({ error: "You already have a request waiting" }, 409);
+        if (last && now - last.created < CHANGE_GAP) return J({ error: "One change request a month. Try again later.", canRequestAt: last.created + CHANGE_GAP }, 429);
+        const id = rnd(6);
+        await env.DB.prepare("INSERT INTO changes(id,uid,gid_from,batch_from,gid_to,batch_to,note,status,created) VALUES(?,?,?,?,?,?,?,'pending',?)").bind(id, me.id, me.gid, me.batch || null, to, batch, String(b.note || "").slice(0, 200), now).run();
+        return J({ id, decision: "pending" });
+      }
+      if (p.startsWith("/api/admin/")) {
+        if (!admins(env).includes(String(me.email).toLowerCase())) return J({ error: "Admins only" }, 403);
+        if (p === "/api/admin/changes" && req.method === "GET") {
+          const rs = (await env.DB.prepare("SELECT c.*,u.name,u.email FROM changes c JOIN users u ON u.id=c.uid WHERE c.status='pending' ORDER BY c.created LIMIT 200").all()).results;
+          return J({ changes: rs });
+        }
+        let a;
+        if ((a = p.match(/^\/api\/admin\/changes\/(\w+)$/)) && req.method === "POST") {
+          const ok = (await req.json().catch(() => ({}))).approve === true;
+          const c = await env.DB.prepare("SELECT * FROM changes WHERE id=? AND status='pending'").bind(a[1]).first();
+          if (!c) return J({ error: "No such pending request" }, 404);
+          if (ok) {
+            const u = await env.DB.prepare("SELECT email FROM users WHERE id=?").bind(c.uid).first();
+            const [yr, branch, sec] = c.gid_to.split("-");
+            await env.DB.prepare("INSERT OR IGNORE INTO groups(id,name) VALUES(?,?)").bind(c.gid_to, `${yr} · ${branch} · ${sec}`).run();
+            await env.DB.prepare("INSERT INTO roster(email,gid,batch) VALUES(?,?,?) ON CONFLICT(email) DO UPDATE SET gid=excluded.gid,batch=excluded.batch").bind(u.email, c.gid_to, c.batch_to).run();
+            await env.DB.prepare("UPDATE users SET branch=?,yr=?,sec=?,gid=?,batch=? WHERE id=?").bind(branch, yr, sec, c.gid_to, c.batch_to, c.uid).run();
+          }
+          await env.DB.prepare("UPDATE changes SET status=?,decided=?,by=? WHERE id=?").bind(ok ? "approved" : "rejected", now, me.id, c.id).run();
+          return J({ ok: true, decision: ok ? "approved" : "rejected" });
+        }
+        return J({ error: "Not found" }, 404);
+      }
 
       if (p === "/api/state") {
         // claims that outlived their lease go back to the group before anyone reads the feed
         if (maySweep(env)) try { await sweep(env, now, ctx) } catch (e) { console.error("sweep", e && e.message) }
         const g = await env.DB.prepare("SELECT * FROM groups WHERE id=?").bind(gid).first();
         const ms = await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all();
-        const js = await env.DB.prepare("SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND (j.status!='paid' OR j.owner=? OR j.runner=?) ORDER BY j.due LIMIT 300").bind(gid, now - 7 * 864e5, me.id, me.id).all();
+        const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND (j.status!='paid' OR j.owner=? OR j.runner=?) AND ${SEES} ORDER BY j.due LIMIT 300`).bind(gid, now - 7 * 864e5, me.id, me.id, me.batch || 0, me.id, me.id).all();
         // a finished run is only worth showing for a day; the row stays for the leaderboard
         const live = js.results.map(r => pj(r, me.id)).filter(j => j.status !== "paid" || (j.done || j.created || 0) > now - 864e5);
         // announced runs: anyone can attach a print until the runner taps Start
@@ -357,7 +424,7 @@ export default {
           const att = rs.length ? (await env.DB.prepare("SELECT * FROM jobs WHERE gid=? AND run_id IS NOT NULL AND status='open'").bind(gid).all()).results : [];
           runs = rs.map(r => { const mine = att.filter(j => j.run_id === r.id); return { id: r.id, runner: r.runner, starts: r.starts, note: r.note || "", n: mine.length, sum: mine.reduce((t, j) => t + cost(j), 0) } });
         } catch (e) { console.error("runs", e && e.message) } // database older than v2.5
-        return J({ ver: VER, me: meOut(me), group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), jobs: live, runs });
+        return J({ ver: VER, me: meOut(me), needsBatch: !me.batch, group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), jobs: live, runs });
       }
       // one row per classmate, over the last 30 days. Aggregated here because /api/state deliberately
       // hides other people's finished jobs — a leaderboard built from it would be wrong.
@@ -383,6 +450,9 @@ export default {
         const f = await req.formData(), m = JSON.parse(f.get("meta") || "{}"), file = f.get("file");
         if ((await env.DB.prepare("SELECT COUNT(*) n FROM jobs WHERE owner=? AND status IN ('open','taken','printed')").bind(me.id).first()).n >= 10) return J({ error: "Too many active jobs" }, 429);
         const id = rnd(6), due = now + Math.min(72, Math.max(1, +m.dueH || 4)) * 36e5;
+        // for the whole class (no batch) or for your own batch only
+        const batch = m.batch == null || m.batch === "" ? null : batchOf(m.batch);
+        if (m.batch != null && m.batch !== "" && (!batch || batch !== me.batch)) return J({ error: me.batch ? "You can post to your own batch or the whole class" : "Pick your batch in your profile first" }, 400);
         // a shop order: no file to print, and one price for the whole cart, worked out here from the same
         // list the page renders — the browser never sends an amount
         if (m.kind === "order") {
@@ -393,9 +463,9 @@ export default {
           const amt = picked.reduce((s, i) => s + i.it.price * i.qty, 0);
           if (amt > CAP) return J({ error: `A single order stays under Rs ${CAP}` }, 400);
           const note = picked.map(i => `${i.qty}\u00d7 ${i.it.name}`).join(", ").slice(0, 120);
-          await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,amt,hasfile,created) VALUES(?,?,?,'Shop order',1,?,0,0,1,?,'open',?,0,?)").bind(id, gid, me.id, due, note, amt, now).run();
-          await attachRun(env, gid, id, m, now);
-          ping(gid, { k: "new", id, owner: me.id, actor: me.id });
+          await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,amt,hasfile,created,batch) VALUES(?,?,?,'Shop order',1,?,0,0,1,?,'open',?,0,?,?)").bind(id, gid, me.id, due, note, amt, now, batch).run();
+          await attachRun(env, gid, id, m, now, batch);
+          ping(gid, { k: "new", id, owner: me.id, actor: me.id, b: batch });
           return J({ id, amt });
         }
         if (!file || typeof file === "string") return J({ error: "Pick a file" }, 400);
@@ -408,15 +478,15 @@ export default {
         const real = type === "application/pdf" && buf.byteLength <= 8 << 20 ? pdfPages(new Uint8Array(buf)) : 0;
         const pages = Math.min(500, Math.max(1, m.pages | 0, real)), copies = Math.min(50, Math.max(1, m.copies | 0));
         await env.FILES.put("f:" + id, buf, { expirationTtl: ttl(due, now), metadata: { type } });
-        await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created) VALUES(?,?,?,?,?,?,?,?,?,?,'open',1,?)").bind(id, gid, me.id, name, pages, due, m.colour ? 1 : 0, m.two ? 1 : 0, copies, String(m.note || "").slice(0, 120), now).run();
-        await attachRun(env, gid, id, m, now);
-        ping(gid, { k: "new", id, owner: me.id, actor: me.id });
+        await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created,batch) VALUES(?,?,?,?,?,?,?,?,?,?,'open',1,?,?)").bind(id, gid, me.id, name, pages, due, m.colour ? 1 : 0, m.two ? 1 : 0, copies, String(m.note || "").slice(0, 120), now, batch).run();
+        await attachRun(env, gid, id, m, now, batch);
+        ping(gid, { k: "new", id, owner: me.id, actor: me.id, b: batch });
         return J({ id });
       }
       if (p === "/api/drops" && req.method === "POST") {
         const body = await req.json().catch(() => ({})), pair = body.pair ?? null, ids = (body.ids || []).slice(0, 25);
         if (!ids.length) return J({ error: "No jobs in your run" }, 400);
-        const rs = (await env.DB.prepare(`SELECT id,owner,file FROM jobs WHERE gid=? AND runner=? AND status='taken' AND id IN (${ids.map(() => "?").join(",")})`).bind(gid, me.id, ...ids).all()).results;
+        const rs = (await env.DB.prepare(`SELECT id,owner,file,batch FROM jobs WHERE gid=? AND runner=? AND status='taken' AND id IN (${ids.map(() => "?").join(",")})`).bind(gid, me.id, ...ids).all()).results;
         if (!rs.length) return J({ error: "No jobs in your run" }, 400);
         await env.DB.prepare("DELETE FROM drops WHERE exp<=?").bind(now).run();
         // the phone only ever adopts the code the shop PC shows; it never makes one of its own
@@ -430,14 +500,14 @@ export default {
             return J({ error: "That PC code expired or belongs to another runner. Look at the PC screen for the current code." }, 409);
           code = String(pair);
         }
-        for (const r of rs) { await env.DB.prepare("UPDATE jobs SET sent=1 WHERE id=?").bind(r.id).run(); ping(gid, { k: "printing", id: r.id, owner: r.owner, file: r.file, actor: me.id }) }
+        for (const r of rs) { await env.DB.prepare("UPDATE jobs SET sent=1 WHERE id=?").bind(r.id).run(); ping(gid, { k: "printing", id: r.id, owner: r.owner, file: r.file, actor: me.id, b: r.batch }) }
         return J({ code, exp });
       }
       // file bytes: owner, runner, or any classmate (so the file can be previewed before it is accepted)
       let m;
       if ((m = p.match(/^\/api\/jobs\/(\w+)\/file$/))) {
         const j = await env.DB.prepare("SELECT * FROM jobs WHERE id=? AND gid=?").bind(m[1], gid).first();
-        if (!j) return J({ error: "Not found" }, 404);
+        if (!j || !sees(j, me)) return J({ error: "Not found" }, 404);
         const { value, metadata } = await env.FILES.getWithMetadata("f:" + j.id, "arrayBuffer");
         if (!value) return J({ error: "File expired" }, 404);
         return new Response(value, { headers: { "content-type": metadata?.type || "application/octet-stream", "content-length": String(value.byteLength), "content-disposition": "inline", "x-content-type-options": "nosniff", "cache-control": "private, max-age=120", ...cors } });
@@ -445,20 +515,21 @@ export default {
       // renew a stale print: due again in 24 h, and the file saved again so it lives until the new delete time
       if ((m = p.match(/^\/api\/jobs\/(\w+)\/renew$/)) && req.method === "POST") {
         if (await limit("rn:" + me.id, 20, 3600000)) return J({ error: "Slow down a little." }, 429); // each renew is a KV write
-        const j = await env.DB.prepare("SELECT id,file,hasfile FROM jobs WHERE id=? AND gid=? AND owner=? AND status='open'").bind(m[1], gid, me.id).first();
+        const j = await env.DB.prepare("SELECT id,file,hasfile,batch FROM jobs WHERE id=? AND gid=? AND owner=? AND status='open'").bind(m[1], gid, me.id).first();
         if (!j) return J({ error: "Only your own open prints can be renewed" }, 409);
         const f = j.hasfile ? await env.FILES.getWithMetadata("f:" + j.id, "arrayBuffer") : null;
         if (f && !f.value) return J({ error: "The file has already expired. Post it again." }, 410); // posted before files lived this long
         const due = now + 24 * 36e5;
         if (f) await env.FILES.put("f:" + j.id, f.value, { expirationTtl: ttl(due, now), metadata: f.metadata });
         await env.DB.prepare("UPDATE jobs SET created=?,due=? WHERE id=? AND status='open'").bind(now, due, j.id).run();
-        ping(gid, { k: "renew", id: j.id, file: j.file, owner: me.id, actor: me.id });
+        ping(gid, { k: "renew", id: j.id, file: j.file, owner: me.id, actor: me.id, b: j.batch });
         return J({ ok: true, due, created: now });
       }
       if ((m = p.match(/^\/api\/jobs\/(\w+)$/)) && req.method === "DELETE") {
+        const was = await env.DB.prepare("SELECT batch FROM jobs WHERE id=? AND gid=?").bind(m[1], gid).first();
         const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND gid=? AND owner=? AND status='open'").bind(m[1], gid, me.id).run();
         if (!r.meta.changes) return J({ error: "Can't withdraw now" }, 409);
-        await env.FILES.delete("f:" + m[1]); ping(gid, { k: "gone", id: m[1], actor: me.id }); return J({ ok: true });
+        await env.FILES.delete("f:" + m[1]); ping(gid, { k: "gone", id: m[1], actor: me.id, b: was?.batch }); return J({ ok: true });
       }
       // one call for a whole run: taking 6 jobs or finishing them is a single round trip, not six
       if (p === "/api/jobs/batch" && req.method === "POST") {
@@ -530,12 +601,12 @@ export default {
 
 // tag a freshly posted print with the run it was posted into; a run that already started is ignored,
 // so the print simply goes to the group as usual instead of failing
-async function attachRun(env, gid, id, m, now) {
+async function attachRun(env, gid, id, m, now, batch) {
   const runId = String(m.run || "");
   if (!runId) return;
   try {
-    const r = await env.DB.prepare("SELECT id FROM runs WHERE id=? AND gid=? AND status='open' AND starts>?").bind(runId, gid, now).first();
-    if (r) await env.DB.prepare("UPDATE jobs SET run_id=? WHERE id=?").bind(runId, id).run();
+    const r = await env.DB.prepare("SELECT r.id, u.batch FROM runs r JOIN users u ON u.id=r.runner WHERE r.id=? AND r.gid=? AND r.status='open' AND r.starts>?").bind(runId, gid, now).first();
+    if (r && (!batch || r.batch === batch)) await env.DB.prepare("UPDATE jobs SET run_id=? WHERE id=?").bind(runId, id).run();
   } catch (e) { console.error("run join", e && e.message) }
 }
 
@@ -543,7 +614,8 @@ async function attachRun(env, gid, id, m, now) {
 async function actOn(env, gid, me, id, act, b) {
   const j = await env.DB.prepare("SELECT * FROM jobs WHERE id=? AND gid=?").bind(id, gid).first();
   if (!j) return { error: "Not found", code: 404 };
-  const ev = { k: act, id, file: j.file, owner: j.owner, runner: j.runner, actor: me.id };
+  if (!sees(j, me)) return { error: "Not found", code: 404 }; // a batch-only print is invisible to the other batches
+  const ev = { k: act, id, file: j.file, owner: j.owner, runner: j.runner, actor: me.id, b: j.batch || null };
   let r;
   if (act === "take") {
     if (j.owner === me.id) return { error: "That's your own print", code: 400 };
@@ -591,23 +663,23 @@ async function actOn(env, gid, me, id, act, b) {
 /* A claim is a loan. Every runner gets 30 minutes to finish; past that the job returns to the group
    instead of sitting locked. Printed jobs are never swept: the money owed has to stay with the runner. */
 async function sweep(env, now, ctx) {
-  const rs = (await env.DB.prepare("SELECT id,gid,owner,runner,file FROM jobs WHERE status='taken' AND lease IS NOT NULL AND lease < ? LIMIT 50").bind(now).all()).results;
+  const rs = (await env.DB.prepare("SELECT id,gid,owner,runner,file,batch FROM jobs WHERE status='taken' AND lease IS NOT NULL AND lease < ? LIMIT 50").bind(now).all()).results;
   for (const j of rs) {
     const r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL WHERE id=? AND status='taken' AND lease<?").bind(j.id, now).run();
     if (!r.meta.changes) continue;
-    try { ctx.waitUntil(env.HUB.get(env.HUB.idFromName("g:" + j.gid)).fetch("https://h/ping", { method: "POST", body: JSON.stringify({ k: "expired", id: j.id, file: j.file, owner: j.owner, runner: j.runner, actor: j.runner }) })) } catch { }
+    try { ctx.waitUntil(env.HUB.get(env.HUB.idFromName("g:" + j.gid)).fetch("https://h/ping" + (j.batch ? "?b=" + j.batch : ""), { method: "POST", body: JSON.stringify({ k: "expired", id: j.id, file: j.file, owner: j.owner, runner: j.runner, actor: j.runner }) })) } catch { }
   }
   return rs.length;
 }
 // hourly: an open print nobody took or renewed goes KEEP after its due time, and a paid job goes DONE_KEEP
 // after its last payment. Printed-but-unpaid jobs are never touched: that money is still owed.
 async function tidy(env, now, ctx) {
-  const rs = (await env.DB.prepare("SELECT id,gid,owner,file,hasfile FROM jobs WHERE status='open' AND due < ? LIMIT 100").bind(now - KEEP).all()).results;
+  const rs = (await env.DB.prepare("SELECT id,gid,owner,file,hasfile,batch FROM jobs WHERE status='open' AND due < ? LIMIT 100").bind(now - KEEP).all()).results;
   for (const j of rs) {
     const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND status='open' AND due < ?").bind(j.id, now - KEEP).run(); // not renewed in the meantime
     if (!r.meta.changes) continue;
     if (j.hasfile) await env.FILES.delete("f:" + j.id);
-    try { ctx.waitUntil(env.HUB.get(env.HUB.idFromName("g:" + j.gid)).fetch("https://h/ping", { method: "POST", body: JSON.stringify({ k: "removed", id: j.id, file: j.file, owner: j.owner, actor: "" }) })) } catch { }
+    try { ctx.waitUntil(env.HUB.get(env.HUB.idFromName("g:" + j.gid)).fetch("https://h/ping" + (j.batch ? "?b=" + j.batch : ""), { method: "POST", body: JSON.stringify({ k: "removed", id: j.id, file: j.file, owner: j.owner, actor: "" }) })) } catch { }
   }
   // the paid stamp lives inside the pays JSON (_done); a row without one falls back to when it was posted
   await env.DB.prepare("DELETE FROM jobs WHERE status='paid' AND COALESCE(json_extract(pays,'$._done'), created) < ?").bind(now - DONE_KEEP).run();
