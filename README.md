@@ -122,7 +122,7 @@ also read on the server, so a 100-page file can't be posted as `pages: 1`.
 ```
 src/worker.js        the whole API: auth, groups, jobs, files, realtime, TURN
 schema.sql           tables (idempotent) — run on a fresh database
-migrate-v2.2/3/4.sql one-off upgrades for an existing database
+migrate-v2.2/3/4/5.sql one-off upgrades for an existing database
 pages/index.html     shell + CSS
 pages/ui.js          ~60-line patch-in-place renderer (h / patch / mount / list)
 pages/app.js         feed, sheets, run, checkout
@@ -191,6 +191,7 @@ npx wrangler d1 execute printloop --remote --file=schema.sql       # adds new ta
 npx wrangler d1 execute printloop --remote --file=migrate-v2.2.sql # users.google_sub, run once
 npx wrangler d1 execute printloop --remote --file=migrate-v2.3.sql # jobs.lease, run once
 npx wrangler d1 execute printloop --remote --file=migrate-v2.4.sql # roster, run once
+npx wrangler d1 execute printloop --remote --file=migrate-v2.5.sql # runs table + jobs.run_id, run once
 ```
 
 `migrate-v2.2.sql` is the only non-idempotent file — `ALTER TABLE` can't be re-run. `migrate-v2.4.sql`

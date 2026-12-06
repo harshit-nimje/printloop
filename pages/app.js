@@ -10,7 +10,7 @@ const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none
 const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z" }), h("circle", { cx: 12, cy: 12, r: 3 }));
 const OPEN = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M14 4h6v6M20 4l-9 9M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4" }));
 
-let token = "", me = null, group = null, members = {}, jobs = [], cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0;
+let token = "", me = null, group = null, members = {}, jobs = [], cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
 const pend = {};
 try { token = localStorage.getItem("pl-token") || "" } catch (_) { }
 
@@ -105,7 +105,7 @@ function logout() {
 async function boot() {
   cfg = cfg || await api("/api/config"); setLimits(cfg.limits); let d;
   try { d = await api("/api/state") } catch (e) { if (/profile/i.test(e.message)) { pf = {}; authProfile(); return true } throw e }
-  me = d.me; group = d.group; members = d.members; jobs = d.jobs;
+  me = d.me; group = d.group; members = d.members; jobs = d.jobs; runs = d.runs || [];
   authEl.classList.remove("on"); sync(); connect(); if (window.__demo) toast("Demo mode \u00b7 fake data, resets on reload"); return true;
 }
 async function start() {
@@ -138,7 +138,7 @@ async function refresh() {
   const s = ++seq; if (ctl) ctl.abort(); ctl = new AbortController();
   const d = await run(() => api("/api/state", { signal: ctl.signal }), 0, true);
   if (!d || s < applied) return;
-  applied = s; me = d.me; group = d.group; members = d.members; jobs = d.jobs; sync();
+  applied = s; me = d.me; group = d.group; members = d.members; jobs = d.jobs; runs = d.runs || []; sync();
 }
 const kick = () => { clearTimeout(rt); rt = setTimeout(refresh, 260) };
 async function connect() {
@@ -222,6 +222,7 @@ function chipsV(j) {
   return h("div", { class: "chips" },
     head,
     leaseChip(j),
+    j.run && runs.some(x => x.id === j.run) ? h("span", { class: "chip" }, "In " + nm((runs.find(x => x.id === j.run) || {}).runner) + "\u2019s run") : null,
     h("span", { class: "spec" }, `${j.colour ? "Colour" : "B&W"} \u00b7 ${j.two ? "2-sided" : "1-sided"} \u00b7 ${T(j)}\u00d7 copy`));
 }
 function cardV(j) {
@@ -240,8 +241,29 @@ function cardV(j) {
         tlV(j),
         h("div", { class: "row" }, ...actionV(j)))));
 }
+const clock = ts => new Date(ts).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+// an announced run: coordination, not a job. It carries no print of its own until someone joins.
+function runCardV(r) {
+  const mine = r.runner === me.id, left = Math.round((r.starts - Date.now()) / 60000);
+  return h("div", { class: "line1" + (mine ? " me" : "") },
+    mine ? null : avV(r.runner, "sm"),
+    h("div", { class: "col" },
+      mine ? null : h("div", { class: "who" }, nm(r.runner)),
+      h("div", { class: "card" },
+        h("div", { class: "file" },
+          h("div", { class: "ico", style: "--c:var(--accent)" }, h("svg", { width: 21, height: 21, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M4 7h16l-1.4 12.3a2 2 0 01-2 1.7H7.4a2 2 0 01-2-1.7zM8 7V5.2A4 4 0 0112 1a4 4 0 014 4.2V7" }))),
+          h("div", { class: "grow" },
+            h("div", { class: "fn" }, "Xerox at " + clock(r.starts)),
+            h("div", { class: "sub" }, `${r.n} file${r.n === 1 ? "" : "s"}${r.n ? " \u00b7 Rs " + r.sum : ""}${r.note ? " \u00b7 " + r.note : ""}`))),
+        h("div", { class: "chips" }, h("span", { class: "chip " + (left <= 15 ? "urgent" : "due") }, left <= 0 ? "Starting now" : "in " + left + " min")),
+        h("div", { class: "row" }, mine
+          ? [h("button", { class: "act", "data-act": "runstart", "data-id": r.id }, r.n ? `Start \u00b7 take ${r.n}` : "Start run"), h("button", { class: "act ghost", "data-act": "runcancel", "data-id": r.id }, "Cancel")]
+          : [h("button", { class: "act", "data-act": "runjoin", "data-id": r.id }, "Print with this run")]))));
+}
 function syncFeed() {
   const items = []; let last = "";
+  // runs sit above the prints: they are what people coordinate around
+  for (const r of runs) items.push({ k: "r:" + r.id, v: runCardV(r) });
   // other people's stale prints fold away like finished ones; your own stay up top so you can act on them
   const old = j => stale(j) && j.owner !== me.id;
   const live = jobs.filter(j => j.status !== "paid" && !old(j)), done = jobs.filter(j => j.status === "paid"), quiet = jobs.filter(old);
@@ -356,7 +378,24 @@ function addSheet() {
     h("div", { class: "lbl" }, "Copies"), stepperV(d.copies, "dc"),
     h("div", { class: "lbl" }, "Note (optional)"),
     h("input", { type: "text", id: "nt", maxlength: "120", placeholder: "Stapled, pages 3\u20135 only\u2026", value: d.note }),
-    h("button", { class: "big", style: "margin-top:16px", "data-act": "send", disabled: !d.file || d.busy || d.counting }, d.busy ? "Uploading\u2026" : d.counting ? "Reading pages\u2026" : "Send to group"),
+    h("div", { class: "lbl" }, "Print with"),
+    h("div", { class: "opts" },
+      h("button", { class: "opt" + (d.run ? "" : " on"), "data-act": "runset", "data-v": "" }, "Alone"),
+      ...runs.filter(r => r.runner !== me.id).map(r => h("button", { class: "opt" + (d.run === r.id ? " on" : ""), "data-act": "runset", "data-v": r.id }, `${nm(r.runner)} \u00b7 ${clock(r.starts)}`))),
+    h("button", { class: "act ghost", style: "align-self:flex-start;margin-top:6px", "data-act": "runnew" }, "Announce my own run"),
+    h("button", { class: "big", style: "margin-top:16px", "data-act": "send", disabled: !d.file || d.busy || d.counting }, d.busy ? "Uploading\u2026" : d.counting ? "Reading pages\u2026" : d.run ? "Send with " + nm((runs.find(x => x.id === d.run) || {}).runner) : "Send to group"),
+  ]);
+}
+function runNewSheet() {
+  const pick = (v, l) => h("button", { class: "opt" + (runMin === v ? " on" : ""), "data-act": "runpick", "data-v": v }, l);
+  open([
+    h("h2", null, "Announce a run"),
+    h("div", { class: "sub" }, "Classmates attach their prints until you start. Then one tap takes them all \u2014 same Rs " + L.CAP + " cap as any run."),
+    h("div", { class: "lbl" }, "You leave in"),
+    h("div", { class: "opts" }, pick(15, "15 min"), pick(30, "30 min"), pick(60, "1 hour"), pick(120, "2 hours")),
+    h("div", { class: "lbl" }, "Note (optional)"),
+    h("input", { type: "text", id: "rn", maxlength: "80", placeholder: "Main gate \u00b7 back by 5" }),
+    h("button", { class: "big", style: "margin-top:16px", "data-act": "runpost" }, "Announce"),
   ]);
 }
 async function countPages(f) {
@@ -364,7 +403,7 @@ async function countPages(f) {
   try { return clamp(await (await import("./tools.js")).pdfPages(f), 1, L.maxPages) } catch (_) { return 1 }
 }
 async function startDraft(f) {
-  draft = { file: f.name, fileObj: f, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: /pdf$/i.test(f.name) };
+  draft = { file: f.name, fileObj: f, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: /pdf$/i.test(f.name), run: draft?.run || "" };
   addSheet();
   const d = draft, n = await countPages(f);
   if (draft === d) { d.pages = n; d.counting = false; if (sh.open) addSheet() }
@@ -777,18 +816,39 @@ document.addEventListener("click", async e => {
     if (!d) return;
     m.clear(); close(); await refresh(); return toast(`Sent to the group \u00b7 Rs ${d.amt}`);
   }
-  if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false }; return addSheet() }
+  if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "" }; return addSheet() }
   if (a === "run" || a === "more") {
     if (a === "run" && myRun().length) return showRun()
     picks.clear(); return pickSheet();
   }
   if (a === "back") return hideRun();
+  if (a === "runset") { draft.note = $("#nt").value; draft.run = t.dataset.v; return addSheet() }
+  if (a === "runnew") { runMin = 30; return runNewSheet() }
+  if (a === "runpick") { runMin = +t.dataset.v; return runNewSheet() }
+  if (a === "runpost") {
+    const note = ($("#rn")?.value || "").trim();
+    const d = await run(() => api("/api/runs", { method: "POST", json: { starts: Date.now() + runMin * 60000, note } }));
+    if (!d) return;
+    close(); await refresh(); return toast("Run announced \u00b7 others can join until you start");
+  }
+  if (a === "runjoin") {
+    if (!runs.some(r => r.id === id)) return toast("That run is gone");
+    draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: id };
+    return addSheet();
+  }
+  if (a === "runstart") {
+    const d = await run(() => api(`/api/runs/${id}/start`, { method: "POST" }));
+    await refresh();
+    if (d) { toast(d.failed?.length ? `${d.done.length} taken \u00b7 ${d.failed.length} skipped` : `Run started \u00b7 ${d.done.length} file${d.done.length === 1 ? "" : "s"}`); if (myRun().length) showRun() }
+    return;
+  }
+  if (a === "runcancel") { await run(() => api(`/api/runs/${id}/cancel`, { method: "POST" })); await refresh(); return toast("Run cancelled \u00b7 prints stay in the group") }
   if (a === "set") { draft.note = $("#nt").value; const v = t.dataset.v; draft[t.dataset.k] = t.dataset.k === "due" ? +v : v === "true"; return addSheet() }
   if (/^d[cp][+-]$/.test(a)) { draft.note = $("#nt").value; const k = a[1] === "c" ? "copies" : "pages"; draft[k] = clamp(draft[k] + (a[2] === "+" ? 1 : -1), 1, k === "copies" ? L.maxCopies : L.maxPages); return addSheet() }
   if (a === "send") {
     draft.note = $("#nt").value.trim(); draft.busy = true; addSheet();
     const fd = new FormData();
-    fd.append("meta", JSON.stringify({ file: draft.file, pages: draft.pages, dueH: draft.due, colour: draft.colour, two: draft.two, copies: draft.copies, note: draft.note }));
+    fd.append("meta", JSON.stringify({ file: draft.file, pages: draft.pages, dueH: draft.due, colour: draft.colour, two: draft.two, copies: draft.copies, note: draft.note, run: draft.run || "" }));
     fd.append("file", draft.fileObj);
     const d = await run(() => api("/api/jobs", { method: "POST", body: fd }));
     if (!d) { draft.busy = false; return addSheet() }

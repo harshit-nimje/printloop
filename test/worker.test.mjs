@@ -35,9 +35,9 @@ async function signup(api, email, profile) {
   return v.token;
 }
 
-async function postJob(api, token, { name = "notes.pdf", pages = 4, copies = 1, colour = false, bytes = PDF() } = {}) {
+async function postJob(api, token, { name = "notes.pdf", pages = 4, copies = 1, colour = false, bytes = PDF(), run = "" } = {}) {
   const fd = new FormData();
-  fd.append("meta", JSON.stringify({ file: name, pages, dueH: 4, colour, two: true, copies, note: "" }));
+  fd.append("meta", JSON.stringify({ file: name, pages, dueH: 4, colour, two: true, copies, note: "", run }));
   fd.append("file", new Blob([bytes], { type: "application/pdf" }), name);
   const r = await req(api, api.ctx, "/api/jobs", { method: "POST", token, body: fd, raw: true });
   return json(r);
@@ -710,4 +710,40 @@ test("cron: overdue 3 days goes, renewed stays, unpaid printed stays, paid goes 
   assert.equal(has(owed), true, "printed but unpaid: the runner is still owed");
   assert.equal(has(paid), false, "paid more than a day ago");
   assert.equal(has(fresh), true, "paid just now: gone tomorrow, not today");
+});
+
+test("a run collects prints, and Start takes them all under the usual cap", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+
+  const r = await json(await req(api, api.ctx, "/api/runs", { method: "POST", token: b, body: { starts: Date.now() + 30 * 60000, note: "Main gate" } }));
+  assert.equal(r.status, 200, JSON.stringify(r));
+
+  // a print posted into the run carries the tag, and the feed counts it
+  const j = await postJob(api, a, { run: r.id });
+  const st = await json(await req(api, api.ctx, "/api/state", { token: a }));
+  assert.equal(st.runs.length, 1);
+  assert.equal(st.runs[0].n, 1);
+  assert.ok(st.runs[0].sum > 0, "the card shows what the run is carrying");
+  assert.equal(st.jobs.find(x => x.id === j.id).run, r.id);
+
+  // a run that already started cannot be joined: the print posts alone
+  await req(api, api.ctx, `/api/runs/${r.id}/start`, { method: "POST", token: b });
+  const late = await postJob(api, a, { name: "late.pdf", run: r.id });
+  const st2 = await json(await req(api, api.ctx, "/api/state", { token: a }));
+  assert.equal(st2.jobs.find(x => x.id === late.id).run, null, "a started run takes no new prints");
+
+  // only the runner may start it, and starting twice is refused
+  const again = await req(api, api.ctx, `/api/runs/${r.id}/start`, { method: "POST", token: a });
+  assert.equal(again.status, 403, "not the runner");
+  const twice = await req(api, api.ctx, `/api/runs/${r.id}/start`, { method: "POST", token: b });
+  assert.equal(twice.status, 409, "already done");
+
+  // Start is the same take as the batch route: the job is now b's, with a lease
+  const sb = await json(await req(api, api.ctx, "/api/state", { token: b }));
+  const row = api.db.prepare("SELECT status, runner, lease FROM jobs WHERE id=?").get(j.id);
+  assert.equal(row.status, "taken");
+  assert.equal(row.runner, sb.me.id);
+  assert.ok(row.lease > Date.now());
 });

@@ -54,7 +54,7 @@ const cost = j => costOf(row(j));
 // `_done` is when the last payer paid. It travels inside the pays JSON so an existing
 // database needs no schema change; it is stripped before anything leaves the server.
 const paysOf = r => { try { const p = JSON.parse(r.pays || "{}"), d = +p._done || null; delete p._done; return [p, d] } catch { return [{}, null] } };
-const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, created: r.created, upi: r.status === "printed" && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
+const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, upi: r.status === "printed" && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
 /* ---- code email: try each free sender in turn, so one provider's daily cap (Brevo 300, Gmail ~500, Mailjet 200) isn't the app's.
    A sender without its secrets is skipped. ---- */
 const SENDERS = [
@@ -350,7 +350,14 @@ export default {
         const js = await env.DB.prepare("SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND (j.status!='paid' OR j.owner=? OR j.runner=?) ORDER BY j.due LIMIT 300").bind(gid, now - 7 * 864e5, me.id, me.id).all();
         // a finished run is only worth showing for a day; the row stays for the leaderboard
         const live = js.results.map(r => pj(r, me.id)).filter(j => j.status !== "paid" || (j.done || j.created || 0) > now - 864e5);
-        return J({ ver: VER, me: meOut(me), group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), jobs: live });
+        // announced runs: anyone can attach a print until the runner taps Start
+        let runs = [];
+        try {
+          const rs = (await env.DB.prepare("SELECT * FROM runs WHERE gid=? AND status='open' AND starts>? ORDER BY starts LIMIT 20").bind(gid, now - 18e5).all()).results;
+          const att = rs.length ? (await env.DB.prepare("SELECT * FROM jobs WHERE gid=? AND run_id IS NOT NULL AND status='open'").bind(gid).all()).results : [];
+          runs = rs.map(r => { const mine = att.filter(j => j.run_id === r.id); return { id: r.id, runner: r.runner, starts: r.starts, note: r.note || "", n: mine.length, sum: mine.reduce((t, j) => t + cost(j), 0) } });
+        } catch (e) { console.error("runs", e && e.message) } // database older than v2.5
+        return J({ ver: VER, me: meOut(me), group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), jobs: live, runs });
       }
       // one row per classmate, over the last 30 days. Aggregated here because /api/state deliberately
       // hides other people's finished jobs — a leaderboard built from it would be wrong.
@@ -387,6 +394,7 @@ export default {
           if (amt > CAP) return J({ error: `A single order stays under Rs ${CAP}` }, 400);
           const note = picked.map(i => `${i.qty}\u00d7 ${i.it.name}`).join(", ").slice(0, 120);
           await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,amt,hasfile,created) VALUES(?,?,?,'Shop order',1,?,0,0,1,?,'open',?,0,?)").bind(id, gid, me.id, due, note, amt, now).run();
+          await attachRun(env, gid, id, m, now);
           ping(gid, { k: "new", id, owner: me.id, actor: me.id });
           return J({ id, amt });
         }
@@ -401,6 +409,7 @@ export default {
         const pages = Math.min(500, Math.max(1, m.pages | 0, real)), copies = Math.min(50, Math.max(1, m.copies | 0));
         await env.FILES.put("f:" + id, buf, { expirationTtl: ttl(due, now), metadata: { type } });
         await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created) VALUES(?,?,?,?,?,?,?,?,?,?,'open',1,?)").bind(id, gid, me.id, name, pages, due, m.colour ? 1 : 0, m.two ? 1 : 0, copies, String(m.note || "").slice(0, 120), now).run();
+        await attachRun(env, gid, id, m, now);
         ping(gid, { k: "new", id, owner: me.id, actor: me.id });
         return J({ id });
       }
@@ -464,6 +473,40 @@ export default {
         }
         return J({ done, failed });
       }
+      // a run is an announcement, not a new job state: joining only tags the print, and Start is the
+      // same `take` the batch route already runs — same Rs 200 cap, same lease clock, no new state machine
+      if (p === "/api/runs" && req.method === "POST") {
+        if (await limit("run:" + me.id, 8, 3600000)) return J({ error: "Slow down a little." }, 429);
+        const b = await req.json().catch(() => ({}));
+        const starts = Math.round(+b.starts || 0), note = String(b.note || "").slice(0, 80);
+        if (!(starts > now + 3e5 && starts < now + 12 * 36e5)) return J({ error: "Pick a time between 5 minutes and 12 hours from now" }, 400);
+        await env.DB.prepare("UPDATE runs SET status='done' WHERE runner=? AND gid=? AND status='open'").bind(me.id, gid).run();
+        const rid = rnd(6);
+        await env.DB.prepare("INSERT INTO runs(id,gid,runner,starts,note,status,created) VALUES(?,?,?,?,?,'open',?)").bind(rid, gid, me.id, starts, note, now).run();
+        ping(gid, { k: "runnew", id: rid, runner: me.id, actor: me.id });
+        return J({ id: rid, starts });
+      }
+      if ((m = p.match(/^\/api\/runs\/(\w+)\/(start|cancel)$/)) && req.method === "POST") {
+        const r = await env.DB.prepare("SELECT * FROM runs WHERE id=? AND gid=?").bind(m[1], gid).first();
+        if (!r) return J({ error: "That run is gone" }, 404);
+        if (r.runner !== me.id) return J({ error: "Only the runner can do that" }, 403);
+        if (r.status !== "open") return J({ error: "That run is already done" }, 409);
+        if (m[2] === "cancel") {
+          await env.DB.prepare("UPDATE runs SET status='done' WHERE id=?").bind(r.id).run();
+          await env.DB.prepare("UPDATE jobs SET run_id=NULL WHERE run_id=? AND status='open'").bind(r.id).run();
+          ping(gid, { k: "runcancel", id: r.id, runner: me.id, actor: me.id });
+          return J({ ok: true });
+        }
+        const ids = (await env.DB.prepare("SELECT id FROM jobs WHERE run_id=? AND gid=? AND status='open'").bind(r.id, gid).all()).results.map(x => x.id);
+        const done = [], failed = [];
+        for (const id of ids) {
+          const x = await actOn(env, gid, me, id, "take", {});
+          if (x.error) failed.push({ id, error: x.error }); else { done.push(id); if (x.ev) ping(gid, x.ev) }
+        }
+        await env.DB.prepare("UPDATE runs SET status='done' WHERE id=?").bind(r.id).run();
+        ping(gid, { k: "runstart", id: r.id, runner: me.id, actor: me.id });
+        return J({ done, failed });
+      }
       if ((m = p.match(/^\/api\/jobs\/(\w+)\/(take|release|printed|paid|copies|wants)$/)) && req.method === "POST") {
         const [, id, act] = m, b = await req.json().catch(() => ({}));
         const r = await actOn(env, gid, me, id, act, b);
@@ -481,9 +524,20 @@ export default {
     const now = Date.now();
     ctx.waitUntil(sweep(env, now, ctx).catch(() => 0));
     ctx.waitUntil(tidy(env, now, ctx).catch(() => 0));
-    ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM jobs WHERE created<?").bind(now - 35 * 864e5)]));
+    ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM jobs WHERE created<?").bind(now - 35 * 864e5), env.DB.prepare("UPDATE runs SET status='done' WHERE status='open' AND starts<?").bind(now - 18e5)]));
   }
 };
+
+// tag a freshly posted print with the run it was posted into; a run that already started is ignored,
+// so the print simply goes to the group as usual instead of failing
+async function attachRun(env, gid, id, m, now) {
+  const runId = String(m.run || "");
+  if (!runId) return;
+  try {
+    const r = await env.DB.prepare("SELECT id FROM runs WHERE id=? AND gid=? AND status='open' AND starts>?").bind(runId, gid, now).first();
+    if (r) await env.DB.prepare("UPDATE jobs SET run_id=? WHERE id=?").bind(runId, id).run();
+  } catch (e) { console.error("run join", e && e.message) }
+}
 
 // one job action, used by both the single route and the batch route
 async function actOn(env, gid, me, id, act, b) {
