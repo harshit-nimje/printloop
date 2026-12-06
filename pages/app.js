@@ -291,7 +291,11 @@ function syncHead() {
   const n = myRun().length, o = jobs.filter(j => j.status === "open" && j.owner !== me.id).length;
   runPill.className = "rlab" + (n ? " on" : "");
   syncPin();
-  mount(runPill, n ? h("span", null, `Run \u00b7 ${n}`) : h("span", null, "Run", o ? h("span", { class: "badge" }, String(o)) : null));
+  const badge = n ? h("span", { class: "badge" }, String(n)) : o ? h("span", { class: "badge" }, String(o)) : null;
+  const was = runPill.dataset.n;
+  if (badge && was !== undefined && was !== String(n || o)) { badge.props.class = "badge bump"; setTimeout(() => { const b = runPill.querySelector(".badge"); if (b) b.className = "badge" }, 360) }
+  runPill.dataset.n = String(n || o || "");
+  mount(runPill, h("span", { class: "rl" }, n ? "Run" : "Run", badge));
 }
 function sync() {
   if (!me) return;
@@ -384,11 +388,7 @@ function addSheet() {
       h("div", { class: "opts" },
         h("button", { class: "opt" + (d.batch == null ? " on" : ""), "data-act": "vis", "data-v": "" }, "Whole class"),
         h("button", { class: "opt" + (d.batch === me.batch ? " on" : ""), "data-act": "vis", "data-v": me.batch }, "Batch " + me.batch))] : null,
-    h("div", { class: "lbl" }, "Print with"),
-    h("div", { class: "opts" },
-      h("button", { class: "opt" + (d.run ? "" : " on"), "data-act": "runset", "data-v": "" }, "Alone"),
-      ...runs.filter(r => r.runner !== me.id).map(r => h("button", { class: "opt" + (d.run === r.id ? " on" : ""), "data-act": "runset", "data-v": r.id }, `${nm(r.runner)} \u00b7 ${clock(r.starts)}`))),
-    h("button", { class: "act ghost", style: "align-self:flex-start;margin-top:6px", "data-act": "runnew" }, "Announce my own run"),
+    // joining a run happens from the run card; announcing happens from the dock
     h("button", { class: "big", style: "margin-top:16px", "data-act": "send", disabled: !d.file || d.busy || d.counting }, d.busy ? "Uploading\u2026" : d.counting ? "Reading pages\u2026" : d.run ? "Send with " + nm((runs.find(x => x.id === d.run) || {}).runner) : "Send to group"),
   ]);
 }
@@ -478,7 +478,7 @@ function syncPin() {
   const r = open.slice().sort((a, b) => a.starts - b.starts)[0];
   const mine = r.runner === me.id, soon = Math.abs(r.starts - Date.now()) <= 15 * 60000;
   el.hidden = false; el.className = "pin" + (mine && soon ? " now" : ""); el.dataset.id = r.id;
-  mountAll(el, [h("span", { class: "dot" }), h("span", null,
+  mountAll(el, [h("span", { class: "pinico" }, h("svg", { width: 13, height: 13, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round" }, h("path", { d: "M9 3.5h6l-1.3 5.2 3.3 3.1V14H7v-2.2l3.3-3.1z" }), h("path", { d: "M12 14v6.5" }))), h("span", null,
     mine ? (soon ? "Your run \u00b7 " + clock(r.starts) + " \u00b7 tap to start" : "Your run at " + clock(r.starts))
          : nm(r.runner) + " is going at " + clock(r.starts))]);
 }
@@ -554,6 +554,18 @@ const hideRun = () => { if (!popLayer("run")) runEl.classList.remove("on") };
 /* bottom-nav pages: chat | shop | tools. Overlays (run, pay, sheet, preview) still sit on top of whichever page is open. */
 let toolsReady = false, shopMod = null, shopLoading = false, cartReady = false;
 let todoReady = false, todoMod = null;
+const PORDER = { chat: 0, shop: 1, tools: 2, todo: 3, profile: 4 };
+let curPage = "chat";
+// the page slides in from the side its tab sits on, so you feel which way you moved
+function pageSlide(from, to) {
+  const a = PORDER[from] ?? 0, b = PORDER[to] ?? 0;
+  if (a === b) return;
+  const el = to === "chat" ? feedEl : to === "shop" ? $("#pgshop") : to === "tools" ? toolsEl : to === "todo" ? $("#pgtodo") : to === "profile" ? $("#pgprofile") : null;
+  if (!el) return;
+  el.classList.remove("in-r", "in-l"); void el.offsetWidth;
+  el.classList.add(b > a ? "in-r" : "in-l");
+  el.addEventListener("animationend", () => el.classList.remove("in-r", "in-l"), { once: true });
+}
 // an old cached index.html has no #pgtodo, and an empty page is worse than no page: make one
 const todoHost = () => {
   let el = $("#pgtodo");
@@ -596,6 +608,7 @@ async function setPage(p) {
     m.onChange(paint); paint();
   }
   app.dataset.page = p;
+  pageSlide(curPage, p); curPage = p;
   markNav(p);
   // a page is a place, not an overlay: give it one history entry so the phone's back gesture returns
   // to chat instead of leaving the app (which is the one thing the layers list exists to prevent)

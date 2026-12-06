@@ -75,15 +75,22 @@ a{color:var(--accent)}
 .rgo{width:48px;display:grid;place-items:center;color:var(--accent)}
 .rgo:active{background:var(--chip)}
 .rdiv{width:1px;margin:11px 0;background:var(--line);flex:none}
-.rlab{display:flex;align-items:center;gap:8px;padding:0 18px;font-weight:600;font-size:15px;color:var(--ink);white-space:nowrap}
+.rlab{display:flex;align-items:center;padding:0 18px;font-weight:600;font-size:15px;color:var(--ink);white-space:nowrap}
+.rlab .rl{display:flex;align-items:center;gap:8px}
+.rlab .badge{animation:none}
+.rlab .badge.bump{animation:bump .34s var(--ease)}
+@keyframes bump{40%{transform:scale(1.24)}}
 .rlab.on{color:var(--accent)}
-/* pinned run chip under the group name */
-.pin{display:flex;align-items:center;gap:9px;margin:0 16px 8px;padding:9px 13px;border-radius:13px;flex:none;text-align:left;
-  background:color-mix(in srgb,var(--accent) 11%,var(--surface));border:1px solid color-mix(in srgb,var(--accent) 24%,transparent);font-size:13.5px;font-weight:600;color:var(--ink)}
-.pin .dot{width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none}
-.pin.now{background:var(--accent);border-color:var(--accent);color:var(--on)}
-.pin.now .dot{background:var(--on)}
+/* pinned run: a strip of the header, so it stays put while the wall scrolls */
+.pin{display:flex;align-items:center;gap:8px;width:100%;flex:none;padding:9px 16px;text-align:left;
+  background:color-mix(in srgb,var(--accent) 8%,var(--bg));border-bottom:1px solid color-mix(in srgb,var(--accent) 18%,var(--line));
+  font-size:13px;font-weight:600;letter-spacing:.005em;color:var(--ink);animation:pinIn .26s var(--ease)}
+.pin .pinico{display:inline-grid;place-items:center;flex:none;color:var(--accent)}
+.pin span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pin.now{background:var(--accent);border-bottom-color:var(--accent);color:var(--on)}
+.pin.now .pinico{color:var(--on)}
 .pin[hidden]{display:none}
+@keyframes pinIn{from{opacity:0;transform:translateY(-7px)}}
 #pgprofile{background:var(--bg)}
 .pcard input{width:100%;min-height:44px;margin-bottom:8px;padding:10px 13px;font:inherit;font-size:16px;color:inherit;background:var(--bg);border:1.5px solid transparent;border-radius:13px;outline:0}
 .pcard input:focus{border-color:var(--accent)}
@@ -200,7 +207,7 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 #runbody .two a.big,#runbody .two button.big{height:46px;font-size:15px}
 
 .pill:not(.main){flex:none;padding:0 16px}
-.pill.main{flex:1;justify-content:center;gap:8px;padding:0 20px;background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600;box-shadow:0 6px 16px color-mix(in srgb,var(--accent) 28%,transparent)}
+.pill.main{flex:1;justify-content:center;gap:8px;padding:0 20px;background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600;box-shadow:0 4px 11px -5px color-mix(in srgb,var(--accent) 55%,transparent)}
 .hero{background:var(--accent);color:var(--on);border-radius:20px;padding:16px 20px;display:flex;justify-content:space-between;align-items:flex-end;gap:12px}
 .hero b{display:block;font-size:34px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}.hero span{font-size:12px;opacity:.85}.hero div:last-child{text-align:right}.hero div:last-child b{font-size:20px}
 .stop{position:relative;padding-left:40px}.no{position:absolute;left:0;top:12px;width:28px;height:28px;border-radius:99px;background:var(--accent);color:var(--on);display:grid;place-items:center;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -274,7 +281,7 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .nb[aria-current=page]{color:var(--accent)}
 .nb[aria-current=page] svg{transform:translateY(-1px) scale(1.06)}
 .nb[aria-current=page] .f{fill-opacity:.22}
-.dock{border-top:0;padding-top:8px;padding-bottom:8px}
+.dock{border-top:0;padding-top:8px;padding-bottom:11px}
 /* the cart bar: above the dock, only on the shop page, only while the cart has something */
 .cartbar{position:absolute;left:16px;right:16px;bottom:calc(var(--navh) + 6px);margin:0 auto;width:max-content;max-width:calc(100% - 32px);z-index:3;display:flex;align-items:center;gap:14px;padding:6px 6px 6px 16px;border-radius:99px;background:var(--accent);color:var(--on);box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 35%,transparent);text-align:left;animation:cardIn .2s var(--ease)}
 .cbcol{display:flex;align-items:baseline;gap:8px;min-width:0}
@@ -285,6 +292,12 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 #app:not([data-page=shop]) .cartbar{display:none}
 
 .page{flex:1;display:none;flex-direction:column;min-height:0}
+/* a page arrives from the side its dock tab lives on, so the direction of travel reads */
+@keyframes pageR{from{opacity:0;transform:translateX(26px)}to{opacity:1;transform:none}}
+@keyframes pageL{from{opacity:0;transform:translateX(-26px)}to{opacity:1;transform:none}}
+.page.in-r,#feed.in-r,#tools.in-r{animation:pageR .26s var(--ease)}
+.page.in-l,#feed.in-l,#tools.in-l{animation:pageL .26s var(--ease)}
+@media (prefers-reduced-motion:reduce){.page,.pin,#feed,#tools{animation:none!important}}
 .pgbody{flex:1;overflow-y:auto;padding:16px;overscroll-behavior:contain}
 #app[data-page=shop] #pgshop{display:flex}
 #app[data-page=todo] #pgtodo{display:flex}
@@ -396,5 +409,5 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 <dialog id="pv" aria-label="Document preview"></dialog>
 <div id="toast" popover="manual" role="status"></div>
 <script src="config.js"></script>
-<script type="module" src="app.js?v=pl-v48"></script>
+<script type="module" src="app.js?v=pl-v49"></script>
 </body></html>
