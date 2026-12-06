@@ -1,5 +1,5 @@
 // App shell cached, network preferred for pages. API calls (other origin) are never cached.
-const C = "pl-v51";
+const C = "pl-v52";
 const S = ["./", "index.html", "app.js", "ui.js", "core.js", "tools.js", "shop.js", "scan.js", "qr.js", "store.js", "preview.js", "demo.js", "config.js", "todo.js", "todo.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => e.waitUntil(
@@ -26,4 +26,33 @@ self.addEventListener("fetch", e => {
     const net = fetch(r).then(x => { if (x.ok) { const y = x.clone(); caches.open(C).then(c => c.put(r, y)) } return x }).catch(() => hit);
     return hit || net;
   }));
+});
+
+/* ---- Web Push: the OS wakes this worker with no tab open. If a window is already in front of the user the
+   in-app toast has said it, so stay quiet instead of ringing twice. ---- */
+self.addEventListener("push", e => {
+  let m = {};
+  try { m = e.data ? e.data.json() : {} } catch (_) { }
+  e.waitUntil((async () => {
+    const cs = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    if (cs.some(c => c.visibilityState === "visible")) { cs.forEach(c => { try { c.postMessage({ t: "push", m }) } catch (_) { } }); return }
+    await self.registration.showNotification(m.title || "PrintLoop", {
+      body: m.body || "",
+      tag: m.tag || m.id || "pl",          // one line per print: a second event replaces the first, never stacks
+      icon: "icon-192.png",
+      badge: "icon-192.png",
+      data: { url: m.url || "./", id: m.id || "" },
+    });
+  })());
+});
+
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  const data = e.notification.data || {};
+  e.waitUntil((async () => {
+    const cs = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const hit = cs.find(c => c.url.startsWith(self.registration.scope)); // the PWA is already open: focus it
+    if (hit) { try { await hit.focus(); hit.postMessage({ t: "open", id: data.id }) } catch (_) { } return }
+    await self.clients.openWindow(new URL(data.url || "./", self.registration.scope).href);
+  })());
 });
