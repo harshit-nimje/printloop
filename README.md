@@ -24,21 +24,7 @@ or cash. No money passes through PrintLoop.
 
 ## What's new in 3.5
 
-**The shop PC now shows a QR instead of waiting for a code to be typed.**
-
-- The PC reserves a code when it loads (`POST /api/pair`, no account needed) and draws it as a QR.
-- On the phone, **Share all files to PC** offers two ways: scan that QR with the camera
-  (`BarcodeDetector`), or show your own code for the PC to type. The scan path adopts the PC's code
-  with a single conditional `UPDATE`, so two phones can't claim the same QR.
-- Phones without a camera API — iOS Safari, most desktops — fall back to typing the six digits.
-
-**The PC can print with copies and pages already applied.**
-
-- Per file: pick copies (1–10) and a page range (`1-3,5`); both are baked into a fresh PDF with
-  pdf-lib before the dialog opens, then printed from a hidden iframe.
-- **Print all** merges every received file into one job, in order, with each file's own settings.
-- Colour and duplex **cannot** be set by a web page — that's the printer driver. The sheet says so
-  and the operator sets them in the dialog.
+**Trust and safety**
 
 **Also in this release**
 
@@ -61,10 +47,9 @@ or cash. No money passes through PrintLoop.
 2. **Post a file** — stored in KV, auto-deleted after 48 h and the moment everyone has paid.
 3. **Anyone in the class can preview** a posted file before taking it.
 4. **A runner takes jobs** (atomic claim, no double-take, Rs 200 cap) and taps *Share all files to PC*.
-5. **Pair with the shop PC** — scan the QR on the shop screen, or show your six digits. Files stream
+5. **Pair with the shop PC** — the phone shows a six-digit code, the PC types it. Files stream
    phone → PC over WebRTC; the server only relays the handshake.
-6. **The PC prints** — copies and page ranges baked in, one merged job for everything.
-7. **Shop tab** — add sheets and header pages to the cart; the bar above the dock sends the order to
+6. **Shop tab** — add sheets and header pages to the cart; the bar above the dock sends the order to
    the group, priced on the server from the same item list the page renders.
 8. **A claim is a loan, not a deed** — 30 minutes to finish, 30 more to hand over, then the job goes
    back to the group. A job someone has already paid on is never reopened.
@@ -81,9 +66,9 @@ or cash. No money passes through PrintLoop.
 - The 30-minute clock is visible on every card, turning urgent under five minutes.
 
 **The shop PC (`/#shop`)**
-- No account, no typing: a QR on screen, then files arrive with the owner, pages, copies and colour
-  printed on each card.
-- Print controls per file, and a "next runner" reset that clears everything after 10 minutes.
+- No account: type the six digits the runner shows, and the files arrive with the owner, pages,
+  copies and colour printed on each card.
+- "Open & print" or "Save" per file, and a "next runner" reset that clears everything after 10 minutes.
 
 **Everyone**
 - **Tools** (10, all client-side): fit on sheet, merge, pick pages, remove pages, rotate, page
@@ -114,8 +99,7 @@ amount cannot drift.
 | `GET /api/state` · `GET /api/leaderboard` | the feed (LIMIT 300) and the totals |
 | `POST /api/jobs` · `POST /api/jobs/batch` | post a file or a shop order; take/release/printed in one call |
 | `GET /api/jobs/:id/file` | group-scoped read, which is what makes preview-before-accept possible |
-| `POST /api/pair` | a shop PC reserves a code to show as a QR (no account) |
-| `POST /api/drops` | the runner shares a run, adopting the PC's code if it scanned one |
+| `POST /api/drops` | the runner shares a run and gets the six-digit code for the PC |
 | `POST /api/ws-ticket` | 2-minute ticket so the session token never sits in a socket URL |
 | `GET /api/ice` | STUN, plus TURN credentials when configured |
 | `POST /api/logout` | deletes the session row |
@@ -132,13 +116,11 @@ schema.sql           tables (idempotent) — run on a fresh database
 migrate-v2.2/3/4.sql one-off upgrades for an existing database
 pages/index.html     shell + CSS
 pages/ui.js          ~60-line patch-in-place renderer (h / patch / mount / list)
-pages/app.js         feed, sheets, run, QR scanner, checkout
+pages/app.js         feed, sheets, run, checkout
 pages/core.js        pure rules — imported by the browser *and* the worker
-pages/pdf.js         pdf-lib loader, shared by Tools and the shop PC's print button
 pages/shop.js        the shop PC end (loads only on #shop)
 pages/tools.js       the 10 PDF tools (loads on first use)
 pages/preview.js     Word/Excel/CSV/text preview (mammoth + SheetJS on first use)
-pages/vendor/        qrcode-generator 2.0.4, vendored (MIT)
 pages/_headers       security headers for Pages
 pages/sw.js          app shell cache
 ```
@@ -259,7 +241,7 @@ the Rs 200 cap and the claim — is the SQL that ships.
   wrong domain, unverified email, tampered audience, open redirect, handoff code burned after use.
 - `test/worker.test.mjs` — signup, profile, uploads (including a rejected fake PDF), the take race,
   the cap, batch actions, the wants race, the printed → paid → file-deleted flow, the transfer room's
-  two roles, the shop order, the 30-minute lease, and the QR pairing.
+  two roles, the shop order and the 30-minute lease.
 
 ## Notes for whoever hosts this
 
