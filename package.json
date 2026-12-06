@@ -2,9 +2,9 @@
   "name": "printloop",
   "private": true,
   "type": "module",
-  "version": "3.5.0",
+  "version": "3.6.0",
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test test/*.mjs",
     "dev": "cd pages && python3 -m http.server 8000"
   },
   "devDependencies": {

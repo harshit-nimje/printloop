@@ -1,7 +1,7 @@
 import { parseRange } from "./core.js";
 import { h, mountAll, fileIco } from "./ui.js";
 let P = null; // pdf-lib loaded on first use, not on page load
-const lib = () => P || (P = new Promise((res, rej) => {
+export const lib = () => P || (P = new Promise((res, rej) => {
   if (window.PDFLib) return res(window.PDFLib);
   // pinned version + SRI, so a swapped file on the CDN is refused instead of running next to the session token
   const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js";

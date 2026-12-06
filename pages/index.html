@@ -158,6 +158,13 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .act,.pill,.big,.opt{transition:transform .12s var(--ease),background .15s,border-color .15s,color .15s}
 .act:active,.pill:active,.big:active,.opt:active{transform:scale(.97)}
 #runbody{width:100%;max-width:640px;margin-inline:auto}
+/* shop PC pairing + phone scanner */
+.qrbox{background:#fff;padding:10px;border-radius:16px;width:min(260px,70vw);aspect-ratio:1;margin:4px auto 0;display:grid;place-items:center}.qrbox svg{display:block;width:100%;height:auto}
+.qrbox:empty{background:var(--chip)}
+.scanbox{position:relative;aspect-ratio:1;max-height:48dvh;margin:0 auto;border-radius:16px;overflow:hidden;background:#000}.scanbox video{width:100%;height:100%;object-fit:cover;display:block}
+.prow{display:flex;gap:8px;align-items:center}.prow .rng{flex:1;min-width:0}
+#runbody .two a.big,#runbody .two button.big{height:46px;font-size:15px}
+
 .pill:not(.main){flex:none;padding:0 16px}
 .pill.main{flex:1;justify-content:center;gap:8px;padding:0 20px;background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600;box-shadow:0 6px 16px color-mix(in srgb,var(--accent) 28%,transparent)}
 .hero{background:var(--accent);color:var(--on);border-radius:20px;padding:16px 20px;display:flex;justify-content:space-between;align-items:flex-end;gap:12px}

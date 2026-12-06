@@ -1,93 +1,227 @@
-import { WSB, ice } from "./core.js";
+import { API, WSB, ice, parseRange } from "./core.js";
 import { h, mount, list, fileIco } from "./ui.js";
-const $ = s => document.querySelector(s), AUTO_CLEAR = 10 * 60000;
-const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M15 5l-7 7 7 7" }));
-const fileType = n => /\.pdf$/i.test(n) ? "application/pdf" : /\.(png|jpe?g)$/i.test(n) ? "image/" + n.split(".").pop().toLowerCase().replace("jpg", "jpeg") : "application/octet-stream";
-let ws = null, raf = 0, clr = 0, got = 0, status = "", files = [];
+import qrcode from "./qr.js";
+const $ = s => document.querySelector(s), AUTO_CLEAR = 10 * 60000, STALL = 25000, MAXC = 50;
+const kindOf = n => /\.pdf$/i.test(n) ? "pdf" : /\.png$/i.test(n) ? "png" : /\.jpe?g$/i.test(n) ? "jpg" : "other";
+const MIME = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", other: "application/octet-stream" };
+const qrSvg = text => { const q = qrcode(0, "M"); q.addData(text); q.make(); return q.createSvgTag({ cellSize: 8, margin: 2, scalable: true }) };
+let stopPrev = null;
 
+// The shop PC is always the receiver: it reserves a code, shows it as a QR and as six digits, and sits in the room.
+// The runner's phone scans or types it. Nothing here needs an account.
 export function shopView() {
+  stopPrev?.();
   document.title = "PrintLoop \u00b7 Shop PC";
-  const app = $("#app");
-  app.innerHTML = "";
-  let input = h("input", { type: "text", id: "sc", inputmode: "numeric", maxlength: "6", placeholder: "000000", style: "font-size:32px;height:72px;text-align:center;letter-spacing:10px", autocomplete: "off" });
-  let go = h("button", { class: "big", id: "go" }, "Receive files");
-  let res = h("div", { id: "sres", class: "sub", role: "status" });
-  let fl = h("div", { id: "fl", style: "display:flex;flex-direction:column;gap:12px" });
-  let nx = h("button", { class: "big ghost", id: "nx", hidden: true }, "Clear files \u00b7 next runner");
+  const app = $("#app"); app.innerHTML = ""; app.style.maxWidth = "720px";
   mount(app, h("div", { style: "display:flex;flex-direction:column;height:100%" },
-    h("header", { class: "top" }, h("div", { class: "av", style: "--c:var(--accent)" }, "P"),
-      h("div", null, h("h1", null, "Shop PC"), h("p", null, "Type the code from the runner\u2019s phone"))),
-    h("div", { id: "runbody" }, input, go, res, fl, nx)));
-  [input, go, res, fl, nx] = ["#sc", "#go", "#sres", "#fl", "#nx"].map(s => $(s)); // h() gives vnodes; wire the real elements
+    h("header", { class: "top" }, h("span", { class: "av", style: "--c:var(--accent)" }, "P"), // a <span>: .top>div{flex:1} would stretch it
+      h("div", null, h("h1", null, "Shop PC"), h("p", null, "On the runner\u2019s phone: Run \u2192 Send to PC"))),
+    h("div", { id: "runbody" },
+      h("div", { class: "job center" },
+        h("div", { id: "qr", class: "qrbox", "aria-label": "Pairing QR code" }),
+        h("div", { id: "pcode", class: "code", "aria-label": "Pairing code" }),
+        h("div", { id: "sres", class: "sub", role: "status", "aria-live": "polite" }, "Getting a code\u2026"),
+        h("div", { id: "sdiag", class: "sub", style: "opacity:.7" })),
+      h("div", { id: "fl", style: "display:flex;flex-direction:column;gap:12px" }),
+      h("div", { id: "pbar", class: "two", hidden: true },
+        h("button", { class: "big", "data-pc": "all" }, "Print all"),
+        h("button", { class: "big ghost", "data-pc": "clear" }, "Clear \u00b7 next runner")),
+      h("div", { id: "pnote", class: "note", hidden: true }, "Copies and page range are already built into what you print, so leave the print dialog on 1 copy. Colour and 2-sided can\u2019t be set from a web page \u2014 choose them in the dialog."))));
+  const qr = $("#qr"), codeEl = $("#pcode"), res = $("#sres"), diag = $("#sdiag"), fl = $("#fl"), pbar = $("#pbar"), pnote = $("#pnote");
 
-  go.onclick = () => { const c = input.value.trim(); /^\d{6}$/.test(c) ? receive(c) : (res.textContent = "Enter the 6 digits") };
-  input.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); go.click() } }; // must not return false: an on* handler that returns false cancels the keystroke
-  nx.onclick = reset;
-  input.focus();
+  let icep = null, code = "", exp = 0, peers = 0, rws = null, pc = null, dc = null, up = false, mode = "wait", joinedAt = 0, fails = 0, rolling = false, dead = false;
+  let files = [], cur = null, chunks = [], got = 0, clr = 0, raf = 0, rt = 0, tk = 0, wd = 0;
+  const say = (t, bad) => { res.textContent = t; res.className = bad ? "warn" : "sub" };
+  const dg = () => { diag.textContent = `code ${code || "-"} \u00b7 server room: ${peers} socket${peers === 1 ? "" : "s"} \u00b7 link: ${up ? "up" : pc ? pc.connectionState : "none"}` };
+  const send = o => { try { if (dc?.readyState === "open") { dc.send(JSON.stringify(o)); return true } } catch (_) { } return false };
 
-  const syncFiles = () => {
-    list(fl, files.map((f, i) => ({
-      k: "f" + i, v: h("div", { class: "job" },
-        h("div", { class: "file" },
-          fileIco(f.name),
-          h("div", { class: "grow" }, h("div", { class: "fn" }, f.name), h("div", { class: "sub" }, `${f.owner} \u00b7 ${f.pages} pages`))),
+  /* ---------- the code: reserve, show, sit in the room ---------- */
+  function closeRoom() {
+    if (rws) { rws.onclose = rws.onerror = rws.onmessage = null; try { rws.close() } catch (_) { } rws = null }
+    if (pc) { try { pc.close() } catch (_) { } pc = null } dc = null; up = false; cur = null; chunks = [];
+  }
+  async function roll(why) {
+    if (rolling || dead) return; rolling = true; // reset on every exit below (finally)
+    clearTimeout(rt); closeRoom(); peers = 0; mode = "wait"; say(why || "Getting a code\u2026");
+    try {
+      const r = await fetch(API + "/api/pair", { method: "POST" }), d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || "server said " + r.status);
+      code = d.code; exp = d.exp; fails = 0;
+      qr.innerHTML = qrSvg(code); codeEl.innerHTML = [...code].map(c => `<span>${c}</span>`).join("");
+      openRoom(); dg();
+    } catch (e) {
+      fails++; say(`Couldn\u2019t get a code (${e.message || "no connection"}). Trying again\u2026`, true);
+      rt = setTimeout(() => roll(), Math.min(2000 * fails, 15000));
+    } finally { rolling = false }
+  }
+  function openRoom() {
+    const w = rws = new WebSocket(WSB + `/ws/d?code=${code}&role=pc`); // opened now, not when a phone arrives: the room only exists while someone is in it
+    w.onopen = () => { if (mode === "wait") say("Waiting for a phone to scan") };
+    w.onerror = () => { };
+    w.onclose = () => {
+      if (w !== rws || dead) return;
+      if (up) return; // the data channel outlives its signalling socket; roll once it is idle
+      fails++; say("Lost the server connection \u00b7 getting a new code\u2026", true);
+      rt = setTimeout(() => roll(), Math.min(1500 * fails, 15000));
+    };
+    let chain = Promise.resolve(); icep = ice(); // handled one at a time: an ICE candidate must not overtake the offer it belongs to
+    w.onmessage = e => { chain = chain.then(() => onSig(e)).catch(() => { }) };
+    const onSig = async e => {
+      let m; try { m = JSON.parse(e.data) } catch { return }
+      if (m.t === "peer") { mode = "joined"; joinedAt = Date.now(); say("Phone joined \u00b7 connecting\u2026") }
+      else if (m.t === "sdp") await answer(m.d);
+      else if (m.t === "ice" && pc) try { await pc.addIceCandidate(m.c) } catch (_) { }
+      else if (m.t === "left" && !up && mode !== "done") { mode = "wait"; say("The phone left before the link came up. Scan again.", true) }
+    };
+  }
+  async function answer(d) {
+    if (pc) { try { pc.close() } catch (_) { } } up = false;
+    const p = pc = new RTCPeerConnection({ iceServers: await (icep || ice()) });
+    p.onicecandidate = ev => ev.candidate && rws?.readyState === 1 && rws.send(JSON.stringify({ t: "ice", c: ev.candidate }));
+    p.onconnectionstatechange = () => {
+      if (p !== pc) return; dg();
+      if (p.connectionState === "failed") { up = false; mode = "wait"; say("The direct link to the phone failed. Put the phone on mobile data and scan again.", true) }
+    };
+    p.ondatachannel = ev => {
+      dc = ev.channel; dc.binaryType = "arraybuffer"; up = true; mode = "recv"; say("Phone connected \u00b7 receiving\u2026"); dg();
+      dc.onclose = () => { if (p !== pc) return; up = false; if (files.some(f => f.state === "recv")) stall("The connection dropped mid-file. Scan again to resend.") };
+      dc.onmessage = onData;
+    };
+    await p.setRemoteDescription(d); await p.setLocalDescription(await p.createAnswer());
+    rws?.readyState === 1 && rws.send(JSON.stringify({ t: "sdp", d: p.localDescription }));
+  }
+
+  /* ---------- receiving ---------- */
+  const sync = () => {
+    list(fl, files.map(f => ({
+      k: f.key, v: h("div", { class: "job" },
+        h("div", { class: "file" }, fileIco(f.name),
+          h("div", { class: "grow" }, h("div", { class: "fn" }, f.name), h("div", { class: "sub" }, `${f.owner} \u00b7 ${f.pages} page${f.pages === 1 ? "" : "s"}`))),
         h("div", { class: "chips" }, h("span", { class: "chip due" }, f.copies + "\u00d7 copy"), h("span", { class: "spec" }, `${f.colour ? "Colour" : "B&W"} \u00b7 ${f.two ? "2-sided" : "1-sided"}`)),
         f.note ? h("div", { class: "note" }, f.note) : null,
         f.state === "recv" ? h("div", { class: "prog" }, h("i")) : null,
         f.state === "recv" ? h("div", { class: "sub" }, `Receiving\u2026 ${Math.round((f.bytes / Math.max(1, f.size)) * 100)}%`) : null,
-        f.state === "ok" ? h("div", { class: "two" },
-          h("a", { class: "big", href: f.url, target: "_blank", rel: "noopener" }, "Open & print"),
-          h("a", { class: "big ghost", href: f.url, download: f.name }, "Save")) : null,
+        f.state === "wait" ? h("div", { class: "warn" }, f.why) : null,
         f.state === "bad" ? h("div", { class: "warn" }, f.why) : null,
-      )
+        f.state === "ok" && f.kind !== "other" ? h("div", { class: "prow" },
+          h("div", { class: "step", role: "group", "aria-label": "Copies" },
+            h("button", { "data-pc": "dn", "data-k": f.key, "aria-label": "Fewer copies" }, "\u2212"), h("b", null, String(f.n)), h("button", { "data-pc": "up", "data-k": f.key, "aria-label": "More copies" }, "+")),
+          h("input", { type: "text", class: "rng", "data-pc": "rng", "data-k": f.key, placeholder: f.pages ? `Pages (all ${f.pages})` : "Pages (all)", value: f.range, "aria-label": "Page range, for example 1-3,5", oninput: e => { f.range = e.target.value } })) : null,
+        f.state === "ok" && f.kind === "other" ? h("div", { class: "sub" }, "This type can\u2019t be printed from here. Save it and open it in its own app.") : null,
+        f.state === "ok" ? h("div", { class: "two" },
+          f.kind !== "other" ? h("button", { class: "big", "data-pc": "print", "data-k": f.key, disabled: f.busy }, f.busy ? "Preparing\u2026" : "Print") : null,
+          h("a", { class: "big ghost", href: f.url, download: f.name }, "Save"),
+          f.built ? h("a", { class: "big ghost", href: f.built, target: "_blank", rel: "noopener" }, "Open PDF") : null) : null,
+        f.err ? h("div", { class: "warn" }, f.err) : null)
     })));
+    const ok = files.filter(f => f.state === "ok" && f.kind !== "other");
+    pbar.hidden = !files.length; pnote.hidden = !ok.length;
+    pbar.firstChild.hidden = ok.length < 2;
   };
-
-  function reset() {
-    clearTimeout(clr); files.forEach(f => f.url && URL.revokeObjectURL(f.url)); files = []; got = 0; status = "";
-    if (ws) { ws.onclose = null; ws.close(); ws = null }
-    syncFiles(); res.textContent = ""; input.value = ""; nx.hidden = true; input.focus();
+  const later = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; sync() }) };
+  function onData(x) {
+    if (typeof x.data !== "string") { if (cur) { chunks.push(x.data); cur.bytes += x.data.byteLength; cur.last = Date.now(); later() } return }
+    let d; try { d = JSON.parse(x.data) } catch { return }
+    if (d.t === "meta") {
+      const key = (d.b || "x") + ":" + (d.i | 0);
+      let f = files.find(y => y.key === key);
+      if (!f) files.push(f = { key, n: 0, range: "" });
+      Object.assign(f, { name: String(d.name || "file"), owner: String(d.owner || ""), pages: +d.pages | 0, colour: !!d.colour, two: !!d.two, copies: Math.max(1, +d.copies | 0), note: String(d.note || ""), size: +d.size || 0, bytes: 0, state: "recv", why: "", err: "", last: Date.now(), busy: false });
+      f.kind = kindOf(f.name); f.n = Math.min(MAXC, f.n || f.copies);
+      if (f.url) { URL.revokeObjectURL(f.url); f.url = "" } if (f.built) { URL.revokeObjectURL(f.built); f.built = "" }
+      cur = f; chunks = []; mode = "recv"; sync();
+    } else if (d.t === "end" && cur && cur.key === (d.b || "x") + ":" + (d.i | 0)) {
+      const f = cur; cur = null;
+      if (f.size > 0 && f.bytes === f.size) { f.blob = new Blob(chunks, { type: MIME[f.kind] }); f.url = URL.createObjectURL(f.blob); f.state = "ok"; got++; send({ t: "ack", b: d.b, i: d.i, ok: true }) }
+      else {
+        send({ t: "ack", b: d.b, i: d.i, ok: false });
+        if (!f.asked && f.size > 0) { f.asked = true; f.state = "wait"; f.why = "Arrived short \u00b7 asked the phone to send it again"; send({ t: "resend", b: d.b, i: d.i }) }
+        else { f.state = "bad"; f.why = f.size > 0 ? "Transfer incomplete. Scan again to resend." : "File missing on the phone. Ask the owner to repost." }
+      }
+      chunks = []; sync();
+    } else if (d.t === "done") {
+      const bad = files.filter(f => f.state === "wait").length;
+      if (!bad) { mode = "done"; say(`${got} file${got === 1 ? "" : "s"} received \u00b7 clears in 10 min`); clearTimeout(clr); clr = setTimeout(() => reset(), AUTO_CLEAR) }
+    }
+  }
+  // a file that stops growing for 25 s is marked, asked for again once, and never left silently "receiving"
+  function stall(why) {
+    for (const f of files) if (f.state === "recv") {
+      const [b, i] = f.key.split(":");
+      if (!f.asked && send({ t: "resend", b, i: +i })) { f.asked = true; f.state = "wait"; f.why = why || "No data for 25 s \u00b7 asked the phone to send it again" }
+      else { f.state = "bad"; f.why = why || "The transfer stalled. Scan again to resend." }
+    }
+    cur = null; chunks = []; sync();
   }
 
-  async function receive(code) {
-    reset();
-    status = "Connecting\u2026"; res.textContent = status;
-    const servers = await ice(); let pc, cur = null;
-    const w = ws = new WebSocket(WSB + `/ws/d?code=${code}&role=pc`);
-    const fail = () => { res.textContent = "Invalid, expired or already-used code"; };
-    w.onerror = fail;
-    w.onclose = () => { if (!got && !pc) fail() };
-    w.onmessage = async e => {
-      const m = JSON.parse(e.data);
-      if (m.t === "sdp") {
-        if (pc) pc.close();
-        pc = new RTCPeerConnection({ iceServers: servers });
-        pc.onicecandidate = ev => ev.candidate && w.send(JSON.stringify({ t: "ice", c: ev.candidate }));
-        pc.onconnectionstatechange = () => { if (pc.connectionState === "failed" && !got) res.textContent = "Couldn\u2019t connect to the phone. Put the phone on mobile data and try a new code." };
-        pc.ondatachannel = ev => {
-          const dc = ev.channel; dc.binaryType = "arraybuffer";
-          res.textContent = "Connected \u00b7 receiving\u2026";
-          let chunks = [];
-          dc.onmessage = x => {
-            if (typeof x.data !== "string") { chunks.push(x.data); if (cur) { cur.bytes += x.data.byteLength; if (!raf) raf = requestAnimationFrame(() => { raf = 0; syncFiles() }) } return }
-            const d = JSON.parse(x.data);
-            if (d.t === "meta") {
-              cur = { name: String(d.name || "file"), owner: String(d.owner || ""), pages: +d.pages | 0, colour: !!d.colour, two: !!d.two, copies: +d.copies | 0, note: String(d.note || ""), size: +d.size || 0, bytes: 0, state: "recv", url: "", why: "" };
-              chunks = []; files.push(cur); syncFiles();
-            } else if (d.t === "end" && cur) {
-              if (!(cur.size > 0)) { cur.state = "bad"; cur.why = "File missing on the phone. Ask the owner to resend." }
-              else if (cur.bytes !== cur.size) { cur.state = "bad"; cur.why = "Transfer incomplete. Run it again." }
-              else { cur.url = URL.createObjectURL(new Blob(chunks, { type: fileType(cur.name) })); cur.state = "ok"; got++ }
-              chunks = []; cur = null; syncFiles();
-            } else if (d.t === "done") {
-              status = `${got} file${got === 1 ? "" : "s"} received \u00b7 clears in 10 min`;
-              res.textContent = status; nx.hidden = false; clr = setTimeout(reset, AUTO_CLEAR);
-            }
-          };
-        };
-        await pc.setRemoteDescription(m.d); await pc.setLocalDescription(await pc.createAnswer()); w.send(JSON.stringify({ t: "sdp", d: pc.localDescription }));
-      } else if (m.t === "ice" && pc) try { await pc.addIceCandidate(m.c) } catch (_) { }
-      else if (m.t === "left" && !got) res.textContent = "Phone disconnected";
-    };
+  /* ---------- printing: build a fresh PDF with the copies and the page range baked in ---------- */
+  async function build(fs) {
+    const { PDFDocument } = await (await import("./tools.js")).lib(), out = await PDFDocument.create();
+    for (const f of fs) {
+      const bytes = new Uint8Array(await f.blob.arrayBuffer()); let src;
+      if (f.kind === "pdf") src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+      else { // an image becomes one A4 page, scaled to fit
+        src = await PDFDocument.create(); const img = f.kind === "png" ? await src.embedPng(bytes) : await src.embedJpg(bytes);
+        const W = 595.28, H = 841.89, s = Math.min(W / img.width, H / img.height, 1), w = img.width * s, ht = img.height * s;
+        src.addPage([W, H]).drawImage(img, { x: (W - w) / 2, y: (H - ht) / 2, width: w, height: ht });
+      }
+      const n = src.getPageCount(), idx = f.range.trim() ? parseRange(f.range, n) : [...Array(n).keys()];
+      if (!idx.length) throw new Error(`${f.name}: pages "${f.range}" match nothing (the file has ${n}).`);
+      for (let c = 0; c < f.n; c++) for (const p of await out.copyPages(src, idx)) out.addPage(p);
+    }
+    return out.save();
   }
+  function printPdf(bytes) { // a hidden iframe: window.open after an await is a blocked pop-up
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" })), fr = document.createElement("iframe");
+    fr.style.cssText = "position:fixed;left:-9999px;width:820px;height:620px;border:0"; fr.setAttribute("aria-hidden", "true");
+    fr.onload = () => setTimeout(() => { try { fr.contentWindow.focus(); fr.contentWindow.print() } catch (_) { } }, 700); // the PDF viewer needs a beat after load
+    fr.src = url; document.body.appendChild(fr);
+    setTimeout(() => { fr.remove(); URL.revokeObjectURL(url) }, 180000);
+    return url;
+  }
+  let printing = false;
+  async function print(fs, owner) {
+    if (printing) return; printing = true; fs.forEach(f => { f.busy = true; f.err = "" }); sync();
+    try { const bytes = await build(fs); owner && (owner.built && URL.revokeObjectURL(owner.built), owner.built = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }))); printPdf(bytes) }
+    catch (e) { (owner || fs[0] || {}).err = "Couldn\u2019t prepare it: " + (e.message || e) }
+    finally { printing = false; fs.forEach(f => f.busy = false); sync() } // every exit clears the guard, or the second try silently does nothing
+  }
+
+  app.onclick = e => {
+    const t = e.target.closest("[data-pc]"); if (!t) return;
+    const a = t.dataset.pc, f = files.find(x => x.key === t.dataset.k);
+    if (a === "clear") return reset();
+    if (a === "all") return print(files.filter(x => x.state === "ok" && x.kind !== "other"), null);
+    if (!f) return;
+    if (a === "up") { f.n = Math.min(MAXC, f.n + 1); sync() }
+    else if (a === "dn") { f.n = Math.max(1, f.n - 1); sync() }
+    else if (a === "print") print([f], f);
+  };
+  app.onkeydown = e => { if (e.key === "Enter" && e.target.dataset?.pc === "rng") { e.preventDefault(); e.target.closest(".job")?.querySelector('[data-pc="print"]')?.click() } };
+
+  function reset() { // the next runner needs a fresh code: the old one already belongs to the last phone
+    clearTimeout(clr); files.forEach(f => { f.url && URL.revokeObjectURL(f.url); f.built && URL.revokeObjectURL(f.built) }); files = []; got = 0; sync();
+    return roll("New code for the next runner");
+  }
+
+  /* ---------- watchdog: poll the room, spot stalls, roll the code before it dies ---------- */
+  async function tick() {
+    if (dead || !code) return;
+    try {
+      const r = await fetch(API + `/api/pair?code=${code}`), d = await r.json().catch(() => null);
+      if (r.ok && d) { peers = d.peers | 0; if (d.exp) exp = d.exp; else if (!up) exp = 1 }
+    } catch (_) { }
+    dg();
+    const idle = !up && !rolling && mode !== "recv" && mode !== "joined";
+    if (idle && exp && exp - Date.now() < 60000) return roll("Fresh code ready"); // a dead code must never stay on screen
+    if (mode === "wait" && peers >= 2) { mode = "joined"; joinedAt = joinedAt || Date.now(); say("Phone joined \u00b7 connecting\u2026") }
+    else if (mode === "joined" && !up && Date.now() - joinedAt > 20000) say("A phone joined but the direct link isn\u2019t coming up. Put the phone on mobile data and scan again.", true);
+    else if (mode === "wait" && peers <= 1 && rws?.readyState === 1) say("Waiting for a phone to scan");
+  }
+  tk = setInterval(tick, 4000);
+  wd = setInterval(() => { if (files.some(f => f.state === "recv" && Date.now() - f.last > STALL)) stall() }, 2000);
+  const bye = () => { dead = true; clearTimeout(rt); clearTimeout(clr); clearInterval(tk); clearInterval(wd); closeRoom() }; // a lingering socket makes the next phone's join a 409
+  addEventListener("pagehide", bye); addEventListener("beforeunload", bye);
+  stopPrev = () => { bye(); removeEventListener("pagehide", bye); removeEventListener("beforeunload", bye); files.forEach(f => f.url && URL.revokeObjectURL(f.url)) };
+  sync(); roll();
 }

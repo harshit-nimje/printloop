@@ -46,9 +46,9 @@ or cash. No money passes through PrintLoop.
    no code to type, device stays signed in for a year.
 2. **Post a file** — stored in KV, auto-deleted after 48 h and the moment everyone has paid.
 3. **Anyone in the class can preview** a posted file before taking it.
-4. **A runner takes jobs** (atomic claim, no double-take, Rs 200 cap) and taps *Share all files to PC*.
-5. **Pair with the shop PC** — the phone shows a six-digit code, the PC types it. Files stream
-   phone → PC over WebRTC; the server only relays the handshake.
+4. **A runner takes jobs** (atomic claim, no double-take, Rs 200 cap) and taps *Send to PC*, then scans the QR on the shop PC (or types its six digits).
+5. **Pair with the shop PC** — the PC shows a QR and six digits, the phone scans or types them. Files
+   stream phone → PC over WebRTC; the server only relays the handshake.
 6. **Shop tab** — add sheets and header pages to the cart; the bar above the dock sends the order to
    the group, priced on the server from the same item list the page renders.
 8. **A claim is a loan, not a deed** — 30 minutes to finish, 30 more to hand over, then the job goes
@@ -66,9 +66,11 @@ or cash. No money passes through PrintLoop.
 - The 30-minute clock is visible on every card, turning urgent under five minutes.
 
 **The shop PC (`/#shop`)**
-- No account: type the six digits the runner shows, and the files arrive with the owner, pages,
-  copies and colour printed on each card.
-- "Open & print" or "Save" per file, and a "next runner" reset that clears everything after 10 minutes.
+- No account: the PC reserves a code, shows it as a QR **and** six digits, and waits. The runner's phone
+  scans or types it; one direction only, the phone never shows a code.
+- Files arrive with owner, pages, copies and colour on each card. Per file: copies stepper, page range,
+  **Print** (copies and range are baked into a fresh PDF; colour and 2-sided are the printer driver's).
+  "Print all" merges the lot. "Clear · next runner" gets a fresh code; it also happens after 10 minutes.
 
 **Everyone**
 - **Tools** (10, all client-side): fit on sheet, merge, pick pages, remove pages, rotate, page
@@ -99,7 +101,9 @@ amount cannot drift.
 | `GET /api/state` · `GET /api/leaderboard` | the feed (LIMIT 300) and the totals |
 | `POST /api/jobs` · `POST /api/jobs/batch` | post a file or a shop order; take/release/printed in one call |
 | `GET /api/jobs/:id/file` | group-scoped read, which is what makes preview-before-accept possible |
-| `POST /api/drops` | the runner shares a run and gets the six-digit code for the PC |
+| `POST /api/pair` | public, 30/h/IP. The shop PC reserves a code (10 min, owner NULL) |
+| `GET /api/pair?code=` | public, 3000/h/IP. `{peers, exp}`: sockets in that room (PC included) |
+| `POST /api/drops` | the runner shares a run. With `pair` it adopts the PC's code (409 if taken or dead); without, it mints one |
 | `POST /api/ws-ticket` | 2-minute ticket so the session token never sits in a socket URL |
 | `GET /api/ice` | STUN, plus TURN credentials when configured |
 | `POST /api/logout` | deletes the session row |

@@ -1,3 +1,4 @@
+import { startScan } from "./scan.js";
 import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind, left } from "./core.js";
 import { h, mount, mountAll, list, fileIco } from "./ui.js";
 if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
@@ -8,7 +9,7 @@ const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none
 const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z" }), h("circle", { cx: 12, cy: 12, r: 3 }));
 const OPEN = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M14 4h6v6M20 4l-9 9M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4" }));
 
-let token = "", me = null, group = null, members = {}, jobs = [], cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0;
+let token = "", me = null, group = null, members = {}, jobs = [], cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0;
 const pend = {};
 try { token = localStorage.getItem("pl-token") || "" } catch (_) { }
 
@@ -92,7 +93,7 @@ const authProfile = () => authShow([
 function logout() {
   if (token) fetch(API + "/api/logout", { method: "POST", headers: { Authorization: "Bearer " + token } }).catch(() => { }); // end the session on the server too
   try { localStorage.removeItem("pl-token") } catch (_) { }
-  token = ""; me = null; online = true;
+  token = ""; me = null; online = true; pairC = null; stopScan();
   if (ws) { ws.onclose = null; ws.close(); ws = null }
   layers.splice(0).forEach(l => l.close()); // drop every open overlay without fighting history
   runEl.classList.remove("on"); payEl.classList.remove("on"); pay = null; close(); toolsReady = false; toolsEl.innerHTML = ""; shopMod?.clear(); $("#app").dataset.page = "chat"; markNav("chat");
@@ -298,8 +299,9 @@ addEventListener("popstate", () => {
 });
 
 /* ---------- sheet (native <dialog>: focus trap, Esc, inert page) ---------- */
+const stopScan = () => { scanCtl?.stop(); scanCtl = null }; // the camera light must go off with the sheet
 function open(v) {
-  clearTimeout(closeT); sh.classList.remove("closing");
+  stopScan(); clearTimeout(closeT); sh.classList.remove("closing");
   const was = sh.open, k = was ? sh.scrollTop : 0, f = was ? document.activeElement?.dataset : null;
   mount(sh, h("div", null, h("div", { class: "grab" }), ...(Array.isArray(v) ? v : [v])));
   sh.setAttribute("aria-label", sh.querySelector("h2")?.textContent || "Dialog");
@@ -318,7 +320,7 @@ function closeSheet() {
 function close() {
   if (!popLayer("sheet")) closeSheet(); // closed by something else: just make sure it is shut
 }
-sh.addEventListener("close", () => { clearInterval(timer); sh.classList.remove("closing"); popLayer("sheet") }); // covers Esc and a backdrop tap
+sh.addEventListener("close", () => { stopScan(); clearInterval(timer); sh.classList.remove("closing"); popLayer("sheet") }); // covers Esc and a backdrop tap
 sh.addEventListener("click", e => { if (e.target === sh) close() });
 
 function addSheet() {
@@ -475,7 +477,7 @@ function runV() {
             : h("div", { class: "warn" }, "File expired. Ask " + nm(j.owner) + " to repost.")))),
       J.length ? null : h("div", { class: "empty", style: "padding:24px" }, "Nothing in your run.")),
     h("div", { class: "bar" },
-      h("button", { class: "big", "data-act": "share", disabled: !paper || finishing }, live ? "Show code again" : "Share all files to PC"),
+      h("button", { class: "big", "data-act": "share", disabled: !paper || finishing }, live ? "Show sending status" : "Send to PC"),
       finishing
         ? h("div", { class: "slide busy", role: "status", "aria-live": "polite" },
             h("span", { class: "slt" }, "Finishing\u2026"),
@@ -493,19 +495,61 @@ const syncRun = () => {
   if (k) { k.style.transform = ""; k.classList.remove("drag") } // the vnode has no style prop, so patch() leaves an inline transform alone
 };
 
-function codeSheet() {
-  const f = () => { const s = Math.max(0, Math.round((drop.exp - Date.now()) / 1e3)); return s > 0 ? `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "Code expired \u00b7 share again" };
+/* ---------- Send to PC: the PC shows the code, this phone scans or types it. The phone never shows one. ---------- */
+const pairSheet = err => open([
+  h("h2", null, "Send to PC"),
+  h("div", { class: "sub" }, "Open the site on the shop PC with ", h("b", null, "#shop"), " added to the link. It shows a QR and six digits."),
+  err ? h("div", { class: "warn", style: "margin-top:12px" }, err) : null,
+  h("div", { class: "two", style: "margin-top:16px" },
+    h("button", { class: "big", "data-act": "pairscan" }, "Scan the QR"),
+    h("button", { class: "big ghost", "data-act": "pairtype" }, "Type the code")),
+]);
+function scanSheet() {
+  open([
+    h("h2", null, "Scan the QR on the PC"),
+    h("div", { class: "scanbox" }, h("video", { id: "scv", playsinline: "", muted: "", autoplay: "" })),
+    h("div", { class: "sub center", id: "scs", role: "status", style: "margin-top:8px" }, "Starting the camera\u2026"),
+    h("div", { class: "sub center", id: "scd", style: "opacity:.7" }),
+    h("div", { class: "two", style: "margin-top:12px" }, h("button", { class: "big ghost", "data-act": "pairtype" }, "Type the code"), h("button", { class: "big ghost", "data-act": "close" }, "Cancel")),
+  ]);
+  const say = (t, d) => { $("#scs") && ($("#scs").textContent = t); $("#scd") && ($("#scd").textContent = d || "") };
+  // the sheet's close listener stops this camera; it was attached at load, before any of the async work below
+  scanCtl = startScan($("#scv"), code => { stopScan(); say("Got " + code + " \u00b7 connecting\u2026"); sendTo(code) }, f => { scanCtl = null; say(f.msg, f.state) });
+  setTimeout(() => { if ($("#scv")?.srcObject) say("Point the camera at the QR on the PC screen") }, 600);
+}
+const typeSheet = (err = "") => open([
+  h("h2", null, "Type the PC code"),
+  h("div", { class: "sub" }, "The six digits under the QR on the shop PC."),
+  h("input", { type: "text", id: "pcc", inputmode: "numeric", maxlength: "6", placeholder: "000000", autocomplete: "off", style: "font-size:32px;height:72px;text-align:center;letter-spacing:10px;margin-top:12px" }),
+  err ? h("div", { class: "warn", style: "margin-top:8px" }, err) : null,
+  h("div", { class: "two", style: "margin-top:12px" }, h("button", { class: "big ghost", "data-act": "pairscan" }, "Scan instead"), h("button", { class: "big", "data-act": "pairgo" }, "Connect")),
+]);
+function sendSheet() {
   open([
     h("div", { class: "center" },
-      h("h2", null, "Type this on the shop PC"),
-      h("div", { class: "sub" }, "Open the site on the PC and add ", h("b", null, "#shop"), " to the link"),
-      h("div", { class: "code" }, ...drop.code.split("").map(c => h("span", null, c))),
-      h("div", { class: "sub", id: "cd" }, f()),
-      h("div", { class: "chip due", id: "st", style: "display:inline-block;margin-top:12px" }, drop.status),
-      h("div", { class: "sub", style: "margin-top:8px" }, "Keep this screen open until the files arrive.")),
+      h("h2", null, "Sending to the shop PC"),
+      h("div", { class: "chip due", id: "st", role: "status", style: "display:inline-block;margin-top:4px" }, drop?.status || ""),
+      h("div", { class: "sub", style: "margin-top:12px" }, "Keep this screen open until the PC says the files arrived.")),
     h("button", { class: "big ghost", style: "margin-top:16px", "data-act": "close" }, "Done"),
   ]);
-  clearInterval(timer); timer = setInterval(() => { const e = $("#cd"); if (e) e.textContent = f() }, 1000);
+}
+// everything after the code is known: fetch the files, claim the PC's code, start the transfer. One try at a time.
+async function sendTo(code) {
+  if (sending) return;
+  sending = true; // cleared in finally, so a failed first try never leaves the second one dead
+  try {
+    open([h("div", { class: "center" }, h("h2", null, "Preparing files\u2026"), h("div", { class: "sub", id: "st" }, "Fetching your run"))]);
+    const files = [], missing = [];
+    await Promise.all(myRun().map(async x => { if (isOrder(x)) return; const r = x.hasfile ? await getFile(x.id) : null, buf = r && await r.arrayBuffer().catch(() => null); buf ? files.push({ j: x, buf }) : missing.push(x.file) })); // parallel: the wait is the slowest file, not the sum
+    if (!files.length) { close(); return toast("No files left to send. Ask owners to repost.") }
+    let d; try { d = await api("/api/drops", { method: "POST", json: { ids: files.map(f => f.j.id), pair: code } }) }
+    catch (e) { pairC = null; return typeSheet(e.message || "Couldn\u2019t reach the PC") }
+    if (drop?.ws) { drop.ws.close(); await new Promise(r => setTimeout(r, 300)) } // the old socket must be gone, or the room is full (2 sockets)
+    pairC = { code: d.code, exp: d.exp };
+    drop = { code: d.code, exp: d.exp, ids: myRun().map(x => x.id).sort(), status: "Joining the PC\u2026" };
+    startSender(files); sendSheet();
+    if (missing.length) toast("Skipped, file expired: " + missing.join(", "));
+  } finally { sending = false }
 }
 const setSt = t => { if (drop) drop.status = t; const e = $("#st"); if (e) e.textContent = t };
 
@@ -625,32 +669,46 @@ function renderPay() {
 }
 
 /* ---------- WebRTC: runner phone -> shop PC ---------- */
-async function sendAll(dc, files, max) {
-  const CH = Math.min(max || 65536, 262144); dc.bufferedAmountLowThreshold = 1 << 20; // bigger chunks = far fewer sends; 256 KB is Chrome's cap
-  for (let i = 0; i < files.length; i++) {
-    const { j, buf } = files[i];
-    dc.send(JSON.stringify({ t: "meta", i, n: files.length, name: j.file, size: buf.byteLength, pages: j.pages, colour: j.colour, two: j.two, copies: T(j), note: j.note, owner: nm(j.owner) }));
-    for (let o = 0; o < buf.byteLength; o += CH) { if (dc.bufferedAmount > 4 << 20) await new Promise(r => dc.onbufferedamountlow = r); dc.send(buf.slice(o, o + CH)); if (o % (CH * 32) === 0) setSt(`Sending ${i + 1}/${files.length} \u00b7 ${Math.round(o / buf.byteLength * 100)}%`) }
-    dc.send(JSON.stringify({ t: "end", i }));
-  }
-  dc.send(JSON.stringify({ t: "done" })); setSt("Sent \u2713 \u00b7 tap Job done after printing");
-}
 async function startSender(files) {
-  const [servers, tk] = await Promise.all([ice(), api("/api/ws-ticket", { method: "POST" }).then(d => d?.ticket || "", () => "")]); let pc;
+  const [servers, tk] = await Promise.all([ice(), api("/api/ws-ticket", { method: "POST" }).then(d => d?.ticket || "", () => "")]); let pc, dc = null, once = false;
+  const b = Math.random().toString(36).slice(2, 8), acked = new Set(), resent = new Set(), queue = [], me$ = drop;
   const w = new WebSocket(WSB + `/ws/d?code=${drop.code}&role=phone&t=${encodeURIComponent(tk)}`); drop.ws = w;
+  const bye = () => { try { pc?.close() } catch (_) { } try { w.close() } catch (_) { } };
+  // one pump sends everything, so a resend can never interleave with a file that is mid-flight
+  let pumping = false;
+  async function pump() {
+    if (pumping) return; pumping = true;
+    try {
+      while (queue.length && dc?.readyState === "open") {
+        const i = queue.shift(), { j, buf } = files[i], CH = Math.min(pc?.sctp?.maxMessageSize || 65536, 262144);
+        dc.bufferedAmountLowThreshold = 1 << 20;
+        dc.send(JSON.stringify({ t: "meta", b, i, n: files.length, name: j.file, size: buf.byteLength, pages: j.pages, colour: j.colour, two: j.two, copies: T(j), note: j.note, owner: nm(j.owner) }));
+        for (let o = 0; o < buf.byteLength; o += CH) { if (dc.bufferedAmount > 4 << 20) await new Promise(r => dc.onbufferedamountlow = r); dc.send(buf.slice(o, o + CH)); if (o % (CH * 32) === 0) setSt(`Sending ${i + 1}/${files.length} \u00b7 ${Math.round(o / buf.byteLength * 100)}%`) }
+        dc.send(JSON.stringify({ t: "end", b, i }));
+      }
+      if (dc?.readyState === "open") { dc.send(JSON.stringify({ t: "done" })); setSt(acked.size >= files.length ? "Sent \u2713 \u00b7 tap Job done after printing" : "Sent \u00b7 waiting for the PC to confirm\u2026") }
+    } catch (_) { setSt("Sending stopped \u00b7 send again") } finally { pumping = false } // reset on every exit
+  }
   w.onmessage = async e => {
     const m = JSON.parse(e.data);
     if (m.t === "peer") {
       if (pc) pc.close(); setSt("PC found \u00b7 connecting\u2026");
-      pc = new RTCPeerConnection({ iceServers: servers }); const dc = pc.createDataChannel("f"); dc.binaryType = "arraybuffer";
+      pc = new RTCPeerConnection({ iceServers: servers }); dc = pc.createDataChannel("f"); dc.binaryType = "arraybuffer"; // bidirectional: acks and resends come back on it
       pc.onicecandidate = ev => ev.candidate && w.send(JSON.stringify({ t: "ice", c: ev.candidate }));
-      pc.onconnectionstatechange = () => { if (pc.connectionState === "failed" && drop) { drop.exp = 0; w.close(); setSt("Connection blocked \u00b7 switch to mobile data, then Share again") } }; // the PC already spent the code, so a retry needs a new one
-      dc.onopen = () => sendAll(dc, files, pc.sctp?.maxMessageSize); await pc.setLocalDescription(await pc.createOffer()); w.send(JSON.stringify({ t: "sdp", d: pc.localDescription }));
+      pc.onconnectionstatechange = () => { if (pc.connectionState === "failed" && drop === me$) { setSt("Connection blocked \u00b7 switch to mobile data, then Send to PC again") } };
+      dc.onopen = () => { files.forEach((_, i) => queue.push(i)); pump() };
+      dc.onmessage = x => {
+        let d; try { d = JSON.parse(x.data) } catch { return }
+        if (d.b && d.b !== b) return;
+        if (d.t === "ack" && d.ok) { acked.add(d.i); if (acked.size >= files.length) { setSt("Sent \u2713 \u00b7 tap Job done after printing"); setTimeout(bye, 1500) } } // the PC has it all: free the room
+        else if (d.t === "resend" && !resent.has(d.i) && files[d.i]) { resent.add(d.i); queue.push(d.i); setSt(`PC asked for file ${d.i + 1} again`); pump() } // once per file, never a loop
+      };
+      await pc.setLocalDescription(await pc.createOffer()); w.send(JSON.stringify({ t: "sdp", d: pc.localDescription }));
     } else if (m.t === "sdp" && pc) await pc.setRemoteDescription(m.d);
     else if (m.t === "ice" && pc) try { await pc.addIceCandidate(m.c) } catch (_) { }
-    else if (m.t === "left") setSt("PC disconnected");
+    else if (m.t === "left" && acked.size < files.length) setSt("PC disconnected");
   };
-  w.onerror = () => setSt("Couldn\u2019t reach server"); w.onopen = () => setSt("Waiting for the PC\u2026");
+  w.onerror = () => { if (!once) { once = true; setSt("Couldn\u2019t join the PC \u00b7 check the code on its screen") } }; w.onopen = () => setSt("Waiting for the PC\u2026");
 }
 
 /* ---------- actions ---------- */
@@ -729,20 +787,15 @@ document.addEventListener("click", async e => {
     return;
   }
   if (a === "share") {
-    // a live code is only reusable when it already covers the whole run. A job taken after sharing was
-    // never sent, and finishing the run still marks every taken job printed — so share again instead.
-    if (codeCovers(myRun())) return codeSheet();
-    if (drop?.ws) { drop.ws.close(); drop = null }
-    toast("Preparing files\u2026");
-    const files = [], missing = [];
-    await Promise.all(myRun().map(async x => { if (isOrder(x)) return; const r = x.hasfile ? await getFile(x.id) : null, buf = r && await r.arrayBuffer().catch(() => null); buf ? files.push({ j: x, buf }) : missing.push(x.file) })); // parallel: the code shows after the slowest file, not the sum
-    if (!files.length) return toast("No files left to send. Ask owners to repost.");
-    const d = await run(() => api("/api/drops", { method: "POST", json: { ids: files.map(f => f.j.id) } })); if (!d) return;
-    drop = { code: d.code, exp: d.exp, ids: myRun().map(x => x.id).sort(), status: "Waiting for the PC\u2026" };
-    startSender(files); codeSheet();
-    if (missing.length) toast("Skipped, file expired: " + missing.join(", "));
-    return;
+    // a live pairing is only reusable when it already covers the whole run. A job taken after sending was
+    // never sent, and finishing the run still marks every taken job printed — so send again instead.
+    if (codeCovers(myRun())) return sendSheet();
+    if (pairC && pairC.exp - Date.now() > 70000) return sendTo(pairC.code); // same PC, same runner: no second scan
+    return pairSheet();
   }
+  if (a === "pairscan") return scanSheet();
+  if (a === "pairtype") return typeSheet();
+  if (a === "pairgo") { const c = ($("#pcc")?.value || "").replace(/\D/g, ""); return /^\d{6}$/.test(c) ? sendTo(c) : typeSheet("Enter the 6 digits shown on the PC") }
   if (a === "cancelask") return open([
     h("h2", null, "Cancel this run?"), h("div", { class: "sub" }, "Jobs go back to the group feed. Owners are told."),
     h("div", { class: "two", style: "margin-top:16px" }, h("button", { class: "big ghost", "data-act": "close" }, "Keep run"), h("button", { class: "big", style: "background:var(--urgent);color:#fff", "data-act": "cancel" }, "Cancel run"))]);
