@@ -93,7 +93,17 @@ async function receive(app, c) {
   const noAnswer = setTimeout(() => { if (!pc) fail("The phone didn\u2019t answer. Show a new code.") }, 20000);
   const noData = setTimeout(() => { if (!cur && !files.length) fail("The phone connected but sent nothing. Try again.") }, 30000);
   const w = ws = new WebSocket(WSB + `/ws/d?code=${c}&role=pc`);
-  const fail = m => { busy = false; status = m || "That code is wrong or has expired"; render(app) };
+  let retries = 0;
+  w.onopen = () => setStatus("Waiting for a phone to scan");
+  const watch = setInterval(async () => {
+    if (ws !== w || got) return clearInterval(watch);
+    try {
+      const d = await (await fetch(API + "/api/pair?code=" + c)).json();
+      if (d.peers >= 2) setStatus("Phone connected \u00b7 receiving\u2026");
+      else if (d.peers === 0 && retries++ < 2) { clearInterval(watch); busy = false; receive(app, c) } // our own socket died
+    } catch (_) { }
+  }, 4000);
+  const fail = m => { clearInterval(watch); busy = false; status = m || "That code is wrong or has expired"; render(app) };
   w.onerror = () => fail();
   w.onclose = () => { if (!got && !pc) fail() };
   w.onmessage = async e => {

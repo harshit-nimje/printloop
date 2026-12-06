@@ -20,6 +20,7 @@ export class Hub {
   constructor(state) { this.s = state }
   async fetch(req) {
     const u = new URL(req.url);
+    if (u.pathname === "/count") return new Response(String(this.s.getWebSockets("d").length));
     if (u.pathname === "/ping") { const m = await req.text(); for (const w of this.s.getWebSockets()) try { w.send(m) } catch { } return new Response("ok") }
     if (req.headers.get("Upgrade") !== "websocket") return new Response("ws only", { status: 426 });
     const k = u.searchParams.get("k") === "d" ? "d" : "g";
@@ -172,6 +173,12 @@ export default {
       }
       // the shop PC has no account, so it reserves an empty code and shows it as a QR; the phone
       // adopts that code when it shares, instead of minting one the PC has to type
+      if (p === "/api/pair" && req.method === "GET") {
+        const c = url.searchParams.get("code") || "";
+        if (!/^\d{6}$/.test(c)) return J({ peers: 0 }, 400);
+        if (await limit("pairq:" + ip, 3000, 3600000)) return J({ error: "Too many checks" }, 429); // the PC polls every 4 s
+        try { const r = await hub("d:" + c).fetch("https://h/count"); return J({ peers: +(await r.text() | 0) }) } catch { return J({ peers: 0 }) }
+      }
       if (p === "/api/pair" && req.method === "POST") {
         if (await limit("pair:" + ip, 30, 3600000)) return J({ error: "Too many codes. Try later." }, 429);
         await env.DB.prepare("DELETE FROM drops WHERE exp<=?").bind(now).run();
