@@ -470,6 +470,12 @@ const hideRun = () => { if (!popLayer("run")) runEl.classList.remove("on") };
 /* bottom-nav pages: chat | shop | tools. Overlays (run, pay, sheet, preview) still sit on top of whichever page is open. */
 let toolsReady = false, shopMod = null, shopLoading = false, cartReady = false;
 let todoReady = false, todoMod = null;
+// an old cached index.html has no #pgtodo, and an empty page is worse than no page: make one
+const todoHost = () => {
+  let el = $("#pgtodo");
+  if (!el) { el = document.createElement("section"); el.id = "pgtodo"; el.className = "page"; el.setAttribute("aria-label", "To-Do"); $("#app").insertBefore(el, $(".nav")); }
+  return el;
+};
 const showCart = () => { cartEl.classList.add("on"); pushLayer("cart", () => cartEl.classList.remove("on")) };
 const hideCart = () => { if (!popLayer("cart")) cartEl.classList.remove("on") };
 const markNav = p => document.querySelectorAll(".nb").forEach(b => b.dataset.p === p ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
@@ -481,8 +487,10 @@ async function setPage(p) {
   }
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js"), "Couldn\u2019t load To-Do"); if (!m) return;
-      m.mount($("#pgtodo")); todoMod = m; todoReady = true;
+      const m = await run(() => import("./todo.js?v=pl-v47"), "Couldn\u2019t load To-Do");
+      // a stale cached module has no mount(): say so instead of leaving an empty page behind
+      if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
+      m.mount(todoHost()); todoMod = m; todoReady = true;
     }
     todoMod.show();
   }
