@@ -20,6 +20,21 @@ the session back to the page, so a 1-year session token never appears in a URL.
 - **Email codes still work** and are used automatically when `GOOGLE_CLIENT_ID` is empty — your
   current deployment keeps running while you set up the OAuth client.
 
+### Who is in which class
+
+A class is not a dropdown. `/api/profile` checks `roster(email, gid)` first, and without a roster row
+a student picks a class once and cannot change it — otherwise any college account could join any
+class and read that class's files. `migrate-v2.4.sql` seeds the roster from everyone already joined,
+so nobody is locked out. To add or move someone:
+
+```bash
+npx wrangler d1 execute printloop --remote --command "INSERT OR REPLACE INTO roster(email,gid) VALUES('name@student.sfit.ac.in','SE-COMP-A')"
+```
+
+An account that has signed in with Google cannot be opened with an email code — the same rule the
+Google path already applied to a recycled address. A student whose Google account breaks has to be
+unlinked by the admin.
+
 ### Why not just "no auth"?
 
 The server needs one fact it can check. Without it, the first visitor becomes an account and anyone
@@ -142,6 +157,7 @@ accounts Google itself hosts for the college are accepted.
 npx wrangler d1 execute printloop --remote --file=schema.sql      # adds `rl`, safe to re-run
 npx wrangler d1 execute printloop --remote --file=migrate-v2.2.sql # adds users.google_sub, run once
 npx wrangler d1 execute printloop --remote --file=migrate-v2.3.sql # adds jobs.lease, run once
+npx wrangler d1 execute printloop --remote --file=migrate-v2.4.sql # adds roster, run once
 ```
 
 `migrate-v2.2.sql` is the only non-idempotent file — `ALTER TABLE` cannot be re-run, so it is kept

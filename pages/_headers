@@ -1,0 +1,10 @@
+# Cloudflare Pages headers. These four cannot break anything; the CSP needs one browser check first.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+
+# Content-Security-Policy — enable after loading the site once and checking the console is empty.
+# It allows the two CDN hosts (mammoth, SheetJS, pdf-lib), Google Fonts, blob: previews, and the API.
+#   Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://printloop-api.harshitnimje08.workers.dev wss://printloop-api.harshitnimje08.workers.dev; frame-src blob:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'

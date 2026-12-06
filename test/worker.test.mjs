@@ -390,6 +390,46 @@ test("a shop order is priced by the server, and paid as one amount", { skip }, a
   assert.deepEqual({ ...done }, { status: "paid", amt: 51 }, "recorded as the cart total, not pages x rate");
 });
 
+test("a class is set once, and the roster overrules it", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  // hopping to another class is refused
+  const hop = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: { name: "Aarav", upi: "aarav@okbank", branch: "IT", yr: "BE", sec: "C" } }));
+  assert.equal(hop.status, 403);
+  assert.match(hop.error, /fixed once you join/);
+  // renaming yourself inside the same class still works
+  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: { name: "Aarav M", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" } }))).status, 200);
+
+  // with a roster row, the roster decides — even for the first join
+  api.db.prepare("INSERT INTO roster(email,gid) VALUES('b@student.sfit.ac.in','TE-EXTC-B')").run();
+  const b = await signup(api, "b@student.sfit.ac.in", null);
+  const wrong = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: b, body: { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" } }));
+  assert.equal(wrong.status, 403);
+  assert.match(wrong.error, /TE-EXTC-B/);
+  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: b, body: { name: "Riya", upi: "riya@okbank", branch: "EXTC", yr: "TE", sec: "B" } }))).status, 200);
+});
+
+test("an account that signs in with Google cannot be opened with an email code", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  api.db.prepare("UPDATE users SET google_sub='1234567890' WHERE email=?").run("a@student.sfit.ac.in");
+  const o = await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email: "a@student.sfit.ac.in" } }));
+  const v = await json(await req(api, api.ctx, "/api/verify", { method: "POST", body: { email: "a@student.sfit.ac.in", code: o.dev_code } }));
+  assert.equal(v.status, 403);
+  assert.match(v.error, /Google/);
+  assert.equal((await json(await req(api, api.ctx, "/api/state", { token: a }))).status, 200, "the session they already had still works");
+});
+
+test("a session token in a query string is ignored, a socket ticket is not", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  assert.equal((await json(await req(api, api.ctx, `/api/state?t=${a}`))).status, 401, "no session token in a URL");
+  assert.equal((await json(await req(api, api.ctx, "/api/state", { token: a }))).status, 200, "the header still works");
+  const t = await json(await req(api, api.ctx, "/api/ws-ticket", { method: "POST", token: a }));
+  assert.equal((await req(api, api.ctx, `/ws/g?t=${t.ticket}`)).status, 200, "the ticket still opens a socket");
+  assert.equal((await json(await req(api, api.ctx, `/api/state?t=${t.ticket}`))).status, 401, "and nothing else");
+});
+
 test("withdraw removes the job and the file", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
