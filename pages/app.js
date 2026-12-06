@@ -168,15 +168,15 @@ function tlV(j) {
 }
 function actionV(j) {
   const mine = j.owner === me.id, id = j.id;
-  if (isOrder(j)) {
-    // you buy the whole cart or nothing: no +1 copies, no page stepper
+  if (isOrder(j) && j.status !== "printed") {
+    // you buy the whole cart or nothing: no +1 copies, no page stepper. A printed order falls through
+    // to the shared printed block, because that is where the pay button lives.
     if (j.status === "open") return mine
       ? [h("span", { class: "status" }, "Waiting for a classmate"), h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw")]
       : [h("span", { class: "status" }, "Rs " + cost(j) + " to buy · pick it up in your run")];
     if (j.status === "taken") return j.runner === me.id
       ? [h("span", { class: "status" }, "In your run"), h("button", { class: "act ghost", "data-act": "run" }, "Open run")]
       : [h("span", { class: "status" }, "Being brought by " + nm(j.runner))];
-    return [h("span", { class: "status" }, "Rs " + cost(j))];
   }
   if (j.status === "open") {
     if (mine) return [h("span", { class: "status" }, "Copies"), stepperV(j.copies, "mc", id), h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw")];
@@ -196,7 +196,7 @@ function actionV(j) {
       ? [h("span", { class: "status" }, `Collected Rs ${Object.values(j.pays || {}).reduce((s, x) => s + x.a, 0)} of ${cost(j)}`)]
       : [h("span", { class: "status" }, "Waiting for " + nm(j.owner))];
   }
-  return [h("span", { class: "status" }, `${j.pages * T(j)} pages`)];
+  return [h("span", { class: "status" }, isOrder(j) ? "Rs " + cost(j) : `${j.pages * T(j)} pages`)];
 }
 const plusV = j => { const e = Object.entries(j.wants || {}); return e.length ? h("div", { class: "sub" }, "+1 copies \u00b7 " + e.map(([u, n]) => `${u === me.id ? "You" : nm(u)} \u00d7${n}`).join(", ")) : null };
 const clearsIn = d => { const left = d + 864e5 - Date.now(); return "Clears in " + Math.max(1, Math.round(left / 36e5)) + "h" };
@@ -221,7 +221,7 @@ function cardV(j) {
       h("div", { class: "card" + (flash === j.id ? " flash" : "") },
         h("div", { class: "file" },
           fileIco(isOrder(j) ? "Shop order" : j.file),
-          h("div", { class: "grow" }, h("div", { class: "fn", title: j.file }, j.file), h("div", { class: "sub" }, isOrder(j) ? "Rs " + cost(j) + " \u00b7 to buy" : j.pages + " pages")),
+          h("div", { class: "grow" }, h("div", { class: "fn", title: j.file }, j.file), h("div", { class: "sub" }, isOrder(j) ? "Rs " + cost(j) + (j.status === "paid" ? " \u00b7 paid" : " \u00b7 to buy") : j.pages + " pages")),
           j.hasfile ? h("button", { class: "ib", "data-act": "pv", "data-id": j.id, "aria-label": "Preview " + j.file, title: "Preview" }, EYE) : null),
         chipsV(j), plusV(j),
         j.note ? h("div", { class: "note" }, j.note) : null,
@@ -358,7 +358,7 @@ function pickSheet() {
     Lst.length ? h("div", null, ...Lst.map(j => h("label", { class: "pick" },
       h("input", { type: "checkbox", "data-act": "pk", "data-id": j.id, checked: picks.has(j.id) }),
       avV(j.owner, "sm"),
-      h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, `${nm(j.owner)} \u00b7 ${j.pages * T(j)} pages \u00b7 ${due(j)[0]}`)),
+      h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, `${nm(j.owner)} \u00b7 ${isOrder(j) ? "to buy" : j.pages * T(j) + " pages"} \u00b7 ${due(j)[0]}`)),
       h("span", null, "Rs " + cost(j)))))
       : h("div", { class: "empty", style: "padding:24px" }, "Nothing to carry right now."),
     h("div", { class: "ln sub", style: "margin-top:12px" }, h("span", null, `${S.length} selected`), h("span", null, `You front Rs ${sum} / ${L.CAP}`)),
@@ -409,7 +409,7 @@ const meSheet = () => open([
 const showRun = () => { runEl.classList.add("on"); pushLayer("run", () => runEl.classList.remove("on")); syncRun() };
 const hideRun = () => { if (!popLayer("run")) runEl.classList.remove("on") };
 /* bottom-nav pages: chat | shop | tools. Overlays (run, pay, sheet, preview) still sit on top of whichever page is open. */
-let toolsReady = false, shopMod = null, cartReady = false;
+let toolsReady = false, shopMod = null, shopLoading = false, cartReady = false;
 const showCart = () => { cartEl.classList.add("on"); pushLayer("cart", () => cartEl.classList.remove("on")) };
 const hideCart = () => { if (!popLayer("cart")) cartEl.classList.remove("on") };
 const markNav = p => document.querySelectorAll(".nb").forEach(b => b.dataset.p === p ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
@@ -420,7 +420,9 @@ async function setPage(p) {
     m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat") }); toolsReady = true;
   }
   if (p === "shop" && !shopMod) {
-    const m = await run(() => import("./store.js"), "Couldn\u2019t load shop"); if (!m) return;
+    if (shopLoading) return; // a second tap while the module is still loading
+    shopLoading = true;
+    const m = await run(() => import("./store.js"), "Couldn\u2019t load shop"); shopLoading = false; if (!m) return;
     m.mount($("#pgshop .pgbody")); shopMod = m;
     const cb = $(".cartb"), bd = $(".cbadge"), bar = $(".cartbar"), bn = $(".cbn"), bt = $(".cbt");
     const paint = () => {
