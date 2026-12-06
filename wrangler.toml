@@ -40,4 +40,4 @@ tag = "v1"
 new_sqlite_classes = ["Hub"]
 
 [triggers]
-crons = ["17 * * * *"]
+crons = ["17 * * * *", "* * * * *"]   # hourly sweep + every-minute To-Do rules (see scheduled())

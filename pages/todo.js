@@ -1,0 +1,493 @@
+// To-Do room: tasks · reminders · files · notes · automations. Self-contained ES module, no build step.
+// Load with <script type="module" src="todo.js"></script>. Open with #todo, PrintLoopTodo.open(), or the pill it adds.
+
+// ── HOST: the only things this file needs from the rest of the app. Verify with the grep commands in the PR. ──
+const HOST = {
+  api: () => String(window.PL_API || window.API || window.CONFIG?.API || window.PL?.API || '').replace(/\/$/, ''),
+  token: () => { try { return localStorage.getItem('pl-token') || '' } catch { return '' } },
+  google: () => window.PL_GOOGLE || window.CONFIG?.GOOGLE || {}, // { clientId, apiKey } for the Drive picker
+};
+
+// ── tiny helpers ─────────────────────────────────────────────────────────────────────────────────────────────
+const h = (t, a = {}, ...k) => {
+  const e = document.createElement(t);
+  for (const [n, v] of Object.entries(a)) {
+    if (v == null || v === false) continue;
+    if (n === 'class') e.className = v; else if (n === 'html') e.innerHTML = v;
+    else if (n.startsWith('on')) e.addEventListener(n.slice(2), v); else e.setAttribute(n, v === true ? '' : v);
+  }
+  for (const c of k.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(c));
+  return e;
+};
+const P = {
+  back: '<path d="M15 5l-7 7 7 7"/>', plus: '<path d="M12 5v14M5 12h14"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', bell: '<path d="M6 16V11a6 6 0 0112 0v5l1.5 2h-15zM10 21h4"/>',
+  file: '<path d="M14 3H7a2 2 0 00-2 2v14a2 2 0 002 2h10a2 2 0 002-2V8zM14 3v5h5"/>', note: '<path d="M5 4h14v12l-5 5H5zM14 21v-5h5M8 9h8M8 13h4"/>',
+  up: '<path d="M12 19V5M5 12l7-7 7 7"/>', send: '<path d="M4 12l16-8-6 16-3-7z"/>', trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  bolt: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>', list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>', dl: '<path d="M12 4v11m-5-5l5 5 5-5M5 20h14"/>',
+  drive: '<path d="M8 3h8l6 10-4 7H6l-4-7zM8 3l6 10h8M2 13h12l4 7"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', tag: '<path d="M3 12V4h8l10 10-8 8z"/>',
+};
+const ic = (n, s = 20) => h('span', { class: 'ic', html: `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>` });
+const uid = () => crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+const DAY = 864e5, WK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const sod = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return +d; };
+const eod = (t) => sod(t) + DAY - 60000;
+const isEod = (t) => { const d = new Date(t); return d.getHours() === 23 && d.getMinutes() === 59; };
+const clock = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).toLowerCase();
+const dayName = (t) => {
+  const n = Math.round((sod(t) - sod(Date.now())) / DAY);
+  return n === 0 ? 'Today' : n === 1 ? 'Tomorrow' : n === -1 ? 'Yesterday' : n > 1 && n < 7 ? WK[new Date(t).getDay()] : new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' });
+};
+const when = (t) => (!t ? '' : isEod(t) ? dayName(t) : `${dayName(t)}, ${clock(t)}`);
+const local = (t) => { const d = new Date(t - new Date(t).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
+const bytes = (n) => (n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB');
+const ext = (n) => ((n.match(/\.([A-Za-z0-9]{1,4})$/) || [])[1] || 'FILE').toUpperCase();
+const hue = (e) => ({ PDF: 6, DOC: 215, DOCX: 215, XLS: 142, XLSX: 142, CSV: 142, PPT: 24, PPTX: 24, PNG: 275, JPG: 275, JPEG: 275, WEBP: 275, TXT: 220 }[e] ?? 230);
+
+// "tomorrow 5pm read ch3 #phy !"  →  {title, due, pri, tag}
+function parseQuick(s) {
+  let due = null, pri = 0, tag = null, day = null, tm = null, t = ` ${s} `;
+  t = t.replace(/\s#([\w-]{1,24})(?=\s)/, (_, g) => { tag = g.toLowerCase(); return ' '; });
+  t = t.replace(/\s(!{1,2})(?=\s)/, (_, g) => { pri = g.length; return ' '; });
+  t = t.replace(/\b(today|tonight|tomorrow|tmrw|tmr)\b/i, (_, g) => { day = /^tm/i.test(g) || /^tomorrow/i.test(g) ? 1 : 0; return ' '; });
+  t = t.replace(/\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i, (_, hh, mm, ap) => { tm = [(+hh % 12) + (/pm/i.test(ap) ? 12 : 0), +mm || 0]; return ' '; });
+  if (day != null || tm) {
+    const d = new Date(); d.setDate(d.getDate() + (day || 0));
+    if (tm) { d.setHours(tm[0], tm[1], 0, 0); if (day == null && +d < Date.now()) d.setDate(d.getDate() + 1); } else d.setHours(23, 59, 0, 0);
+    due = +d;
+  }
+  return { title: t.replace(/\s+/g, ' ').trim(), due, pri, tag };
+}
+
+// keyed, patch-in-place list (same idea as ui.js: only touch what changed, never replay enter animations)
+function sync(box, entries, make, fill) {
+  const have = new Map([...box.children].map((c) => [c.dataset.k, c]));
+  entries.forEach((e, i) => {
+    let el = have.get(e.k); have.delete(e.k);
+    if (!el) { el = make(e); el.dataset.k = e.k; el.classList.add('in'); el._s = null; }
+    if (el._s !== e.s) { fill(el, e); el._s = e.s; }
+    if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null);
+  });
+  have.forEach((c) => c.remove());
+}
+
+// ── backends: real API, or a local demo store when there is no API yet / ?demo ────────────────────────────────
+const LOCAL = !HOST.api() || /[?&]demo\b/.test(location.search);
+const mem = new Map(); // demo file bytes (session only)
+const Local = {
+  load() { const d = JSON.parse(localStorage.getItem('pl_todo_demo') || '{"items":[],"files":[]}'); return { ...d, lim: { file: 10 << 20, files: 30 }, group: true }; },
+  _w(fn) { const d = this.load(); fn(d); localStorage.setItem('pl_todo_demo', JSON.stringify({ items: d.items, files: d.files })); },
+  put(it) { this._w((d) => { const i = d.items.findIndex((x) => x.id === it.id); i < 0 ? d.items.unshift(it) : (d.items[i] = it); }); },
+  del(id) { this._w((d) => { d.items = d.items.filter((x) => x.id !== id); }); },
+  async upload(file, on) { on(1); const f = { id: uid(), name: file.name, mime: file.type, size: file.size, src: 'kv', created: Date.now() }; mem.set(f.id, file); this._w((d) => d.files.unshift(f)); return f; },
+  async link(b) { const f = { id: uid(), name: b.name, mime: b.mime || '', size: b.size || 0, src: 'drive', ref: b.url, created: Date.now() }; this._w((d) => d.files.unshift(f)); return f; },
+  async rmFile(id) { mem.delete(id); this._w((d) => { d.files = d.files.filter((x) => x.id !== id); }); },
+  async blob(f) { if (!mem.has(f.id)) throw new Error('Demo files only last until you reload'); return mem.get(f.id); },
+  async toggle(id, on) { this._w((d) => { const r = d.items.find((x) => x.id === id); if (r) r.meta.on = on ? 1 : 0; }); },
+  async fire(id) { let out; this._w((d) => { const r = d.items.find((x) => x.id === id); r.done = 1; r.meta.state = r.meta.on ? 'sent' : 'skip'; out = { state: r.meta.state }; }); return out; },
+};
+const call = async (method, path, body) => {
+  const r = await fetch(`${HOST.api()}/api/todo${path}`, { method, headers: { authorization: 'Bearer ' + HOST.token(), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || r.status), { status: r.status });
+  return j;
+};
+const Remote = {
+  load: () => call('GET', ''), put: (it) => call('POST', '/items', it), del: (id) => call('DELETE', '/items/' + id),
+  link: (b) => call('POST', '/files/link', b), rmFile: (id) => call('DELETE', '/files/' + id),
+  toggle: (id, on) => call('POST', `/rules/${id}/toggle`, { on }), fire: (id) => call('POST', `/rules/${id}/fire`),
+  upload: (file, on) => new Promise((res, rej) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', `${HOST.api()}/api/todo/files?name=${encodeURIComponent(file.name)}`);
+    x.setRequestHeader('authorization', 'Bearer ' + HOST.token()); x.setRequestHeader('content-type', file.type || 'application/octet-stream');
+    x.upload.onprogress = (e) => e.lengthComputable && on(e.loaded / e.total);
+    x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch {} x.status < 300 ? res(j) : rej(Object.assign(new Error(j.error || x.status), { status: x.status })); };
+    x.onerror = () => rej(new Error('network')); x.send(file);
+  }),
+  async blob(f) { const r = await fetch(`${HOST.api()}/api/todo/files/${f.id}/raw`, { headers: { authorization: 'Bearer ' + HOST.token() } }); if (!r.ok) throw new Error('Couldn’t open that file'); return r.blob(); },
+};
+const BE = LOCAL ? Local : Remote;
+
+// ── state ────────────────────────────────────────────────────────────────────────────────────────────────────
+const S = { tab: 'tasks', items: [], files: [], up: [], lim: { file: 10 << 20, files: 30 }, group: true, ready: false, showDone: false, showPast: false, draft: '' };
+const TABS = [['tasks', 'Tasks'], ['rem', 'Remind'], ['files', 'Files'], ['notes', 'Notes'], ['auto', 'Auto']];
+const of = (k) => S.items.filter((i) => i.kind === k);
+const byId = (id) => S.items.find((i) => i.id === id);
+const fileOf = (id) => S.files.find((f) => f.id === id);
+let root, els = {}, q = Promise.resolve(), raf = 0, sheets = [];
+
+const cache = () => { try { localStorage.setItem('pl_todo_cache', JSON.stringify({ items: S.items, files: S.files })); } catch {} };
+const render = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(draw); };
+function toast(msg) {
+  const t = h('div', { class: 'toast', role: 'status' }, msg); root.append(t);
+  requestAnimationFrame(() => t.classList.add('on'));
+  setTimeout(() => { t.classList.remove('on'); setTimeout(() => t.remove(), 400); }, 2600);
+}
+const fail = (e) => toast(e.status === 401 ? 'Sign in again to sync' : e.message === 'too-big' ? 'That file is over 10 MB' : e.message === 'too-many-files' ? 'File limit reached. Delete one first' : 'Couldn’t save that. Check your connection');
+function put(it) { it.updated = Date.now(); q = q.then(() => BE.put(it)).catch(fail); cache(); render(); }
+function drop(id) { S.items = S.items.filter((i) => i.id !== id); q = q.then(() => BE.del(id)).catch(fail); cache(); render(); }
+const mk = (kind, p = {}) => ({ id: uid(), kind, title: '', body: '', due: null, done: 0, meta: {}, created: Date.now(), updated: Date.now(), ...p });
+
+// ── sheets, fields ───────────────────────────────────────────────────────────────────────────────────────────
+function sheet(title, ...body) {
+  const scrim = h('div', { class: 'scrim' });
+  const sh = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('div', { class: 'grab' }),
+    h('div', { class: 'sh-h' }, h('h2', {}, title), h('span', { class: 'saved', 'data-saved': '' }), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: () => sh.close() }, ic('x', 18))), ...body);
+  sh.close = () => { const i = sheets.indexOf(sh); if (i < 0) return; sheets.splice(i, 1); scrim.classList.remove('on'); sh.classList.remove('on'); sh.onclose?.(); setTimeout(() => { scrim.remove(); sh.remove(); }, 350); };
+  scrim.onclick = () => sh.close();
+  root.append(scrim, sh); sheets.push(sh);
+  requestAnimationFrame(() => { scrim.classList.add('on'); sh.classList.add('on'); sh.querySelector('input,textarea')?.focus({ preventScroll: true }); });
+  return sh;
+}
+const fld = (label, input) => h('label', { class: 'fld' }, h('span', {}, label), input);
+const inp = (a = {}) => h(a.rows ? 'textarea' : 'input', { class: 'inp', autocomplete: 'off', ...a });
+function seg(opts, val, on) {
+  const box = h('div', { class: 'seg', role: 'group' });
+  opts.forEach(([v, l]) => box.append(h('button', { type: 'button', 'aria-pressed': String(v === val), onclick: () => { val = v; [...box.children].forEach((b, i) => b.setAttribute('aria-pressed', String(opts[i][0] === v))); on(v); } }, l)));
+  return box;
+}
+const sw = (on, fn) => { const b = h('button', { class: 'sw', role: 'switch', 'aria-checked': String(!!on), onclick: () => { const v = b.getAttribute('aria-checked') !== 'true'; b.setAttribute('aria-checked', String(v)); fn(v); } }); return b; };
+const quickTimes = (set) => {
+  const at = (add, H, M = 0) => { const d = new Date(Date.now() + add * DAY); d.setHours(H, M, 0, 0); return +d; };
+  const list = [['In 1 hour', Date.now() + 36e5], ['Tonight 8pm', at(0, 20)], ['Tomorrow 9am', at(1, 9)], ['Monday 9am', (() => { const d = new Date(); d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7)); d.setHours(9, 0, 0, 0); return +d; })()]];
+  return h('div', { class: 'quick' }, list.filter(([, t]) => t > Date.now()).map(([l, t]) => h('button', { type: 'button', onclick: () => set(t) }, l)));
+};
+
+// ── tasks ────────────────────────────────────────────────────────────────────────────────────────────────────
+function taskSheet(t) {
+  const it = t || mk('task', { meta: { pri: 0, tag: null } });
+  let pri = it.meta.pri || 0;
+  const title = inp({ placeholder: 'What needs doing?', value: it.title, maxlength: 200 });
+  const date = inp({ type: 'date', value: it.due ? local(it.due).slice(0, 10) : '' });
+  const time = inp({ type: 'time', value: it.due && !isEod(it.due) ? local(it.due).slice(11) : '' });
+  const tag = inp({ placeholder: 'e.g. physics', value: it.meta.tag || '', maxlength: 24 });
+  const save = h('button', { class: 'btn', onclick: () => {
+    if (!title.value.trim()) return title.focus();
+    it.title = title.value.trim();
+    it.due = date.value ? +new Date(date.value + 'T' + (time.value || '23:59')) : null;
+    it.meta = { pri, tag: tag.value.trim().replace(/^#/, '').replace(/[^\w-]/g, '').toLowerCase() || null };
+    if (!t) S.items.unshift(it); put(it); sh.close();
+  } }, t ? 'Save' : 'Add task');
+  const sh = sheet(t ? 'Edit task' : 'New task', fld('Task', title), h('div', { class: 'two' }, fld('Due date', date), fld('Time (optional)', time)),
+    fld('Priority', seg([[0, 'Normal'], [1, 'Medium'], [2, 'High']], pri, (v) => (pri = v))), fld('Tag', tag), save,
+    t && h('button', { class: 'btn danger', onclick: () => { drop(it.id); sh.close(); } }, 'Delete'));
+  title.addEventListener('keydown', (e) => e.key === 'Enter' && save.click());
+}
+function taskGroups() {
+  const n = Date.now(), a = sod(n), b = a + DAY, open = of('task').filter((t) => !t.done);
+  const srt = (x, y) => (x.due ?? 9e15) - (y.due ?? 9e15) || (y.meta.pri || 0) - (x.meta.pri || 0) || y.created - x.created;
+  const g = [['over', 'Overdue', open.filter((t) => t.due && t.due < n && !(isEod(t.due) && t.due > a)).sort(srt)]];
+  const used = new Set(g[0][2]);
+  const rest = open.filter((t) => !used.has(t));
+  g.push(['today', 'Today', rest.filter((t) => t.due && t.due < b).sort(srt)], ['soon', 'Upcoming', rest.filter((t) => t.due && t.due >= b).sort(srt)], ['any', 'Anytime', rest.filter((t) => !t.due).sort(srt)]);
+  const done = of('task').filter((t) => t.done).sort((x, y) => y.updated - x.updated);
+  return { g, done };
+}
+function taskMeta(t) {
+  const m = [], n = Date.now();
+  if (t.due) m.push(h('span', { class: 'chip ' + (t.due < n && !(isEod(t.due) && t.due > sod(n)) && !t.done ? 'bad' : '') }, ic('clock', 12), when(t.due)));
+  if (t.meta.tag) m.push(h('span', { class: 'chip acc' }, '#' + t.meta.tag));
+  if (t.meta.pri === 2) m.push(h('span', { class: 'chip bad' }, 'High')); else if (t.meta.pri === 1) m.push(h('span', { class: 'chip warn' }, 'Medium'));
+  return m;
+}
+function drawTasks() {
+  const { g, done } = taskGroups(), entries = [];
+  const sigT = (t) => [t.title, t.due, t.done, t.meta.pri, t.meta.tag, Math.floor(Date.now() / 6e4)].join('|');
+  for (const [k, label, list] of g) if (list.length) {
+    entries.push({ k: 'h:' + k, kind: 'h', label, bad: k === 'over', s: label + list.length });
+    list.forEach((t) => entries.push({ k: t.id, kind: 't', t, s: sigT(t) }));
+  }
+  if (done.length) {
+    entries.push({ k: 'h:done', kind: 'h', label: `Completed · ${done.length}`, toggle: true, s: 'd' + done.length + S.showDone });
+    if (S.showDone) done.forEach((t) => entries.push({ k: t.id, kind: 't', t, s: sigT(t) }));
+  }
+  sync(els.taskList, entries, (e) => {
+    if (e.kind === 'h') return h('div', { class: 'gh' });
+    const chk = h('button', { class: 'chk', 'aria-label': 'Complete' }, h('span', { html: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' }));
+    const row = h('div', { class: 'row' }, chk, h('div', { class: 'main' }, h('div', { class: 't' }), h('div', { class: 'm' })), h('button', { class: 'x', 'aria-label': 'Delete task' }, ic('x', 16)));
+    row._chk = chk; row._t = row.querySelector('.t'); row._m = row.querySelector('.m');
+    chk.onclick = () => { const t = byId(row._id); t.done = t.done ? 0 : 1; row.classList.toggle('done', !!t.done); setTimeout(() => put(t), t.done ? 420 : 0); };
+    row.querySelector('.main').onclick = () => taskSheet(byId(row._id));
+    row.querySelector('.x').onclick = () => { row.style.transition = '.25s'; row.style.opacity = 0; row.style.transform = 'translateX(30px)'; setTimeout(() => drop(row._id), 220); };
+    return row;
+  }, (el, e) => {
+    if (e.kind === 'h') { el.className = 'gh' + (e.bad ? ' bad' : ''); el.replaceChildren(h('span', {}, e.label), e.toggle && h('button', { onclick: () => { S.showDone = !S.showDone; render(); } }, S.showDone ? 'Hide' : 'Show')); return; }
+    const t = e.t; el._id = t.id; el.classList.toggle('done', !!t.done);
+    el._chk.className = 'chk' + (t.meta.pri ? ' p' + t.meta.pri : ''); el._t.textContent = t.title; el._m.replaceChildren(...taskMeta(t));
+  });
+  const none = !of('task').length;
+  els.taskEmpty.hidden = !none;
+  const p = parseQuick(els.dockIn.value), chips = [];
+  if (p.due) chips.push(h('span', { class: 'chip acc' }, ic('clock', 12), when(p.due)));
+  if (p.tag) chips.push(h('span', { class: 'chip acc' }, '#' + p.tag));
+  if (p.pri) chips.push(h('span', { class: 'chip ' + (p.pri > 1 ? 'bad' : 'warn') }, p.pri > 1 ? 'High' : 'Medium'));
+  els.prev.replaceChildren(...chips); els.addBtn.disabled = !p.title;
+}
+function addQuick() {
+  const p = parseQuick(els.dockIn.value); if (!p.title) return;
+  const t = mk('task', { title: p.title, due: p.due, meta: { pri: p.pri, tag: p.tag } });
+  S.items.unshift(t); els.dockIn.value = ''; put(t);
+}
+
+// ── reminders ────────────────────────────────────────────────────────────────────────────────────────────────
+function remSheet() {
+  let due = Date.now() + 36e5, fileId = null, auto = false;
+  const title = inp({ placeholder: 'Remind me to…', maxlength: 200 });
+  const dt = inp({ type: 'datetime-local', value: local(due) }); dt.oninput = () => (due = +new Date(dt.value));
+  const files = S.files.filter((f) => f.src === 'kv');
+  const chips = h('div', { class: 'quick' });
+  const drawChips = () => chips.replaceChildren(...S.files.map((f) => h('button', { type: 'button', style: f.id === fileId ? 'background:var(--acc);color:var(--acc-ink)' : '', onclick: () => { fileId = fileId === f.id ? null : f.id; drawChips(); autoRow.hidden = !(fileId && fileOf(fileId)?.src === 'kv' && S.group); } }, f.name.length > 22 ? f.name.slice(0, 20) + '…' : f.name)));
+  drawChips();
+  const autoRow = h('div', { class: 'opt', hidden: true }, h('span', {}, 'Also post it to my class group', h('small', {}, 'Sent as a print job when the reminder fires')), sw(false, (v) => (auto = v)));
+  const go = h('button', { class: 'btn', onclick: () => {
+    if (!title.value.trim() || !(due > 0)) return title.focus();
+    const r = mk('reminder', { title: title.value.trim(), due, meta: { fired: 0, fileId } }); S.items.unshift(r); put(r);
+    if (auto && fileId) { const rule = ruleItem({ trigger: 'at', fileId, due, title: r.title }); S.items.unshift(rule); put(rule); }
+    Notify.ask(); sh.close();
+  } }, 'Set reminder');
+  const sh = sheet('New reminder', fld('What', title), fld('When', dt), quickTimes((t) => { due = t; dt.value = local(t); }),
+    files.length || S.files.length ? h('div', { style: 'margin-top:16px' }, fld('Attach a file (optional)', chips), autoRow) : null, h('div', { style: 'height:6px' }), go);
+  title.addEventListener('keydown', (e) => e.key === 'Enter' && go.click());
+}
+const Notify = {
+  ask() { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(render); },
+  async show(title, body) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    try { const reg = await navigator.serviceWorker?.ready; reg?.showNotification ? reg.showNotification(title, { body, tag: 'pl-' + title, icon: undefined }) : new Notification(title, { body }); } catch { try { new Notification(title, { body }); } catch {} }
+  },
+};
+function drawRem() {
+  const n = Date.now(), all = of('reminder'), live = all.filter((r) => !r.done).sort((a, b) => a.due - b.due), past = all.filter((r) => r.done).sort((a, b) => b.due - a.due).slice(0, 12);
+  const entries = [];
+  live.forEach((r) => entries.push({ k: r.id, r, s: [r.title, r.due, r.done, r.meta.fileId, r.due <= n, S.files.length].join('|') }));
+  if (past.length) entries.push({ k: 'h:past', kind: 'h', s: 'p' + past.length + S.showPast });
+  if (S.showPast) past.forEach((r) => entries.push({ k: r.id, r, s: [r.title, r.done, 'past'].join('|') }));
+  sync(els.remList, entries, (e) => (e.kind === 'h' ? h('div', { class: 'gh' }) : h('div', { class: 'row rem' })), (el, e) => {
+    if (e.kind === 'h') { el.replaceChildren(h('span', {}, 'Earlier'), h('button', { onclick: () => { S.showPast = !S.showPast; render(); } }, S.showPast ? 'Hide' : 'Show')); return; }
+    const r = e.r, isDue = !r.done && r.due <= Date.now(), f = r.meta.fileId && fileOf(r.meta.fileId);
+    el.className = 'row rem' + (isDue ? ' due' : '') + (r.done ? ' done' : ''); el._id = r.id;
+    const d = new Date(r.due), tm = clock(r.due).split(' ');
+    el.replaceChildren(
+      h('div', { class: 'when' }, h('b', {}, tm[0]), h('small', {}, (tm[1] || '') + ' · ' + (dayName(r.due).slice(0, 3)))),
+      h('div', { class: 'main', style: 'cursor:default' }, h('div', { class: 't' }, r.title),
+        h('div', { class: 'm' }, f && h('span', { class: 'chip acc' }, ic('file', 12), f.name.length > 24 ? f.name.slice(0, 22) + '…' : f.name), !r.done && !isDue && h('span', { class: 'chip' }, ic('bell', 12), dayName(r.due) === 'Today' ? 'Today' : when(r.due).replace(/,.*/, ''))),
+        isDue && h('div', { class: 'acts' },
+          h('button', { class: 'pill', onclick: () => { r.due = Date.now() + 6e5; r.meta.fired = 0; put(r); } }, 'Snooze 10m'),
+          h('button', { class: 'pill acc', onclick: () => { r.done = 1; put(r); } }, 'Done'))),
+      h('button', { class: 'x', 'aria-label': 'Delete reminder', onclick: () => drop(r.id) }, ic('x', 16)));
+  });
+  els.remEmpty.hidden = all.length > 0;
+  els.remBanner.hidden = !('Notification' in window) || Notification.permission !== 'default' || !all.length;
+}
+function tick() {
+  const n = Date.now();
+  for (const r of of('reminder')) if (!r.done && !r.meta.fired && r.due <= n) { r.meta.fired = 1; put(r); Notify.show(r.title, 'Reminder'); if (root.classList.contains('open')) toast('⏰ ' + r.title); }
+  for (const r of of('rule')) if (!r.done && r.meta.on && r.due <= n && !tick.busy?.has(r.id)) {
+    (tick.busy ||= new Set()).add(r.id);
+    BE.fire(r.id).then((o) => { r.done = 1; r.meta.state = o.state; r.meta.err = o.error || null; cache(); render(); if (o.state === 'sent') toast('Posted to your group'); }).catch((e) => { if (e.status !== 409) tick.busy.delete(r.id); });
+  }
+}
+
+// ── files ────────────────────────────────────────────────────────────────────────────────────────────────────
+async function addFiles(list) {
+  for (const f of [...list]) {
+    if (f.size > S.lim.file) { toast(`${f.name} is over ${bytes(S.lim.file)}`); continue; }
+    if (S.files.length >= S.lim.files) { toast('File limit reached. Delete one first'); break; }
+    const u = { id: uid(), name: f.name, p: 0 }; S.up.push(u); render();
+    try { const row = await BE.upload(f, (p) => { u.p = p; const b = els.fileList.querySelector(`[data-k="up:${u.id}"] i`); if (b) b.style.width = p * 100 + '%'; }); S.files.unshift(row); }
+    catch (e) { fail(e); } finally { S.up = S.up.filter((x) => x !== u); cache(); render(); }
+  }
+}
+async function openFile(f) {
+  if (f.src === 'drive') return window.open(f.ref, '_blank', 'noopener');
+  let blob; try { blob = await BE.blob(f); } catch (e) { return toast(e.message); }
+  const url = URL.createObjectURL(blob), isImg = /^image\//.test(blob.type || f.mime), isPdf = /pdf/.test(blob.type || f.mime) || /\.pdf$/i.test(f.name);
+  const v = h('div', { class: 'viewer' }, h('header', {}, h('b', {}, f.name),
+    h('a', { class: 'ibtn', href: url, download: f.name, 'aria-label': 'Download' }, ic('dl')), h('button', { class: 'ibtn', 'aria-label': 'Close', onclick: () => { v.classList.remove('on'); setTimeout(() => { v.remove(); URL.revokeObjectURL(url); }, 250); } }, ic('x'))),
+    h('div', { class: 'stage' }, isImg ? h('img', { src: url, alt: f.name }) : isPdf ? h('iframe', { src: url, title: f.name }) : h('div', { style: 'color:#fff;text-align:center' }, 'No preview for this type. Use the download button.')));
+  root.append(v); requestAnimationFrame(() => v.classList.add('on'));
+}
+function postSheet(f) {
+  const o = { copies: 1, colour: 0, two: 0, note: '' }, cp = h('b', {}, '1');
+  const stepper = h('div', { class: 'step' }, h('button', { onclick: () => { o.copies = Math.max(1, o.copies - 1); cp.textContent = o.copies; } }, '−'), cp, h('button', { onclick: () => { o.copies = Math.min(50, o.copies + 1); cp.textContent = o.copies; } }, '+'));
+  const note = inp({ placeholder: 'Optional note for the runner', maxlength: 200 });
+  const go = h('button', { class: 'btn', onclick: async () => { go.disabled = true; o.note = note.value; const rule = ruleItem({ trigger: 'at', fileId: f.id, due: Date.now(), ...o, title: 'Post ' + f.name }); S.items.unshift(rule); await q; try { await BE.put(rule); const r = await BE.fire(rule.id); rule.done = 1; rule.meta.state = r.state; rule.meta.err = r.error; cache(); render(); toast(r.state === 'sent' ? 'Posted to your group' : 'Couldn’t post: ' + (r.error || r.state)); } catch (e) { fail(e); } sh.close(); } }, 'Post to group');
+  const sh = sheet('Post to group', h('div', { class: 'row', style: 'box-shadow:none;background:var(--bg)' }, h('div', { class: 'fi', style: `--h:${hue(ext(f.name))}` }, ext(f.name).slice(0, 4)), h('div', { class: 'main', style: 'cursor:default' }, h('div', { class: 't' }, f.name), h('div', { class: 'm' }, h('span', { class: 'chip' }, bytes(f.size))))),
+    h('div', { class: 'opt' }, 'Copies', stepper), h('div', { class: 'opt' }, 'Colour', sw(0, (v) => (o.colour = v ? 1 : 0))), h('div', { class: 'opt' }, 'Two-sided', sw(0, (v) => (o.two = v ? 1 : 0))), fld('Note', note), go);
+}
+function drawFiles() {
+  const entries = [...S.up.map((u) => ({ k: 'up:' + u.id, u, s: 'u' + u.id })), ...S.files.map((f) => ({ k: f.id, f, s: [f.name, f.size, f.src].join('|') }))];
+  sync(els.fileList, entries, () => h('div', { class: 'row file' }), (el, e) => {
+    if (e.u) { el.replaceChildren(h('div', { class: 'fi', style: `--h:${hue(ext(e.u.name))}` }, ext(e.u.name).slice(0, 4)), h('div', { class: 'main', style: 'cursor:default' }, h('div', { class: 't' }, e.u.name), h('div', { class: 'fbar' }, h('i', { style: `width:${e.u.p * 100}%` })))); return; }
+    const f = e.f, E = ext(f.name);
+    el.replaceChildren(h('div', { class: 'fi', style: `--h:${f.src === 'drive' ? 145 : hue(E)}` }, f.src === 'drive' ? ic('drive', 20) : E.slice(0, 4)),
+      h('div', { class: 'main', onclick: () => openFile(f) }, h('div', { class: 't' }, f.name), h('div', { class: 'm' }, h('span', { class: 'chip' }, f.src === 'drive' ? 'Google Drive' : bytes(f.size)), h('span', { class: 'chip' }, dayName(f.created)))),
+      f.src === 'kv' && S.group && h('button', { class: 'ibtn', 'aria-label': 'Post to group', onclick: () => postSheet(f) }, ic('send', 18)),
+      h('button', { class: 'ibtn del', 'aria-label': 'Delete file', onclick: async () => { S.files = S.files.filter((x) => x.id !== f.id); cache(); render(); try { await BE.rmFile(f.id); } catch (er) { fail(er); } } }, ic('trash', 18)));
+  });
+  const used = S.files.filter((f) => f.src === 'kv').reduce((a, f) => a + f.size, 0);
+  els.quota.textContent = `${S.files.length} of ${S.lim.files} files · ${bytes(used)} stored · up to ${bytes(S.lim.file)} each`;
+}
+function loadScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = h('script', { src, async: true, onload: res, onerror: () => rej(new Error('Couldn’t reach Google')) }); document.head.append(s); }); }
+async function pickDrive() {
+  const { clientId, apiKey } = HOST.google();
+  if (!clientId || !apiKey) return linkSheet();
+  try {
+    await Promise.all([loadScript('https://accounts.google.com/gsi/client'), loadScript('https://apis.google.com/js/api.js')]);
+    await new Promise((r) => gapi.load('picker', r));
+    const tok = await new Promise((res, rej) => google.accounts.oauth2.initTokenClient({ client_id: clientId, scope: 'https://www.googleapis.com/auth/drive.file', callback: (r) => (r.access_token ? res(r.access_token) : rej(new Error('Drive access was declined'))) }).requestAccessToken());
+    new google.picker.PickerBuilder().addView(google.picker.ViewId.DOCS).setOAuthToken(tok).setDeveloperKey(apiKey).setCallback(async (d) => {
+      if (d.action !== 'picked') return;
+      for (const x of d.docs) { try { S.files.unshift(await BE.link({ name: x.name, url: x.url, mime: x.mimeType, size: x.sizeBytes })); } catch (e) { fail(e); } }
+      cache(); render();
+    }).build().setVisible(true);
+  } catch (e) { toast(e.message || 'Couldn’t open Drive'); linkSheet(); }
+}
+function linkSheet() {
+  const name = inp({ placeholder: 'Name, e.g. Unit 3 notes' }), url = inp({ placeholder: 'https://drive.google.com/…', inputmode: 'url' });
+  const go = h('button', { class: 'btn', onclick: async () => { if (!name.value.trim() || !/^https:\/\//.test(url.value)) return toast('Add a name and a full https link'); try { S.files.unshift(await BE.link({ name: name.value.trim(), url: url.value.trim() })); cache(); render(); sh.close(); } catch (e) { toast(e.message === 'drive-links-only' ? 'Only Google links for now' : 'Couldn’t add that link'); } } }, 'Add link');
+  const sh = sheet('Add from Drive', h('p', { style: 'margin:0 0 14px;color:var(--mut)' }, 'Paste a share link from Google Drive or Docs. It stays in your Drive and opens from here.'), fld('Name', name), fld('Link', url), go);
+}
+
+// ── notes ────────────────────────────────────────────────────────────────────────────────────────────────────
+function noteSheet(n) {
+  const fresh = !n, it = n || mk('note', { meta: { pin: 0 } });
+  const title = inp({ placeholder: 'Title', value: it.title, maxlength: 200, style: 'font-weight:700;font-size:18px' }), body = inp({ rows: 10, placeholder: 'Write anything…', value: it.body, maxlength: 20000 });
+  let tm, added = !fresh; const status = () => sh.querySelector('[data-saved]');
+  const flush = () => { if (!title.value.trim() && !body.value.trim()) return; it.title = title.value.trim(); it.body = body.value; if (!added) { S.items.unshift(it); added = true; } put(it); const s = status(); if (s) s.textContent = 'Saved'; };
+  const typing = () => { const s = status(); if (s) s.textContent = '…'; clearTimeout(tm); tm = setTimeout(flush, 500); };
+  title.oninput = body.oninput = typing;
+  const sh = sheet(fresh ? 'New note' : 'Note', fld('', title), fld('', body), !fresh && h('button', { class: 'btn danger', onclick: () => { clearTimeout(tm); drop(it.id); sh.onclose = null; sh.close(); } }, 'Delete note'));
+  sh.onclose = () => { clearTimeout(tm); flush(); };
+}
+function drawNotes() {
+  const list = of('note').sort((a, b) => (b.meta.pin || 0) - (a.meta.pin || 0) || b.updated - a.updated);
+  sync(els.noteList, list.map((n) => ({ k: n.id, n, s: [n.title, n.body, n.updated].join('|') })), () => h('button', { class: 'note' }), (el, e) => {
+    const n = e.n; el.onclick = () => noteSheet(byId(n.id));
+    el.replaceChildren(n.title && h('b', {}, n.title), n.body && h('p', {}, n.body), h('small', {}, dayName(n.updated)));
+  });
+  els.noteEmpty.hidden = list.length > 0;
+}
+
+// ── automations ──────────────────────────────────────────────────────────────────────────────────────────────
+const ruleItem = ({ trigger, taskId = null, fileId, due, copies = 1, colour = 0, two = 0, note = '', title = '' }) =>
+  mk('rule', { title, due, meta: { trigger, taskId, fileId, copies, colour, two, note, on: 1, state: 'wait', err: null, jobId: null } });
+function ruleSheet() {
+  if (!S.group) return toast('Join a class group to use automations');
+  const files = S.files.filter((f) => f.src === 'kv');
+  if (!files.length) { toast('Add a file first. Automations post files from your room'); S.tab = 'files'; return render(); }
+  const tasks = of('task').filter((t) => !t.done && t.due && t.due > Date.now() + 6e4);
+  const o = { trigger: 'at', fileId: files[0].id, taskId: tasks[0]?.id || null, due: Date.now() + 36e5, copies: 1, colour: 0, two: 0, note: '' };
+  const dt = inp({ type: 'datetime-local', value: local(o.due) }); dt.oninput = () => (o.due = +new Date(dt.value));
+  const at = h('div', {}, fld('At', dt), quickTimes((t) => { o.due = t; dt.value = local(t); }));
+  const tsel = h('select', { class: 'inp' }, tasks.map((t) => h('option', { value: t.id }, `${t.title} · ${when(t.due)}`))); tsel.onchange = () => (o.taskId = tsel.value);
+  const onTask = h('div', { hidden: true }, fld('Task', tsel), h('p', { style: 'margin:-6px 0 14px;color:var(--mut);font-size:13px' }, 'Skipped automatically if you finish the task before it’s due.'));
+  const fsel = h('select', { class: 'inp' }, files.map((f) => h('option', { value: f.id }, f.name))); fsel.onchange = () => (o.fileId = fsel.value);
+  const cp = h('b', {}, '1'), step = h('div', { class: 'step' }, h('button', { onclick: () => { o.copies = Math.max(1, o.copies - 1); cp.textContent = o.copies; } }, '−'), cp, h('button', { onclick: () => { o.copies = Math.min(50, o.copies + 1); cp.textContent = o.copies; } }, '+'));
+  const note = inp({ placeholder: 'Optional note for the runner', maxlength: 200 });
+  const go = h('button', { class: 'btn', onclick: () => {
+    if (o.trigger === 'task') { const t = byId(o.taskId); if (!t) return toast('Pick a task with a due date'); o.due = t.due; }
+    if (!(o.due > Date.now() + 3e4)) return toast('Pick a time in the future');
+    const r = ruleItem({ ...o, note: note.value, title: 'Post ' + fileOf(o.fileId).name }); S.items.unshift(r); put(r); Notify.ask(); sh.close();
+  } }, 'Create automation');
+  const sh = sheet('New automation', h('p', { style: 'margin:0 0 14px;color:var(--mut)' }, 'Post a file to your class group as a print job, automatically.'),
+    fld('When', seg([['at', 'At a time'], ['task', 'Task is due']], 'at', (v) => { o.trigger = v; at.hidden = v !== 'at'; onTask.hidden = v !== 'task'; if (v === 'task' && !tasks.length) toast('You need an open task with a due date'); })),
+    at, onTask, fld('Then post', fsel), h('div', { class: 'opt' }, 'Copies', step), h('div', { class: 'opt' }, 'Colour', sw(0, (v) => (o.colour = v ? 1 : 0))), h('div', { class: 'opt' }, 'Two-sided', sw(0, (v) => (o.two = v ? 1 : 0))), fld('Note', note), go);
+}
+function drawAuto() {
+  const rules = of('rule').sort((a, b) => a.done - b.done || a.due - b.due);
+  sync(els.ruleList, rules.map((r) => ({ k: r.id, r, s: [r.due, r.done, r.meta.on, r.meta.state, r.meta.err, S.files.length, S.items.length].join('|') })), () => h('div', { class: 'row rule' }), (el, e) => {
+    const r = e.r, m = r.meta, f = fileOf(m.fileId), t = m.taskId && byId(m.taskId), st = m.state;
+    const label = st === 'sent' ? 'Posted to your group' : st === 'skip' ? 'Skipped' : st === 'fail' ? 'Failed: ' + ({ 'no-group': 'you’re not in a group', 'file-missing': 'file was deleted', 'drive-link': 'Drive links can’t be printed' }[m.err] || m.err || 'unknown') : m.on ? 'Waiting · ' + when(r.due) : 'Paused';
+    el.replaceChildren(
+      h('div', { class: 'line' }, h('span', { class: 'k' }, 'WHEN'), h('span', {}, m.trigger === 'task' ? `“${t ? t.title : 'a task'}” is due · ${when(r.due)}` : when(r.due))),
+      h('div', { class: 'line' }, h('span', { class: 'k' }, 'THEN'), h('span', {}, `Post “${f ? f.name : 'a deleted file'}” to my group`)),
+      h('div', { class: 'm', style: 'margin:8px 0 0 52px' }, h('span', { class: 'chip' }, '×' + m.copies), h('span', { class: 'chip' }, m.colour ? 'Colour' : 'B&W'), m.two ? h('span', { class: 'chip' }, 'Two-sided') : null),
+      h('div', { class: 'head' }, h('span', { class: 'dot ' + (st === 'sent' ? 'sent' : st === 'fail' ? 'fail' : m.on && !r.done ? 'wait' : '') }), h('span', { class: 'stt' }, label),
+        !r.done && sw(m.on, (v) => { m.on = v ? 1 : 0; cache(); q = q.then(() => BE.toggle(r.id, v)).catch(fail); render(); }),
+        h('button', { class: 'ibtn del', 'aria-label': 'Delete automation', onclick: () => drop(r.id) }, ic('trash', 18))));
+  });
+  els.autoEmpty.hidden = rules.length > 0;
+}
+
+// ── shell ────────────────────────────────────────────────────────────────────────────────────────────────────
+function draw() {
+  const n = Date.now(), tasks = of('task'), openT = tasks.filter((t) => !t.done), dueT = openT.filter((t) => t.due && t.due <= eod(n)), over = openT.filter((t) => t.due && t.due < sod(n)), a = sod(n);
+  const doneToday = tasks.filter((t) => t.done && t.updated >= a).length, den = doneToday + dueT.length, pct = den ? doneToday / den : 0;
+  els.sub.textContent = !S.ready ? 'Loading…' : over.length ? `${dueT.length - over.length} due today · ${over.length} overdue` : dueT.length ? `${dueT.length} due today` : openT.length ? `${openT.length} open · nothing due today` : 'All clear';
+  els.ringFg.style.strokeDashoffset = 113.1 * (1 - pct); els.ringTxt.textContent = den ? `${doneToday}/${den}` : '✓';
+  const live = { tasks: openT.length, rem: of('reminder').filter((r) => !r.done).length, files: S.files.length, notes: of('note').length, auto: of('rule').filter((r) => !r.done && r.meta.on).length };
+  els.tabs.style.setProperty('--i', TABS.findIndex(([k]) => k === S.tab));
+  TABS.forEach(([k], i) => { const b = els.tabs.children[i]; b.setAttribute('aria-selected', String(k === S.tab)); b.querySelector('.n').textContent = live[k] || ''; els.panels[k].hidden = k !== S.tab; });
+  els.dock.hidden = S.tab !== 'tasks'; els.fab.hidden = S.tab === 'tasks';
+  els.fab.setAttribute('aria-label', { rem: 'New reminder', files: 'Add files', notes: 'New note', auto: 'New automation' }[S.tab] || 'Add');
+  drawTasks(); drawRem(); drawFiles(); drawNotes(); drawAuto();
+}
+const empty = (icon, title, text) => h('div', { class: 'empty', hidden: true }, ic(icon, 30), h('b', {}, title), text);
+function build() {
+  root = h('div', { class: 'td', role: 'dialog', 'aria-label': 'To-Do room', 'aria-hidden': 'true' });
+  const C = 2 * Math.PI * 18; // r=18 → 113.1
+  els.ringFg = h('circle', { class: 'fg', cx: 23, cy: 23, r: 18, 'stroke-dasharray': C, 'stroke-dashoffset': C }); els.ringTxt = h('b', {}, '');
+  els.sub = h('div', { class: 'td-sub' }, '');
+  root.append(h('div', { class: 'wrap td-head' }, h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: close }, ic('back')), h('div', {}, h('h1', {}, 'Your room'), els.sub),
+    h('div', { class: 'td-ring' }, h('svg', { width: 46, height: 46, viewBox: '0 0 46 46' }, h('circle', { class: 'bg', cx: 23, cy: 23, r: 18 }), els.ringFg), els.ringTxt)));
+  els.tabs = h('div', { class: 'wrap td-tabs', role: 'tablist' }, TABS.map(([k, l]) => h('button', { role: 'tab', onclick: () => { S.tab = k; render(); els.body.scrollTo({ top: 0 }); } }, l, h('span', { class: 'n' }))));
+  els.body = h('div', { class: 'td-body' });
+  els.panels = {};
+  const panel = (k, ...c) => (els.panels[k] = h('section', { class: 'wrap td-panel', hidden: true }, ...c));
+  els.taskList = h('div'); els.taskEmpty = empty('list', 'Nothing here yet', 'Type below. Try “read ch3 tomorrow 5pm #physics !”');
+  els.remList = h('div'); els.remEmpty = empty('bell', 'No reminders', 'Tap + to set one, with a file attached if you like.');
+  els.remBanner = h('div', { class: 'banner', hidden: true }, h('span', {}, 'Turn on notifications so reminders reach you while PrintLoop is open in the background.'), h('button', { class: 'pill acc', onclick: () => Notify.ask() }, 'Enable'));
+  els.fileList = h('div'); els.quota = h('div', { class: 'quota' });
+  const pickr = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { addFiles(pickr.files); pickr.value = ''; } });
+  els.drop = h('div', { class: 'drop', tabindex: 0, role: 'button', onclick: () => pickr.click(), onkeydown: (e) => e.key === 'Enter' && pickr.click() }, ic('up', 22), h('b', {}, 'Drop files or tap to upload'), h('span', {}, 'Notes, PDFs, slides. Private to you.'));
+  ['dragenter', 'dragover'].forEach((ev) => els.drop.addEventListener(ev, (e) => { e.preventDefault(); els.drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach((ev) => els.drop.addEventListener(ev, (e) => { e.preventDefault(); els.drop.classList.remove('over'); }));
+  els.drop.addEventListener('drop', (e) => addFiles(e.dataTransfer.files));
+  els.noteList = h('div', { class: 'notes' }); els.noteEmpty = empty('note', 'No notes', 'Tap + to jot something down. It saves as you type.');
+  els.ruleList = h('div'); els.autoEmpty = empty('bolt', 'Put printing on autopilot', 'Pick a file and a time (or a task’s due date) and it posts to your group for you.');
+  els.dockIn = h('input', { placeholder: 'Add a task…', enterkeyhint: 'done', 'aria-label': 'New task', maxlength: 240, oninput: render, onkeydown: (e) => e.key === 'Enter' && addQuick() });
+  panel('tasks', els.taskList, els.taskEmpty); panel('rem', els.remBanner, els.remList, els.remEmpty);
+  panel('files', els.drop, h('div', { class: 'btnrow' }, h('button', { class: 'pill', onclick: pickDrive }, ic('drive', 18), 'From Google Drive'), pickr), els.fileList, els.quota);
+  panel('notes', els.noteList, els.noteEmpty); panel('auto', els.ruleList, els.autoEmpty);
+  els.body.append(...Object.values(els.panels)); root.append(els.tabs, els.body);
+  els.addBtn = h('button', { class: 'round', 'aria-label': 'Add task', onclick: addQuick }, ic('up', 20));
+  els.prev = h('div', { class: 'prev' });
+  els.dock = h('div', { class: 'dock' }, h('div', { class: 'dock-in' }, h('div', { class: 'dock-row' }, els.dockIn, h('button', { class: 'round soft', 'aria-label': 'More options', onclick: () => taskSheet() }, ic('plus', 20)), els.addBtn), els.prev));
+  els.fab = h('button', { class: 'fab', hidden: true, onclick: () => ({ rem: remSheet, files: () => els.drop.click(), notes: () => noteSheet(), auto: ruleSheet }[S.tab]?.()) }, ic('plus', 26));
+  root.append(els.dock, els.fab);
+  els.body.addEventListener('dragover', (e) => e.preventDefault()); els.body.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files.length) { S.tab = 'files'; render(); addFiles(e.dataTransfer.files); } });
+  document.body.append(root);
+}
+function close() { root.classList.remove('open'); root.setAttribute('aria-hidden', 'true'); sheets.slice().forEach((s) => s.close()); if (location.hash === '#todo') history.replaceState(null, '', location.pathname + location.search); document.body.style.overflow = ''; }
+async function open(tab) {
+  if (!root) init();
+  if (tab) S.tab = tab;
+  root.classList.add('open'); root.setAttribute('aria-hidden', 'false'); document.body.style.overflow = 'hidden';
+  if (location.hash !== '#todo') history.replaceState(null, '', '#todo');
+  render();
+  try { const d = await BE.load(); S.items = d.items; S.files = d.files; S.lim = d.lim || S.lim; S.group = d.group !== false; cache(); }
+  catch (e) { if (!S.ready) toast(e.status === 401 ? 'Sign in to open your room' : 'Offline. Showing what’s saved on this device'); }
+  S.ready = true; render(); tick();
+}
+let booted = false;
+function init() {
+  if (booted) return; booted = true;
+  const href = new URL('todo.css', import.meta.url).href; if (!document.querySelector(`link[href="${href}"]`)) document.head.append(h('link', { rel: 'stylesheet', href }));
+  try { Object.assign(S, JSON.parse(localStorage.getItem('pl_todo_cache') || '{}')); } catch {}
+  build();
+  document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || !root.classList.contains('open')) return; sheets.length ? sheets[sheets.length - 1].close() : close(); });
+  window.addEventListener('hashchange', () => (location.hash === '#todo' ? open() : root.classList.contains('open') && close()));
+  setInterval(() => { if (S.ready || S.items.length) { tick(); if (root.classList.contains('open')) render(); } }, 15000);
+  document.addEventListener('visibilitychange', () => !document.hidden && tick());
+}
+window.PrintLoopTodo = { open, close };
+// entry pill: hidden if the host adds its own button (<button data-todo-open>) or sets data-no-pill on <html>
+document.addEventListener('click', (e) => { if (e.target.closest?.('[data-todo-open]')) { e.preventDefault(); open(); } });
+const mountPill = () => {
+  if (document.documentElement.hasAttribute('data-no-pill') || document.querySelector('[data-todo-open]')) return;
+  document.body.append(h('button', { class: 'td-entry', 'aria-label': 'Open To-Do room', onclick: () => open() }, ic('list', 18), 'To-Do'));
+  const st = new URL('todo.css', import.meta.url).href; if (!document.querySelector(`link[href="${st}"]`)) document.head.append(h('link', { rel: 'stylesheet', href: st }));
+};
+document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', mountPill) : mountPill();
+if (location.hash === '#todo') queueMicrotask(() => open());

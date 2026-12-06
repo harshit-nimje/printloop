@@ -1,5 +1,6 @@
 // PrintLoop API v3.5: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
 import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP } from "../pages/core.js";
+import { handleTodo, runDueRules } from "./todo.js";
 const VER = "3.6.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
@@ -330,6 +331,7 @@ export default {
 
       if (p === "/api/logout" && req.method === "POST") { if (tk && !wsTk) await env.DB.prepare("DELETE FROM sessions WHERE hash=?").bind(await sha(tk)).run(); return J({ ok: true }) }
       if (!me) return J({ error: "Please sign in" }, 401);
+      if (p === "/api/todo" || p.startsWith("/api/todo/")) return handleTodo(req, env, me);
       if (p === "/api/profile" && req.method === "PUT") {
         const b = await req.json(), name = String(b.name || "").trim(), upi = String(b.upi || "").trim();
         if (name.length < 2 || name.length > 40) return J({ error: "Enter your name" }, 400);
@@ -591,7 +593,11 @@ export default {
       return new Response(JSON.stringify({ error: "Server error" }), { status: 500, headers: { "content-type": "application/json", "access-control-allow-origin": origin } });
     }
   },
-  async scheduled(_, env, ctx) {
+  async scheduled(ev, env, ctx) {
+    // two crons share this handler: the hourly one sweeps the whole database, the every-minute one
+    // only fires due To-Do rules, so sweep/tidy keep running at their old rate
+    ctx.waitUntil(runDueRules(env).catch(() => 0));
+    if (ev.cron && ev.cron !== "17 * * * *") return;
     const now = Date.now();
     ctx.waitUntil(sweep(env, now, ctx).catch(() => 0));
     ctx.waitUntil(tidy(env, now, ctx).catch(() => 0));
