@@ -47,7 +47,7 @@ or cash. No money passes through PrintLoop.
 2. **Post a file** — stored in KV, auto-deleted after 48 h and the moment everyone has paid.
 3. **Anyone in the class can preview** a posted file before taking it.
 4. **A runner takes jobs** (atomic claim, no double-take, Rs 200 cap) and taps *Share all files to PC*.
-5. **Pair with the shop PC** — the phone shows a six-digit code, the PC types it. Files stream
+5. **Pair with the shop PC** — the PC shows a QR and six digits; the phone scans or types them. Files stream
    phone → PC over WebRTC; the server only relays the handshake.
 6. **Shop tab** — add sheets and header pages to the cart; the bar above the dock sends the order to
    the group, priced on the server from the same item list the page renders.
@@ -66,9 +66,11 @@ or cash. No money passes through PrintLoop.
 - The 30-minute clock is visible on every card, turning urgent under five minutes.
 
 **The shop PC (`/#shop`)**
-- No account: type the six digits the runner shows, and the files arrive with the owner, pages,
-  copies and colour printed on each card.
-- "Open & print" or "Save" per file, and a "next runner" reset that clears everything after 10 minutes.
+- No account: the PC shows a QR and six digits, the runner's phone scans or types them, and the files
+  arrive with the owner, pages, copies and colour printed on each card.
+- Print per file with copies and a page range baked into a fresh PDF (pdf-lib), or Print all as one job.
+  Colour and 2-sided can't be set by a web page; the operator picks them in the print dialog.
+- A "next runner" reset, and everything clears 10 minutes after the last transfer.
 
 **Everyone**
 - **Tools** (10, all client-side): fit on sheet, merge, pick pages, remove pages, rotate, page
@@ -99,7 +101,8 @@ amount cannot drift.
 | `GET /api/state` · `GET /api/leaderboard` | the feed (LIMIT 300) and the totals |
 | `POST /api/jobs` · `POST /api/jobs/batch` | post a file or a shop order; take/release/printed in one call |
 | `GET /api/jobs/:id/file` | group-scoped read, which is what makes preview-before-accept possible |
-| `POST /api/drops` | the runner shares a run and gets the six-digit code for the PC |
+| `POST /api/pair` | the shop PC reserves a code to show as a QR (no account); `GET ?code=` returns how many sockets are in its room |
+| `POST /api/drops` | the runner sends a run, adopting the PC's code (`pair`) |
 | `POST /api/ws-ticket` | 2-minute ticket so the session token never sits in a socket URL |
 | `GET /api/ice` | STUN, plus TURN credentials when configured |
 | `POST /api/logout` | deletes the session row |
@@ -116,7 +119,9 @@ schema.sql           tables (idempotent) — run on a fresh database
 migrate-v2.2/3/4.sql one-off upgrades for an existing database
 pages/index.html     shell + CSS
 pages/ui.js          ~60-line patch-in-place renderer (h / patch / mount / list)
-pages/app.js         feed, sheets, run, checkout
+pages/app.js         feed, sheets, run, QR scanner, checkout
+pages/pdf.js         pdf-lib loader, shared by Tools and the shop PC's print button
+pages/vendor/        qrcode-generator 2.0.4 and jsQR 1.4.0, byte-identical npm builds (MIT, Apache-2.0)
 pages/core.js        pure rules — imported by the browser *and* the worker
 pages/shop.js        the shop PC end (loads only on #shop)
 pages/tools.js       the 10 PDF tools (loads on first use)
@@ -241,7 +246,7 @@ the Rs 200 cap and the claim — is the SQL that ships.
   wrong domain, unverified email, tampered audience, open redirect, handoff code burned after use.
 - `test/worker.test.mjs` — signup, profile, uploads (including a rejected fake PDF), the take race,
   the cap, batch actions, the wants race, the printed → paid → file-deleted flow, the transfer room's
-  two roles, the shop order and the 30-minute lease.
+  two roles, the shop order, the 30-minute lease and the QR pairing.
 
 ## Notes for whoever hosts this
 

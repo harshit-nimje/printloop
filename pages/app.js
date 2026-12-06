@@ -475,7 +475,7 @@ function runV() {
             : h("div", { class: "warn" }, "File expired. Ask " + nm(j.owner) + " to repost.")))),
       J.length ? null : h("div", { class: "empty", style: "padding:24px" }, "Nothing in your run.")),
     h("div", { class: "bar" },
-      h("button", { class: "big", "data-act": "share", disabled: !paper || finishing }, live ? "Show code again" : "Share all files to PC"),
+      h("button", { class: "big", "data-act": "share", disabled: !paper || finishing }, live ? "Show sending progress" : "Send to PC"),
       finishing
         ? h("div", { class: "slide busy", role: "status", "aria-live": "polite" },
             h("span", { class: "slt" }, "Finishing\u2026"),
@@ -493,19 +493,108 @@ const syncRun = () => {
   if (k) { k.style.transform = ""; k.classList.remove("drag") } // the vnode has no style prop, so patch() leaves an inline transform alone
 };
 
-function codeSheet() {
-  const f = () => { const s = Math.max(0, Math.round((drop.exp - Date.now()) / 1e3)); return s > 0 ? `Expires in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "Code expired \u00b7 share again" };
+/* ---------- Send to PC: the PC always shows the code; the phone scans it or types it, never shows one ---------- */
+let pairCode = "", sending = false, scan = null;
+const pairSheet = (err = "") => open([
+  h("h2", null, "Send to the shop PC"),
+  h("div", { class: "sub" }, "Open the site on the shop PC with ", h("b", null, "#shop"), " at the end of the link. It shows a QR and six digits."),
+  err ? h("div", { class: "warn", style: "margin-top:12px" }, err) : null,
+  h("div", { class: "two", style: "margin-top:16px" },
+    h("button", { class: "big", "data-act": "scan" }, "Scan the QR"),
+    h("button", { class: "big ghost", "data-act": "typecode" }, "Type the code")),
+]);
+const typeSheet = () => {
+  open([
+    h("h2", null, "Type the code on the shop PC"),
+    h("input", { type: "text", id: "pcode", inputmode: "numeric", maxlength: "6", autocomplete: "off", placeholder: "000000", "aria-label": "Six-digit code from the PC", style: "font-size:32px;height:72px;text-align:center;letter-spacing:10px" }),
+    h("button", { class: "big", style: "margin-top:12px", "data-act": "paircode" }, "Connect"),
+    h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "scan" }, "Scan the QR instead"),
+  ]);
+  $("#pcode")?.focus();
+};
+function statusSheet() {
   open([
     h("div", { class: "center" },
-      h("h2", null, "Type this on the shop PC"),
-      h("div", { class: "sub" }, "Open the site on the PC and add ", h("b", null, "#shop"), " to the link"),
-      h("div", { class: "code" }, ...drop.code.split("").map(c => h("span", null, c))),
-      h("div", { class: "sub", id: "cd" }, f()),
-      h("div", { class: "chip due", id: "st", style: "display:inline-block;margin-top:12px" }, drop.status),
-      h("div", { class: "sub", style: "margin-top:8px" }, "Keep this screen open until the files arrive.")),
+      h("h2", null, "Sending to the shop PC"),
+      h("div", { class: "chip due", id: "st", style: "display:inline-block;margin-top:4px" }, drop.status),
+      h("div", { class: "sub", style: "margin-top:12px" }, "Keep this screen open until the PC shows the files.")),
     h("button", { class: "big ghost", style: "margin-top:16px", "data-act": "close" }, "Done"),
   ]);
-  clearInterval(timer); timer = setInterval(() => { const e = $("#cd"); if (e) e.textContent = f() }, 1000);
+}
+const stopScan = () => { if (!scan) return; scan.dead = true; clearTimeout(scan.t); scan.stream?.getTracks().forEach(t => t.stop()); scan = null };
+sh.addEventListener("close", stopScan); // attached once, before any camera is asked for: Esc or a backdrop tap always frees the camera
+// what the browser really reports, so "it says blocked" can be told apart from "it never asked"
+async function camState(err) {
+  let perm = "?";
+  try { perm = (await navigator.permissions.query({ name: "camera" })).state } catch (_) { }
+  const api = !!navigator.mediaDevices?.getUserMedia;
+  const line = `https:${isSecureContext ? "yes" : "no"} · camera API:${api ? "yes" : "no"} · permission:${perm}` + (err?.name ? ` · ${err.name}` : "");
+  const why = !isSecureContext ? "This page isn’t on https, so the browser won’t offer the camera."
+    : !api ? "This browser hides the camera (WhatsApp, Instagram and some in-app browsers do). Open the link in Chrome or Safari."
+    : err?.name === "NotAllowedError" || perm === "denied" ? "The camera is blocked for this site. Tap the padlock next to the address → Camera → Allow, then Try again."
+    : err?.name === "NotFoundError" || err?.name === "OverconstrainedError" ? "No camera found on this phone."
+    : err?.name === "NotReadableError" ? "Another app is using the camera. Close it, then Try again."
+    : `The camera didn’t start${err?.message ? ": " + err.message : ""}.`;
+  return { why, line };
+}
+async function scanSheet() {
+  stopScan();
+  const me_ = scan = { dead: false, stream: null, t: 0 };
+  open([
+    h("h2", null, "Scan the QR on the shop PC"),
+    h("div", { class: "scanbox", id: "scanbox" }),
+    h("div", { class: "sub center", id: "scanst", role: "status", style: "margin-top:12px" }, "Asking for the camera…"),
+    h("button", { class: "big ghost", style: "margin-top:12px", "data-act": "typecode" }, "Type the code instead"),
+  ]);
+  const st = t => { const e = $("#scanst"); if (e) e.textContent = t };
+  // ask first, explain afterwards: a guard before this call means the browser never prompts at all
+  let stream = null, err = null;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } }) }
+  catch (e1) { try { stream = await navigator.mediaDevices.getUserMedia({ video: true }) } catch (e2) { err = e2 } } // some Android builds reject the first shape
+  if (me_.dead) { stream?.getTracks().forEach(t => t.stop()); return }
+  if (!stream) {
+    const { why, line } = await camState(err);
+    if (me_.dead) return;
+    stopScan();
+    return open([
+      h("h2", null, "Camera didn’t start"),
+      h("div", { class: "warn" }, why),
+      h("div", { class: "sub center", style: "margin-top:8px;font-family:ui-monospace,monospace" }, line),
+      h("div", { class: "two", style: "margin-top:16px" },
+        h("button", { class: "big", "data-act": "scan" }, "Try again"),
+        h("button", { class: "big ghost", "data-act": "typecode" }, "Type the code")),
+    ]);
+  }
+  me_.stream = stream;
+  const v = document.createElement("video"); v.muted = true; v.playsInline = true; v.setAttribute("playsinline", ""); v.srcObject = stream;
+  $("#scanbox")?.replaceChildren(v); // filled after mount, so ui.js never patches over it
+  try { await v.play() } catch (_) { }
+  // BarcodeDetector where it exists (Android Chrome), the vendored jsQR elsewhere (iOS Safari has none)
+  let detect = null;
+  try { if ("BarcodeDetector" in window && (await BarcodeDetector.getSupportedFormats()).includes("qr_code")) { const d = new BarcodeDetector({ formats: ["qr_code"] }); detect = async () => (await d.detect(v))[0]?.rawValue } } catch (_) { }
+  if (!detect) {
+    st("Loading the scanner…");
+    try { await import("./vendor/jsqr-1.4.0.js") } catch (_) { }
+    const jsQR = self.jsQR;
+    if (!jsQR) { stopScan(); return pairSheet("The scanner didn’t load. Type the code instead.") }
+    const c = document.createElement("canvas"), x = c.getContext("2d", { willReadFrequently: true });
+    detect = async () => {
+      if (!v.videoWidth) return null;
+      const k = Math.min(1, 640 / v.videoWidth); c.width = v.videoWidth * k | 0; c.height = v.videoHeight * k | 0;
+      x.drawImage(v, 0, 0, c.width, c.height);
+      return jsQR(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { inversionAttempts: "dontInvert" })?.data;
+    };
+  }
+  if (me_.dead) return;
+  st("Point the camera at the QR on the PC");
+  const tick = async () => {
+    if (me_.dead) return;
+    let raw = null; try { raw = await detect() } catch (_) { }
+    const m = String(raw || "").match(/\b(\d{6})\b/);
+    if (m && !me_.dead) { stopScan(); navigator.vibrate?.(40); return sendTo(m[1]) }
+    me_.t = setTimeout(tick, 200);
+  };
+  tick();
 }
 const setSt = t => { if (drop) drop.status = t; const e = $("#st"); if (e) e.textContent = t };
 
@@ -626,31 +715,77 @@ function renderPay() {
 
 /* ---------- WebRTC: runner phone -> shop PC ---------- */
 async function sendAll(dc, files, max) {
-  const CH = Math.min(max || 65536, 262144); dc.bufferedAmountLowThreshold = 1 << 20; // bigger chunks = far fewer sends; 256 KB is Chrome's cap
-  for (let i = 0; i < files.length; i++) {
+  const CH = Math.min(max || 65536, 262144), n = files.length, acks = {}, again = [], resent = new Set(); let wake = null;
+  dc.bufferedAmountLowThreshold = 1 << 20; // bigger chunks = far fewer sends; 256 KB is Chrome's cap
+  dc.onmessage = e => { // the channel runs both ways: the PC acks each file, or asks for it once more
+    let m; try { m = JSON.parse(e.data) } catch (_) { return }
+    if (m.t === "ack") acks[m.i] = !!m.ok;
+    else if (m.t === "resend" && !resent.has(m.i) && files[m.i]) { resent.add(m.i); again.push(m.i) }
+    wake?.();
+  };
+  const one = async i => {
     const { j, buf } = files[i];
-    dc.send(JSON.stringify({ t: "meta", i, n: files.length, name: j.file, size: buf.byteLength, pages: j.pages, colour: j.colour, two: j.two, copies: T(j), note: j.note, owner: nm(j.owner) }));
-    for (let o = 0; o < buf.byteLength; o += CH) { if (dc.bufferedAmount > 4 << 20) await new Promise(r => dc.onbufferedamountlow = r); dc.send(buf.slice(o, o + CH)); if (o % (CH * 32) === 0) setSt(`Sending ${i + 1}/${files.length} \u00b7 ${Math.round(o / buf.byteLength * 100)}%`) }
+    dc.send(JSON.stringify({ t: "meta", i, n, name: j.file, size: buf.byteLength, pages: j.pages, colour: j.colour, two: j.two, copies: T(j), note: j.note, owner: nm(j.owner) }));
+    for (let o = 0; o < buf.byteLength; o += CH) { if (dc.bufferedAmount > 4 << 20) await new Promise(r => dc.onbufferedamountlow = r); dc.send(buf.slice(o, o + CH)); if (o % (CH * 32) === 0) setSt(`Sending ${i + 1}/${n} · ${Math.round(o / buf.byteLength * 100)}%`) }
     dc.send(JSON.stringify({ t: "end", i }));
-  }
-  dc.send(JSON.stringify({ t: "done" })); setSt("Sent \u2713 \u00b7 tap Job done after printing");
+  };
+  try {
+    for (let i = 0; i < n; i++) await one(i);
+    for (let until = Date.now() + 25000; ;) { // wait for every ack, re-sending what the PC asks for
+      if (again.length) { const i = again.shift(); setSt(`Re-sending ${i + 1}/${n}…`); await one(i); until = Date.now() + 25000; continue }
+      const got = Object.keys(acks).length;
+      if (got >= n || Date.now() > until) break;
+      setSt(`Delivered ${Object.values(acks).filter(Boolean).length}/${n}…`);
+      await new Promise(r => { wake = r; setTimeout(r, 1000) });
+    }
+    dc.send(JSON.stringify({ t: "done" }));
+    drop?.ws?.close(); // free the room's second seat now, so the next Send to PC can join at once
+  } catch (_) { if (drop) drop.exp = 0; return setSt("Connection dropped · tap Send to PC again") }
+  const ok = files.filter((_, i) => acks[i]).length;
+  if (ok === n) return setSt(`Sent ✓ · ${n}/${n} on the PC · tap Job done after printing`);
+  if (drop) drop.exp = 0; // let Send to PC run again for what didn't land
+  setSt(`${ok}/${n} on the PC · missing: ${files.filter((_, i) => !acks[i]).map(f => f.j.file).join(", ")} · tap Send to PC again`);
 }
 async function startSender(files) {
-  const [servers, tk] = await Promise.all([ice(), api("/api/ws-ticket", { method: "POST" }).then(d => d?.ticket || "", () => "")]); let pc;
+  const [servers, tk] = await Promise.all([ice(), api("/api/ws-ticket", { method: "POST" }).then(d => d?.ticket || "", () => "")]); let pc, met = false;
   const w = new WebSocket(WSB + `/ws/d?code=${drop.code}&role=phone&t=${encodeURIComponent(tk)}`); drop.ws = w;
+  // the room only exists while the PC sits in it: no peer within 20 s means its screen is gone
+  const lone = setTimeout(() => { if (met || drop?.ws !== w) return; pairCode = ""; drop.exp = 0; w.close(); setSt("The shop PC isn’t connected · reload its screen, then tap Send to PC again") }, 20000);
   w.onmessage = async e => {
     const m = JSON.parse(e.data);
     if (m.t === "peer") {
-      if (pc) pc.close(); setSt("PC found \u00b7 connecting\u2026");
+      met = true; clearTimeout(lone);
+      if (pc) pc.close(); setSt("PC found · connecting…");
       pc = new RTCPeerConnection({ iceServers: servers }); const dc = pc.createDataChannel("f"); dc.binaryType = "arraybuffer";
       pc.onicecandidate = ev => ev.candidate && w.send(JSON.stringify({ t: "ice", c: ev.candidate }));
-      pc.onconnectionstatechange = () => { if (pc.connectionState === "failed" && drop) { drop.exp = 0; w.close(); setSt("Connection blocked \u00b7 switch to mobile data, then Share again") } }; // the PC already spent the code, so a retry needs a new one
+      pc.onconnectionstatechange = () => { if (pc.connectionState === "failed" && drop) { drop.exp = 0; w.close(); setSt("Connection blocked · switch to mobile data, then tap Send to PC again") } };
       dc.onopen = () => sendAll(dc, files, pc.sctp?.maxMessageSize); await pc.setLocalDescription(await pc.createOffer()); w.send(JSON.stringify({ t: "sdp", d: pc.localDescription }));
     } else if (m.t === "sdp" && pc) await pc.setRemoteDescription(m.d);
     else if (m.t === "ice" && pc) try { await pc.addIceCandidate(m.c) } catch (_) { }
     else if (m.t === "left") setSt("PC disconnected");
   };
-  w.onerror = () => setSt("Couldn\u2019t reach server"); w.onopen = () => setSt("Waiting for the PC\u2026");
+  w.onerror = () => { clearTimeout(lone); setSt("Couldn’t reach the server · tap Send to PC again") };
+  w.onclose = e => { clearTimeout(lone); if (!met && drop?.ws === w && e.code !== 1000 && e.code !== 1005) setSt("The server refused the connection · scan the PC again") };
+  w.onopen = () => setSt("Waiting for the PC…");
+}
+// adopt the PC's code for the whole run, then stream. Reused for later jobs without a second scan.
+async function sendTo(code) {
+  if (sending) return;
+  sending = true;
+  try {
+    if (drop?.ws) { drop.ws.close(); drop = null }
+    toast("Preparing files…");
+    const files = [], missing = [];
+    await Promise.all(myRun().map(async x => { if (isOrder(x)) return; const r = x.hasfile ? await getFile(x.id) : null, buf = r && await r.arrayBuffer().catch(() => null); buf ? files.push({ j: x, buf }) : missing.push(x.file) })); // parallel: ready after the slowest file, not the sum
+    if (!files.length) { close(); return toast("No files left to send. Ask owners to repost.") }
+    let err = "";
+    const d = await api("/api/drops", { method: "POST", json: { ids: files.map(f => f.j.id), pair: code } }).catch(e => { err = e.message; return null });
+    if (!d) { pairCode = ""; return pairSheet(err || "Couldn’t pair with the PC. Scan it again.") }
+    pairCode = code;
+    drop = { code: d.code, exp: d.exp, ids: myRun().map(x => x.id).sort(), status: "Waiting for the PC…" };
+    startSender(files); statusSheet();
+    if (missing.length) toast("Skipped, file expired: " + missing.join(", "));
+  } finally { sending = false }
 }
 
 /* ---------- actions ---------- */
@@ -729,20 +864,14 @@ document.addEventListener("click", async e => {
     return;
   }
   if (a === "share") {
-    // a live code is only reusable when it already covers the whole run. A job taken after sharing was
-    // never sent, and finishing the run still marks every taken job printed — so share again instead.
-    if (codeCovers(myRun())) return codeSheet();
-    if (drop?.ws) { drop.ws.close(); drop = null }
-    toast("Preparing files\u2026");
-    const files = [], missing = [];
-    await Promise.all(myRun().map(async x => { if (isOrder(x)) return; const r = x.hasfile ? await getFile(x.id) : null, buf = r && await r.arrayBuffer().catch(() => null); buf ? files.push({ j: x, buf }) : missing.push(x.file) })); // parallel: the code shows after the slowest file, not the sum
-    if (!files.length) return toast("No files left to send. Ask owners to repost.");
-    const d = await run(() => api("/api/drops", { method: "POST", json: { ids: files.map(f => f.j.id) } })); if (!d) return;
-    drop = { code: d.code, exp: d.exp, ids: myRun().map(x => x.id).sort(), status: "Waiting for the PC\u2026" };
-    startSender(files); codeSheet();
-    if (missing.length) toast("Skipped, file expired: " + missing.join(", "));
-    return;
+    // a live pairing is only reusable when it already covers the whole run. A job taken after sending was
+    // never sent, and finishing the run still marks every taken job printed, so send again instead.
+    if (codeCovers(myRun())) return statusSheet();
+    return pairCode ? sendTo(pairCode) : pairSheet();
   }
+  if (a === "scan") return scanSheet();
+  if (a === "typecode") { stopScan(); return typeSheet() }
+  if (a === "paircode") { const c = ($("#pcode")?.value || "").replace(/\D/g, ""); return c.length === 6 ? sendTo(c) : toast("Enter the 6 digits shown on the PC") }
   if (a === "cancelask") return open([
     h("h2", null, "Cancel this run?"), h("div", { class: "sub" }, "Jobs go back to the group feed. Owners are told."),
     h("div", { class: "two", style: "margin-top:16px" }, h("button", { class: "big ghost", "data-act": "close" }, "Keep run"), h("button", { class: "big", style: "background:var(--urgent);color:#fff", "data-act": "cancel" }, "Cancel run"))]);
