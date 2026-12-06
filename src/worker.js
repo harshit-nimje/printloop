@@ -1,6 +1,6 @@
 // PrintLoop API v3.5: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
 import { ITEMS, L, T, bill, cost as costOf } from "../pages/core.js";
-const VER = "3.5.0";
+const VER = "3.6.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -20,6 +20,7 @@ export class Hub {
   constructor(state) { this.s = state }
   async fetch(req) {
     const u = new URL(req.url);
+    if (u.pathname === "/count") return new Response(String(this.s.getWebSockets("d").length)); // sockets in this room, PC included
     if (u.pathname === "/ping") { const m = await req.text(); for (const w of this.s.getWebSockets()) try { w.send(m) } catch { } return new Response("ok") }
     if (req.headers.get("Upgrade") !== "websocket") return new Response("ws only", { status: 426 });
     const k = u.searchParams.get("k") === "d" ? "d" : "g";
@@ -275,6 +276,26 @@ export default {
         return J({ ticket, exp });
       }
 
+      // The shop PC has no account, so both pair routes sit above the sign-in wall. POST reserves a code for the
+      // PC to show; the runner's phone adopts it later through /api/drops {pair}. GET only says how many sockets
+      // are in the room (PC included), so the PC can tell "no phone yet" from "phone joined, link not up".
+      if (p === "/api/pair" && req.method === "POST") {
+        if (await limit("pair:" + ip, 30, 3600000)) return J({ error: "Too many codes from this network. Try again later." }, 429, { "retry-after": "600" });
+        await env.DB.prepare("DELETE FROM drops WHERE exp<=?").bind(now).run();
+        for (let i = 0; i < 8; i++) {
+          const c = num(), exp = now + 600000;
+          if ((await env.DB.prepare("INSERT OR IGNORE INTO drops(code,uid,gid,exp) VALUES(?,NULL,NULL,?)").bind(c, exp).run()).meta.changes) return J({ code: c, exp });
+        }
+        return J({ error: "Try again" }, 503);
+      }
+      if (p === "/api/pair" && req.method === "GET") {
+        if (await limit("pairq:" + ip, 3000, 3600000)) return J({ error: "Too many requests." }, 429);
+        const code = url.searchParams.get("code") || "";
+        const d = /^\d{6}$/.test(code) ? await env.DB.prepare("SELECT exp FROM drops WHERE code=? AND exp>?").bind(code, now).first() : null;
+        if (!d) return J({ peers: 0, exp: 0 }); // unknown and expired look the same: no way to probe which codes exist
+        let peers = 0; try { peers = +(await (await hub("d:" + code).fetch("https://h/count")).text()) || 0 } catch { }
+        return J({ peers, exp: d.exp });
+      }
       if (p === "/ws/d") {
         const code = url.searchParams.get("code") || "", role = url.searchParams.get("role");
         // wrong guesses are counted against the code that was typed, not against the IP: a whole college
@@ -388,16 +409,25 @@ export default {
         return J({ id });
       }
       if (p === "/api/drops" && req.method === "POST") {
-        const ids = ((await req.json()).ids || []).slice(0, 25);
+        const body = await req.json().catch(() => ({})), pair = body.pair ?? null, ids = (body.ids || []).slice(0, 25);
         if (!ids.length) return J({ error: "No jobs in your run" }, 400);
         const rs = (await env.DB.prepare(`SELECT id,owner,file FROM jobs WHERE gid=? AND runner=? AND status='taken' AND id IN (${ids.map(() => "?").join(",")})`).bind(gid, me.id, ...ids).all()).results;
         if (!rs.length) return J({ error: "No jobs in your run" }, 400);
         await env.DB.prepare("DELETE FROM drops WHERE exp<=?").bind(now).run();
-        let code = null;
-        for (let i = 0; i < 8 && !code; i++) { const c = num(); const r = await env.DB.prepare("INSERT OR IGNORE INTO drops(code,uid,gid,exp) VALUES(?,?,?,?)").bind(c, me.id, gid, now + 300000).run(); if (r.meta.changes) code = c }
-        if (!code) return J({ error: "Try again" }, 503);
+        let code = null, exp = now + 300000;
+        if (pair != null) {
+          // adopt the code the shop PC is showing. One statement: it is free (uid NULL) or already this runner's
+          // (a second send to the same PC), and still alive. Anything else is somebody else's, or dead.
+          exp = now + 600000;
+          if (!/^\d{6}$/.test(String(pair)) || !(await env.DB.prepare("UPDATE drops SET uid=?,gid=?,exp=? WHERE code=? AND (uid IS NULL OR uid=?) AND exp>?").bind(me.id, gid, exp, String(pair), me.id, now).run()).meta.changes)
+            return J({ error: "That PC code expired or belongs to another runner. Look at the PC screen for the current code." }, 409);
+          code = String(pair);
+        } else {
+          for (let i = 0; i < 8 && !code; i++) { const c = num(); const r = await env.DB.prepare("INSERT OR IGNORE INTO drops(code,uid,gid,exp) VALUES(?,?,?,?)").bind(c, me.id, gid, exp).run(); if (r.meta.changes) code = c }
+          if (!code) return J({ error: "Try again" }, 503);
+        }
         for (const r of rs) { await env.DB.prepare("UPDATE jobs SET sent=1 WHERE id=?").bind(r.id).run(); ping(gid, { k: "printing", id: r.id, owner: r.owner, file: r.file, actor: me.id }) }
-        return J({ code, exp: now + 300000 });
+        return J({ code, exp });
       }
       // file bytes: owner, runner, or any classmate (so the file can be previewed before it is accepted)
       let m;

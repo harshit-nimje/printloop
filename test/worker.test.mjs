@@ -550,3 +550,78 @@ test("a finished run leaves the feed after 24h, and only then", { skip }, async 
   const lb2 = await json(await req(api, api.ctx, "/api/leaderboard", { token: a }));
   assert.equal(lb2.rows.find(r => r.name === "Riya").carried, 1, "history is kept after the feed forgets");
 });
+
+/* ---- shop PC pairing: the PC reserves the code, the runner's phone adopts it ---- */
+const runner = async api => {
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id } = await postJob(api, a);
+  await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
+  return { a, b, id };
+};
+const reserve = api => req(api, api.ctx, "/api/pair", { method: "POST" });
+
+test("pair: the shop PC reserves a code with no account", { skip }, async () => {
+  const api = await load();
+  const r = await json(await reserve(api));
+  assert.equal(r.status, 200);
+  assert.match(r.code, /^\d{6}$/);
+  assert.ok(r.exp > Date.now() + 9 * 60000 && r.exp <= Date.now() + 10 * 60000 + 1000, "10 minutes");
+  const row = api.db.prepare("SELECT uid,gid FROM drops WHERE code=?").get(r.code);
+  assert.deepEqual({ ...row }, { uid: null, gid: null }, "nobody owns it yet");
+  // an unowned code is not a phone's to join, and the PC role does work
+  assert.equal((await req(api, api.ctx, `/ws/d?code=${r.code}&role=pc`)).status, 200);
+});
+
+test("pair: a runner adopts the code once, the same runner again, and a different runner is refused", { skip }, async () => {
+  const api = await load();
+  const { a, b, id } = await runner(api);
+  const { code } = await json(await reserve(api));
+  const adopt = (token, pair = code) => req(api, api.ctx, "/api/drops", { method: "POST", token, body: { ids: [id], pair } });
+  const first = await json(await adopt(b));
+  assert.equal(first.status, 200);
+  assert.equal(first.code, code, "the phone adopts the PC's code, it does not mint its own");
+  assert.equal(api.db.prepare("SELECT uid FROM drops WHERE code=?").get(code).uid > "", true);
+  // the same runner can send again without a second scan
+  assert.equal((await adopt(b)).status, 200);
+  // a different runner cannot take over a claimed PC
+  const c = await signup(api, "c@student.sfit.ac.in", { name: "Kabir", upi: "kabir@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id: id2 } = await postJob(api, a);
+  await req(api, api.ctx, `/api/jobs/${id2}/take`, { method: "POST", token: c, body: {} });
+  const steal = await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: c, body: { ids: [id2], pair: code } }));
+  assert.equal(steal.status, 409);
+  assert.match(steal.error, /expired|another runner/);
+  assert.equal(api.db.prepare("SELECT used FROM drops WHERE code=?").get(code).used, 0);
+});
+
+test("pair: unknown, malformed and expired codes are 409, and a failed adopt does not mark jobs sent", { skip }, async () => {
+  const api = await load();
+  const { b, id } = await runner(api);
+  const go = pair => req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id], pair } });
+  assert.equal((await go("123456")).status, 409);
+  assert.equal((await go("12ab56")).status, 409);
+  const { code } = await json(await reserve(api));
+  api.db.prepare("UPDATE drops SET exp=? WHERE code=?").run(Date.now() - 1000, code);
+  assert.equal((await go(code)).status, 409, "an expired code cannot be adopted");
+  assert.equal(api.db.prepare("SELECT sent FROM jobs WHERE id=?").get(id).sent, 0);
+  // no pair at all still mints a code, as before
+  assert.match((await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id] } }))).code, /^\d{6}$/);
+});
+
+test("pair: the phone joins an adopted room, GET reports the room, and both routes are public and limited", { skip }, async () => {
+  const api = await load();
+  const { b, id } = await runner(api);
+  const { code } = await json(await reserve(api));
+  const q = await json(await req(api, api.ctx, `/api/pair?code=${code}`));
+  assert.equal(q.status, 200);
+  assert.equal(q.peers, 0, "the stub room is empty");
+  assert.ok(q.exp > Date.now());
+  const none = await json(await req(api, api.ctx, "/api/pair?code=000000"));
+  assert.deepEqual([none.peers, none.exp], [0, 0], "an unknown code looks like an empty one");
+  await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id], pair: code } });
+  assert.equal((await req(api, api.ctx, `/ws/d?code=${code}&role=phone`, { token: b })).status, 200, "the adopting runner can join");
+  // the reserve route is rate limited per IP
+  const ip = { "cf-connecting-ip": "198.51.100.7" };
+  let last = 200; for (let i = 0; i < 32; i++) last = (await req(api, api.ctx, "/api/pair", { method: "POST", headers: ip })).status;
+  assert.equal(last, 429);
+});
