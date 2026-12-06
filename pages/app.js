@@ -402,11 +402,12 @@ async function openScanner() {
   ]);
 }
 
-function failCam(msg) {
+function failCam(msg, diag) {
   stopCam();
   open([
     h("h2", null, "Camera"),
     h("div", { class: "sub" }, msg),
+    diag ? h("div", { class: "sub", style: "font-family:ui-monospace,SFMono-Regular,monospace;font-size:11px;opacity:.65;margin-top:8px;text-align:center" }, diag) : null,
     h("button", { class: "big", style: "margin-top:16px", "data-act": "scanstart" }, "Try again"),
     h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "scantype" }, "Type the code instead"),
   ]);
@@ -421,23 +422,28 @@ async function startScan() {
   ]);
   sh.addEventListener("close", stopCam, { once: true });
 
-  if (!window.isSecureContext) return failCam("The camera only works on an https:// link. Open the site on its https address, or type the six digits.");
-  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return failCam("This browser has no camera API. Type the six digits instead.");
-
+  // ask first, explain later: a guard that returns early is a site the browser never sees request a camera
   let stream = null, why = "";
-  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } }) }
-  catch (e1) {
-    why = (e1 && e1.name) || "";
-    // some phones reject the facing/ideal shape: ask again for any camera before giving up
-    try { stream = await navigator.mediaDevices.getUserMedia({ video: true }) } catch (e2) { why = (e2 && e2.name) || why }
+  const md = navigator.mediaDevices;
+  if (md && md.getUserMedia) {
+    try { stream = await md.getUserMedia({ video: { facingMode: { ideal: "environment" } } }) }
+    catch (e1) {
+      why = (e1 && e1.name) || "";
+      // some phones reject the facing/ideal shape: ask again for any camera before giving up
+      try { stream = await md.getUserMedia({ video: true }) } catch (e2) { why = (e2 && e2.name) || why }
+    }
   }
   if (!stream) {
     let state = "";
     try { state = (await navigator.permissions.query({ name: "camera" })).state } catch (_) { }
+    const diag = `https:${window.isSecureContext ? "yes" : "no"} \u00b7 camera API:${md && md.getUserMedia ? "yes" : "no"} \u00b7 permission:${state || "?"}`;
+    if (!(md && md.getUserMedia)) return failCam(window.isSecureContext
+      ? "This browser didn\u2019t expose a camera here \u2014 some in-app browsers block it. Open the site in Chrome, or type the digits."
+      : "The camera needs an https:// link. Open the site on its https address, or type the digits.", diag);
     if (why === "NotAllowedError") return failCam(state === "denied"
       ? "This site is blocked from the camera in your browser settings. Tap the padlock in the address bar \u2192 Camera \u2192 Allow, then Try again."
-      : "The camera prompt was dismissed. Tap Try again and choose Allow.");
-    return failCam(`The camera didn\u2019t start${why ? " (" + why + ")" : ""}. Type the six digits instead.`);
+      : "The camera prompt was dismissed. Tap Try again and choose Allow.", diag);
+    return failCam(`The camera didn\u2019t start${why ? " (" + why + ")" : ""}. Type the digits instead.`, diag);
   }
   cam = stream;
   if (!sh.open) return stopCam();
@@ -769,9 +775,11 @@ async function sendAll(dc, files, max) {
 async function startSender(files) {
   const [servers, tk] = await Promise.all([ice(), api("/api/ws-ticket", { method: "POST" }).then(d => d?.ticket || "", () => "")]); let pc;
   const w = new WebSocket(WSB + `/ws/d?code=${drop.code}&role=phone&t=${encodeURIComponent(tk)}`); drop.ws = w;
+  const noPeer = setTimeout(() => setSt("The shop PC isn\u2019t connected \u00b7 reload its screen"), 20000);
   w.onmessage = async e => {
     const m = JSON.parse(e.data);
     if (m.t === "peer") {
+      clearTimeout(noPeer);
       if (pc) pc.close(); setSt("PC found \u00b7 connecting\u2026");
       pc = new RTCPeerConnection({ iceServers: servers }); const dc = pc.createDataChannel("f"); dc.binaryType = "arraybuffer";
       pc.onicecandidate = ev => ev.candidate && w.send(JSON.stringify({ t: "ice", c: ev.candidate }));

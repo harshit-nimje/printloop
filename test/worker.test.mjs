@@ -443,6 +443,11 @@ test("the shop PC reserves a code and the phone adopts it", { skip }, async () =
   assert.match(String(p1.code), /^\d{6}$/);
   assert.equal(api.db.prepare("SELECT uid FROM drops WHERE code=?").get(p1.code).uid, null, "reserved, not owned");
 
+  // the PC can ask how many devices are in the room (the harness's DO stub answers "ok", so 0)
+  const room = await json(await req(api, api.ctx, `/api/pair?code=${p1.code}`));
+  assert.equal(room.status, 200);
+  assert.equal(typeof room.peers, "number");
+
   // the PC can open its socket on that code straight away
   assert.equal((await req(api, api.ctx, `/ws/d?code=${p1.code}&role=pc`)).status, 200);
 
