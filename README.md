@@ -1,95 +1,165 @@
-# PrintLoop v2.2
+<div align="center">
 
-Print pooling for one college class. Post a file, a classmate carries it to the xerox, everyone
-collects and pays them directly over UPI or cash. No money passes through PrintLoop.
+# PrintLoop
 
-- **Frontend** — Cloudflare Pages, `pages/`, no build step, installable PWA.
-- **Backend** — one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime and WebRTC signalling).
+**Print pooling for one college class.**
+Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
+or cash. No money passes through PrintLoop.
 
-## What's new in 2.2 — sign in with the college Google account
+![version](https://img.shields.io/badge/version-3.5-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-51%20passing-1B7F4B?style=flat-square)
+![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
+![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
-No mail, no code to type, one tap. `/api/auth/google/start` sends you to Google with PKCE, Google
-sends you back to `/api/auth/google/callback`, and the server reads the `sub`/`email` claims off the
-ID token it got straight from Google over TLS. A `#login=` one-time code (120 s, single use) carries
-the session back to the page, so a 1-year session token never appears in a URL.
+</div>
 
-- Refuses anything outside `@student.sfit.ac.in`, unverified addresses, a tampered `aud`, a replayed
-  `state`, and a `return` URL pointing at someone else's site.
-- Accounts are keyed on the stable `sub` claim, not the email, so a recycled address can't take over
-  an account.
-- **Email codes still work** and are used automatically when `GOOGLE_CLIENT_ID` is empty — your
-  current deployment keeps running while you set up the OAuth client.
+---
 
-### Who is in which class
+| | |
+|---|---|
+| **Frontend** | Cloudflare Pages, `pages/`, no build step, installable PWA |
+| **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
+| **Money** | none of it touches the server — the owner pays the runner directly |
+| **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
 
-A class is not a dropdown. `/api/profile` checks `roster(email, gid)` first, and without a roster row
-a student picks a class once and cannot change it — otherwise any college account could join any
-class and read that class's files. `migrate-v2.4.sql` seeds the roster from everyone already joined,
-so nobody is locked out. To add or move someone:
+## What's new in 3.5
 
-```bash
-npx wrangler d1 execute printloop --remote --command "INSERT OR REPLACE INTO roster(email,gid) VALUES('name@student.sfit.ac.in','SE-COMP-A')"
+**The shop PC now shows a QR instead of waiting for a code to be typed.**
+
+- The PC reserves a code when it loads (`POST /api/pair`, no account needed) and draws it as a QR.
+- On the phone, **Share all files to PC** offers two ways: scan that QR with the camera
+  (`BarcodeDetector`), or show your own code for the PC to type. The scan path adopts the PC's code
+  with a single conditional `UPDATE`, so two phones can't claim the same QR.
+- Phones without a camera API — iOS Safari, most desktops — fall back to typing the six digits.
+
+**The PC can print with copies and pages already applied.**
+
+- Per file: pick copies (1–10) and a page range (`1-3,5`); both are baked into a fresh PDF with
+  pdf-lib before the dialog opens, then printed from a hidden iframe.
+- **Print all** merges every received file into one job, in order, with each file's own settings.
+- Colour and duplex **cannot** be set by a web page — that's the printer driver. The sheet says so
+  and the operator sets them in the dialog.
+
+**Also in this release**
+
+- **A class is not a dropdown.** Membership is checked against `roster(email, gid)`; without a roster
+  row a student picks a class once and can't change it. An admin adds or moves anyone with one SQL
+  line (below).
+- **Email codes can't open a Google account.** `/api/verify` refuses an account that already has a
+  `google_sub`, matching the rule the Google path already enforced.
+- **Session tokens stay out of URLs.** `?t=` now accepts only a `wt_` socket ticket, and only on
+  `/ws/*`.
+- **`/api/ice` is hardened.** Still public (the shop PC has no account) but rate limited, and it
+  reuses one TURN credential set for 10 minutes per isolate instead of minting on demand.
+- **`pages/_headers`** ships nosniff, frame denial, no-referrer and a permissions policy. A full CSP
+  is in the file, commented, with the exact line to enable after one browser check.
+
+## The flow
+
+1. **Sign in** with the `@student.sfit.ac.in` Google account → name, UPI, branch, year, div. No mail,
+   no code to type, device stays signed in for a year.
+2. **Post a file** — stored in KV, auto-deleted after 48 h and the moment everyone has paid.
+3. **Anyone in the class can preview** a posted file before taking it.
+4. **A runner takes jobs** (atomic claim, no double-take, Rs 200 cap) and taps *Share all files to PC*.
+5. **Pair with the shop PC** — scan the QR on the shop screen, or show your six digits. Files stream
+   phone → PC over WebRTC; the server only relays the handshake.
+6. **The PC prints** — copies and page ranges baked in, one merged job for everything.
+7. **Shop tab** — add sheets and header pages to the cart; the bar above the dock sends the order to
+   the group, priced on the server from the same item list the page renders.
+8. **A claim is a loan, not a deed** — 30 minutes to finish, 30 more to hand over, then the job goes
+   back to the group. A job someone has already paid on is never reopened.
+9. **Job done → Received → Pay** with UPI (opens the app, confirm unlocks after returning) or cash.
+
+## What each person sees
+
+**A student posting work**
+- One tap from the feed, preview before anyone accepts, live status, a receipt when it's paid.
+
+**A runner heading to the xerox**
+- A run page that shows every job, the pages and the money they're fronting against the Rs 200 cap.
+- One batch call per action instead of one request per job.
+- The 30-minute clock is visible on every card, turning urgent under five minutes.
+
+**The shop PC (`/#shop`)**
+- No account, no typing: a QR on screen, then files arrive with the owner, pages, copies and colour
+  printed on each card.
+- Print controls per file, and a "next runner" reset that clears everything after 10 minutes.
+
+**Everyone**
+- **Tools** (10, all client-side): fit on sheet, merge, pick pages, remove pages, rotate, page
+  numbers, watermark, images → PDF, clean scan, passport photos.
+- **Leaderboard** — pages carried and money collected, per classmate.
+
+## Money rules
+
+One source: `bill()` in `pages/core.js`, imported by `src/worker.js`, so the screen and the recorded
+amount cannot drift.
+
+| | |
+|---|---|
+| Original print | Rs 2/page B&W, Rs 8/page colour |
+| Extra copies and +1s | Rs 2/page B&W, Rs 8 colour (one side = one page) |
+| Runner fee | Rs 3, charged to the owner only |
+| Shop order | the cart total, priced on the server from `ITEMS` in `pages/core.js` |
+
+## API
+
+| Route | What it does |
+|---|---|
+| `GET /api/config` | version, sign-in mode, branches/years/divisions, limits |
+| `GET /api/health` | checks D1, KV and the Durable Object in one call |
+| `POST /api/auth/google/start` · `/callback` · `POST /api/auth/exchange` | college Google sign-in with PKCE, single-use handoff code |
+| `POST /api/otp` · `POST /api/verify` | email-code fallback (Brevo → Gmail API → Mailjet) |
+| `PUT /api/profile` | name, UPI, class — checked against the roster |
+| `GET /api/state` · `GET /api/leaderboard` | the feed (LIMIT 300) and the totals |
+| `POST /api/jobs` · `POST /api/jobs/batch` | post a file or a shop order; take/release/printed in one call |
+| `GET /api/jobs/:id/file` | group-scoped read, which is what makes preview-before-accept possible |
+| `POST /api/pair` | a shop PC reserves a code to show as a QR (no account) |
+| `POST /api/drops` | the runner shares a run, adopting the PC's code if it scanned one |
+| `POST /api/ws-ticket` | 2-minute ticket so the session token never sits in a socket URL |
+| `GET /api/ice` | STUN, plus TURN credentials when configured |
+| `POST /api/logout` | deletes the session row |
+| `POST /api/ai` | kept from the earlier Tools build; the current tools page doesn't call it |
+
+Uploads are sniffed by magic bytes — a renamed `.exe` is refused with 415. A PDF's page count is
+also read on the server, so a 100-page file can't be posted as `pages: 1`.
+
+## Architecture
+
+```
+src/worker.js        the whole API: auth, groups, jobs, files, realtime, TURN
+schema.sql           tables (idempotent) — run on a fresh database
+migrate-v2.2/3/4.sql one-off upgrades for an existing database
+pages/index.html     shell + CSS
+pages/ui.js          ~60-line patch-in-place renderer (h / patch / mount / list)
+pages/app.js         feed, sheets, run, QR scanner, checkout
+pages/core.js        pure rules — imported by the browser *and* the worker
+pages/pdf.js         pdf-lib loader, shared by Tools and the shop PC's print button
+pages/shop.js        the shop PC end (loads only on #shop)
+pages/tools.js       the 10 PDF tools (loads on first use)
+pages/preview.js     Word/Excel/CSV/text preview (mammoth + SheetJS on first use)
+pages/vendor/        qrcode-generator 2.0.4, vendored (MIT)
+pages/_headers       security headers for Pages
+pages/sw.js          app shell cache
 ```
 
-An account that has signed in with Google cannot be opened with an email code — the same rule the
-Google path already applied to a recycled address. A student whose Google account breaks has to be
-unlinked by the admin.
+Nothing is bundled. The browser loads `core.js`, `ui.js` and `app.js` (≈29 KB gzipped) and pulls
+`shop.js`, `tools.js`, `preview.js` and `pdf.js` only when they're used.
 
-### Why not just "no auth"?
+## Security model
 
-The server needs one fact it can check. Without it, the first visitor becomes an account and anyone
-can post as anyone — and the runner fronts up to Rs 200 of their own money, so "who took my job" has
-to have an answer. Google is the cheapest way to get that answer without sending mail.
+- **Identity** — Google SSO with PKCE; the ID token is read straight from Google's token endpoint
+  over TLS. Accounts are keyed on the stable `sub`, not the email, so a recycled address can't take
+  over an account. Email codes remain a fallback but cannot open a Google-linked account.
+- **Membership** — `roster(email, gid)`. The roster decides; without a row, a class is chosen once.
+- **Sessions** — 1 year, revocable with `POST /api/logout`, never accepted in a URL.
+- **Files** — group-scoped, magic-byte sniffed, 48 h TTL, deleted on payment.
+- **Transfers** — a 6-digit code with two roles only (the runner's signed-in phone, and one shop PC
+  with three tries), a 10-minute life, and an atomic claim.
+- **Abuse** — rate limits keyed per address where a campus NAT would otherwise lock the class out.
 
-## What's new in 2.1
-
-The 2.0 frontend rebuilt the whole feed with `innerHTML` on every event, so every tap replayed the
-enter animation on every card, dropped the scroll position and threw away focus. 2.1 replaces that
-with a small patch-in-place renderer (`pages/ui.js`): only the node that changed is touched.
-
-- **No re-render jitter.** Tapping + / − updates one number node. Nothing re-animates, nothing moves, scroll stays put.
-- **Panels slide** in and out instead of popping; the sheet closes with a transition; both keep their scroll.
-- **Sheets update in place**, so the note you are typing survives a chip tap.
-- **Document preview** — an eye on every card, a Preview button in the run page, in the Add sheet, and on every PDF-tools result. Rendered in an in-app overlay, not a popup tab.
-- **One round trip per run** — taking, releasing and finishing a run are single batch calls instead of one request per job.
-- Tabular numbers everywhere, so counts and prices don't shift the layout as they change.
-- Service worker answers from cache instantly and refreshes in the background; a navigation still prefers the network.
-
-## What's new in the API
-
-- `POST /api/jobs/batch` — `{act: "take"|"release"|"printed", ids: []}` → `{done, failed}`.
-- `POST /api/ws-ticket` — a 2-minute ticket, so the 30-day session token never sits in a WebSocket URL or in CF logs.
-- `GET /api/health` — checks D1, KV and the Durable Object in one call. Hit this right after deploying.
-- `GET /api/jobs/:id/file` — readable by any member of the group, which is what makes preview-before-accept possible. Runner and owner are no longer the only ones.
-- `POST /api/ai` — the Tools → AI edit route, now actually implemented (needs `GEMINI_KEY`).
-- `POST /api/logout` — deletes the session row, so a signed-out device (or a copied token) stops working.
-- Uploads are sniffed by magic bytes; a renamed `.exe` is refused with 415.
-
-### Bugs fixed
-
-| Was | Now |
-| --- | --- |
-| Two classmates tapping + at once lost one update (read-modify-write) | Compare-and-swap retry on `wants` |
-| The Rs 200 run cap was checked before the claim, not with it | Cap check and claim in one `UPDATE` |
-| AI edit called a route that did not exist (404) | Implemented, rate-limited to 20/hour/user |
-| `prev` opened a blank popup window then navigated it | In-app preview overlay |
-| Preview impossible before accepting a job | Group-scoped file read |
-| Every WebSocket message triggered a full `/api/state` + full DOM rebuild | 260 ms debounce, abortable fetch, patched DOM |
-| Token in the WebSocket URL | 2-minute ticket |
-| `hasfile` jobs could carry any file type | Magic-byte check |
-| `state` returned an unbounded job list | `LIMIT 300` |
-| Shop PC's "Clear files" button showed while `hidden` | `[hidden]{display:none!important}` |
-| Sheet reopened while closing could close itself | Close timer cleared on open |
-| Page count trusted from the app (a 100-page file sent as `pages: 1`) | The server counts `/Type /Page` in PDFs ≤ 8 MB and never goes below the app's number |
-| Every WebSocket ticket was a KV write, against a 1,000/day free tier | Tickets are 2-minute `sessions` rows in D1, scoped to `/ws/*` |
-| Any `role` other than `phone`/`pc` joined a transfer room unauthenticated, code unspent | Two roles only; unknown roles are refused and the PC's 3 tries are claimed atomically |
-| 20 sign-in codes per hour for a whole campus behind one NAT | Per-address limit, wide per-IP budget |
-| 12 wrong codes from one campus IP blocked every runner for 5 minutes | Wrong guesses are counted against the code, not the IP |
-| A recycled email relinked a Google account | Link by email only when `google_sub IS NULL`, and say why when it is refused |
-| Jobs taken after sharing never reached the PC, then finished as printed | A code is reused only while it covers the whole run |
-| A signed-out device kept a working token for a year | `POST /api/logout` deletes the session row |
-| CDN scripts ran without integrity checks | SRI hashes on mammoth, SheetJS and pdf-lib |
-| `fails` table was created, cleaned, and never written | Removed |
+`wrangler.toml` keeps `DEV_OTP = "0"`; `REQUIRE_HD = "0"` accepts any Google account on the college
+domain, set it to `"1"` if SFIT runs Workspace and you want only Google-hosted accounts.
 
 ## Deploy (about 10 minutes)
 
@@ -102,140 +172,125 @@ npx wrangler d1 create printloop            # copy database_id into wrangler.tom
 npx wrangler d1 execute printloop --remote --file=schema.sql
 npx wrangler kv namespace create FILES      # copy id into wrangler.toml
 
-# 2. sign in with Google (no mail at all)
+# 2. sign in with Google
 #    console.cloud.google.com -> APIs & Services -> Credentials -> Create OAuth client ID -> Web application
 #    Authorised redirect URI:  https://printloop-api.<you>.workers.dev/api/auth/google/callback
-#    then put the client id in wrangler.toml (GOOGLE_CLIENT_ID) and:
 npx wrangler secret put GOOGLE_CLIENT_SECRET
 
-# 3. optional: Tools -> AI edit
-npx wrangler secret put GEMINI_KEY
-
+# 3. optional: TURN relay for wifi that blocks peer-to-peer (see below)
 # 4. deploy the API
 npx wrangler deploy                         # prints https://printloop-api.<you>.workers.dev
 curl https://printloop-api.<you>.workers.dev/api/health   # {"ok":true,"d1":true,"kv":true,"do":true}
 
-# 5. point the site at it
+# 5. point the site at it, then deploy the site
 #    edit pages/config.js -> API: "https://printloop-api.<you>.workers.dev"
-npx wrangler pages deploy pages --project-name printloop   # gives https://printloop.pages.dev
+npx wrangler pages deploy pages --project-name printloop
 
 # 6. lock CORS to your Pages URL, then redeploy the API
 #    wrangler.toml -> ALLOW_ORIGIN = "https://printloop.pages.dev"
 npx wrangler deploy
 ```
 
-No OAuth client yet? Leave `GOOGLE_CLIENT_ID` empty and the app serves the emailed-code screen
-instead (set `BREVO_API_KEY` + `MAIL_FROM`, or `DEV_OTP = "1"` to see the code as a toast). Turn
-`DEV_OTP` back to `"0"` before real use.
+Merging to `main` runs the tests and then deploys both halves automatically (`.github/workflows/deploy.yml`).
 
-With Google on, the sign-in screen still offers "Use an email code instead". Codes go out through
-Brevo first (~300/day free), then the Gmail API (~500/day free), then Mailjet (~200/day free): each
-one is tried only when the one before fails or hits its cap. A sender with no secrets is skipped.
-
-Mailjet: make a free account, verify the `MAIL_FROM` address as a sender, then
-`npx wrangler secret put MJ_KEY` and `MJ_SECRET` with the API key and secret key.
-
-To set up Gmail sending:
-
-1. Make a PrintLoop Gmail account. In the Google Cloud project, enable the Gmail API and add the
-   `https://www.googleapis.com/auth/gmail.send` scope to the OAuth consent screen. Keep the app
-   **In production**: in Testing mode, refresh tokens die after 7 days.
-2. Add `https://developers.google.com/oauthplayground` as a redirect URI on the OAuth client.
-3. In the [OAuth Playground](https://developers.google.com/oauthplayground), tick "Use your own
-   OAuth credentials", authorize `gmail.send` while signed in as the PrintLoop Gmail account, and
-   exchange the code for tokens.
-4. `npx wrangler secret put GMAIL_REFRESH_TOKEN` with the refresh token. The sign-in client is
-   reused; set `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` only if you made a separate client.
-
-Google does not need a Workspace tenant: students can create a Google account on their college
-address once and Google verifies it. If SFIT *does* run Workspace, set `REQUIRE_HD = "1"` and only
-accounts Google itself hosts for the college are accepted.
-
-**Upgrading an existing database**
+### Upgrading an existing database
 
 ```bash
-npx wrangler d1 execute printloop --remote --file=schema.sql      # adds `rl`, safe to re-run
-npx wrangler d1 execute printloop --remote --file=migrate-v2.2.sql # adds users.google_sub, run once
-npx wrangler d1 execute printloop --remote --file=migrate-v2.3.sql # adds jobs.lease, run once
-npx wrangler d1 execute printloop --remote --file=migrate-v2.4.sql # adds roster, run once
+npx wrangler d1 execute printloop --remote --file=schema.sql       # adds new tables, safe to re-run
+npx wrangler d1 execute printloop --remote --file=migrate-v2.2.sql # users.google_sub, run once
+npx wrangler d1 execute printloop --remote --file=migrate-v2.3.sql # jobs.lease, run once
+npx wrangler d1 execute printloop --remote --file=migrate-v2.4.sql # roster, run once
 ```
 
-`migrate-v2.2.sql` is the only non-idempotent file — `ALTER TABLE` cannot be re-run, so it is kept
-separate on purpose. Skip it on a fresh database.
+`migrate-v2.2.sql` is the only non-idempotent file — `ALTER TABLE` can't be re-run. `migrate-v2.4.sql`
+seeds the roster from everyone already in a class, so nobody is locked out.
 
-## Optional: TURN relay (campus wifi that blocks P2P)
+To add or move a student:
 
-Cloudflare dashboard → Realtime → TURN → create a key, then:
+```bash
+npx wrangler d1 execute printloop --remote --command "INSERT OR REPLACE INTO roster(email,gid) VALUES('name@student.sfit.ac.in','SE-COMP-A')"
+```
+
+### Email codes (when Google isn't configured)
+
+Set `BREVO_API_KEY` + `MAIL_FROM` (~300/day free), or `GMAIL_REFRESH_TOKEN` (~500/day), or `MJ_KEY` +
+`MJ_SECRET` (~200/day). Each is tried only when the one before fails. `DEV_OTP = "1"` shows the code
+as a toast — turn it back to `"0"` before real use.
+
+### Optional: TURN relay
+
+Campus wifi that isolates clients blocks direct connections. Cloudflare dashboard → Realtime → TURN
+→ create a key, then:
 
 ```bash
 npx wrangler secret put TURN_KEY_ID
 npx wrangler secret put TURN_KEY_TOKEN
 ```
 
-Without it, transfers use STUN only and fail on client-isolated wifi (the phone then needs mobile
-data or a hotspot).
+Without it, transfers use STUN only and the phone needs mobile data or a hotspot. TURN is a fallback:
+direct connections are always preferred, and only relayed bytes are billed (1,000 GB/month free).
 
 ## Edit the groups
 
-`BRANCHES / YEARS / DIVS` at the top of `src/worker.js`. A group like `TE-EXTC-B` is created the
-first time someone with those values signs up.
+`BRANCHES / YEARS / DIVS` at the top of `src/worker.js`. A group like `TE-EXTC-B` is created the first
+time someone with those values joins it.
 
-## Flow
+## Demo mode
 
-1. Sign in with the `@student.sfit.ac.in` Google account → name, UPI, branch, year, div → auto-joined to the group. No mail, no code to type, and the device stays signed in for a year.
-2. Owner posts a file (KV, auto-deletes in 48 h and on payment).
-3. Anyone can **preview** a posted file before taking it.
-4. Runner takes jobs (atomic, no double-claim, Rs 200 cap) → "Share all files to PC": the phone downloads the files and shows a 6-digit code.
-5. Shop PC opens `https://<site>/#shop`, types the code, files stream phone → PC over WebRTC (the server only relays the handshake).
-6. **Shop** tab: add sheets and header pages to the cart; the bar above the dock sends the order to the
-group, priced on the server from the same item list (`ITEMS` in `pages/core.js`), so a classmate brings
-them back and is paid the cart total.
-7. A claim is a loan, not a deed: the runner has 30 minutes to finish, 30 more to hand over, and the
-job goes back to the group after that (a job someone already paid on is never reopened).
-8. Runner slides **Job done** → owner and every +1 classmate get a green **Received** → full-screen checkout → **Pay with UPI** (opens the UPI app; confirm unlocks only after returning from it) or **Pay cash**. Trust based.
-
-Pricing (one source: `bill()` in `pages/core.js`, imported by `src/worker.js` so the screen and the
-recorded amount cannot drift): original print Rs 2/page
-B&W, Rs 8 colour; every extra copy and every +1 is xerox at Rs 2 per page (one side = one page;
-colour copies Rs 8); Rs 3 runner fee, charged to the owner only.
-
-## Frontend layout (no build step)
-
-```
-pages/index.html   shell + CSS
-pages/ui.js        ~60-line patch-in-place renderer (h / patch / mount / list)
-pages/app.js       feed, sheets, run, preview, checkout
-pages/core.js      pure rules, shared with the worker, tested
-pages/shop.js      loads only on #shop
-pages/tools.js     loads on Tools tap; pdf-lib from cdnjs on first use
-pages/preview.js   Word/Excel/CSV/text preview; mammoth + SheetJS from cdnjs on first use
-pages/demo.js      fake backend for ?demo
-pages/sw.js        app shell cache
+```bash
+cd pages && python3 -m http.server 8000     # then open http://localhost:8000/?demo
 ```
 
-Demo (no backend): `cd pages && python3 -m http.server 8000`, open `http://localhost:8000/?demo`.
-Also auto-on while `config.js` still has the placeholder API.
+A fake backend in the browser: four classmates, seeded jobs, a classmate who takes your job after six
+seconds and prints it at eighteen. No server, no sign-in, nothing deployed.
 
 ## Tests
 
 ```bash
-npm install          # only devDependency is better-sqlite3
-npm test             # 42 tests: pricing rules + a full API run against real SQLite
+npm install     # the only devDependency is better-sqlite3
+npm test        # 51 tests
 ```
 
-`test/auth.test.mjs` drives the whole Google flow with a stubbed token endpoint: PKCE challenge,
-state replay, wrong domain, unverified email, tampered audience, open-redirect attempt, and the
-one-time handoff code being burned after use.
+`test/harness.mjs` puts real SQLite behind the D1 API, so the SQL that runs in the tests — including
+the Rs 200 cap and the claim — is the SQL that ships.
 
-`test/worker.test.mjs` drives the actual Worker module: signup, profile, upload (including a rejected
-fake PDF), preview by a classmate, the take race, the Rs 200 cap, batch take/release/printed, the
-wants race, and the whole printed → paid → file-deleted flow. `test/harness.mjs` puts real SQLite
-behind the D1 API, so the SQL — including the cap check — is the SQL that ships.
+- `test/core.test.mjs` — pricing, bill splitting, due chips, page ranges.
+- `test/auth.test.mjs` — the whole Google flow with a stubbed token endpoint: PKCE, replayed state,
+  wrong domain, unverified email, tampered audience, open redirect, handoff code burned after use.
+- `test/worker.test.mjs` — signup, profile, uploads (including a rejected fake PDF), the take race,
+  the cap, batch actions, the wants race, the printed → paid → file-deleted flow, the transfer room's
+  two roles, the shop order, the 30-minute lease, and the QR pairing.
 
 ## Notes for whoever hosts this
 
-- Everything runs on Cloudflare's free tier at classroom scale: D1 writes are the only cost, roughly one per tap after a 400 ms debounce.
-- The Durable Object holds two kinds of socket: `g:` one per group (server push only) and `d:` one per transfer code, capped at two peers: the runner's signed-in phone, and one shop PC that spends the code (3 tries, so a failed connection can be retried).
-- Sign-in needs one secret (`GOOGLE_CLIENT_SECRET`) and one public client id. No mail provider, no per-user cost, nothing to expire.
-- Files live in KV with a 48-hour TTL and are deleted the moment everyone has paid. Preview makes them readable by the whole group — that is the same set of people who can already take the job and download the file to print it.
-- `wrangler.toml` has `[observability] enabled = true`, so `npx wrangler tail` shows the logged errors.
+- Everything fits Cloudflare's free tier at classroom scale. D1 writes are the only real cost,
+  roughly one per tap after a 400 ms debounce.
+- The Durable Object holds two kinds of socket: `g:` one per group (server push only) and `d:` one per
+  transfer code, capped at two peers.
+- Files live in KV with a 48-hour TTL and are deleted the moment everyone has paid. Preview makes
+  them readable by the whole group — the same people who could already take the job and print it.
+- `wrangler.toml` has `[observability] enabled = true`, so `npx wrangler tail` shows logged errors.
+- The service worker cache name (`pages/sw.js`) must be bumped whenever `pages/*.js` changes, or a
+  phone that already has the shell serves the old script once more.
+
+## Fixed along the way
+
+| Was | Now |
+| --- | --- |
+| Two classmates tapping + at once lost one update | Compare-and-swap retry on `wants` |
+| The Rs 200 cap was checked before the claim, not with it | Cap check and claim in one `UPDATE` |
+| Every WebSocket message rebuilt the whole feed | 260 ms debounce, abortable fetch, patched DOM |
+| Session token in the WebSocket URL | 2-minute ticket, scoped to `/ws/*` |
+| A session token accepted in `?t=` | Tickets only, and only for sockets |
+| Any `role` other than `phone`/`pc` joined a transfer room unauthenticated | Two roles only; the PC's three tries claimed atomically |
+| 20 sign-in codes an hour for a whole campus behind one NAT | Per-address limit, wide per-IP budget |
+| 12 wrong codes from one campus IP blocked every runner | Wrong guesses counted against the code, not the IP |
+| A recycled email relinked a Google account | Link by email only when `google_sub IS NULL` |
+| Any college account could join any class | Roster, and a class is chosen once |
+| A printed shop order could never be paid | Falls through to the shared printed block |
+| Jobs taken after sharing never reached the PC, then finished as printed | A code is reused only while it covers the whole run |
+| A signed-out device kept a working token for a year | `POST /api/logout` |
+| Page count trusted from the app (100 pages sent as 1) | The server counts `/Type /Page` and never goes below the app's number |
+| CDN scripts ran without integrity checks | SRI on mammoth, SheetJS and pdf-lib |
+| Every WebSocket ticket was a KV write against a 1,000/day tier | 2-minute rows in D1 |
+| `fails` table created, cleaned, never written | Removed |
