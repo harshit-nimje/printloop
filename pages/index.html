@@ -26,7 +26,6 @@ a{color:var(--accent)}
 .top>div{flex:1;min-width:0}
 .top h1{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.top p{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px}
 .sp{flex:1}
-.live{width:6px;height:6px;border-radius:99px;background:var(--done);box-shadow:0 0 0 3px color-mix(in srgb,var(--done) 18%,transparent)}
 .av{width:40px;height:40px;border-radius:99px;display:grid;place-items:center;font-weight:600;flex:none;background:color-mix(in srgb,var(--c) 18%,transparent);color:var(--c)}
 .av.sm{width:28px;height:28px;font-size:12px;align-self:flex-end}
 .ib{width:44px;height:44px;border-radius:99px;display:grid;place-items:center;color:var(--muted);flex:none;transition:background .15s}
@@ -420,7 +419,7 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
     <button class="av" id="hav" data-act="me" aria-label="Profile and UPI ID"></button>
     <div class="ghead" id="ghead" data-act="board" role="button" tabindex="0" aria-label="Group members">
       <h1 id="gname"></h1>
-      <p><span class="live"></span><span id="meta"></span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></p>
+      <p><span id="meta"></span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></p>
     </div>
     <span class="sp"></span>
     <button class="act ghost" id="pcbtn" data-act="shoppc" hidden>Shop PC</button>

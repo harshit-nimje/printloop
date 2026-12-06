@@ -289,7 +289,6 @@ function syncHead() {
   const hav = $("#hav"); hav.style.setProperty("--c", col(me.id)); hav.textContent = me.name[0] || "?";
   $("#gname").textContent = group?.name || "";
   $("#meta").textContent = online ? `Live \u00b7 ${Object.keys(members).length} classmates` : "Reconnecting\u2026";
-  $(".live").style.background = online ? "var(--done)" : "var(--muted)";
   const n = myRun().length, o = jobs.filter(j => j.status === "open" && j.owner !== me.id).length;
   runPill.className = "rlab" + (n ? " on" : "");
   syncPin();
