@@ -272,10 +272,16 @@ function syncHead() {
   runPill.className = "rlab" + (n ? " on" : "");
   syncPin();
   const badge = n ? h("span", { class: "badge" }, String(n)) : o ? h("span", { class: "badge" }, String(o)) : null;
-  const was = runPill.dataset.n;
-  if (badge && was !== undefined && was !== String(n || o)) { badge.props.class = "badge bump"; setTimeout(() => { const b = runPill.querySelector(".badge"); if (b) b.className = "badge" }, 360) }
-  runPill.dataset.n = String(n || o || "");
-  mount(runPill, h("span", { class: "rl" }, n ? "Run" : "Run", badge));
+  const was = runPill.dataset.n, now = String(n || o || "");
+  runPill.dataset.n = now;
+  mount(runPill, h("span", { class: "rl" }, "Run", badge));
+  if (badge && was !== undefined && was !== now) replay(runPill.querySelector(".badge"), "bump");
+}
+// restart a one-shot CSS animation on a live node; the class comes off by itself, so the renderer never sees it
+function replay(el, cls) {
+  if (!el) return;
+  el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
+  el.addEventListener("animationend", () => el.classList.remove(cls), { once: true });
 }
 function sync() {
   if (!me) return;
@@ -288,6 +294,7 @@ function bump(j, k, d) {
   if (k === "mc") j.copies = clamp(j.copies + d, 1, L.maxCopies);
   else { const w = j.wants || (j.wants = {}), v = clamp((w[me.id] || 0) + d, 0, L.maxWants); v ? w[me.id] = v : delete w[me.id] }
   syncFeed();
+  replay(feedEl.querySelector(`button[data-act="${k}+"][data-id="${j.id}"]`)?.closest(".step")?.querySelector("b"), "tick");
   const key = j.id + k; clearTimeout(pend[key]);
   pend[key] = setTimeout(async () => {
     delete pend[key];

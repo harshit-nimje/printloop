@@ -79,7 +79,7 @@ a{color:var(--accent)}
 .rlab .rl{display:flex;align-items:center;gap:8px}
 .rlab .badge{animation:none}
 .rlab .badge.bump{animation:bump .34s var(--ease)}
-@keyframes bump{40%{transform:scale(1.24)}}
+@keyframes bump{40%{transform:scale(1.3)}}
 .rlab.on{color:var(--accent)}
 /* pinned run: a pill that lives OUTSIDE the scrolling feed, so it stays put like a WhatsApp pin.
    The wrapper collapses on grid rows, so it slides open and shut instead of popping. */
@@ -350,7 +350,6 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .cartb{position:relative;color:var(--ink)}
 .cbadge{position:absolute;top:1px;right:-2px;min-width:20px;height:20px;padding:0 5px;border-radius:99px;background:var(--accent);color:var(--on);font-size:11px;font-weight:600;line-height:1;display:grid;place-items:center;font-variant-numeric:tabular-nums;box-shadow:0 0 0 2px var(--bg);box-sizing:border-box}
 .cbadge.bump{animation:bump .35s var(--ease)}
-@keyframes bump{40%{transform:scale(1.35)}}
 /* cart page */
 .cartwrap{display:flex;flex-direction:column;height:100%;min-height:0}
 .cbody{flex:1;overflow-y:auto;padding:16px max(16px,env(safe-area-inset-left,0px)) calc(16px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:12px;overscroll-behavior:contain;width:100%;max-width:640px;margin-inline:auto;font-variant-numeric:tabular-nums}
@@ -373,10 +372,30 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 #app[data-page=tools] #tools.panel{visibility:visible}
 #tools #tb{display:none}
 #toast{bottom:calc(168px + env(safe-area-inset-bottom,0px))}
+/* ---- micro-animation pass ---- */
+.step b.tick{animation:tick .24s var(--ease)}
+@keyframes tick{40%{transform:scale(1.28)}}
+.badge.bump{animation:bump .34s var(--ease)}
+/* every tappable thing answers a press */
+.ib,.rgo,.rlab,.av,.ghead{transition:transform .12s var(--ease),background .15s}
+.ib:active,.rgo:active,.rlab:active,.av:active{transform:scale(.92)}
+.nb:active svg{transform:scale(.86)}
+/* toast fades up and back down instead of popping */
+#toast{opacity:0;transform:translate(-50%,10px);transition:opacity .2s,transform .26s var(--ease),display .26s allow-discrete,overlay .26s allow-discrete}
+#toast:popover-open{opacity:1;transform:translate(-50%,0)}
+@starting-style{#toast:popover-open{opacity:0;transform:translate(-50%,10px)}}
+/* Completed / Overdue folds open and shut (Chrome 131+, Safari 26+; elsewhere it snaps as before) */
+.cmp{interpolate-size:allow-keywords}
+.cmp::details-content{block-size:0;overflow:hidden;opacity:0;transition:block-size .26s var(--ease),opacity .2s,content-visibility .26s allow-discrete}
+.cmp[open]::details-content{block-size:auto;opacity:1}
 @media (prefers-reduced-motion:reduce){
- .in,.okmark,.flash,.cbadge.bump,#sheet[open],#pv[open],#auth.on,.prog i,.sprog i,.skel{animation:none}
- .panel{transition:none}
- .act,.pill,.big,.opt,.step button,.knob{transition:none}
+ /* movement goes, feedback stays: a fade still says "something changed", a frozen loader says "broken" */
+ .in,#sheet[open],#pv[open],#auth.on{animation:fade .15s}
+ .okmark,.flash,.badge.bump,.cbadge.bump,.step b.tick,.ptx.swap,.pbtn.arm,.skel,.pin.now .pico::after{animation:none}
+ .panel,.ind,.nb svg{transition-duration:.01s}
+ .pinwrap,.pinwrap.on,.pinwrap .pin{transition-duration:.01s!important}
+ .act:active,.pill:active,.big:active,.opt:active,.pbtn:active,.ib:active,.rgo:active,.rlab:active{transform:none}
+ #toast{transition-duration:.01s}
 }
 @media (min-width:900px){
  #app{max-width:1180px;border-inline:1px solid var(--line)}
