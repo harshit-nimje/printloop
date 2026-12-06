@@ -1,5 +1,5 @@
 // To-Do room: tasks · reminders · files · notes · automations. Self-contained ES module, no build step.
-// Load with <script type="module" src="todo.js"></script>. Open with #todo, PrintLoopTodo.open(), or the pill it adds.
+// The dock's To-Do tab is this page: app.js imports it on first tap and calls mount() once, show() each visit.
 
 // ── HOST: the only things this file needs from the rest of the app. Verify with the grep commands in the PR. ──
 const HOST = {
@@ -211,7 +211,7 @@ function drawTasks() {
     row.querySelector('.x').onclick = () => { row.style.transition = '.25s'; row.style.opacity = 0; row.style.transform = 'translateX(30px)'; setTimeout(() => drop(row._id), 220); };
     return row;
   }, (el, e) => {
-    if (e.kind === 'h') { el.className = 'gh' + (e.bad ? ' bad' : ''); el.replaceChildren(h('span', {}, e.label), e.toggle && h('button', { onclick: () => { S.showDone = !S.showDone; render(); } }, S.showDone ? 'Hide' : 'Show')); return; }
+    if (e.kind === 'h') { el.className = 'gh' + (e.bad ? ' bad' : ''); el.replaceChildren(...[h('span', {}, e.label), e.toggle && h('button', { onclick: () => { S.showDone = !S.showDone; render(); } }, S.showDone ? 'Hide' : 'Show')].filter(Boolean)); return; }
     const t = e.t; el._id = t.id; el.classList.toggle('done', !!t.done);
     el._chk.className = 'chk' + (t.meta.pri ? ' p' + t.meta.pri : ''); el._t.textContent = t.title; el._m.replaceChildren(...taskMeta(t));
   });
@@ -364,7 +364,7 @@ function drawNotes() {
   const list = of('note').sort((a, b) => (b.meta.pin || 0) - (a.meta.pin || 0) || b.updated - a.updated);
   sync(els.noteList, list.map((n) => ({ k: n.id, n, s: [n.title, n.body, n.updated].join('|') })), () => h('button', { class: 'note' }), (el, e) => {
     const n = e.n; el.onclick = () => noteSheet(byId(n.id));
-    el.replaceChildren(n.title && h('b', {}, n.title), n.body && h('p', {}, n.body), h('small', {}, dayName(n.updated)));
+    el.replaceChildren(...[n.title && h('b', {}, n.title), n.body && h('p', {}, n.body), h('small', {}, dayName(n.updated))].filter(Boolean));
   });
   els.noteEmpty.hidden = list.length > 0;
 }
@@ -424,12 +424,12 @@ function draw() {
   drawTasks(); drawRem(); drawFiles(); drawNotes(); drawAuto();
 }
 const empty = (icon, title, text) => h('div', { class: 'empty', hidden: true }, ic(icon, 30), h('b', {}, title), text);
-function build() {
-  root = h('div', { class: 'td', role: 'dialog', 'aria-label': 'To-Do room', 'aria-hidden': 'true' });
+function build(host) {
+  root = h('div', { class: 'td', role: 'region', 'aria-label': 'To-Do room' });
   const C = 2 * Math.PI * 18; // r=18 → 113.1
   els.ringFg = h('circle', { class: 'fg', cx: 23, cy: 23, r: 18, 'stroke-dasharray': C, 'stroke-dashoffset': C }); els.ringTxt = h('b', {}, '');
   els.sub = h('div', { class: 'td-sub' }, '');
-  root.append(h('div', { class: 'wrap td-head' }, h('button', { class: 'icon-btn', 'aria-label': 'Back', onclick: close }, ic('back')), h('div', {}, h('h1', {}, 'Your room'), els.sub),
+  root.append(h('div', { class: 'wrap td-head' }, h('div', {}, h('h1', {}, 'Your room'), els.sub),
     h('div', { class: 'td-ring' }, h('svg', { width: 46, height: 46, viewBox: '0 0 46 46' }, h('circle', { class: 'bg', cx: 23, cy: 23, r: 18 }), els.ringFg), els.ringTxt)));
   els.tabs = h('div', { class: 'wrap td-tabs', role: 'tablist' }, TABS.map(([k, l]) => h('button', { role: 'tab', onclick: () => { S.tab = k; render(); els.body.scrollTo({ top: 0 }); } }, l, h('span', { class: 'n' }))));
   els.body = h('div', { class: 'td-body' });
@@ -457,37 +457,29 @@ function build() {
   els.fab = h('button', { class: 'fab', hidden: true, onclick: () => ({ rem: remSheet, files: () => els.drop.click(), notes: () => noteSheet(), auto: ruleSheet }[S.tab]?.()) }, ic('plus', 26));
   root.append(els.dock, els.fab);
   els.body.addEventListener('dragover', (e) => e.preventDefault()); els.body.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files.length) { S.tab = 'files'; render(); addFiles(e.dataTransfer.files); } });
-  document.body.append(root);
+  host.append(root);
 }
-function close() { root.classList.remove('open'); root.setAttribute('aria-hidden', 'true'); sheets.slice().forEach((s) => s.close()); if (location.hash === '#todo') history.replaceState(null, '', location.pathname + location.search); document.body.style.overflow = ''; }
-async function open(tab) {
-  if (!root) init();
+// the dock shows and hides this page; mount() puts it in #pgtodo once, show() refreshes it
+export function mount(host) {
+  if (booted) return;
+  init(host);
+}
+export async function show(tab) {
+  if (!booted) return;
   if (tab) S.tab = tab;
-  root.classList.add('open'); root.setAttribute('aria-hidden', 'false'); document.body.style.overflow = 'hidden';
-  if (location.hash !== '#todo') history.replaceState(null, '', '#todo');
   render();
   try { const d = await BE.load(); S.items = d.items; S.files = d.files; S.lim = d.lim || S.lim; S.group = d.group !== false; cache(); }
-  catch (e) { if (!S.ready) toast(e.status === 401 ? 'Sign in to open your room' : 'Offline. Showing what’s saved on this device'); }
+  catch (e) { if (!S.ready) toast(e.status === 401 ? 'Sign in to open your room' : 'Offline. Showing what\u2019s saved on this device'); }
   S.ready = true; render(); tick();
 }
 let booted = false;
-function init() {
+function init(host) {
   if (booted) return; booted = true;
   const href = new URL('todo.css', import.meta.url).href; if (!document.querySelector(`link[href="${href}"]`)) document.head.append(h('link', { rel: 'stylesheet', href }));
   try { Object.assign(S, JSON.parse(localStorage.getItem('pl_todo_cache') || '{}')); } catch {}
-  build();
-  document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || !root.classList.contains('open')) return; sheets.length ? sheets[sheets.length - 1].close() : close(); });
-  window.addEventListener('hashchange', () => (location.hash === '#todo' ? open() : root.classList.contains('open') && close()));
-  setInterval(() => { if (S.ready || S.items.length) { tick(); if (root.classList.contains('open')) render(); } }, 15000);
+  build(host);
+  document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || !sheets.length) return; sheets[sheets.length - 1].close(); });
+  // only redraw while the dock is actually showing this page
+  setInterval(() => { if (root.offsetParent && (S.ready || S.items.length)) { tick(); render(); } }, 15000);
   document.addEventListener('visibilitychange', () => !document.hidden && tick());
 }
-window.PrintLoopTodo = { open, close };
-// entry pill: hidden if the host adds its own button (<button data-todo-open>) or sets data-no-pill on <html>
-document.addEventListener('click', (e) => { if (e.target.closest?.('[data-todo-open]')) { e.preventDefault(); open(); } });
-const mountPill = () => {
-  if (document.documentElement.hasAttribute('data-no-pill') || document.querySelector('[data-todo-open]')) return;
-  document.body.append(h('button', { class: 'td-entry', 'aria-label': 'Open To-Do room', onclick: () => open() }, ic('list', 18), 'To-Do'));
-  const st = new URL('todo.css', import.meta.url).href; if (!document.querySelector(`link[href="${st}"]`)) document.head.append(h('link', { rel: 'stylesheet', href: st }));
-};
-document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', mountPill) : mountPill();
-if (location.hash === '#todo') queueMicrotask(() => open());

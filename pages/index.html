@@ -227,10 +227,11 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 /* ---------- bottom nav: floating fluid pill ---------- */
 :root{--navh:calc(80px + env(safe-area-inset-bottom,0px))}
 .nav{margin-top:auto;display:flex;justify-content:center;align-items:flex-start;height:var(--navh);padding:8px 16px 0;flex:none;background:var(--bg)}
-.navpill{position:relative;display:grid;grid-template-columns:repeat(3,84px);padding:4px;height:60px;border-radius:99px;background:var(--surface);border:1px solid var(--line);box-shadow:0 8px 24px rgba(20,23,28,.08),0 1px 2px rgba(20,23,28,.06)}
-.ind{position:absolute;top:4px;left:4px;width:84px;height:calc(100% - 8px);border-radius:99px;background:color-mix(in srgb,var(--accent) 14%,transparent);transition:transform .5s cubic-bezier(.34,1.45,.5,1)}
+.navpill{position:relative;display:grid;grid-template-columns:repeat(4,68px);padding:4px;height:60px;border-radius:99px;background:var(--surface);border:1px solid var(--line);box-shadow:0 8px 24px rgba(20,23,28,.08),0 1px 2px rgba(20,23,28,.06)}
+.ind{position:absolute;top:4px;left:4px;width:68px;height:calc(100% - 8px);border-radius:99px;background:color-mix(in srgb,var(--accent) 14%,transparent);transition:transform .5s cubic-bezier(.34,1.45,.5,1)}
 #app[data-page=shop] .ind{transform:translateX(100%)}
 #app[data-page=tools] .ind{transform:translateX(200%)}
+#app[data-page=todo] .ind{transform:translateX(300%)}
 .nb{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border-radius:99px;color:var(--muted);font-size:10.5px;font-weight:600;letter-spacing:.01em;transition:color .2s}
 .nb svg{display:block;transition:transform .45s cubic-bezier(.34,1.8,.5,1)}
 .nb .f{fill:currentColor;fill-opacity:0;transition:fill-opacity .25s}
@@ -251,6 +252,7 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .page{flex:1;display:none;flex-direction:column;min-height:0}
 .pgbody{flex:1;overflow-y:auto;padding:16px;overscroll-behavior:contain}
 #app[data-page=shop] #pgshop{display:flex}
+#app[data-page=todo] #pgtodo{display:flex}
 #app:not([data-page=chat])>:is(.top,#feed,.dock){display:none}
 #app[data-page=shop] #pgshop .top{display:flex}
 /* shop cards */
@@ -335,10 +337,12 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
     <button class="pill main" data-act="add"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>Add a print</button>
   </nav>
   <section id="pgshop" class="page" aria-label="Shop"><header class="top"><div><h1>Shop</h1><p>Xerox essentials, pay the runner</p></div><button class="ib cartb" data-act="cart" aria-label="Cart, empty"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2.2a1 1 0 0 1 1 .8L7 8.5"/><path d="M7 8.5h12.2a1 1 0 0 1 1 1.2l-1.1 5.3a2 2 0 0 1-2 1.6H9.3a2 2 0 0 1-2-1.6L7 8.5z"/><circle cx="9.5" cy="20" r="1.3"/><circle cx="16.5" cy="20" r="1.3"/></svg><span class="cbadge" hidden>0</span></button></header><div class="pgbody"><div class="sgrid"><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div><div class="scard" aria-hidden="true"><div class="simg skel"></div><div class="sl skel" style="width:72%"></div><div class="srow"><div class="sl skel" style="width:34%"></div><div class="sstep skel"></div></div></div></div></div></section>
+  <section id="pgtodo" class="page" aria-label="To-Do"></section>
   <nav class="nav" aria-label="Pages"><div class="navpill"><i class="ind" aria-hidden="true"></i>
     <button class="nb" data-act="nav" data-p="chat" aria-current="page"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="f" d="M7 4h10a4 4 0 0 1 4 4v5a4 4 0 0 1-4 4h-5l-4.2 3.2a.6.6 0 0 1-1-.5V17A4 4 0 0 1 3 13V8a4 4 0 0 1 4-4z"/><circle cx="8.5" cy="10.5" r=".9" fill="currentColor" stroke="none"/><circle cx="12" cy="10.5" r=".9" fill="currentColor" stroke="none"/><circle cx="15.5" cy="10.5" r=".9" fill="currentColor" stroke="none"/></svg><span>Chat</span></button>
     <button class="nb" data-act="nav" data-p="shop"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="f" d="M5.6 8.5h12.8l1 10a2 2 0 0 1-2 2.2H6.6a2 2 0 0 1-2-2.2l1-10z"/><path d="M8.8 8.5V7.6a3.2 3.2 0 0 1 6.4 0v.9"/><path d="M9.6 13.4c.6.8 1.4 1.2 2.4 1.2s1.8-.4 2.4-1.2"/></svg><span>Shop</span></button>
     <button class="nb" data-act="nav" data-p="tools"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="f" d="M10.5 3.5l1.7 4.6 4.6 1.7-4.6 1.7-1.7 4.6-1.7-4.6L4.2 9.8l4.6-1.7 1.7-4.6z"/><path d="M18.5 14.2l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8.8-2.1z"/></svg><span>Tools</span></button>
+    <button class="nb" data-act="nav" data-p="todo"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="f" d="M4 6.5h1.2M4 12h1.2M4 17.5h1.2M9 6.5h11M9 12h11M9 17.5h11"/></svg><span>To-Do</span></button>
   </div></nav>
   <section id="cart" class="panel" aria-label="Cart"></section>
   <section id="run" class="panel" aria-label="Active run"></section>
@@ -351,5 +355,4 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 <div id="toast" popover="manual" role="status"></div>
 <script src="config.js"></script>
 <script type="module" src="app.js"></script>
-<script type="module" src="todo.js"></script>
 </body></html>

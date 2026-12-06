@@ -469,6 +469,7 @@ const showRun = () => { runEl.classList.add("on"); pushLayer("run", () => runEl.
 const hideRun = () => { if (!popLayer("run")) runEl.classList.remove("on") };
 /* bottom-nav pages: chat | shop | tools. Overlays (run, pay, sheet, preview) still sit on top of whichever page is open. */
 let toolsReady = false, shopMod = null, shopLoading = false, cartReady = false;
+let todoReady = false, todoMod = null;
 const showCart = () => { cartEl.classList.add("on"); pushLayer("cart", () => cartEl.classList.remove("on")) };
 const hideCart = () => { if (!popLayer("cart")) cartEl.classList.remove("on") };
 const markNav = p => document.querySelectorAll(".nb").forEach(b => b.dataset.p === p ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
@@ -477,6 +478,13 @@ async function setPage(p) {
   if (p === "tools" && !toolsReady) {
     const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (!m) return;
     m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat") }); toolsReady = true;
+  }
+  if (p === "todo") {
+    if (!todoReady) {
+      const m = await run(() => import("./todo.js"), "Couldn\u2019t load To-Do"); if (!m) return;
+      m.mount($("#pgtodo")); todoMod = m; todoReady = true;
+    }
+    todoMod.show();
   }
   if (p === "shop" && !shopMod) {
     if (shopLoading) return; // a second tap while the module is still loading
