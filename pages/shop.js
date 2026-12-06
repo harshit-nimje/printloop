@@ -54,7 +54,7 @@ async function fresh() {
   }
   code = r.d.code; draw(); connect();
   rollT = setTimeout(roll, ROLL); // codes live 10 min: swap a minute early so the screen never shows a dead one
-  pollT = setInterval(poll, 15000);
+  pollT = setInterval(poll, 60000); // each check writes a rate-limit row to D1: once a minute is plenty
 }
 const roll = () => peered ? (rollT = setTimeout(roll, 30000)) : fresh(); // never pull the code from under a phone that is sending
 

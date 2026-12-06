@@ -1,7 +1,6 @@
 import { parseRange } from "./core.js";
 import { h, mountAll, fileIco } from "./ui.js";
-import { lib, pdfPages } from "./pdf.js"; // shared with the shop PC's print button
-export { pdfPages };
+import { lib } from "./pdf.js"; // shared with the shop PC's print button
 
 let J = null, PJ = null; // zip and page-render engines, loaded on first use like pdf-lib
 const cdn = (src, integrity, key) => new Promise((res, rej) => {

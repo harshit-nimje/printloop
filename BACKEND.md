@@ -11,8 +11,8 @@ Everything below is served by the single Worker in `src/worker.js`. Bindings: `D
 | GET | `/api/auth/google/start` | – | 302 to Google with PKCE + single-use state |
 | GET | `/api/auth/google/callback` | – | verifies the ID token, 302 back with a one-time `#login=` code |
 | POST | `/api/auth/exchange` | – | handoff code → 1-year session token (code burned on use) |
-| POST | `/api/otp` | – | fallback: email a 6-digit code (IP + email rate limited) |
-| POST | `/api/verify` | – | fallback: code → 30-day session token |
+| POST | `/api/otp` | – | fallback: email a 6-digit code, only to an address already in `users` or `roster` (IP + email rate limited) |
+| POST | `/api/verify` | – | fallback: code → 90-day session token |
 | POST | `/api/ws-ticket` | session | 2-minute WebSocket ticket |
 | WS | `/ws/g?t=<ticket>` | ticket | group socket, server push only |
 | WS | `/ws/d?code=<6 digits>&role=phone\|pc` | phone: session | transfer signalling, max 2 peers |
@@ -24,7 +24,6 @@ Everything below is served by the single Worker in `src/worker.js`. Bindings: `D
 | POST | `/api/jobs/:id/:act` | session | `take`, `release`, `printed`, `paid`, `copies`, `wants` |
 | POST | `/api/jobs/batch` | session | `{act, ids}` for a whole run in one call |
 | POST | `/api/drops` | session | 6-digit transfer code, 5 minutes |
-| POST | `/api/ai` | session | Tools → AI edit (needs `GEMINI_KEY`) |
 
 ## How sign-in works
 
