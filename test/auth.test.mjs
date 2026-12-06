@@ -80,6 +80,8 @@ test("full sign-in: callback hands back a one-time code, exchange hands back a s
   assert.equal(ex.me.email, "aarav@student.sfit.ac.in");
   assert.equal(ex.needsProfile, true);
   assert.equal(api.kv.get("lc:" + code), undefined, "the handoff code is burned");
+  const exp = api.db.prepare("SELECT exp FROM sessions ORDER BY exp DESC LIMIT 1").get().exp;
+  assert.ok(Math.abs(exp - (Date.now() + 90 * 864e5)) < 60000, "a Google session lasts 90 days, the same as an email-code one");
 
   // second use of the same code fails
   const again = await json(await req(api, api.ctx, "/api/auth/exchange", { method: "POST", body: { code } }));
@@ -171,7 +173,8 @@ test("exchange rejects anything that is not a handoff code", { skip }, async () 
 });
 
 test("email code falls back Brevo, Gmail, Mailjet in turn, and 502s when every sender fails", { skip }, async () => {
-  const { env, ctx } = makeEnv({ devOtp: "0" });
+  const { env, ctx, db } = makeEnv({ devOtp: "0" });
+  db.prepare("INSERT INTO users(id,email,created) VALUES('z','z@student.sfit.ac.in',0)").run(); // codes only go to known addresses
   Object.assign(env, { BREVO_API_KEY: "k", MAIL_FROM: "a@b.c", GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "cs", GMAIL_REFRESH_TOKEN: "rt", MJ_KEY: "mk", MJ_SECRET: "ms" });
   const api = { default: (await import("../src/worker.js")).default, env, ctx };
   const real = globalThis.fetch, hits = [];

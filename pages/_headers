@@ -1,9 +1,10 @@
 # Cloudflare Pages headers. These four cannot break anything; the CSP needs one browser check first.
+# camera=(self): the phone scans the shop PC's QR. camera=() here silently blocked the prompt on every browser.
 /*
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer
-  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Permissions-Policy: camera=(self), microphone=(), geolocation=()
 
 # Content-Security-Policy — enable after loading the site once and checking the console is empty.
 # It allows the two CDN hosts (mammoth, SheetJS, pdf-lib), Google Fonts, blob: previews, and the API.

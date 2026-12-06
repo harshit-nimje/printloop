@@ -204,7 +204,7 @@ function actionV(j) {
 const plusV = j => { const e = Object.entries(j.wants || {}); return e.length ? h("div", { class: "sub" }, "+1 copies \u00b7 " + e.map(([u, n]) => `${u === me.id ? "You" : nm(u)} \u00d7${n}`).join(", ")) : null };
 const clearsIn = d => { const left = d + 864e5 - Date.now(); return "Clears in " + Math.max(1, Math.round(left / 36e5)) + "h" };
 // a claim has a clock, and showing it is what makes it real: "24m left" on the runner's own card
-const leaseChip = j => { const m = left(j); return m == null || (j.status !== "taken" && j.status !== "printed") ? null : h("span", { class: "chip " + (m <= 5 ? "urgent" : "") }, m <= 0 ? "expiring" : m + "m left"); };
+const leaseChip = j => { const m = left(j); return m == null || j.status !== "taken" ? null : h("span", { class: "chip " + (m <= 5 ? "urgent" : "") }, m <= 0 ? "expiring" : m + "m left"); };
 function chipsV(j) {
   const [dt, dc] = due(j);
   const head = j.status === "paid" && j.done ? h("span", { class: "chip done" }, clearsIn(j.done)) : h("span", { class: "chip " + dc }, dt);
@@ -337,6 +337,8 @@ function addSheet() {
     d.fileObj ? h("button", { class: "act ghost", style: "align-self:flex-start", "data-act": "pvdraft" }, "Preview file") : null,
     h("div", { class: "lbl" }, "Needed by"), h("div", { class: "opts" }, o("due", 1, "1 hour"), o("due", 4, "Today"), o("due", 24, "Tomorrow")),
     h("div", { class: "lbl" }, "Print"), h("div", { class: "opts" }, o("colour", false, "B&W"), o("colour", true, "Colour"), o("two", true, "2-sided"), o("two", false, "1-sided")),
+    // only a PDF can be counted here; anything else is priced on the pages its owner states
+    d.file && !/pdf$/i.test(d.file) ? [h("div", { class: "lbl" }, "Pages"), stepperV(d.pages, "dp")] : null,
     h("div", { class: "lbl" }, "Copies"), stepperV(d.copies, "dc"),
     h("div", { class: "lbl" }, "Note (optional)"),
     h("input", { type: "text", id: "nt", maxlength: "120", placeholder: "Stapled, pages 3\u20135 only\u2026", value: d.note }),
@@ -768,7 +770,7 @@ document.addEventListener("click", async e => {
   }
   if (a === "back") return hideRun();
   if (a === "set") { draft.note = $("#nt").value; const v = t.dataset.v; draft[t.dataset.k] = t.dataset.k === "due" ? +v : v === "true"; return addSheet() }
-  if (/^dc[+-]$/.test(a)) { draft.note = $("#nt").value; draft.copies = clamp(draft.copies + (a[2] === "+" ? 1 : -1), 1, L.maxCopies); return addSheet() }
+  if (/^d[cp][+-]$/.test(a)) { draft.note = $("#nt").value; const k = a[1] === "c" ? "copies" : "pages"; draft[k] = clamp(draft[k] + (a[2] === "+" ? 1 : -1), 1, k === "copies" ? L.maxCopies : L.maxPages); return addSheet() }
   if (a === "send") {
     draft.note = $("#nt").value.trim(); draft.busy = true; addSheet();
     const fd = new FormData();

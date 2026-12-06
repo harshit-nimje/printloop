@@ -6,9 +6,10 @@ const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
 const DOMAIN = /^[a-z0-9._-]+@student\.sfit\.ac\.in$/, UPI = /^[\w.\-]{2,}@[\w.]{2,}$/;
 const { RB, RC, XR, FEE, CAP } = L, MAXFILE = 20 * 1024 * 1024, FILE_TTL = 172800;
-// a claim is a loan, not a deed: the runner has this long to finish, then this long to hand over, and
-// after that the job goes back to the group instead of sitting locked forever
-const LEASE_TAKE = 30 * 60000, LEASE_HAND = 30 * 60000;
+// a claim is a loan, not a deed: the runner has this long to finish, and after that the job goes back
+// to the group instead of sitting locked forever
+const LEASE_TAKE = 30 * 60000;
+const SESSION = 90 * 864e5; // one length for both sign-in doors
 const enc = new TextEncoder();
 const sha = async s => [...new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s)))].map(b => b.toString(16).padStart(2, "0")).join("");
 const rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join("");
@@ -233,7 +234,7 @@ export default {
         const u = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(uid).first();
         if (!u) return J({ error: "Sign-in expired. Try again." }, 400);
         const t = rnd(32);
-        await env.DB.prepare("INSERT INTO sessions(hash,uid,exp) VALUES(?,?,?)").bind(await sha(t), u.id, now + 365 * 864e5).run();
+        await env.DB.prepare("INSERT INTO sessions(hash,uid,exp) VALUES(?,?,?)").bind(await sha(t), u.id, now + SESSION).run();
         return J({ token: t, me: meOut(u), needsProfile: !u.name || !u.gid });
       }
       if (p === "/api/otp" && req.method === "POST") {
@@ -242,6 +243,12 @@ export default {
         // a whole class arrives behind one campus NAT, so the tight limit is per address and the IP
         // budget only exists to stop a single machine walking through the domain
         if (await limit("otp:" + ip, 300, 3600000)) return J({ error: "Too many codes from this network. Try later." }, 429, { "retry-after": "600" });
+        // only addresses we already know get an email: made-up names on the college domain would
+        // otherwise burn the senders' daily quota and the Gmail sender's reputation
+        let known = await env.DB.prepare("SELECT google_sub FROM users WHERE email=?").bind(e).first();
+        if (known?.google_sub) return J({ error: "This account signs in with Google. Use the college Google sign-in." }, 403);
+        if (!known) try { known = await env.DB.prepare("SELECT 1 x FROM roster WHERE email=?").bind(e).first() } catch { } // database older than v2.4
+        if (!known) return J({ error: "Email codes are for students already signed up. Use the college Google sign-in, or ask your class admin to add you." }, 403);
         const c = await env.DB.prepare("SELECT COUNT(*) n FROM otps WHERE email=? AND created>?").bind(e, now - 600000).first();
         if (c.n >= 3) return J({ error: "Too many codes. Try again in 10 minutes." }, 429);
         const code = num();
@@ -264,10 +271,10 @@ export default {
         // or the same takeover works by email code instead
         if (u.google_sub) return J({ error: "This account signs in with Google. Use the college Google sign-in." }, 403);
         const t = rnd(32);
-        await env.DB.prepare("INSERT INTO sessions(hash,uid,exp) VALUES(?,?,?)").bind(await sha(t), u.id, now + 30 * 864e5).run();
+        await env.DB.prepare("INSERT INTO sessions(hash,uid,exp) VALUES(?,?,?)").bind(await sha(t), u.id, now + SESSION).run();
         return J({ token: t, me: meOut(u), needsProfile: !u.name || !u.gid });
       }
-      // short-lived ticket: keeps the 30-day session token out of WebSocket URLs and CF logs
+      // short-lived ticket: keeps the 90-day session token out of WebSocket URLs and CF logs
       if (p === "/api/ws-ticket" && req.method === "POST") {
         if (!me) return J({ error: "Please sign in" }, 401);
         if (await limit("wt:" + me.id, 60, 600000)) return J({ error: "Too many connections. Try again." }, 429);
@@ -303,30 +310,17 @@ export default {
         if (await recent("wsd:" + code, 300000) >= 12 || await recent("wsdi:" + ip, 300000) >= 60) return J({ error: "Too many tries. Wait 5 minutes." }, 429);
         const d = await env.DB.prepare("SELECT * FROM drops WHERE code=? AND exp>?").bind(code, now).first();
         // exactly two roles, and both are checked here: the runner's phone (signed in, owns the drop) and
-        // the shop PC (no account, so an unused code is its only credential, 3 tries so a failed WebRTC
-        // connection can be retried). Anything else used to fall through both checks and join the room.
-        const bad = !d || (role !== "phone" && role !== "pc") || (role === "phone" && (!me || me.id !== d.uid)) || (role === "pc" && d.used >= 3);
-        if (bad) { await limit("wsd:" + code, 12, 300000); await limit("wsdi:" + ip, 60, 300000); return J({ error: d?.used >= 3 ? "Code already used" : "Invalid or expired code" }, 400) }
-        if (role === "pc" && !(await env.DB.prepare("UPDATE drops SET used=used+1 WHERE code=? AND used<3").bind(code).run()).meta.changes) return J({ error: "Code already used" }, 400);
+        // the shop PC (no account). The PC's code is on a public screen, so it is not a secret: only the
+        // first PC socket gets in, and a PC that reconnects reserves a fresh code (shop.js roll()).
+        const bad = !d || (role !== "phone" && role !== "pc") || (role === "phone" && (!me || me.id !== d.uid)) || (role === "pc" && d.used >= 1);
+        if (bad) { await limit("wsd:" + code, 12, 300000); await limit("wsdi:" + ip, 60, 300000); return J({ error: d?.used >= 1 ? "Code already used" : "Invalid or expired code" }, 400) }
+        if (role === "pc" && !(await env.DB.prepare("UPDATE drops SET used=1 WHERE code=? AND used<1").bind(code).run()).meta.changes) return J({ error: "Code already used" }, 400);
         return hub("d:" + code).fetch(new Request("https://h/ws?k=d", req));
       }
       if (p === "/ws/g") { if (!me?.gid) return J({ error: "Sign in" }, 401); return hub("g:" + me.gid).fetch(new Request("https://h/ws?k=g", req)) }
 
       if (p === "/api/logout" && req.method === "POST") { if (tk && !wsTk) await env.DB.prepare("DELETE FROM sessions WHERE hash=?").bind(await sha(tk)).run(); return J({ ok: true }) }
       if (!me) return J({ error: "Please sign in" }, 401);
-      if (p === "/api/ai" && req.method === "POST") {
-        if (!env.GEMINI_KEY) return J({ error: "AI edit isn\u2019t switched on for this deployment." }, 503);
-        if (await limit("ai:" + me.id, 20, 3600000)) return J({ error: "AI edit limit reached. Try again in an hour." }, 429);
-        const b = await req.json(), text = String(b.text || "").slice(0, 8000), ins = String(b.instruction || "").slice(0, 200);
-        if (!text || !ins) return J({ error: "Add text and an instruction" }, 400);
-        const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", {
-          method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_KEY },
-          body: JSON.stringify({ systemInstruction: { parts: [{ text: "Edit the user's text as instructed. Return only the edited text, no preamble." }] }, contents: [{ parts: [{ text: ins + "\n\n" + text }] }] }),
-        });
-        if (!r.ok) { console.error("gemini", r.status, await r.text().catch(() => "")); return J({ error: "AI is busy. Try again." }, 502) }
-        const d = await r.json();
-        return J({ text: d.candidates?.[0]?.content?.parts?.[0]?.text || "" });
-      }
       if (p === "/api/profile" && req.method === "PUT") {
         const b = await req.json(), name = String(b.name || "").trim(), upi = String(b.upi || "").trim();
         if (name.length < 2 || name.length > 40) return J({ error: "Enter your name" }, 400);
@@ -414,17 +408,16 @@ export default {
         const rs = (await env.DB.prepare(`SELECT id,owner,file FROM jobs WHERE gid=? AND runner=? AND status='taken' AND id IN (${ids.map(() => "?").join(",")})`).bind(gid, me.id, ...ids).all()).results;
         if (!rs.length) return J({ error: "No jobs in your run" }, 400);
         await env.DB.prepare("DELETE FROM drops WHERE exp<=?").bind(now).run();
+        // the phone only ever adopts the code the shop PC shows; it never makes one of its own
+        if (pair == null) return J({ error: "Scan the QR on the shop PC first" }, 400);
         let code = null, exp = now + 300000;
-        if (pair != null) {
+        {
           // adopt the code the shop PC is showing. One statement: it is free (uid NULL) or already this runner's
           // (a second send to the same PC), and still alive. Anything else is somebody else's, or dead.
           exp = now + 600000;
           if (!/^\d{6}$/.test(String(pair)) || !(await env.DB.prepare("UPDATE drops SET uid=?,gid=?,exp=? WHERE code=? AND (uid IS NULL OR uid=?) AND exp>?").bind(me.id, gid, exp, String(pair), me.id, now).run()).meta.changes)
             return J({ error: "That PC code expired or belongs to another runner. Look at the PC screen for the current code." }, 409);
           code = String(pair);
-        } else {
-          for (let i = 0; i < 8 && !code; i++) { const c = num(); const r = await env.DB.prepare("INSERT OR IGNORE INTO drops(code,uid,gid,exp) VALUES(?,?,?,?)").bind(c, me.id, gid, exp).run(); if (r.meta.changes) code = c }
-          if (!code) return J({ error: "Try again" }, 503);
         }
         for (const r of rs) { await env.DB.prepare("UPDATE jobs SET sent=1 WHERE id=?").bind(r.id).run(); ping(gid, { k: "printing", id: r.id, owner: r.owner, file: r.file, actor: me.id }) }
         return J({ code, exp });
@@ -496,7 +489,8 @@ async function actOn(env, gid, me, id, act, b) {
   } else if (act === "release") {
     r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run(); ev.k = "cancel";
   } else if (act === "printed") {
-    r = await env.DB.prepare("UPDATE jobs SET status='printed',lease=? WHERE id=? AND runner=? AND status='taken'").bind(Date.now() + LEASE_HAND, id, me.id).run();
+    // printed jobs keep no clock: the owner may collect hours later, and reopening would lose the money owed
+    r = await env.DB.prepare("UPDATE jobs SET status='printed',lease=NULL WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run();
   } else if (act === "paid") { // owner or a +1 classmate pays their own share; the amount is computed here, never taken from the client
     const ws = wantsOf(j), raw = j.pays || "{}", ps = JSON.parse(raw);
     if (j.status !== "printed" || !(me.id === j.owner || ws[me.id]) || ps[me.id]) return { error: "Nothing to pay on this one", code: 409 };
@@ -504,7 +498,7 @@ async function actOn(env, gid, me, id, act, b) {
     const all = [j.owner, ...Object.keys(ws)].every(u => ps[u]);
     const total = Object.values(ps).reduce((s, x) => s + ((x && x.a) || 0), 0); // before _done joins the map
     if (all) ps._done = Date.now();
-    r = await env.DB.prepare("UPDATE jobs SET pays=?,status=?,amt=?,hasfile=?,lease=? WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), all ? "paid" : "printed", all ? total : null, all ? 0 : j.hasfile, all ? null : j.lease || null, id, raw).run();
+    r = await env.DB.prepare("UPDATE jobs SET pays=?,status=?,amt=?,hasfile=? WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), all ? "paid" : "printed", all ? total : null, all ? 0 : j.hasfile, id, raw).run();
     if (r.meta.changes) { if (all) await env.FILES.delete("f:" + id); ev.amt = ps[me.id].a; ev.mode = ps[me.id].m } else return { error: "Someone else paid at the same time. Refresh.", code: 409 };
   } else if (act === "copies") {
     r = await env.DB.prepare("UPDATE jobs SET copies=? WHERE id=? AND owner=? AND status='open'").bind(Math.min(50, Math.max(1, b.n | 0)), id, me.id).run();
@@ -524,14 +518,12 @@ async function actOn(env, gid, me, id, act, b) {
   return { ev };
 }
 
-/* A claim is a loan. Every runner gets 30 minutes to finish and 30 more to hand over; past that the
-   job returns to the group instead of sitting locked. A printed job nobody has paid on is reopened —
-   one that someone has already paid stays put, because undoing a real payment is worse than a stuck row. */
+/* A claim is a loan. Every runner gets 30 minutes to finish; past that the job returns to the group
+   instead of sitting locked. Printed jobs are never swept: the money owed has to stay with the runner. */
 async function sweep(env, now, ctx) {
-  const rs = (await env.DB.prepare("SELECT id,gid,owner,runner,file,status,pays FROM jobs WHERE status IN ('taken','printed') AND lease IS NOT NULL AND lease < ? LIMIT 50").bind(now).all()).results;
+  const rs = (await env.DB.prepare("SELECT id,gid,owner,runner,file FROM jobs WHERE status='taken' AND lease IS NOT NULL AND lease < ? LIMIT 50").bind(now).all()).results;
   for (const j of rs) {
-    if (j.status === "printed" && j.pays && j.pays !== "{}") continue; // somebody paid: leave it alone
-    const r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL WHERE id=? AND status=? AND lease<?").bind(j.id, j.status, now).run();
+    const r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL WHERE id=? AND status='taken' AND lease<?").bind(j.id, now).run();
     if (!r.meta.changes) continue;
     try { ctx.waitUntil(env.HUB.get(env.HUB.idFromName("g:" + j.gid)).fetch("https://h/ping", { method: "POST", body: JSON.stringify({ k: "expired", id: j.id, file: j.file, owner: j.owner, runner: j.runner, actor: j.runner }) })) } catch { }
   }

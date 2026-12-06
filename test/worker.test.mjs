@@ -11,7 +11,19 @@ async function load() {
   return { default: w.default, env, ctx, db, kv };
 }
 
+// email codes only go to addresses already known (a user row or the roster), so seed one first
+const known = (api, email) => api.db.prepare("INSERT OR IGNORE INTO users(id,email,created) VALUES(?,?,0)").run(email.split("@")[0] + "-id", email);
+
+// the shop PC reserves a code, the runner's phone adopts it for the run
+async function pairDrop(api, token, ids) {
+  const { code } = await json(await req(api, api.ctx, "/api/pair", { method: "POST" }));
+  const d = await json(await req(api, api.ctx, "/api/drops", { method: "POST", token, body: { ids, pair: code } }));
+  assert.equal(d.status, 200, JSON.stringify(d));
+  return code;
+}
+
 async function signup(api, email, profile) {
+  known(api, email);
   const o = await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email } }));
   assert.equal(o.status, 200, JSON.stringify(o));
   const v = await json(await req(api, api.ctx, "/api/verify", { method: "POST", body: { email, code: o.dev_code } }));
@@ -58,6 +70,7 @@ test("signup, profile, and a second classmate in the same group", { skip }, asyn
 test("rejects a wrong college domain and a wrong code", { skip }, async () => {
   const api = await load();
   assert.equal((await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email: "x@gmail.com" } }))).status, 400);
+  known(api, "k@student.sfit.ac.in");
   const o = await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email: "k@student.sfit.ac.in" } }));
   const bad = await json(await req(api, api.ctx, "/api/verify", { method: "POST", body: { email: "k@student.sfit.ac.in", code: "000000" } }));
   assert.equal(bad.status, 400);
@@ -248,20 +261,21 @@ test("an Office file never keeps the type the browser sent", { skip }, async () 
   assert.equal(r.headers.get("content-type"), "application/octet-stream");
 });
 
-test("shop code: wrong codes are limited, right codes never are, and the PC gets 3 tries", { skip }, async () => {
+test("shop code: wrong codes are limited, right codes never are, and only one PC gets in", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
   const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
   const drop = async () => {
     const { id } = await postJob(api, a);
     await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
-    return (await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id] } }))).code;
+    return pairDrop(api, b, [id]);
   };
   const pc = code => req(api, api.ctx, `/ws/d?code=${code}&role=pc`);
-  // a busy shop PC: 15 real codes in a row, all from one IP
-  for (let i = 0; i < 5; i++) { const c = await drop(); for (let k = 0; k < 3; k++) assert.equal((await pc(c)).status, 200, "right code, try " + (k + 1)) }
-  const used = await drop(); for (let k = 0; k < 3; k++) await pc(used);
-  assert.equal((await json(await pc(used))).error, "Code already used", "a 4th try is refused");
+  // a busy shop PC: 5 real codes in a row, all from one IP
+  for (let i = 0; i < 5; i++) assert.equal((await pc(await drop())).status, 200, "right code " + (i + 1));
+  // the code sits on a public screen: a second "PC" with the same code must not get the room's other seat
+  const used = await drop(); await pc(used);
+  assert.equal((await json(await pc(used))).error, "Code already used", "a second PC is refused");
   for (let i = 0; i < 11; i++) assert.equal((await pc("000000")).status, 400);
   assert.equal((await pc("000000")).status, 400, "the 12th wrong guess is still answered, and counted");
   assert.equal((await pc("000000")).status, 429, "guessing one code is stopped");
@@ -276,7 +290,7 @@ test("a drop code opens only for the runner's phone and the shop PC", { skip }, 
   const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
   const { id } = await postJob(api, a);
   await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
-  const c = (await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id] } }))).code;
+  const c = await pairDrop(api, b, [id]);
   const join = (q, token) => req(api, api.ctx, `/ws/d?code=${c}${q}`, token ? { token } : {});
 
   // an unknown role, or none at all, used to slip past both checks and join the room
@@ -288,8 +302,8 @@ test("a drop code opens only for the runner's phone and the shop PC", { skip }, 
   assert.equal(api.db.prepare("SELECT used FROM drops WHERE code=?").get(c).used, 0, "a refused join must not spend the code");
   assert.equal((await join("&role=phone", b)).status, 200);
 
-  // the shop PC still gets its three tries, and no more
-  for (let k = 0; k < 3; k++) assert.equal((await join("&role=pc")).status, 200, "pc try " + (k + 1));
+  // one shop PC, and no second one
+  assert.equal((await join("&role=pc")).status, 200);
   assert.equal((await join("&role=pc")).status, 400);
 });
 
@@ -297,6 +311,7 @@ test("a whole class behind one campus IP can still sign in", { skip }, async () 
   const api = await load(), ip = { "cf-connecting-ip": "203.0.113.9" }; // one NAT for everybody, as on campus
   for (let i = 0; i < 30; i++) {
     const email = `s${i}@student.sfit.ac.in`;
+    known(api, email);
     const o = await json(await req(api, api.ctx, "/api/otp", { method: "POST", headers: ip, body: { email } }));
     assert.equal(o.status, 200, `student ${i + 1} was blocked: ${o.error}`);
     const v = await json(await req(api, api.ctx, "/api/verify", { method: "POST", headers: ip, body: { email, code: o.dev_code } }));
@@ -333,31 +348,20 @@ test("a claim that outlives its lease goes back to the group", { skip }, async (
   assert.equal((await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: c, body: {} })).status, 200);
 });
 
-test("a printed job nobody pays for is reopened, one that was paid on never is", { skip }, async () => {
+test("a printed job stays with its runner until it is paid, however long that takes", { skip }, async () => {
   const api = await load();
   api.env.SWEEP_GAP_MS = 0;
   const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
   const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
-  const c = await signup(api, "c@student.sfit.ac.in", { name: "Kabir", upi: "kabir@okbank", branch: "COMP", yr: "SE", sec: "A" });
-
-  // nobody collects: the job goes back after the hand-over window
-  const lonely = (await postJob(api, a, { pages: 2 })).id;
-  await req(api, api.ctx, `/api/jobs/${lonely}/take`, { method: "POST", token: b, body: {} });
-  await req(api, api.ctx, `/api/jobs/${lonely}/printed`, { method: "POST", token: b, body: {} });
-  assert.ok(api.db.prepare("SELECT lease FROM jobs WHERE id=?").get(lonely).lease > Date.now() + 29 * 60000, "30 minutes to hand over");
-  api.db.prepare("UPDATE jobs SET lease=? WHERE id=?").run(Date.now() - 1000, lonely);
+  const id = (await postJob(api, a, { pages: 2 })).id;
+  await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
+  await req(api, api.ctx, `/api/jobs/${id}/printed`, { method: "POST", token: b, body: {} });
+  assert.equal(api.db.prepare("SELECT lease FROM jobs WHERE id=?").get(id).lease, null, "printed jobs keep no clock");
+  // a row from before this change still carries an old lease: the sweep must leave it alone too
+  api.db.prepare("UPDATE jobs SET lease=? WHERE id=?").run(Date.now() - 3 * 36e5, id);
   await req(api, api.ctx, "/api/state", { token: a });
-  assert.equal(api.db.prepare("SELECT status FROM jobs WHERE id=?").get(lonely).status, "open");
-
-  // one of the two payers has paid: never undo that, even when the clock runs out
-  const shared = (await postJob(api, a, { pages: 2 })).id;
-  await req(api, api.ctx, `/api/jobs/${shared}/wants`, { method: "POST", token: c, body: { n: 1 } });
-  await req(api, api.ctx, `/api/jobs/${shared}/take`, { method: "POST", token: b, body: {} });
-  await req(api, api.ctx, `/api/jobs/${shared}/printed`, { method: "POST", token: b, body: {} });
-  assert.equal((await json(await req(api, api.ctx, `/api/jobs/${shared}/paid`, { method: "POST", token: a, body: { mode: "cash" } }))).status, 200);
-  api.db.prepare("UPDATE jobs SET lease=? WHERE id=?").run(Date.now() - 1000, shared);
-  await req(api, api.ctx, "/api/state", { token: a });
-  assert.equal(api.db.prepare("SELECT status FROM jobs WHERE id=?").get(shared).status, "printed", "a real payment is not undone");
+  const j = api.db.prepare("SELECT status, runner FROM jobs WHERE id=?").get(id);
+  assert.deepEqual({ ...j }, { status: "printed", runner: "b-id" }, "the owner collects hours later and can still pay the runner");
 });
 
 test("a shop order is priced by the server, and paid as one amount", { skip }, async () => {
@@ -414,9 +418,12 @@ test("an account that signs in with Google cannot be opened with an email code",
   const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
   api.db.prepare("UPDATE users SET google_sub='1234567890' WHERE email=?").run("a@student.sfit.ac.in");
   const o = await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email: "a@student.sfit.ac.in" } }));
-  const v = await json(await req(api, api.ctx, "/api/verify", { method: "POST", body: { email: "a@student.sfit.ac.in", code: o.dev_code } }));
-  assert.equal(v.status, 403);
-  assert.match(v.error, /Google/);
+  assert.equal(o.status, 403, "no email is spent on an account that signs in with Google");
+  assert.match(o.error, /Google/);
+  // a code minted before the link still can't open it
+  api.db.prepare("INSERT INTO otps(email,hash,exp,created) VALUES(?,?,?,?)").run("a@student.sfit.ac.in", "x", Date.now() + 6e5, Date.now());
+  const v = await json(await req(api, api.ctx, "/api/verify", { method: "POST", body: { email: "a@student.sfit.ac.in", code: "123456" } }));
+  assert.equal(v.status, 400);
   assert.equal((await json(await req(api, api.ctx, "/api/state", { token: a }))).status, 200, "the session they already had still works");
 });
 
@@ -437,14 +444,6 @@ test("withdraw removes the job and the file", { skip }, async () => {
   assert.equal((await req(api, api.ctx, `/api/jobs/${id}`, { method: "DELETE", token: a })).status, 200);
   assert.equal(api.kv.get("f:" + id)?.v ?? null, null);
   assert.equal((await req(api, api.ctx, `/api/jobs/${id}`, { method: "DELETE", token: a })).status, 409);
-});
-
-test("ai route is wired and fails loudly without a key", { skip }, async () => {
-  const api = await load();
-  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
-  const r = await json(await req(api, api.ctx, "/api/ai", { method: "POST", token: a, body: { text: "helo wrld", instruction: "Fix grammar" } }));
-  assert.equal(r.status, 503);
-  assert.match(r.error, /AI/);
 });
 
 test("leaderboard aggregates what state deliberately hides", { skip }, async () => {
@@ -604,8 +603,8 @@ test("pair: unknown, malformed and expired codes are 409, and a failed adopt doe
   api.db.prepare("UPDATE drops SET exp=? WHERE code=?").run(Date.now() - 1000, code);
   assert.equal((await go(code)).status, 409, "an expired code cannot be adopted");
   assert.equal(api.db.prepare("SELECT sent FROM jobs WHERE id=?").get(id).sent, 0);
-  // no pair at all still mints a code, as before
-  assert.match((await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id] } }))).code, /^\d{6}$/);
+  // the phone never makes a code of its own
+  assert.equal((await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id] } })).status, 400);
 });
 
 test("pair: the phone joins an adopted room, GET reports the room, and both routes are public and limited", { skip }, async () => {
@@ -624,4 +623,21 @@ test("pair: the phone joins an adopted room, GET reports the room, and both rout
   const ip = { "cf-connecting-ip": "198.51.100.7" };
   let last = 200; for (let i = 0; i < 32; i++) last = (await req(api, api.ctx, "/api/pair", { method: "POST", headers: ip })).status;
   assert.equal(last, 429);
+});
+
+test("email codes go only to known addresses", { skip }, async () => {
+  const api = await load();
+  const made = await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email: "made.up.name@student.sfit.ac.in" } }));
+  assert.equal(made.status, 403, "a made-up name on the college domain gets no email");
+  assert.equal(api.db.prepare("SELECT COUNT(*) n FROM otps").get().n, 0, "and no code is stored");
+  api.db.prepare("INSERT INTO roster(email,gid) VALUES(?,?)").run("new@student.sfit.ac.in", "SE-COMP-A");
+  const rostered = await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email: "new@student.sfit.ac.in" } }));
+  assert.equal(rostered.status, 200, "a student the admin added gets a code before ever signing in");
+});
+
+test("an email-code session lasts 90 days (auth.test checks the Google door)", { skip }, async () => {
+  const api = await load();
+  assert.ok(await signup(api, "a@student.sfit.ac.in"));
+  const exp = api.db.prepare("SELECT exp FROM sessions ORDER BY exp DESC LIMIT 1").get().exp;
+  assert.ok(Math.abs(exp - (Date.now() + 90 * 864e5)) < 60000, "90 days");
 });
