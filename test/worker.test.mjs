@@ -430,51 +430,6 @@ test("a session token in a query string is ignored, a socket ticket is not", { s
   assert.equal((await json(await req(api, api.ctx, `/api/state?t=${t.ticket}`))).status, 401, "and nothing else");
 });
 
-test("the shop PC reserves a code and the phone adopts it", { skip }, async () => {
-  const api = await load();
-  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
-  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
-  const { id } = await postJob(api, a);
-  await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
-
-  // the PC asks for a code with no account at all
-  const p1 = await json(await req(api, api.ctx, "/api/pair", { method: "POST" }));
-  assert.equal(p1.status, 200, JSON.stringify(p1));
-  assert.match(String(p1.code), /^\d{6}$/);
-  assert.equal(api.db.prepare("SELECT uid FROM drops WHERE code=?").get(p1.code).uid, null, "reserved, not owned");
-
-  // the PC can ask how many devices are in the room (the harness's DO stub answers "ok", so 0)
-  const room = await json(await req(api, api.ctx, `/api/pair?code=${p1.code}`));
-  assert.equal(room.status, 200);
-  assert.equal(typeof room.peers, "number");
-
-  // the PC can open its socket on that code straight away
-  assert.equal((await req(api, api.ctx, `/ws/d?code=${p1.code}&role=pc`)).status, 200);
-
-  // the phone adopts it when it shares, and only once
-  const d = await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id], pair: p1.code } }));
-  assert.equal(d.status, 200, JSON.stringify(d));
-  assert.equal(d.code, p1.code, "the same code the PC is showing");
-  const row = api.db.prepare("SELECT uid, gid FROM drops WHERE code=?").get(p1.code);
-  assert.equal(row.uid, b ? row.uid : null);
-  assert.ok(row.gid, "now owned by the runner and scoped to the group");
-
-  // the same runner may adopt again — that is how a job added after pairing gets sent
-  const again = await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id], pair: p1.code } }));
-  assert.equal(again.status, 200, "the same runner can re-adopt its own code");
-  // a different phone cannot
-  const c = await signup(api, "c@student.sfit.ac.in", { name: "Kabir", upi: "kabir@okbank", branch: "COMP", yr: "SE", sec: "A" });
-  const other = (await postJob(api, a, { pages: 3 })).id;
-  await req(api, api.ctx, `/api/jobs/${other}/take`, { method: "POST", token: c, body: {} });
-  const stolen = await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: c, body: { ids: [other], pair: p1.code } }));
-  assert.equal(stolen.status, 409, "another phone cannot adopt the same code");
-
-  // a stale or invented code is refused with a message the UI can show
-  const bad = await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id], pair: "000001" } }));
-  assert.equal(bad.status, 409);
-  assert.match(bad.error, /expired/i);
-});
-
 test("withdraw removes the job and the file", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });

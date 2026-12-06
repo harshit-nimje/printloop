@@ -20,7 +20,6 @@ export class Hub {
   constructor(state) { this.s = state }
   async fetch(req) {
     const u = new URL(req.url);
-    if (u.pathname === "/count") return new Response(String(this.s.getWebSockets("d").length));
     if (u.pathname === "/ping") { const m = await req.text(); for (const w of this.s.getWebSockets()) try { w.send(m) } catch { } return new Response("ok") }
     if (req.headers.get("Upgrade") !== "websocket") return new Response("ws only", { status: 426 });
     const k = u.searchParams.get("k") === "d" ? "d" : "g";
@@ -170,26 +169,6 @@ export default {
           } catch { }
         }
         return J({ iceServers });
-      }
-      // the shop PC has no account, so it reserves an empty code and shows it as a QR; the phone
-      // adopts that code when it shares, instead of minting one the PC has to type
-      if (p === "/api/pair" && req.method === "GET") {
-        const c = url.searchParams.get("code") || "";
-        if (!/^\d{6}$/.test(c)) return J({ peers: 0 }, 400);
-        if (await limit("pairq:" + ip, 3000, 3600000)) return J({ error: "Too many checks" }, 429); // the PC polls every 4 s
-        try { const r = await hub("d:" + c).fetch("https://h/count"); return J({ peers: +(await r.text() | 0) }) } catch { return J({ peers: 0 }) }
-      }
-      if (p === "/api/pair" && req.method === "POST") {
-        if (await limit("pair:" + ip, 30, 3600000)) return J({ error: "Too many codes. Try later." }, 429);
-        await env.DB.prepare("DELETE FROM drops WHERE exp<=?").bind(now).run();
-        const exp = now + 600000;
-        let code = null;
-        for (let i = 0; i < 8 && !code; i++) {
-          const c = num(), r = await env.DB.prepare("INSERT OR IGNORE INTO drops(code,uid,gid,exp) VALUES(?,NULL,NULL,?)").bind(c, exp).run();
-          if (r.meta.changes) code = c;
-        }
-        if (!code) return J({ error: "Try again" }, 503);
-        return J({ code, exp });
       }
       /* ---- sign in with the college Google account: no mail, no code to type ---- */
       if (p === "/api/auth/google/start") {
@@ -409,19 +388,13 @@ export default {
         return J({ id });
       }
       if (p === "/api/drops" && req.method === "POST") {
-        const body = await req.json(), ids = (body.ids || []).slice(0, 25), pair = String(body.pair || "");
+        const ids = ((await req.json()).ids || []).slice(0, 25);
         if (!ids.length) return J({ error: "No jobs in your run" }, 400);
         const rs = (await env.DB.prepare(`SELECT id,owner,file FROM jobs WHERE gid=? AND runner=? AND status='taken' AND id IN (${ids.map(() => "?").join(",")})`).bind(gid, me.id, ...ids).all()).results;
         if (!rs.length) return J({ error: "No jobs in your run" }, 400);
         await env.DB.prepare("DELETE FROM drops WHERE exp<=?").bind(now).run();
         let code = null;
-        if (/^\d{6}$/.test(pair)) {
-          // claim the PC's reserved code: one statement, so two phones cannot adopt it at once
-          const r = await env.DB.prepare("UPDATE drops SET uid=?,gid=?,exp=? WHERE code=? AND (uid IS NULL OR uid=?) AND exp>?").bind(me.id, gid, now + 300000, pair, me.id, now).run();
-          if (!r.meta.changes) return J({ error: "That QR has expired. Ask the PC to show a new one." }, 409);
-          code = pair;
-        }
-        if (!code) for (let i = 0; i < 8 && !code; i++) { const c = num(); const r = await env.DB.prepare("INSERT OR IGNORE INTO drops(code,uid,gid,exp) VALUES(?,?,?,?)").bind(c, me.id, gid, now + 300000).run(); if (r.meta.changes) code = c }
+        for (let i = 0; i < 8 && !code; i++) { const c = num(); const r = await env.DB.prepare("INSERT OR IGNORE INTO drops(code,uid,gid,exp) VALUES(?,?,?,?)").bind(c, me.id, gid, now + 300000).run(); if (r.meta.changes) code = c }
         if (!code) return J({ error: "Try again" }, 503);
         for (const r of rs) { await env.DB.prepare("UPDATE jobs SET sent=1 WHERE id=?").bind(r.id).run(); ping(gid, { k: "printing", id: r.id, owner: r.owner, file: r.file, actor: me.id }) }
         return J({ code, exp: now + 300000 });
