@@ -1,0 +1,72 @@
+# Web Push — prototype 1 (v4.0)
+
+Notifications that reach a student with the site closed. Nothing here changes how the app behaves today: with
+no VAPID secrets set, `pushReady()` is false, `/api/config` returns `push: null`, the client never asks for
+permission, and the routes answer 503. Deleting the secrets turns the whole feature off again.
+
+## What gets a notification
+
+Only things a student must act on or would be upset to miss. Everything else stays a toast.
+
+| Event | Who is woken | Text |
+|---|---|---|
+| `take` | owner (+ anyone riding along) | Riya accepted notes.pdf |
+| `printing` | owner (+ riders) | Riya is printing notes.pdf |
+| `printed` | owner (+ riders) | notes.pdf is ready · collect it from Riya |
+| `cancel` / `expired` | owner (+ riders) | notes.pdf is back in the queue |
+| `removed` | owner | notes.pdf was removed · not renewed for 3 days |
+| `paid` | the runner | Aarav paid Rs 43 by UPI · notes.pdf |
+
+`wants` (a +1 on a print), `copies`, `new`, `runnew`, `runstart` are deliberately silent. Waking a phone for
+"more copies requested" is how a feature gets muted in a week.
+
+## Setup
+
+**1. Generate a VAPID key pair** (once per deployment; the same pair can be reused forever):
+
+```bash
+node -e '
+const {publicKey, privateKey} = require("crypto").generateKeyPairSync("ec", {namedCurve:"prime256v1"});
+const pub = publicKey.export({format:"der", type:"spki"}).subarray(-65);   // uncompressed point
+const d = Buffer.from(privateKey.export({format:"jwk"}).d, "base64url");
+const b = x => Buffer.from(x).toString("base64url");
+console.log("VAPID_PUBLIC=" + b(pub)); console.log("VAPID_PRIVATE=" + b(d));
+'
+```
+
+`VAPID_PUBLIC` must be 65 bytes (starts with the point prefix), `VAPID_PRIVATE` 32. The worker refuses
+anything else with a clear error instead of sending garbage.
+
+**2. Store them as secrets** — never in `wrangler.toml`:
+
+```bash
+npx wrangler secret put VAPID_PUBLIC
+npx wrangler secret put VAPID_PRIVATE
+npx wrangler secret put VAPID_SUB      # mailto:you@student.sfit.ac.in — the contact the push services see
+```
+
+**3. Migrate the database:**
+
+```bash
+npx wrangler d1 execute printloop --remote --file=./migrate-v3.7.sql
+```
+
+**4. Deploy** (`git push` to `main` runs `deploy.yml`, as usual).
+
+## Checking it works
+
+- Android Chrome or desktop: open the site, post a print, accept the prompt. Close the tab. From a second
+  account, take the print. The notification should land in the tray within a few seconds.
+- iPhone: Safari only delivers push to a PWA added to the Home Screen (iOS 16.4+). Install it first, then
+  subscribe from inside the installed app.
+- Server side: `npx wrangler tail` and look for `push` lines. A 404/410 there means the browser dropped the
+  subscription; the worker deletes that row on its own.
+
+## What this does not do
+
+- **No reminder pushes yet.** The every-minute cron (`runDueRules`) is the right hook, but that is prototype 2.
+- **No email fallback.** A student with no `push_sub` row simply gets nothing; `SENDERS` already exists if you
+  want to mail them instead.
+- **Best effort.** Push is not guaranteed delivery. A student who taps Block is unreachable until they clear it
+  in site settings.
+- **Four kilobytes.** The payload is a title, a body and an id. Never send a job object.

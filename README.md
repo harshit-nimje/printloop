@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-3.5-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-51%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-4.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-86%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,24 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 4.0
+
+**Notifications that arrive with the site closed.** Web Push, so a phone in a pocket still hears that its
+print was accepted, is being printed, is ready to collect, or that the runner has been paid. The service
+worker shows the notification; if a tab is already open and visible it stays quiet and the in-app toast
+does the talking instead, so nothing ever rings twice.
+
+- **No npm dependency.** VAPID signing and `aes128gcm` payload encryption are done with Web Crypto in
+  `src/push.js`, so the worker is still one bundled file with no build step.
+- **Dormant until you ask for it.** Without the `VAPID_*` secrets, `/api/config` returns `push: null`, the
+  client never prompts, and `/api/push/sub` answers 503. Deleting the secrets turns it off again.
+- **Only what matters.** Accepted, printing, printed, back in the queue, removed and payment received.
+  A `+1` on someone's print stays a toast; that is how a notification feature gets muted in a week.
+- **One prompt, at the right moment.** Permission is asked after a student's first post, never on page load.
+  One row per device, newest five kept, and a 404/410 from the push service deletes the row on its own.
+
+Setup, testing on a phone, and the off-switch are in [`PUSH.md`](PUSH.md).
 
 ## What's new in 3.5
 
