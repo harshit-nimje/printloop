@@ -3,8 +3,9 @@
 import { API, WSB, ITEMS, cost, bill, payers } from "./core.js";
 window.__demo = 1; try { localStorage.setItem("pl-token", "demo") } catch (_) { }
 const H = 36e5, now = () => Date.now(), real = window.fetch.bind(window), RealWS = window.WebSocket;
-const ME = { id: "u1", email: "aarav@student.sfit.ac.in", name: "Aarav Mehta", upi: "aarav@okbank", branch: "EXTC", yr: "TE", sec: "B", gid: "TE-EXTC-B" };
+const ME = { id: "u1", email: "aarav@student.sfit.ac.in", name: "Aarav Mehta", upi: "aarav@okbank", branch: "EXTC", yr: "TE", sec: "B", gid: "TE-EXTC-B", batch: 2 };
 const members = { u1: "Aarav Mehta", u2: "Riya Shah", u3: "Kabir Nair", u4: "Sneha Iyer" };
+let runs = [{ id: "r0", gid: "TE-EXTC-B", runner: "u2", starts: now() + 25 * 60000, note: "Main gate", status: "open", created: now(), n: 2, sum: 14 }];
 const mk = (id, owner, file, pages, dueH, o = {}) => ({ id, owner, file, pages, due: now() + dueH * H, colour: false, two: true, copies: 1, note: "", status: "open", runner: null, sent: false, wants: {}, pays: {}, amt: null, hasfile: true, ...o });
 let jobs = [
   mk("a1", "u2", "DSP_Assignment3.pdf", 12, .8, { note: "Staple top-left", copies: 1 }),
@@ -56,8 +57,17 @@ async function route(p, o = {}) {
   if (p === "/api/ice") return R({ iceServers: [] });
   if (p === "/api/otp") return R({ ok: true, dev_code: "123456" });
   if (p === "/api/verify") return R({ token: "demo", me: ME, needsProfile: false });
-  if (p === "/api/profile") { Object.assign(ME, b); return R({ me: ME }) }
-  if (p === "/api/state") return R({ me: ME, group: { id: ME.gid, name: "TE · EXTC · B" }, members, jobs: jobs.filter(j => j.status !== "paid" || ((j.pays && j.pays._done) || 0) > now() - 864e5).map(out) });
+  if (p === "/api/profile") {
+    if (b) Object.assign(ME, b);
+    return R({ me: ME, stats: { posted: 3, carried: 1, pagesCarried: 41, spent: 26, collected: 0 }, change: null, canRequestAt: now() });
+  }
+  if (p === "/api/profile/change") return R({ id: "c1", decision: "pending" });
+  if (p === "/api/runs") {
+    const id = "r" + (runs.length + 1);
+    runs.push({ id, gid: ME.gid, runner: ME.id, starts: +b.starts, note: b.note || "", status: "open", created: now(), n: 0, sum: 0 });
+    return R({ id, starts: +b.starts });
+  }
+  if (p === "/api/state") return R({ runs, me: ME, group: { id: ME.gid, name: "TE · EXTC · B" }, members, jobs: jobs.filter(j => j.status !== "paid" || ((j.pays && j.pays._done) || 0) > now() - 864e5).map(out) });
   if (p === "/api/leaderboard") {
     const st = new Map(Object.entries(members).map(([id, name]) => [id, { id, name, sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }]));
     const get = id => st.get(id) || (st.set(id, { id, name: "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }), st.get(id));
