@@ -3,7 +3,7 @@ import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP } from "../pages/cor
 import { handleTodo, runDueRules } from "./todo.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "5.0.0";
+const VER = "5.1.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -15,6 +15,9 @@ const ttl = (due, now) => Math.ceil((due + KEEP - now) / 1000) + 3600;
 // to the group instead of sitting locked forever
 const LEASE_TAKE = 30 * 60000;
 const SESSION = 90 * 864e5; // one length for both sign-in doors
+// how many times a receiver may open the same share code: one link that drops is not the end of the code,
+// and the room still holds two sockets, so only one receiver is ever in it at a time
+const SHARE_JOINS = 3;
 const enc = new TextEncoder();
 const sha = async s => [...new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s)))].map(b => b.toString(16).padStart(2, "0")).join("");
 const rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join("");
@@ -363,19 +366,21 @@ export default {
       if (p === "/api/share" && req.method === "GET") {
         if (await limit("shq:" + ip, 3000, 3600000)) return J({ error: "Too many requests." }, 429);
         const c0 = url.searchParams.get("code") || "";
-        const d = /^\d{6}$/.test(c0) ? await env.DB.prepare("SELECT exp FROM shares WHERE code=? AND exp>?").bind(c0, now).first() : null;
-        if (!d) return J({ ok: false, exp: 0 }); // an unknown code and an expired one look the same
-        let peers = 0; try { peers = +(await (await hub("s:" + c0).fetch("https://h/count")).text()) || 0 } catch { }
-        return J({ ok: true, exp: d.exp, peers });
+        const d = /^\d{6}$/.test(c0) ? await env.DB.prepare("SELECT code FROM shares WHERE code=? AND exp>? AND used<?").bind(c0, now, SHARE_JOINS).first() : null;
+        // one bit back: live or not. No expiry, no peer count, no hint about which codes exist beyond that,
+        // and an unknown code answers exactly like a spent one.
+        return J({ ok: !!d });
       }
       if (p === "/ws/s") {
         const c1 = url.searchParams.get("code") || "", role = url.searchParams.get("role");
         if (await recent("wss:" + c1, 300000) >= 12 || await recent("wssi:" + ip, 300000) >= 60) return J({ error: "Too many tries. Wait 5 minutes." }, 429);
         const d = /^\d{6}$/.test(c1) ? await env.DB.prepare("SELECT * FROM shares WHERE code=? AND exp>?").bind(c1, now).first() : null;
         // the sender must be the account that asked for the code; the receiver is whoever gets there first
-        const bad = !d || (role !== "s" && role !== "r") || (role === "s" && (!me || me.id !== d.uid)) || (role === "r" && d.used >= 1);
-        if (bad) { await limit("wss:" + c1, 12, 300000); await limit("wssi:" + ip, 60, 300000); return J({ error: d?.used >= 1 ? "Someone is already on this code" : "Invalid or expired code" }, 400) }
-        if (role === "r" && !(await env.DB.prepare("UPDATE shares SET used=1 WHERE code=? AND used<1").bind(c1).run()).meta.changes) return J({ error: "Someone is already on this code" }, 400);
+        const bad = !d || (role !== "s" && role !== "r") || (role === "s" && (!me || me.id !== d.uid)) || (role === "r" && d.used >= SHARE_JOINS);
+        if (bad) { await limit("wss:" + c1, 12, 300000); await limit("wssi:" + ip, 60, 300000); return J({ error: d && d.used >= SHARE_JOINS ? "That code has been used up" : "Invalid or expired code" }, 400) }
+        // a receiver who joins and then loses the link must be able to try again while the code lives; the
+        // room itself still holds exactly two sockets, so only one receiver can be in it at a time
+        if (role === "r" && !(await env.DB.prepare("UPDATE shares SET used=used+1 WHERE code=? AND used<?").bind(c1, SHARE_JOINS).run()).meta.changes) return J({ error: "That code has been used up" }, 400);
         return hub("s:" + c1).fetch(new Request("https://h/ws?k=d", req));
       }
 
@@ -656,7 +661,7 @@ export default {
     const now = Date.now();
     ctx.waitUntil(sweep(env, now, ctx).catch(() => 0));
     ctx.waitUntil(tidy(env, now, ctx).catch(() => 0));
-    ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM jobs WHERE created<?").bind(now - 35 * 864e5), env.DB.prepare("UPDATE runs SET status='done' WHERE status='open' AND starts<?").bind(now - 18e5), env.DB.prepare("DELETE FROM todo_items WHERE (done=1 AND updated<?) OR (kind='reminder' AND due<?)").bind(now - 30 * 864e5, now - 30 * 864e5)]));
+    ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM shares WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM jobs WHERE created<?").bind(now - 35 * 864e5), env.DB.prepare("UPDATE runs SET status='done' WHERE status='open' AND starts<?").bind(now - 18e5), env.DB.prepare("DELETE FROM todo_items WHERE (done=1 AND updated<?) OR (kind='reminder' AND due<?)").bind(now - 30 * 864e5, now - 30 * 864e5)]));
   }
 };
 

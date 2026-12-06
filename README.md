@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-92%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.1-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-96%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,29 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.1
+
+**Nobody pays themselves.** A job you carry is not a job you owe on. Ask for a `+1` copy, then take the job to
+the xerox, and the app used to bill you for your own copies — "Collect from *you*", a Received button that
+opened checkout against your own UPI, and a print that could never reach Completed because it was waiting on
+you to pay yourself. The runner is no longer a payer on a job they carry: their copies are money they hand
+the xerox, so they come out of the bill, out of `cost()`, and out of the Rs 200 cap. A row that was already
+stranded settles the moment the carrier opens it, instead of charging them.
+
+**Share, rebuilt.** The page had a fake progress bar (12% while waiting, a flat 70% while receiving). It now
+has one honest line per phase, a row per file with real bytes, Stop mid-transfer, and a receipt instead of a
+dead QR once everything has landed. The engine underneath got the same treatment: 16 KB chunks, backpressure
+instead of flooding the channel, framed and acked files, receiver-side size caps, and sanitised filenames.
+The backend audit is in [`SHARE.md`](SHARE.md): a code survives a dropped link (three joins, one receiver at a
+time), the code check returns a single yes/no, and expired codes are cleaned up by the hourly cron.
+
+**Also in this release**
+
+- **Batch visibility moved above the note.** "Who sees it" decides who pays and who can see the print, so it
+  sits with the print choices; the free-text note follows it.
+- **The Share icon matches the dock.** It was 18.4 of 24 units tall against the Shop icon's 13.1; scaled to
+  .78 about its centre, with the stroke compensated so it still reads at 1.8 like the rest.
 
 ## What's new in 5.0
 

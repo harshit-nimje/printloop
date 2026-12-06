@@ -103,7 +103,7 @@ export function mount(root, { api, toast, prefill }) {
   let code = "", typed = prefill || "", exp = 0, copied = false;
   let msg = "", err = "";
   let out = [], got = [], total = 0;      // out: outgoing files, got: received files
-  let pc = null, dc = null, ws = null, pumping = false, dead = false, aborted = false;
+  let pc = null, dc = null, ws = null, pumping = false, dead = false, aborted = false, linking = false;
   let cur = null;                         // the incoming file being assembled
   let want = 0;                           // how many files the sender announced
   let tick = 0, paintT = 0;
@@ -162,10 +162,15 @@ export function mount(root, { api, toast, prefill }) {
   async function onSig(e, role) {
     let m; try { m = JSON.parse(e.data) } catch { return }
     if (m.t === "peer") {
-      if (role === "s") { say("Other device found \u00b7 connecting\u2026"); offer().catch(() => say("Couldn\u2019t open the link \u00b7 try again", "error")) }
-      else say("Sender found \u00b7 connecting\u2026");
+      // one offer at a time: a receiver retrying must not tear down a link that is already carrying a file
+      if (role === "s") {
+        if (linking || phase === "live" || pumping) return;
+        linking = true; say("Other device found \u00b7 connecting\u2026");
+        offer().catch(() => say("Couldn\u2019t open the link \u00b7 try again", "error")).finally(() => { linking = false });
+      } else say("Sender found \u00b7 connecting\u2026");
     }
-    else if (m.t === "sdp" && role === "r") answer(m.d).catch(() => say("Couldn\u2019t open the link \u00b7 ask for a new code", "error"));
+    else if (m.t === "sdp" && role === "r" && phase !== "live") answer(m.d).catch(() => say("Couldn\u2019t open the link \u00b7 ask for a new code", "error"));
+    else if (m.t === "left" && role === "r" && phase !== "done") { phase = "wait"; say("The sender disconnected \u00b7 waiting for it to come back"); try { dc?.close() } catch (_) { } }
     else if (m.t === "ice" && pc) { try { await pc.addIceCandidate(m.c) } catch (_) { } }
     else if (m.t === "left" && role === "s" && phase !== "done") { phase = "wait"; say("The other device left \u00b7 waiting for it to come back"); try { dc?.close() } catch (_) { } }
   }
@@ -186,6 +191,9 @@ export function mount(root, { api, toast, prefill }) {
     const p = await rtc();
     dc = p.createDataChannel("f"); dc.binaryType = "arraybuffer"; dc.bufferedAmountLowThreshold = HIGH;
     dc.onopen = () => { phase = "live"; if (!out.length) say("Connected \u00b7 add files to send"); else { for (const f of out) if (f.state !== "done") f.state = "wait"; pump() } };
+    // the receiver closing its tab must end the send, not leave the page saying "Sending" forever
+    dc.onclose = () => { if (phase !== "done") { phase = "error"; err = "The other device disconnected"; draw() } };
+    dc.onerror = () => { if (phase !== "done") { phase = "error"; err = "The link failed mid-transfer"; draw() } };
     dc.onmessage = x => {
       if (typeof x.data !== "string") return; // the sender never expects bytes back
       let m; try { m = JSON.parse(x.data) } catch { return }
@@ -234,7 +242,7 @@ export function mount(root, { api, toast, prefill }) {
     try {
       const d = await api(`/api/share?code=${clean}`);
       if (!d?.ok) { phase = "idle"; err = "That code is wrong or has expired"; msg = ""; return draw() }
-      code = clean; exp = d.exp;
+      code = clean;
     } catch (_) { phase = "idle"; err = "Couldn\u2019t reach the server"; msg = ""; return draw() }
     phase = "wait"; msg = "Waiting for the sender to connect\u2026"; draw(); room("r");
   }
@@ -286,7 +294,7 @@ export function mount(root, { api, toast, prefill }) {
 
   /* ---------- view ---------- */
   const head = sub => h("header", { class: "top" },
-    h("button", { class: "ib", "data-act": "back", "aria-label": "Back" }, I.back),
+    h("button", { class: "ib", "data-act": "shback", "aria-label": "Back" }, I.back),
     h("div", null, h("h1", null, "Share"), h("p", null, sub)));
 
   const fileRow = (name, sub, p, cls, bar = true) => h("div", { class: "shfile " + (cls || "") },
@@ -310,8 +318,8 @@ export function mount(root, { api, toast, prefill }) {
             h("div", { class: "shstep" }, h("i", null, "2"), h("span", null, h("b", null, "The other types it in."), " No account needed to receive.")),
             h("div", { class: "shstep" }, h("i", null, "3"), h("span", null, h("b", null, "Pick files and watch them land."), " Save them one by one or all at once.")))),
         h("div", { class: "shpick" },
-          h("button", { "data-act": "send" }, h("div", { class: "shico" }, I.send), h("b", null, "Send"), h("small", null, "Show a code from this device")),
-          h("button", { "data-act": "recv" }, h("div", { class: "shico" }, I.recv), h("b", null, "Receive"), h("small", null, "Type a code to get files"))),
+          h("button", { "data-act": "shsend" }, h("div", { class: "shico" }, I.send), h("b", null, "Send"), h("small", null, "Show a code from this device")),
+          h("button", { "data-act": "shrecv" }, h("div", { class: "shico" }, I.recv), h("b", null, "Receive"), h("small", null, "Type a code to get files"))),
         h("div", { class: "shnothing" }, I.lock, h("span", null, "Peer to peer. Files exist only in this tab until you save them, and they stop existing when you close it. PrintLoop never sees them.")))];
   }
 
@@ -321,7 +329,7 @@ export function mount(root, { api, toast, prefill }) {
         h("div", { class: "shcard" }, err
           ? h("div", { class: "warn" }, err)
           : h("div", { class: "shdrop" }, h("div", { class: "shdot" }), h("b", null, "Getting a code\u2026"), h("small", null, "One moment."))),
-        h("div", { class: "shacts" }, h("button", { class: "big ghost", "data-act": "back" }, "Back")))];
+        h("div", { class: "shacts" }, h("button", { class: "big ghost", "data-act": "shback" }, "Back")))];
 
     const live = phase === "live" || phase === "done";
     const overall = live || phase === "error" ? pct(sentBytes(), outTotal() || 1) : 0;
@@ -338,7 +346,7 @@ export function mount(root, { api, toast, prefill }) {
               h("div", { class: "shcode" }, ...[...code].map(c => h("span", null, c))),
               h("div", { class: "shqr" }, h("img", { src: qrImg(`${location.origin}${location.pathname}#share=${code}`), width: 160, height: 160, alt: "Code " + code })),
               h("div", { class: "shrow" },
-                h("button", { class: "shcopy", "data-act": "copy" }, I.copy, copied ? "Copied" : "Copy code"),
+                h("button", { class: "shcopy", "data-act": "shcopy" }, I.copy, copied ? "Copied" : "Copy code"),
                 h("span", { class: "shmeta" }, Date.now() < exp ? `\u00b7 expires in ${clock(exp)}` : "\u00b7 expired")),
               statusLine()),
 
@@ -356,14 +364,14 @@ export function mount(root, { api, toast, prefill }) {
 
         h("div", { class: "shacts" },
           phase === "done"
-            ? h("button", { class: "big", "data-act": "again" }, "Send something else")
+            ? h("button", { class: "big", "data-act": "shagain" }, "Send something else")
             : live
-              ? h("button", { class: "big ghost", "data-act": "cancel" }, "Stop")
+              ? h("button", { class: "big ghost", "data-act": "shcancel" }, "Stop")
               : out.length
                 ? [h("label", { class: "big ghost", for: "shin2" }, "Change files"),
                    h("input", { id: "shin2", type: "file", multiple: true, hidden: true, "data-pick": "1" })]
                 : null),
-        phase === "error" ? h("div", { class: "shacts" }, h("button", { class: "big ghost", "data-act": "again" }, "Start again")) : null)];
+        phase === "error" ? h("div", { class: "shacts" }, h("button", { class: "big ghost", "data-act": "shagain" }, "Start again")) : null)];
   }
 
   function recvView() {
@@ -373,10 +381,10 @@ export function mount(root, { api, toast, prefill }) {
           h("div", { class: "shlead" }, "Type the six digits the other device is showing."),
           h("div", { class: "shtyped" },
             h("input", { id: "shc", type: "text", inputmode: "numeric", autocomplete: "off", maxlength: "6", placeholder: "\u2022\u2022\u2022\u2022\u2022\u2022", value: typed, "data-typed": "1", "aria-label": "Six-digit share code" }),
-            h("button", { class: "big", "data-act": "join", disabled: typed.replace(/\D/g, "").length !== 6 }, "Join")),
+            h("button", { class: "big", "data-act": "shjoin", disabled: typed.replace(/\D/g, "").length !== 6 }, "Join")),
           h("div", { class: "shnothing" }, I.lock, h("span", null, "Or scan the QR on the sending device with your camera \u2014 it opens this page with the code already filled in.")),
           err ? h("div", { class: "warn" }, err) : null),
-        h("div", { class: "shacts" }, h("button", { class: "big ghost", "data-act": "again" }, "Back")))];
+        h("div", { class: "shacts" }, h("button", { class: "big ghost", "data-act": "shagain" }, "Back")))];
 
     const done = phase === "done";
     return [head(done ? "Received" : "Receiving"),
@@ -392,9 +400,9 @@ export function mount(root, { api, toast, prefill }) {
           h("a", { href: g.url, download: g.name }, "Save")))) : null,
         cur ? h("div", { class: "shfiles" }, fileRow(cur.name, `${size(cur.got)} of ${size(cur.size)}`, pct(cur.got, cur.size), "")) : null,
         got.length ? h("div", { class: "shacts" },
-          h("button", { class: "big", "data-act": "saveall" }, got.length > 1 ? `Save all ${got.length}` : "Save"),
-          canShare() ? h("button", { class: "big ghost", "data-act": "osshare" }, "Share\u2026") : null) : null,
-        done ? h("div", { class: "shacts" }, h("button", { class: "big ghost", "data-act": "again" }, "Receive something else")) : null)];
+          h("button", { class: "big", "data-act": "shsaveall" }, got.length > 1 ? `Save all ${got.length}` : "Save"),
+          canShare() ? h("button", { class: "big ghost", "data-act": "shoss" }, "Share\u2026") : null) : null,
+        done ? h("div", { class: "shacts" }, h("button", { class: "big ghost", "data-act": "shagain" }, "Receive something else")) : null)];
   }
 
   function view() { return mode === "send" ? sendView() : mode === "recv" ? recvView() : pickView() }
@@ -403,15 +411,21 @@ export function mount(root, { api, toast, prefill }) {
   root.onclick = async e => {
     const b = e.target.closest("button,a,label"); if (!b) return;
     const act = b.dataset.act;
-    if (act === "back") { stop(); return }
-    if (act === "send") { stop(); dead = false; aborted = false; return roll() }
-    if (act === "recv") { stop(); dead = false; mode = "recv"; typed = ""; code = ""; phase = "idle"; err = ""; msg = ""; return draw() }
-    if (act === "join") return join(typed);
-    if (act === "copy") return copyCode();
-    if (act === "cancel") { aborted = true; try { dc?.send(JSON.stringify({ t: "abort" })) } catch (_) { } try { dc?.close() } catch (_) { } phase = "error"; err = "Stopped"; return draw() }
-    if (act === "again") { stop(); dead = false; aborted = false; mode = "pick"; code = ""; typed = ""; phase = "idle"; out = []; got = []; err = ""; msg = ""; exp = 0; copied = false; want = 0; return draw() }
-    if (act === "saveall") return saveAll();
-    if (act === "osshare") return osShare();
+    // every action is namespaced: app.js listens on document for [data-act] and "send"/"cancel"/"back"
+    // already mean post-the-print, release-the-run and close-the-run there
+    if (act === "shback") {
+      if (mode === "pick") { try { history.back() } catch (_) { } return } // leave the page, as the dock expects
+      stop(); dead = false; aborted = false; mode = "pick"; code = ""; typed = ""; phase = "idle";
+      out = []; got = []; err = ""; msg = ""; exp = 0; want = 0; copied = false; return draw();
+    }
+    if (act === "shsend") { stop(); dead = false; aborted = false; return roll() }
+    if (act === "shrecv") { stop(); dead = false; mode = "recv"; typed = ""; code = ""; phase = "idle"; err = ""; msg = ""; return draw() }
+    if (act === "shjoin") return join(typed);
+    if (act === "shcopy") return copyCode();
+    if (act === "shcancel") { aborted = true; try { dc?.send(JSON.stringify({ t: "abort" })) } catch (_) { } try { dc?.close() } catch (_) { } phase = "error"; err = "Stopped"; return draw() }
+    if (act === "shagain") { stop(); dead = false; aborted = false; mode = "pick"; code = ""; typed = ""; phase = "idle"; out = []; got = []; err = ""; msg = ""; exp = 0; copied = false; want = 0; return draw() }
+    if (act === "shsaveall") return saveAll();
+    if (act === "shoss") return osShare();
   };
   root.onchange = e => {
     const i = e.target; if (!i.dataset.pick) return;
