@@ -1,9 +1,9 @@
-// PrintLoop API v4.0: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
+// PrintLoop API v5.0: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
 import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP } from "../pages/core.js";
 import { handleTodo, runDueRules } from "./todo.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "4.0.0";
+const VER = "5.0.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -341,6 +341,41 @@ export default {
         return hub("d:" + code).fetch(new Request("https://h/ws?k=d", req));
       }
       if (p === "/ws/g") { if (!me?.gid) return J({ error: "Sign in" }, 401); return hub("g:" + me.gid).fetch(new Request("https://h/ws?k=g&b=" + (me.batch || 0), req)) }
+
+      /* ---- Share: two devices, one code, bytes peer to peer ----
+         Deliberately not the shop drops above. A different table, a different room ("s:" not "d:"), and no
+         print semantics: the code introduces two devices and then gets out of the way. The receiver needs no
+         account, because the code is shown by the sender to a person standing next to them. */
+      if (p === "/api/share" && req.method === "POST") {
+        if (!me) return J({ error: "Please sign in" }, 401);
+        if (await limit("sh:" + me.id, 30, 3600000)) return J({ error: "Too many codes. Try again later." }, 429);
+        await env.DB.prepare("DELETE FROM shares WHERE exp<=?").bind(now).run();
+        for (let i = 0; i < 8; i++) {
+          const c = num(), exp = now + 900000; // 15 minutes: a share is a handshake, not a mailbox
+          try {
+            if ((await env.DB.prepare("INSERT OR IGNORE INTO shares(code,uid,exp,used,created) VALUES(?,?,?,0,?)").bind(c, me.id, exp, now).run()).meta.changes) return J({ code: c, exp });
+          } catch (e) { console.error("share", e && e.message); return J({ error: "Sharing is not set up on this deployment" }, 503) }
+        }
+        return J({ error: "Try again" }, 503);
+      }
+      if (p === "/api/share" && req.method === "GET") {
+        if (await limit("shq:" + ip, 3000, 3600000)) return J({ error: "Too many requests." }, 429);
+        const c0 = url.searchParams.get("code") || "";
+        const d = /^\d{6}$/.test(c0) ? await env.DB.prepare("SELECT exp FROM shares WHERE code=? AND exp>?").bind(c0, now).first() : null;
+        if (!d) return J({ ok: false, exp: 0 }); // an unknown code and an expired one look the same
+        let peers = 0; try { peers = +(await (await hub("s:" + c0).fetch("https://h/count")).text()) || 0 } catch { }
+        return J({ ok: true, exp: d.exp, peers });
+      }
+      if (p === "/ws/s") {
+        const c1 = url.searchParams.get("code") || "", role = url.searchParams.get("role");
+        if (await recent("wss:" + c1, 300000) >= 12 || await recent("wssi:" + ip, 300000) >= 60) return J({ error: "Too many tries. Wait 5 minutes." }, 429);
+        const d = /^\d{6}$/.test(c1) ? await env.DB.prepare("SELECT * FROM shares WHERE code=? AND exp>?").bind(c1, now).first() : null;
+        // the sender must be the account that asked for the code; the receiver is whoever gets there first
+        const bad = !d || (role !== "s" && role !== "r") || (role === "s" && (!me || me.id !== d.uid)) || (role === "r" && d.used >= 1);
+        if (bad) { await limit("wss:" + c1, 12, 300000); await limit("wssi:" + ip, 60, 300000); return J({ error: d?.used >= 1 ? "Someone is already on this code" : "Invalid or expired code" }, 400) }
+        if (role === "r" && !(await env.DB.prepare("UPDATE shares SET used=1 WHERE code=? AND used<1").bind(c1).run()).meta.changes) return J({ error: "Someone is already on this code" }, 400);
+        return hub("s:" + c1).fetch(new Request("https://h/ws?k=d", req));
+      }
 
       if (p === "/api/logout" && req.method === "POST") { if (tk && !wsTk) await env.DB.prepare("DELETE FROM sessions WHERE hash=?").bind(await sha(tk)).run(); return J({ ok: true }) }
       if (!me) return J({ error: "Please sign in" }, 401);

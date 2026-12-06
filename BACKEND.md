@@ -16,6 +16,9 @@ Everything below is served by the single Worker in `src/worker.js`. Bindings: `D
 | POST | `/api/ws-ticket` | session | 2-minute WebSocket ticket |
 | WS | `/ws/g?t=<ticket>` | ticket | group socket, server push only |
 | WS | `/ws/d?code=<6 digits>&role=phone\|pc` | phone: session | transfer signalling, max 2 peers |
+| POST | `/api/share` | session | mint a 6-digit share code (15 min, 30/hour per account) |
+| GET | `/api/share?code=` | – | `{ok, exp, peers}` for a share code; unknown and expired look the same |
+| WS | `/ws/s?code=<6 digits>&role=s\|r` | sender: session | device-to-device transfer signalling, max 2 peers, one receiver |
 | PUT | `/api/profile` | session | name, UPI, branch, year, div → group; `batch` (1–3) picked once, then fixed |
 | GET | `/api/profile` | session | `{me, since, stats: {posted, carried, pagesCarried, spent, collected}, change, canRequestAt}` |
 | POST | `/api/profile/change` | session | `{branch, yr, sec, batch, note}`: ask an admin to move you. One request a month, one waiting at a time (409 / 429) |
