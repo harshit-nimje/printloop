@@ -462,7 +462,9 @@ function profileV(d) {
       h("input", { type: "text", id: "pfn", value: me.name || "", maxlength: "40", placeholder: "Full name" }),
       h("input", { type: "text", id: "pfu", value: me.upi || "", autocapitalize: "off", placeholder: "UPI ID (name@bank)" }),
       h("button", { class: "big", style: "margin-top:2px", "data-act": "saveprofile" }, "Save")),
-    h("button", { class: "big ghost", "data-act": "logout" }, "Sign out"));
+    h("button", { class: "big ghost", "data-act": "logout" }, "Sign out"),
+    // the version the server is actually running, not one written into the page: they used to disagree
+    h("div", { class: "pver" }, "PrintLoop " + (cfg?.ver || "")));
   return [
     h("header", { class: "top" },
       h("button", { class: "ib", "data-act": "profback", "aria-label": "Back" }, BACK),
