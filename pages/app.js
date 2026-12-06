@@ -393,39 +393,60 @@ function manualPair(msg) {
 }
 
 async function openScanner() {
-  const canScan = "BarcodeDetector" in window && navigator.mediaDevices && navigator.mediaDevices.getUserMedia;
-  if (!canScan) return manualPair("This browser can\u2019t use the camera here. Type the digits instead.");
+  if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) return manualPair("This browser can\u2019t open the camera. Type the digits from the PC.");
+  open([
+    h("h2", null, "Scan the PC"),
+    h("div", { class: "sub" }, "The shop screen shows a square code. The camera opens once you allow it."),
+    h("button", { class: "big", style: "margin-top:16px", "data-act": "scanstart" }, "Allow camera and scan"),
+    h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "scantype" }, "Type the code instead"),
+  ]);
+}
+
+async function startScan() {
   open([
     h("h2", null, "Scan the PC"),
     h("div", { class: "sub" }, "Point the camera at the code on the shop screen."),
     h("div", { class: "scanbox", id: "scanbox" }, h("div", { class: "spin" })),
-    h("div", { class: "sub center", id: "scanmsg" }, "Starting the camera\u2026"),
+    h("div", { class: "sub center", id: "scanmsg" }, "Waiting for the camera\u2026"),
   ]);
   sh.addEventListener("close", stopCam, { once: true });
   try {
-    cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } } });
-    if (!sh.open) return stopCam();
-    const box = $("#scanbox"), msg = $("#scanmsg");
-    const v = document.createElement("video");
-    v.playsInline = true; v.muted = true; v.autoplay = true; v.srcObject = cam;
-    if (box) { box.innerHTML = ""; box.appendChild(v) }
-    if (msg) msg.textContent = "Looking for a code\u2026";
-    camStop = false;
-    const det = new BarcodeDetector({ formats: ["qr_code"] });
-    const tick = async () => {
-      if (camStop || !sh.open) return stopCam();
-      try {
-        const hits = await det.detect(v);
-        const m = hits && hits.length && String(hits[0].rawValue || "").match(/\d{6}/);
-        if (m) { stopCam(); return doShare(m[0]) }
-      } catch (_) { }
-      setTimeout(tick, 350);
-    };
-    v.onloadedmetadata = () => { v.play().catch(() => { }); tick() };
+    cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 1280 } } });
   } catch (e) {
     stopCam();
-    manualPair("Couldn\u2019t open the camera. Type the digits from the PC instead.");
+    return manualPair(e && e.name === "NotAllowedError" ? "Camera access is blocked. Allow it in the address bar, or type the digits." : "Couldn\u2019t open the camera. Type the digits from the PC.");
   }
+  if (!sh.open) return stopCam();
+  const box = $("#scanbox"), msg = $("#scanmsg");
+  const v = document.createElement("video");
+  v.playsInline = true; v.muted = true; v.autoplay = true; v.srcObject = cam;
+  if (box) { box.innerHTML = ""; box.appendChild(v) }
+  if (msg) msg.textContent = "Looking for a code\u2026";
+  camStop = false;
+
+  let det = null;
+  if ("BarcodeDetector" in window) { try { det = new BarcodeDetector({ formats: ["qr_code"] }) } catch (_) { det = null } }
+  let jsqr = null;
+  if (!det) { try { jsqr = (await import("./vendor/jsqr.mjs")).default } catch (_) { } }
+  const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+  const tick = async () => {
+    if (camStop || !sh.open) return stopCam();
+    try {
+      let raw = "";
+      if (det) { const hits = await det.detect(v); raw = hits && hits.length ? String(hits[0].rawValue || "") : "" }
+      else if (jsqr && v.videoWidth) {
+        canvas.width = v.videoWidth; canvas.height = v.videoHeight;
+        ctx.drawImage(v, 0, 0);
+        const img = ctx.getImageData(0, 0, canvas.width, canvas.height), r = jsqr(img.data, img.width, img.height);
+        raw = r ? String(r.data || "") : "";
+      }
+      const m = raw.match(/\d{6}/);
+      if (m) { stopCam(); return doShare(m[0]) }
+    } catch (_) { }
+    setTimeout(tick, det ? 300 : 450);
+  };
+  v.onloadedmetadata = () => { v.play().catch(() => { }); tick() };
 }
 
 async function doShare(pair) {
@@ -700,15 +721,24 @@ function renderPay() {
 }
 
 /* ---------- WebRTC: runner phone -> shop PC ---------- */
-async function sendAll(dc, files, max) {
-  const CH = Math.min(max || 65536, 262144); dc.bufferedAmountLowThreshold = 1 << 20; // bigger chunks = far fewer sends; 256 KB is Chrome's cap
-  for (let i = 0; i < files.length; i++) {
-    const { j, buf } = files[i];
-    dc.send(JSON.stringify({ t: "meta", i, n: files.length, name: j.file, size: buf.byteLength, pages: j.pages, colour: j.colour, two: j.two, copies: T(j), note: j.note, owner: nm(j.owner) }));
-    for (let o = 0; o < buf.byteLength; o += CH) { if (dc.bufferedAmount > 4 << 20) await new Promise(r => dc.onbufferedamountlow = r); dc.send(buf.slice(o, o + CH)); if (o % (CH * 32) === 0) setSt(`Sending ${i + 1}/${files.length} \u00b7 ${Math.round(o / buf.byteLength * 100)}%`) }
-    dc.send(JSON.stringify({ t: "end", i }));
+async function sendOne(dc, { j, buf }, i, n, max) {
+  const CH = Math.min(max || 65536, 262144); dc.bufferedAmountLowThreshold = 1 << 20; // bigger chunks = far fewer sends
+  dc.send(JSON.stringify({ t: "meta", i, n, name: j.file, size: buf.byteLength, pages: j.pages, colour: j.colour, two: j.two, copies: T(j), note: j.note, owner: nm(j.owner) }));
+  for (let o = 0; o < buf.byteLength; o += CH) {
+    if (dc.bufferedAmount > 4 << 20) await new Promise(r => dc.onbufferedamountlow = r);
+    dc.send(buf.slice(o, o + CH));
+    if (o % (CH * 32) === 0) setSt(`Sending ${i + 1}/${n} \u00b7 ${Math.round(o / buf.byteLength * 100)}%`);
   }
-  dc.send(JSON.stringify({ t: "done" })); setSt("Sent \u2713 \u00b7 tap Job done after printing");
+  dc.send(JSON.stringify({ t: "end", i }));
+}
+
+let acked = 0, ackTimer = 0;
+async function sendAll(dc, files, max) {
+  acked = 0; clearTimeout(ackTimer);
+  for (let i = 0; i < files.length; i++) await sendOne(dc, files[i], i, files.length, max);
+  dc.send(JSON.stringify({ t: "done" }));
+  setSt(`Sent ${files.length} \u00b7 waiting for the PC to confirm\u2026`);
+  ackTimer = setTimeout(() => { if (acked < files.length) setSt("The PC hasn\u2019t confirmed \u00b7 check its screen") }, 25000);
 }
 async function startSender(files) {
   const [servers, tk] = await Promise.all([ice(), api("/api/ws-ticket", { method: "POST" }).then(d => d?.ticket || "", () => "")]); let pc;
@@ -720,6 +750,13 @@ async function startSender(files) {
       pc = new RTCPeerConnection({ iceServers: servers }); const dc = pc.createDataChannel("f"); dc.binaryType = "arraybuffer";
       pc.onicecandidate = ev => ev.candidate && w.send(JSON.stringify({ t: "ice", c: ev.candidate }));
       pc.onconnectionstatechange = () => { if (pc.connectionState === "failed" && drop) { drop.exp = 0; w.close(); setSt("Connection blocked \u00b7 switch to mobile data, then Share again") } }; // the PC already spent the code, so a retry needs a new one
+      dc.onmessage = e => {
+        let m; try { m = JSON.parse(e.data) } catch (_) { return }
+        if (m.t === "ack") {
+          if (m.ok) { acked++; setSt(`Delivered ${acked}/${files.length}`); if (acked >= files.length) { clearTimeout(ackTimer); setSt("Sent \u2713 \u00b7 tap Job done after printing") } }
+          else setSt("The PC missed a file \u00b7 resending\u2026");
+        } else if (m.t === "resend" && files[m.i]) { setSt("The PC asked for one again\u2026"); sendOne(dc, files[m.i], m.i, files.length, pc.sctp?.maxMessageSize) }
+      };
       dc.onopen = () => sendAll(dc, files, pc.sctp?.maxMessageSize); await pc.setLocalDescription(await pc.createOffer()); w.send(JSON.stringify({ t: "sdp", d: pc.localDescription }));
     } else if (m.t === "sdp" && pc) await pc.setRemoteDescription(m.d);
     else if (m.t === "ice" && pc) try { await pc.addIceCandidate(m.c) } catch (_) { }
@@ -809,6 +846,8 @@ document.addEventListener("click", async e => {
   }
   if (a === "sharecode") return doShare("");
   if (a === "shareqr") return openScanner();
+  if (a === "scanstart") return startScan();
+  if (a === "scantype") return manualPair();
   if (a === "sharepair") { const v = ($("#sp")?.value || "").trim(); return /^\d{6}$/.test(v) ? doShare(v) : toast("Enter the 6 digits from the PC"); }
   if (a === "cancelask") return open([
     h("h2", null, "Cancel this run?"), h("div", { class: "sub" }, "Jobs go back to the group feed. Owners are told."),

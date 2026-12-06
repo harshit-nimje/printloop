@@ -27,7 +27,7 @@ const ago = t => { const s = Math.max(0, Math.round((t - Date.now()) / 1000)); r
 
 function render(app) {
   const head = h("header", { class: "top" },
-    h("div", { class: "av", style: "--c:var(--accent)" }, "P"),
+    h("span", { class: "av", style: "--c:var(--accent)" }, "P"),
     h("div", { class: "grow" }, h("h1", null, "Shop PC"), h("p", null, status || "Getting a code\u2026")),
     files.length ? h("button", { class: "ib", "data-pc": "clear", "aria-label": "Clear files" }, "\u2715") : null);
 
@@ -39,10 +39,10 @@ function render(app) {
         h("div", { class: "sub", style: "margin-bottom:12px;text-align:center" }, "Copies and pages are applied before the dialog opens. Set B&W / 2-sided in the dialog itself."),
         h("div", { id: "fl", style: "display:flex;flex-direction:column;gap:12px" }))
     : h("div", { class: "qrwrap" },
-        h("div", { class: "qrbox", id: "qr" }, qrSvg ? null : h("div", { class: "spin" })),
-        code ? h("div", { class: "qrdigits" }, ...String(code).split("").map(c => h("span", null, c))) : null,
-        h("div", { class: "sub center" }, code ? "Scan this with the phone that is sending" : " "),
+        h("div", { class: "qrbox", id: "qr" }),
+        h("div", { class: "sub center", id: "qrhint" }, code && qrSvg ? "Scan this with the phone that is sending" : " "),
         failed ? h("button", { class: "big", "data-pc": "retry" }, "Try again") : null,
+        !failed && !qrSvg ? h("button", { class: "big ghost", "data-pc": "requeue" }, "Show a QR instead") : null,
         h("details", { class: "orcode" },
           h("summary", null, "Or type the code from the phone"),
           h("div", { class: "two", style: "margin-top:8px" },
@@ -50,7 +50,7 @@ function render(app) {
             h("button", { class: "big", "data-pc": "use" }, "Connect"))));
 
   mount(app, h("div", { style: "display:flex;flex-direction:column;height:100%" }, head, h("div", { id: "runbody" }, stage)));
-  if (qrSvg && $("#qr")) $("#qr").innerHTML = qrSvg;
+  const box = $("#qr"); if (box) box.innerHTML = qrSvg || '<div class="spin"></div>'; // always set it: the patcher does not remove children
   syncFiles();
 
   app.onclick = e => {
@@ -58,6 +58,7 @@ function render(app) {
     const a = t.dataset.pc;
     if (a === "clear") return reset(app);
     if (a === "retry") return reserve(app);
+    if (a === "requeue") return reset(app);
     if (a === "use") { const v = ($("#sc")?.value || "").trim(); if (!/^\d{6}$/.test(v)) return toast("Enter the 6 digits"); return useCode(app, v); }
     if (a === "all") return printJobs(files.map((f, i) => ({ f, copies: f.copies || 1, range: rangeOf(i) })).filter(x => x.f.state === "ok")).catch(err => toast(err.message));
     if (a === "print") { const i = +t.dataset.i; return printJobs([{ f: files[i], copies: files[i].copies || 1, range: rangeOf(i) }]).catch(err => toast(err.message)); }
@@ -87,7 +88,7 @@ async function reserve(app) {
 function useCode(app, v) {
   busy = false;
   if (ws) { ws.onclose = null; ws.close(); ws = null }
-  code = v; qrSvg = ""; status = "Connecting\u2026"; render(app);
+  code = v; qrSvg = ""; status = "Waiting for the phone that owns that code\u2026"; render(app);
   receive(app, v);
 }
 
@@ -95,8 +96,11 @@ function useCode(app, v) {
 async function receive(app, c) {
   if (busy) return;
   busy = true;
-  let pc = null, cur = null;
+  let pc = null, cur = null, stall = 0, tries = 0;
   const servers = await ice();
+  const armStall = () => { clearTimeout(stall); stall = setTimeout(() => { if (cur) { cur.state = "bad"; cur.why = "Transfer stalled. Ask the phone to send it again."; cur = null; syncFiles() } }, 25000) };
+  const noAnswer = setTimeout(() => { if (!pc) fail("The phone didn\u2019t answer. Show a new code.") }, 20000);
+  const noData = setTimeout(() => { if (!cur && !files.length) fail("The phone connected but sent nothing. Try again.") }, 30000);
   const w = ws = new WebSocket(WSB + `/ws/d?code=${c}&role=pc`);
   const fail = m => { busy = false; status = m || "That code is wrong or has expired"; render(app) };
   w.onerror = () => fail();
@@ -104,6 +108,7 @@ async function receive(app, c) {
   w.onmessage = async e => {
     let m; try { m = JSON.parse(e.data) } catch (_) { return }
     if (m.t === "sdp") {
+      clearTimeout(noAnswer);
       if (pc) pc.close();
       pc = new RTCPeerConnection({ iceServers: servers });
       pc.onicecandidate = ev => ev.candidate && w.send(JSON.stringify({ t: "ice", c: ev.candidate }));
@@ -113,18 +118,34 @@ async function receive(app, c) {
         setStatus("Connected \u00b7 receiving\u2026");
         let chunks = [];
         dc.onmessage = x => {
-          if (typeof x.data !== "string") { chunks.push(x.data); if (cur) { cur.bytes += x.data.byteLength; if (!raf) raf = requestAnimationFrame(() => { raf = 0; syncFiles() }) } return }
+          if (typeof x.data !== "string") { armStall(); chunks.push(x.data); if (cur) { cur.bytes += x.data.byteLength; if (!raf) raf = requestAnimationFrame(() => { raf = 0; syncFiles() }) } return }
           let d; try { d = JSON.parse(x.data) } catch (_) { return }
           if (d.t === "meta") {
-            cur = { name: String(d.name || "file"), owner: String(d.owner || ""), pages: +d.pages | 0, colour: !!d.colour, two: !!d.two, copies: Math.max(1, +d.copies | 0), note: String(d.note || ""), size: +d.size || 0, bytes: 0, state: "recv", url: "", why: "", range: "" };
-            chunks = []; files.push(cur); busy = false; files.length === 1 ? render(app) : syncFiles();
+            clearTimeout(noData); tries = 0; // one resend per file, not one per run
+            const at = files.findIndex(f => f.idx === +d.i);
+            cur = { idx: +d.i, name: String(d.name || "file"), owner: String(d.owner || ""), pages: +d.pages | 0, colour: !!d.colour, two: !!d.two, copies: Math.max(1, +d.copies | 0), note: String(d.note || ""), size: +d.size || 0, bytes: 0, state: "recv", url: "", why: "", range: "" };
+            chunks = []; at >= 0 ? (files[at] = cur) : files.push(cur); busy = false; files.filter(f => f.state === "ok").length || files.length > 1 ? syncFiles() : render(app);
           } else if (d.t === "end" && cur) {
-            if (!(cur.size > 0)) { cur.state = "bad"; cur.why = "File missing on the phone. Ask the owner to resend." }
-            else if (cur.bytes !== cur.size) { cur.state = "bad"; cur.why = "Transfer incomplete. Run it again." }
-            else { cur.url = URL.createObjectURL(new Blob(chunks, { type: fileType(cur.name) })); cur.state = "ok"; got++ }
-            chunks = []; cur = null; syncFiles();
+            clearTimeout(stall);
+            const okSize = cur.size > 0 && cur.bytes === cur.size;
+            if (okSize) {
+              cur.url = URL.createObjectURL(new Blob(chunks, { type: fileType(cur.name) }));
+              cur.state = "ok";
+              try { dc.send(JSON.stringify({ t: "ack", i: d.i, ok: true })) } catch (_) { }
+            } else if (tries++ < 1) {
+              // ask for that one file again instead of failing the whole run
+              cur.state = "recv"; cur.bytes = 0; chunks = [];
+              try { dc.send(JSON.stringify({ t: "resend", i: d.i })) } catch (_) { }
+              armStall();
+            } else {
+              cur.state = "bad"; cur.why = cur.size ? "Transfer incomplete. Ask the phone to send again." : "File missing on the phone.";
+              try { dc.send(JSON.stringify({ t: "ack", i: d.i, ok: false })) } catch (_) { }
+            }
+            if (cur && cur.state !== "recv") cur = null;
+            syncFiles();
           } else if (d.t === "done") {
-            setStatus(`${got} file${got === 1 ? "" : "s"} received \u00b7 clears in 10 min`);
+            const n = files.filter(f => f.state === "ok").length; got = n;
+            setStatus(`${n} file${n === 1 ? "" : "s"} received \u00b7 clears in 10 min`);
             clr = setTimeout(() => reset(app), AUTO_CLEAR);
           }
         };
