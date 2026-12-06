@@ -33,6 +33,11 @@ export const cost = j => j.amt ?? payers(j).reduce((s, u) => s + bill(j, u).tota
 const M = 60000;
 export const due = (j, now = Date.now()) => { const d = j.due - now; if (d < 0) return ["Overdue", "urgent"]; if (d < 60 * M) return ["Due in " + Math.max(1, Math.round(d / M)) + "m", "urgent"]; if (d < 864e5) return ["Due in " + Math.round(d / 36e5) + "h", "due"]; if (d < 2 * 864e5) return ["Due tomorrow", "due"]; return ["Due in " + Math.round(d / 864e5) + "d", "due"] };
 // minutes left on a runner's claim, or null when the job is not on a clock
+// An open print nobody took is deleted KEEP after its due time; its file lives exactly that long, so Renew
+// works right up to the end. From STALE past due the owner is offered Remove or Renew.
+export const KEEP = 3 * 864e5, STALE = 12 * 36e5, DONE_KEEP = 864e5; // a paid job is deleted a day after the last payment
+export const goneAt = j => j.due + KEEP;
+export const stale = (j, now = Date.now()) => j.status === "open" && now - j.due > STALE;
 export const left = (j, now = Date.now()) => j.lease ? Math.max(0, Math.round((j.lease - now) / 60000)) : null;
 export const bucket = (j, now = Date.now()) => { const d = j.due - now; return d < 60 * M ? "Due soon" : d < 864e5 ? "Today" : "Later" };
 // "1-3,5" -> [0,1,2,4] (0-based, in order, no repeats, within n pages)

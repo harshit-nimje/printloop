@@ -1,11 +1,13 @@
 // PrintLoop API v3.5: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
-import { ITEMS, L, T, bill, cost as costOf } from "../pages/core.js";
+import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP } from "../pages/core.js";
 const VER = "3.6.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
 const DOMAIN = /^[a-z0-9._-]+@student\.sfit\.ac\.in$/, UPI = /^[\w.\-]{2,}@[\w.]{2,}$/;
-const { RB, RC, XR, FEE, CAP } = L, MAXFILE = 20 * 1024 * 1024, FILE_TTL = 172800;
+const { RB, RC, XR, FEE, CAP } = L, MAXFILE = 20 * 1024 * 1024;
+// a file lives as long as its job can: until KEEP after the due time, plus an hour of slack for the hourly cron
+const ttl = (due, now) => Math.ceil((due + KEEP - now) / 1000) + 3600;
 // a claim is a loan, not a deed: the runner has this long to finish, and after that the job goes back
 // to the group instead of sitting locked forever
 const LEASE_TAKE = 30 * 60000;
@@ -397,7 +399,7 @@ export default {
         // inside compressed object streams aren't seen; above that we keep the app's count. Upgrade: count in the app and sign it.
         const real = type === "application/pdf" && buf.byteLength <= 8 << 20 ? pdfPages(new Uint8Array(buf)) : 0;
         const pages = Math.min(500, Math.max(1, m.pages | 0, real)), copies = Math.min(50, Math.max(1, m.copies | 0));
-        await env.FILES.put("f:" + id, buf, { expirationTtl: FILE_TTL, metadata: { type } });
+        await env.FILES.put("f:" + id, buf, { expirationTtl: ttl(due, now), metadata: { type } });
         await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created) VALUES(?,?,?,?,?,?,?,?,?,?,'open',1,?)").bind(id, gid, me.id, name, pages, due, m.colour ? 1 : 0, m.two ? 1 : 0, copies, String(m.note || "").slice(0, 120), now).run();
         ping(gid, { k: "new", id, owner: me.id, actor: me.id });
         return J({ id });
@@ -430,6 +432,19 @@ export default {
         const { value, metadata } = await env.FILES.getWithMetadata("f:" + j.id, "arrayBuffer");
         if (!value) return J({ error: "File expired" }, 404);
         return new Response(value, { headers: { "content-type": metadata?.type || "application/octet-stream", "content-length": String(value.byteLength), "content-disposition": "inline", "x-content-type-options": "nosniff", "cache-control": "private, max-age=120", ...cors } });
+      }
+      // renew a stale print: due again in 24 h, and the file saved again so it lives until the new delete time
+      if ((m = p.match(/^\/api\/jobs\/(\w+)\/renew$/)) && req.method === "POST") {
+        if (await limit("rn:" + me.id, 20, 3600000)) return J({ error: "Slow down a little." }, 429); // each renew is a KV write
+        const j = await env.DB.prepare("SELECT id,file,hasfile FROM jobs WHERE id=? AND gid=? AND owner=? AND status='open'").bind(m[1], gid, me.id).first();
+        if (!j) return J({ error: "Only your own open prints can be renewed" }, 409);
+        const f = j.hasfile ? await env.FILES.getWithMetadata("f:" + j.id, "arrayBuffer") : null;
+        if (f && !f.value) return J({ error: "The file has already expired. Post it again." }, 410); // posted before files lived this long
+        const due = now + 24 * 36e5;
+        if (f) await env.FILES.put("f:" + j.id, f.value, { expirationTtl: ttl(due, now), metadata: f.metadata });
+        await env.DB.prepare("UPDATE jobs SET created=?,due=? WHERE id=? AND status='open'").bind(now, due, j.id).run();
+        ping(gid, { k: "renew", id: j.id, file: j.file, owner: me.id, actor: me.id });
+        return J({ ok: true, due, created: now });
       }
       if ((m = p.match(/^\/api\/jobs\/(\w+)$/)) && req.method === "DELETE") {
         const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND gid=? AND owner=? AND status='open'").bind(m[1], gid, me.id).run();
@@ -465,6 +480,7 @@ export default {
   async scheduled(_, env, ctx) {
     const now = Date.now();
     ctx.waitUntil(sweep(env, now, ctx).catch(() => 0));
+    ctx.waitUntil(tidy(env, now, ctx).catch(() => 0));
     ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM jobs WHERE created<?").bind(now - 35 * 864e5)]));
   }
 };
@@ -527,6 +543,20 @@ async function sweep(env, now, ctx) {
     if (!r.meta.changes) continue;
     try { ctx.waitUntil(env.HUB.get(env.HUB.idFromName("g:" + j.gid)).fetch("https://h/ping", { method: "POST", body: JSON.stringify({ k: "expired", id: j.id, file: j.file, owner: j.owner, runner: j.runner, actor: j.runner }) })) } catch { }
   }
+  return rs.length;
+}
+// hourly: an open print nobody took or renewed goes KEEP after its due time, and a paid job goes DONE_KEEP
+// after its last payment. Printed-but-unpaid jobs are never touched: that money is still owed.
+async function tidy(env, now, ctx) {
+  const rs = (await env.DB.prepare("SELECT id,gid,owner,file,hasfile FROM jobs WHERE status='open' AND due < ? LIMIT 100").bind(now - KEEP).all()).results;
+  for (const j of rs) {
+    const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND status='open' AND due < ?").bind(j.id, now - KEEP).run(); // not renewed in the meantime
+    if (!r.meta.changes) continue;
+    if (j.hasfile) await env.FILES.delete("f:" + j.id);
+    try { ctx.waitUntil(env.HUB.get(env.HUB.idFromName("g:" + j.gid)).fetch("https://h/ping", { method: "POST", body: JSON.stringify({ k: "removed", id: j.id, file: j.file, owner: j.owner, actor: "" }) })) } catch { }
+  }
+  // the paid stamp lives inside the pays JSON (_done); a row without one falls back to when it was posted
+  await env.DB.prepare("DELETE FROM jobs WHERE status='paid' AND COALESCE(json_extract(pays,'$._done'), created) < ?").bind(now - DONE_KEEP).run();
   return rs.length;
 }
 // one sweep per isolate every 20 seconds: /api/state is polled by the whole class, and a write per poll

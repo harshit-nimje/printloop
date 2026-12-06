@@ -7,15 +7,27 @@ const MIME = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", othe
 const qrSvg = text => { const q = qrcode(0, "M"); q.addData(text); q.make(); return q.createSvgTag({ cellSize: 8, margin: 2, scalable: true }) };
 let stopPrev = null;
 
+// The shop PC lives in its own layer over the class app, so switching to the class feed and back keeps the
+// code, the room and every received file. preview(blob, name, pages) and onFile() come from app.js.
+let title = "";
+export function showShop(on) {
+  const host = $("#shoppc"); if (!host) return;
+  if (on && host.hidden !== false) title = document.title;
+  host.hidden = !on; $("#app").style.maxWidth = on ? "720px" : "";
+  document.title = on ? "PrintLoop \u00b7 Shop PC" : title || "PrintLoop";
+}
+
 // The shop PC is always the receiver: it reserves a code, shows it as a QR and as six digits, and sits in the room.
 // The runner's phone scans or types it. Nothing here needs an account.
-export function shopView() {
+export function shopView({ preview, onFile } = {}) {
   stopPrev?.();
-  document.title = "PrintLoop \u00b7 Shop PC";
-  const app = $("#app"); app.innerHTML = ""; app.style.maxWidth = "720px";
+  let app = $("#shoppc");
+  if (!app) { app = document.createElement("div"); app.id = "shoppc"; $("#app").appendChild(app) }
+  app.innerHTML = ""; showShop(true);
   mount(app, h("div", { style: "display:flex;flex-direction:column;height:100%" },
     h("header", { class: "top" }, h("span", { class: "av", style: "--c:var(--accent)" }, "P"), // a <span>: .top>div{flex:1} would stretch it
-      h("div", null, h("h1", null, "Shop PC"), h("p", null, "On the runner\u2019s phone: Run \u2192 Send to PC"))),
+      h("div", null, h("h1", null, "Shop PC"), h("p", null, "On the runner\u2019s phone: Run \u2192 Send to PC")),
+      h("button", { class: "act ghost", "data-pc": "feed" }, "Class feed")),
     h("div", { id: "runbody" },
       h("div", { class: "job center" },
         h("div", { id: "qr", class: "qrbox", "aria-label": "Pairing QR code" }),
@@ -110,8 +122,8 @@ export function shopView() {
         f.state === "ok" && f.kind === "other" ? h("div", { class: "sub" }, "This type can\u2019t be printed from here. Save it and open it in its own app.") : null,
         f.state === "ok" ? h("div", { class: "two" },
           f.kind !== "other" ? h("button", { class: "big", "data-pc": "print", "data-k": f.key, disabled: f.busy }, f.busy ? "Preparing\u2026" : "Print") : null,
-          h("a", { class: "big ghost", href: f.url, download: f.name }, "Save"),
-          f.built ? h("a", { class: "big ghost", href: f.built, target: "_blank", rel: "noopener" }, "Open PDF") : null) : null,
+          preview ? h("button", { class: "big ghost", "data-pc": "pv", "data-k": f.key, disabled: f.busy }, "Preview") : null,
+          h("a", { class: "big ghost", href: f.url, download: f.name }, "Save")) : null,
         f.err ? h("div", { class: "warn" }, f.err) : null)
     })));
     const ok = files.filter(f => f.state === "ok" && f.kind !== "other");
@@ -128,11 +140,11 @@ export function shopView() {
       if (!f) files.push(f = { key, n: 0, range: "" });
       Object.assign(f, { name: String(d.name || "file"), owner: String(d.owner || ""), pages: +d.pages | 0, colour: !!d.colour, two: !!d.two, copies: Math.max(1, +d.copies | 0), note: String(d.note || ""), size: +d.size || 0, bytes: 0, state: "recv", why: "", err: "", last: Date.now(), busy: false });
       f.kind = kindOf(f.name); f.n = Math.min(MAXC, f.n || f.copies);
-      if (f.url) { URL.revokeObjectURL(f.url); f.url = "" } if (f.built) { URL.revokeObjectURL(f.built); f.built = "" }
+      if (f.url) { URL.revokeObjectURL(f.url); f.url = "" }
       cur = f; chunks = []; mode = "recv"; sync();
     } else if (d.t === "end" && cur && cur.key === (d.b || "x") + ":" + (d.i | 0)) {
       const f = cur; cur = null;
-      if (f.size > 0 && f.bytes === f.size) { f.blob = new Blob(chunks, { type: MIME[f.kind] }); f.url = URL.createObjectURL(f.blob); f.state = "ok"; got++; send({ t: "ack", b: d.b, i: d.i, ok: true }) }
+      if (f.size > 0 && f.bytes === f.size) { f.blob = new Blob(chunks, { type: MIME[f.kind] }); f.url = URL.createObjectURL(f.blob); f.state = "ok"; got++; send({ t: "ack", b: d.b, i: d.i, ok: true }); onFile?.() }
       else {
         send({ t: "ack", b: d.b, i: d.i, ok: false });
         if (!f.asked && f.size > 0) { f.asked = true; f.state = "wait"; f.why = "Arrived short \u00b7 asked the phone to send it again"; send({ t: "resend", b: d.b, i: d.i }) }
@@ -182,7 +194,7 @@ export function shopView() {
   let printing = false;
   async function print(fs, owner) {
     if (printing) return; printing = true; fs.forEach(f => { f.busy = true; f.err = "" }); sync();
-    try { const bytes = await build(fs); owner && (owner.built && URL.revokeObjectURL(owner.built), owner.built = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }))); printPdf(bytes) }
+    try { printPdf(await build(fs)) }
     catch (e) { (owner || fs[0] || {}).err = "Couldn\u2019t prepare it: " + (e.message || e) }
     finally { printing = false; fs.forEach(f => f.busy = false); sync() } // every exit clears the guard, or the second try silently does nothing
   }
@@ -191,16 +203,26 @@ export function shopView() {
     const t = e.target.closest("[data-pc]"); if (!t) return;
     const a = t.dataset.pc, f = files.find(x => x.key === t.dataset.k);
     if (a === "clear") return reset();
+    if (a === "feed") { location.hash = ""; return }
     if (a === "all") return print(files.filter(x => x.state === "ok" && x.kind !== "other"), null);
     if (!f) return;
     if (a === "up") { f.n = Math.min(MAXC, f.n + 1); sync() }
     else if (a === "dn") { f.n = Math.max(1, f.n - 1); sync() }
     else if (a === "print") print([f], f);
+    else if (a === "pv") look(f);
   };
+  // show exactly what will print: the copies and the page range already applied. Other types as they came.
+  async function look(f) {
+    if (f.kind === "other") return preview(f.blob, f.name, f.pages);
+    f.busy = true; f.err = ""; sync();
+    try { preview(new Blob([await build([f])], { type: "application/pdf" }), f.name.replace(/\.[^.]+$/, "") + " \u00b7 as it will print.pdf", null) }
+    catch (e) { f.err = "Couldn\u2019t prepare the preview: " + (e.message || e) }
+    finally { f.busy = false; sync() }
+  }
   app.onkeydown = e => { if (e.key === "Enter" && e.target.dataset?.pc === "rng") { e.preventDefault(); e.target.closest(".job")?.querySelector('[data-pc="print"]')?.click() } };
 
   function reset() { // the next runner needs a fresh code: the old one already belongs to the last phone
-    clearTimeout(clr); files.forEach(f => { f.url && URL.revokeObjectURL(f.url); f.built && URL.revokeObjectURL(f.built) }); files = []; got = 0; sync();
+    clearTimeout(clr); files.forEach(f => f.url && URL.revokeObjectURL(f.url)); files = []; got = 0; sync();
     return roll("New code for the next runner");
   }
 

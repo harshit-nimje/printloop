@@ -641,3 +641,73 @@ test("an email-code session lasts 90 days (auth.test checks the Google door)", {
   const exp = api.db.prepare("SELECT exp FROM sessions ORDER BY exp DESC LIMIT 1").get().exp;
   assert.ok(Math.abs(exp - (Date.now() + 90 * 864e5)) < 60000, "90 days");
 });
+
+// runs the hourly cron and waits for everything it started
+async function cron(api) {
+  const ps = [];
+  await api.default.scheduled({}, api.env, { waitUntil: p => ps.push(p) });
+  await Promise.all(ps);
+}
+
+test("a file lives until its job is auto-deleted: 3 days past due", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id } = await postJob(api, a); // due in 4h
+  const { due } = api.db.prepare("SELECT due FROM jobs WHERE id=?").get(id);
+  const exp = api.kv.get("f:" + id).exp;
+  assert.ok(exp >= due + 3 * 864e5 && exp <= due + 3 * 864e5 + 2 * 36e5, "the file outlives the job by at most the cron slack");
+});
+
+test("renew: owner only, open only, pushes the due time and the file's life forward", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id } = await postJob(api, a);
+  api.db.prepare("UPDATE jobs SET due=? WHERE id=?").run(Date.now() - 2 * 864e5, id); // two days overdue
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/renew`, { method: "POST", token: b })).status, 409, "not someone else's");
+  const r = await json(await req(api, api.ctx, `/api/jobs/${id}/renew`, { method: "POST", token: a }));
+  assert.equal(r.status, 200, JSON.stringify(r));
+  const row = api.db.prepare("SELECT due, created FROM jobs WHERE id=?").get(id);
+  assert.ok(Math.abs(row.due - (Date.now() + 864e5)) < 60000, "due again in 24h");
+  assert.ok(Math.abs(row.created - Date.now()) < 60000, "counts as reposted, so the 7-day feed window keeps it");
+  assert.ok(api.kv.get("f:" + id).exp >= row.due + 3 * 864e5, "the file now lives until the new delete time");
+  // a file from before files lived this long may already be gone: say so instead of renewing an empty job
+  api.kv.delete("f:" + id);
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/renew`, { method: "POST", token: a })).status, 410);
+  // a job in someone's run can't be renewed
+  await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/renew`, { method: "POST", token: a })).status, 409);
+});
+
+test("cron: overdue 3 days goes, renewed stays, unpaid printed stays, paid goes a day after the last payment", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const day = 864e5, set = (id, sql, ...v) => api.db.prepare(`UPDATE jobs SET ${sql} WHERE id=?`).run(...v, id);
+  const has = id => !!api.db.prepare("SELECT 1 FROM jobs WHERE id=?").get(id);
+
+  const old = (await postJob(api, a)).id; set(old, "due=?", Date.now() - 3 * day - 60000);
+  const late = (await postJob(api, a)).id; set(late, "due=?", Date.now() - 2 * day);
+  const renewed = (await postJob(api, a)).id; set(renewed, "due=?", Date.now() - 4 * day);
+  assert.equal((await req(api, api.ctx, `/api/jobs/${renewed}/renew`, { method: "POST", token: a })).status, 200);
+  const owed = (await postJob(api, a)).id;
+  await req(api, api.ctx, `/api/jobs/${owed}/take`, { method: "POST", token: b, body: {} });
+  await req(api, api.ctx, `/api/jobs/${owed}/printed`, { method: "POST", token: b, body: {} });
+  set(owed, "due=?", Date.now() - 10 * day);
+  const paid = (await postJob(api, a)).id, fresh = (await postJob(api, a)).id;
+  for (const id of [paid, fresh]) {
+    await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
+    await req(api, api.ctx, `/api/jobs/${id}/printed`, { method: "POST", token: b, body: {} });
+    assert.equal((await req(api, api.ctx, `/api/jobs/${id}/paid`, { method: "POST", token: a, body: { mode: "cash" } })).status, 200);
+  }
+  set(paid, "pays=?", JSON.stringify({ ...JSON.parse(api.db.prepare("SELECT pays FROM jobs WHERE id=?").get(paid).pays), _done: Date.now() - day - 60000 }));
+
+  await cron(api);
+  assert.equal(has(old), false, "3 days overdue and nobody renewed it");
+  assert.equal(api.kv.get("f:" + old), undefined, "and its file is gone with it");
+  assert.equal(has(late), true, "2 days overdue: still inside the renew window");
+  assert.equal(has(renewed), true, "renewed before the cron ran");
+  assert.equal(has(owed), true, "printed but unpaid: the runner is still owed");
+  assert.equal(has(paid), false, "paid more than a day ago");
+  assert.equal(has(fresh), true, "paid just now: gone tomorrow, not today");
+});
