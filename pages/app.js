@@ -106,7 +106,7 @@ async function boot() {
   cfg = cfg || await api("/api/config"); setLimits(cfg.limits); let d;
   try { d = await api("/api/state") } catch (e) { if (/profile/i.test(e.message)) { pf = {}; authProfile(); return true } throw e }
   me = d.me; group = d.group; members = d.members; jobs = d.jobs; runs = d.runs || [];
-  authEl.classList.remove("on"); sync(); connect(); if (window.__demo) toast("Demo mode \u00b7 fake data, resets on reload"); return true;
+  authEl.classList.remove("on"); sync(); connect(); askPush(true); if (window.__demo) toast("Demo mode \u00b7 fake data, resets on reload"); return true;
 }
 async function start() {
   if (!cfg) cfg = await run(() => api("/api/config"), 0, true);
@@ -162,6 +162,28 @@ function notify(ev) {
   if (ev.k === "removed" && ev.owner === me.id) t = `Removed: ${ev.file} (3 days overdue)`;
   if (ev.runner === me.id && ev.k === "paid") t = `${a} paid Rs ${ev.amt} ${ev.mode === "cash" ? "in cash" : "by UPI"} \u00b7 ${ev.file}`;
   if (t) { toast(t); flash = ev.id; sync() }
+}
+
+/* ---------- web push: one subscription per device, stored server-side ---------- */
+const b64Bytes = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+let pushBusy = 0;
+// silent = a returning visit, so never prompt. A prompt only ever follows a tap the student just made,
+// because a prompt on page load is the fastest way to get a permanent block.
+async function askPush(silent) {
+  if (!cfg?.push || !("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
+  if (Notification.permission === "denied") return;
+  if (Notification.permission === "default") {
+    if (silent || pushBusy) return;
+    pushBusy = 1;
+    const p = await new Promise(r => { try { Notification.requestPermission().then(r, () => r("denied")) } catch (_) { r("denied") } });
+    pushBusy = 0;
+    if (p !== "granted") return;
+  }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64Bytes(cfg.push) });
+    await api("/api/push/sub", { method: "POST", json: sub.toJSON() });
+  } catch (_) { } // a refused permission or an offline moment is not worth a toast
 }
 
 /* ---------- feed ---------- */
@@ -942,7 +964,7 @@ document.addEventListener("click", async e => {
     fd.append("meta", JSON.stringify({ kind: "order", items: m.getCart().map(i => ({ id: i.id, qty: i.qty })), dueH: 4 }));
     const d = await run(() => api("/api/jobs", { method: "POST", body: fd }));
     if (!d) return;
-    m.clear(); close(); await refresh(); return toast(`Sent to the group \u00b7 Rs ${d.amt}`);
+    m.clear(); close(); await refresh(); askPush(); return toast(`Sent to the group \u00b7 Rs ${d.amt}`);
   }
   if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "", batch: null }; return addSheet() }
   if (a === "run" || a === "more") {
