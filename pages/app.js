@@ -397,12 +397,14 @@ function addSheet() {
     // only a PDF can be counted here; anything else is priced on the pages its owner states
     d.file && !/pdf$/i.test(d.file) ? [h("div", { class: "lbl" }, "Pages"), stepperV(d.pages, "dp")] : null,
     h("div", { class: "lbl" }, "Copies"), stepperV(d.copies, "dc"),
-    h("div", { class: "lbl" }, "Note (optional)"),
-    h("input", { type: "text", id: "nt", maxlength: "120", placeholder: "Stapled, pages 3\u20135 only\u2026", value: d.note }),
+    // who sees it sits with the other print choices, above the free-text note: it changes the price the
+    // class pays, and a note typed after it reads like a caption for the decision above it
     me.batch ? [h("div", { class: "lbl" }, "Who sees it"),
       h("div", { class: "opts" },
         h("button", { class: "opt" + (d.batch == null ? " on" : ""), "data-act": "vis", "data-v": "" }, "Whole class"),
         h("button", { class: "opt" + (d.batch === me.batch ? " on" : ""), "data-act": "vis", "data-v": me.batch }, "Batch " + me.batch))] : null,
+    h("div", { class: "lbl" }, "Note (optional)"),
+    h("input", { type: "text", id: "nt", maxlength: "120", placeholder: "Stapled, pages 3\u20135 only\u2026", value: d.note }),
     // joining a run happens from the run card; announcing happens from the dock
     h("button", { class: "big", style: "margin-top:16px", "data-act": "send", disabled: !d.file || d.busy || d.counting }, d.busy ? "Uploading\u2026" : d.counting ? "Reading pages\u2026" : d.run ? "Send with " + nm((runs.find(x => x.id === d.run) || {}).runner) : "Send to group"),
   ]);
