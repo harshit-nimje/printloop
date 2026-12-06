@@ -18,8 +18,6 @@ export const ITEMS = [
   { id: "cert", name: "Certificate Page", price: 1, hue: "#D9480F", img: "" },
   { id: "index", name: "Index Page", price: 1, hue: "#0C8599", img: "" },
 ];
-// what a cart costs, in paise-free rupees: [{id, qty}] -> total
-export const orderTotal = items => (items || []).reduce((s, i) => { const it = ITEMS.find(x => x.id === i.id); return it ? s + it.price * i.qty : s }, 0);
 
 // what one person owes the runner: owner = print + extra copies + runner fee, +1 classmate = xerox copies only
 export const bill = (j, u) => {

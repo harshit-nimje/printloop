@@ -56,7 +56,6 @@ async function route(p, o = {}) {
   if (p === "/api/verify") return R({ token: "demo", me: ME, needsProfile: false });
   if (p === "/api/profile") { Object.assign(ME, b); return R({ me: ME }) }
   if (p === "/api/state") return R({ me: ME, group: { id: ME.gid, name: "TE · EXTC · B" }, members, jobs: jobs.filter(j => j.status !== "paid" || ((j.pays && j.pays._done) || 0) > now() - 864e5).map(out) });
-  if (p === "/api/ai") return R({ text: `(Demo) ${b.instruction}:\n\n` + b.text.replace(/\s+/g, " ").trim() });
   if (p === "/api/leaderboard") {
     const st = new Map(Object.entries(members).map(([id, name]) => [id, { id, name, sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }]));
     const get = id => st.get(id) || (st.set(id, { id, name: "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }), st.get(id));

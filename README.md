@@ -51,8 +51,8 @@ or cash. No money passes through PrintLoop.
    stream phone → PC over WebRTC; the server only relays the handshake.
 6. **Shop tab** — add sheets and header pages to the cart; the bar above the dock sends the order to
    the group, priced on the server from the same item list the page renders.
-8. **A claim is a loan, not a deed** — 30 minutes to finish, 30 more to hand over, then the job goes
-   back to the group. A job someone has already paid on is never reopened.
+8. **A claim is a loan, not a deed** — 30 minutes to finish, then the job goes back to the group.
+   Once printed it stays with the runner until it is paid, however long collection takes.
 9. **Job done → Received → Pay** with UPI (opens the app, confirm unlocks after returning) or cash.
 
 ## What each person sees
@@ -96,7 +96,7 @@ amount cannot drift.
 | `GET /api/config` | version, sign-in mode, branches/years/divisions, limits |
 | `GET /api/health` | checks D1, KV and the Durable Object in one call |
 | `POST /api/auth/google/start` · `/callback` · `POST /api/auth/exchange` | college Google sign-in with PKCE, single-use handoff code |
-| `POST /api/otp` · `POST /api/verify` | email-code fallback (Brevo → Gmail API → Mailjet) |
+| `POST /api/otp` · `POST /api/verify` | email-code fallback (Brevo → Gmail API → Mailjet), only for addresses already in `users` or `roster`; 90-day session, same as Google |
 | `PUT /api/profile` | name, UPI, class — checked against the roster |
 | `GET /api/state` · `GET /api/leaderboard` | the feed (LIMIT 300) and the totals |
 | `POST /api/jobs` · `POST /api/jobs/batch` | post a file or a shop order; take/release/printed in one call |
@@ -107,7 +107,6 @@ amount cannot drift.
 | `POST /api/ws-ticket` | 2-minute ticket so the session token never sits in a socket URL |
 | `GET /api/ice` | STUN, plus TURN credentials when configured |
 | `POST /api/logout` | deletes the session row |
-| `POST /api/ai` | kept from the earlier Tools build; the current tools page doesn't call it |
 
 Uploads are sniffed by magic bytes — a renamed `.exe` is refused with 415. A PDF's page count is
 also read on the server, so a 100-page file can't be posted as `pages: 1`.
@@ -140,8 +139,8 @@ Nothing is bundled. The browser loads `core.js`, `ui.js` and `app.js` (≈29 KB 
 - **Membership** — `roster(email, gid)`. The roster decides; without a row, a class is chosen once.
 - **Sessions** — 1 year, revocable with `POST /api/logout`, never accepted in a URL.
 - **Files** — group-scoped, magic-byte sniffed, 48 h TTL, deleted on payment.
-- **Transfers** — a 6-digit code with two roles only (the runner's signed-in phone, and one shop PC
-  with three tries), a 10-minute life, and an atomic claim.
+- **Transfers** — a 6-digit code with two roles only (the runner's signed-in phone, and the first shop PC
+  socket, since the code sits on a public screen), a 10-minute life, and an atomic claim.
 - **Abuse** — rate limits keyed per address where a campus NAT would otherwise lock the class out.
 
 `wrangler.toml` keeps `DEV_OTP = "0"`; `REQUIRE_HD = "0"` accepts any Google account on the college
