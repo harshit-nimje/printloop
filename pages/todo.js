@@ -75,7 +75,7 @@ function sync(box, entries, make, fill) {
 const LOCAL = !HOST.api() || /[?&]demo\b/.test(location.search);
 const mem = new Map(); // demo file bytes (session only)
 const Local = {
-  load() { const d = JSON.parse(localStorage.getItem('pl_todo_demo') || '{"items":[],"files":[]}'); return { ...d, lim: { file: 10 << 20, files: 30 }, group: true }; },
+  load() { const d = JSON.parse(localStorage.getItem('pl_todo_demo') || '{"items":[],"files":[]}'); return { ...d, lim: { file: 10 << 20, files: 30, total: 25 << 20 }, group: true }; },
   _w(fn) { const d = this.load(); fn(d); localStorage.setItem('pl_todo_demo', JSON.stringify({ items: d.items, files: d.files })); },
   put(it) { this._w((d) => { const i = d.items.findIndex((x) => x.id === it.id); i < 0 ? d.items.unshift(it) : (d.items[i] = it); }); },
   del(id) { this._w((d) => { d.items = d.items.filter((x) => x.id !== id); }); },
@@ -109,21 +109,23 @@ const Remote = {
 const BE = LOCAL ? Local : Remote;
 
 // ── state ────────────────────────────────────────────────────────────────────────────────────────────────────
-const S = { tab: 'tasks', items: [], files: [], up: [], lim: { file: 10 << 20, files: 30 }, group: true, ready: false, showDone: false, showPast: false, draft: '' };
+const S = { tab: 'tasks', items: [], files: [], up: [], lim: { file: 10 << 20, files: 30, total: 25 << 20 }, group: true, ready: false, showDone: false, showPast: false, draft: '' };
 const TABS = [['tasks', 'Tasks'], ['rem', 'Remind'], ['files', 'Files'], ['notes', 'Notes'], ['auto', 'Auto']];
 const of = (k) => S.items.filter((i) => i.kind === k);
 const byId = (id) => S.items.find((i) => i.id === id);
 const fileOf = (id) => S.files.find((f) => f.id === id);
 let root, els = {}, q = Promise.resolve(), raf = 0, sheets = [];
 
-const cache = () => { try { localStorage.setItem('pl_todo_cache', JSON.stringify({ items: S.items, files: S.files })); } catch {} };
+// the offline copy is per account, so a shared phone never shows one student's room to the next
+let UID = '';
+const cache = () => { if (UID) try { localStorage.setItem('pl_todo_cache:' + UID, JSON.stringify({ items: S.items, files: S.files })); } catch {} };
 const render = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(draw); };
 function toast(msg) {
   const t = h('div', { class: 'toast', role: 'status' }, msg); root.append(t);
   requestAnimationFrame(() => t.classList.add('on'));
   setTimeout(() => { t.classList.remove('on'); setTimeout(() => t.remove(), 400); }, 2600);
 }
-const fail = (e) => toast(e.status === 401 ? 'Sign in again to sync' : e.message === 'too-big' ? 'That file is over 10 MB' : e.message === 'too-many-files' ? 'File limit reached. Delete one first' : 'Couldn’t save that. Check your connection');
+const fail = (e) => toast(e.status === 401 ? 'Sign in again to sync' : e.message === 'too-big' ? 'That file is over 10 MB' : e.message === 'too-many-files' ? 'File limit reached. Delete one first' : e.message === 'room-full' ? `Your files are full (${bytes(S.lim.total)}). Delete one first` : e.message === 'full' ? 'Your To-Do is full. Delete some finished items' : 'Couldn’t save that. Check your connection');
 function put(it) { it.updated = Date.now(); q = q.then(() => BE.put(it)).catch(fail); cache(); render(); }
 function drop(id) { S.items = S.items.filter((i) => i.id !== id); q = q.then(() => BE.del(id)).catch(fail); cache(); render(); }
 const mk = (kind, p = {}) => ({ id: uid(), kind, title: '', body: '', due: null, done: 0, meta: {}, created: Date.now(), updated: Date.now(), ...p });
@@ -246,7 +248,7 @@ function remSheet() {
     Notify.ask(); sh.close();
   } }, 'Set reminder');
   const sh = sheet('New reminder', fld('What', title), fld('When', dt), quickTimes((t) => { due = t; dt.value = local(t); }),
-    files.length || S.files.length ? h('div', { style: 'margin-top:16px' }, fld('Attach a file (optional)', chips), autoRow) : null, h('div', { style: 'height:6px' }), go);
+    files.length || S.files.length ? h('div', { style: 'margin-top:16px' }, fld('Attach a file (optional)', chips), autoRow) : null, h('p', { style: 'margin:10px 0 6px;font-size:13px;color:var(--muted)' }, 'Rings while PrintLoop is open. Posting a file to the group happens on time even when it\u2019s closed.'), go);
   title.addEventListener('keydown', (e) => e.key === 'Enter' && go.click());
 }
 const Notify = {
@@ -326,7 +328,7 @@ function drawFiles() {
       h('button', { class: 'ibtn del', 'aria-label': 'Delete file', onclick: async () => { S.files = S.files.filter((x) => x.id !== f.id); cache(); render(); try { await BE.rmFile(f.id); } catch (er) { fail(er); } } }, ic('trash', 18)));
   });
   const used = S.files.filter((f) => f.src === 'kv').reduce((a, f) => a + f.size, 0);
-  els.quota.textContent = `${S.files.length} of ${S.lim.files} files · ${bytes(used)} stored · up to ${bytes(S.lim.file)} each`;
+  els.quota.textContent = `${S.files.length} of ${S.lim.files} files · ${bytes(used)} of ${bytes(S.lim.total)} used · up to ${bytes(S.lim.file)} each`;
 }
 function loadScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = h('script', { src, async: true, onload: res, onerror: () => rej(new Error('Couldn’t reach Google')) }); document.head.append(s); }); }
 async function pickDrive() {
@@ -436,7 +438,7 @@ function build(host) {
   els.panels = {};
   const panel = (k, ...c) => (els.panels[k] = h('section', { class: 'wrap td-panel', hidden: true }, ...c));
   els.taskList = h('div'); els.taskEmpty = empty('list', 'Nothing here yet', 'Type below. Try “read ch3 tomorrow 5pm #physics !”');
-  els.remList = h('div'); els.remEmpty = empty('bell', 'No reminders', 'Tap + to set one, with a file attached if you like.');
+  els.remList = h('div'); els.remEmpty = empty('bell', 'No reminders', 'Tap + to set one. Reminders ring while PrintLoop is open.');
   els.remBanner = h('div', { class: 'banner', hidden: true }, h('span', {}, 'Turn on notifications so reminders reach you while PrintLoop is open in the background.'), h('button', { class: 'pill acc', onclick: () => Notify.ask() }, 'Enable'));
   els.fileList = h('div'); els.quota = h('div', { class: 'quota' });
   const pickr = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { addFiles(pickr.files); pickr.value = ''; } });
@@ -464,11 +466,15 @@ export function mount(host) {
   if (booted) return;
   init(host);
 }
-export async function show(tab) {
+export async function show(tab, who = '') {
   if (!booted) return;
+  if (who !== UID) { // another account (or none): drop the last one's room before drawing anything
+    UID = who; S.items = []; S.files = []; S.ready = false;
+    try { const c = who && JSON.parse(localStorage.getItem('pl_todo_cache:' + who) || '{}'); if (c) { S.items = c.items || []; S.files = c.files || []; } } catch {}
+  }
   if (tab) S.tab = tab;
   render();
-  try { const d = await BE.load(); S.items = d.items; S.files = d.files; S.lim = d.lim || S.lim; S.group = d.group !== false; cache(); }
+  try { const d = await BE.load(); if (who !== UID) return; S.items = d.items; S.files = d.files; S.lim = d.lim || S.lim; S.group = d.group !== false; cache(); }
   catch (e) { if (!S.ready) toast(e.status === 401 ? 'Sign in to open your room' : 'Offline. Showing what\u2019s saved on this device'); }
   S.ready = true; render(); tick();
 }
@@ -476,7 +482,7 @@ let booted = false;
 function init(host) {
   if (booted) return; booted = true;
   const href = new URL('todo.css', import.meta.url).href; if (!document.querySelector(`link[href="${href}"]`)) document.head.append(h('link', { rel: 'stylesheet', href }));
-  try { Object.assign(S, JSON.parse(localStorage.getItem('pl_todo_cache') || '{}')); } catch {}
+  try { localStorage.removeItem('pl_todo_cache'); } catch {} // old shared cache, from before it was per account
   build(host);
   document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || !sheets.length) return; sheets[sheets.length - 1].close(); });
   // only redraw while the dock is actually showing this page

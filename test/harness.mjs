@@ -6,7 +6,8 @@ import { dirname, join } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 let DB = null;
-try { DB = (await import("better-sqlite3")).default } catch { }
+// better-sqlite3 needs Node 20; newer Node has node:sqlite built in with the same prepare/run/get/all shape
+try { const M = (await import("better-sqlite3")).default; new M(":memory:"); DB = M } catch { try { DB = (await import("node:sqlite")).DatabaseSync } catch { } }
 export const hasSqlite = !!DB;
 
 const bind = a => a.map(v => v === undefined ? null : (typeof v === "boolean" ? (v ? 1 : 0) : v));

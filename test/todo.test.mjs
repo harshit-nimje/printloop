@@ -15,9 +15,11 @@ function env() {
     run: async () => { const r = st.run(...a); return { meta: { changes: r.changes } }; },
     first: async () => st.get(...a) ?? null, all: async () => ({ results: st.all(...a) }) });
     return { ...mk([]), bind: (...a) => mk(a) }; } };
-  const FILES = { put: async (k, v) => void kv.set(k, v), get: async (k) => kv.get(k) ?? null, delete: async (k) => void kv.delete(k) };
+  const meta = new Map(), pings = [];
+  const FILES = { put: async (k, v, o) => { kv.set(k, v); meta.set(k, o?.metadata); }, get: async (k) => kv.get(k) ?? null, delete: async (k) => void kv.delete(k) };
+  const HUB = { idFromName: (n) => n, get: (n) => ({ fetch: async (_u, o) => { pings.push([n, JSON.parse(o.body)]); return new Response('ok'); } }) };
   sqlite.exec("INSERT INTO users(id,gid) VALUES('uA','TE-EXTC-B'),('uB','TE-EXTC-B')");
-  return { DB, FILES, sqlite, kv };
+  return { DB, FILES, HUB, sqlite, kv, meta, pings };
 }
 const A = { id: 'uA', gid: 'TE-EXTC-B' }, B = { id: 'uB', gid: 'TE-EXTC-B' };
 const req = (m, p, body, headers = {}) => new Request('https://x.test' + p, { method: m, headers: { ...(body && !(body instanceof Uint8Array) ? { 'content-type': 'application/json' } : {}), ...headers }, body: body instanceof Uint8Array ? body : body ? JSON.stringify(body) : undefined });
@@ -69,4 +71,25 @@ test('automation: fires once, posts a real job, skips when the task is already d
   const r2 = (await go(e, A, 'GET', ''))[1].items.find((i) => i.id === 'rule00000002');
   assert.equal(r2.meta.state, 'skip');
   assert.equal((await go(e, A, 'POST', '/items', { id: 'rule00000003', kind: 'rule', due: Date.now() + 9e6, meta: { fileId: f.id } }).then(() => go(e, B, 'POST', '/rules/rule00000003/fire')))[0], 404);
+});
+
+test('room cap: 25 MB of stored files per user, and only that user is blocked', async () => {
+  const e = env(), nine = new Uint8Array(9 << 20).fill(32);
+  for (const n of [1, 2]) assert.equal((await go(e, A, 'POST', `/files?name=n${n}.txt`, nine))[0], 200);
+  assert.deepEqual(await go(e, A, 'POST', '/files?name=n3.txt', nine), [413, { error: 'room-full' }]);
+  assert.equal((await go(e, B, 'POST', '/files?name=b.txt', nine))[0], 200);
+});
+
+test('automation post: printable files only, stored with their type, and open feeds are told', async () => {
+  const e = env();
+  const [, pdf] = await go(e, A, 'POST', '/files?name=u3.pdf', new TextEncoder().encode('%PDF-1.4\n/Type /Page\n'), { 'content-type': 'application/pdf' });
+  const [, zip] = await go(e, A, 'POST', '/files?name=x.zip', new Uint8Array([0x50, 0x4b, 3, 4, 0, 0]));
+  await go(e, A, 'POST', '/items', { id: 'rule0000000a', kind: 'rule', due: Date.now(), meta: { fileId: pdf.id } });
+  await go(e, A, 'POST', '/items', { id: 'rule0000000b', kind: 'rule', due: Date.now() + 30000, meta: { fileId: zip.id } }); // 30 s early is within the slack
+  const ok = (await go(e, A, 'POST', '/rules/rule0000000a/fire'))[1];
+  assert.equal(ok.state, 'sent');
+  assert.deepEqual(e.meta.get('f:' + ok.jobId), { type: 'application/pdf' });
+  assert.deepEqual(e.pings, [['g:TE-EXTC-B', { k: 'new', id: ok.jobId, owner: 'uA', actor: 'uA' }]]);
+  assert.deepEqual((await go(e, A, 'POST', '/rules/rule0000000b/fire'))[1].error, 'type-not-printable');
+  assert.equal(e.sqlite.prepare('SELECT COUNT(*) c FROM jobs').get().c, 1);
 });
