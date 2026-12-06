@@ -52,13 +52,15 @@ export class Hub {
 
 /* ---- money rules: one source, pages/core.js. A DB row keeps wants as JSON text, so parse it first ---- */
 const wantsOf = j => { try { return JSON.parse(j.wants || "{}") } catch { return {} } };
+// who owes the runner money on a row: the owner and every +1 classmate, never the runner themselves
+const payersOf = j => { const w = wantsOf(j), out = [j.owner]; for (const u of Object.keys(w)) if (u !== j.owner && u !== j.runner) out.push(u); return out };
 const row = j => ({ ...j, colour: !!j.colour, wants: wantsOf(j) });
 const share = (j, u) => bill(row(j), u).total;
 const cost = j => costOf(row(j));
 // `_done` is when the last payer paid. It travels inside the pays JSON so an existing
 // database needs no schema change; it is stripped before anything leaves the server.
 const paysOf = r => { try { const p = JSON.parse(r.pays || "{}"), d = +p._done || null; delete p._done; return [p, d] } catch { return [{}, null] } };
-const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, upi: r.status === "printed" && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
+const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, upi: r.status === "printed" && r.runner !== me && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
 /* ---- code email: try each free sender in turn, so one provider's daily cap (Brevo 300, Gmail ~500, Mailjet 200) isn't the app's.
    A sender without its secrets is skipped. ---- */
 const SENDERS = [
@@ -694,10 +696,23 @@ async function actOn(env, gid, me, id, act, b) {
     r = await env.DB.prepare("UPDATE jobs SET status='printed',lease=NULL WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run();
   } else if (act === "paid") { // owner or a +1 classmate pays their own share; the amount is computed here, never taken from the client
     const ws = wantsOf(j), raw = j.pays || "{}", ps = JSON.parse(raw);
-    if (j.status !== "printed" || !(me.id === j.owner || ws[me.id]) || ps[me.id]) return { error: "Nothing to pay on this one", code: 409 };
+    if (j.status !== "printed") return { error: "Nothing to pay on this one", code: 409 };
+    // the runner is never a payer on a job they carry. An old client, or a tab opened before this fix, can
+    // still send this: settle the job (everyone else has paid) instead of charging them for their own copies.
+    if (me.id === j.runner && me.id !== j.owner) {
+      const owed = payersOf(j);
+      if (!owed.every(u => ps[u])) return { error: "Nothing to pay on this one", code: 409 };
+      const total = owed.reduce((s, u) => s + ((ps[u] && ps[u].a) || 0), 0);
+      ps._done = Date.now();
+      r = await env.DB.prepare("UPDATE jobs SET pays=?,status='paid',amt=?,hasfile=0 WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), total, id, raw).run();
+      if (!r.meta.changes) return { error: "Someone else paid at the same time. Refresh.", code: 409 };
+      await env.FILES.delete("f:" + id);
+      return { ev: { ...ev, k: "paid", amt: 0, mode: "none" }, settled: true };
+    }
+    if (!(me.id === j.owner || ws[me.id]) || ps[me.id]) return { error: "Nothing to pay on this one", code: 409 };
     ps[me.id] = { a: share(j, me.id), m: b.mode === "cash" ? "cash" : "upi" };
-    const all = [j.owner, ...Object.keys(ws)].every(u => ps[u]);
-    const total = Object.values(ps).reduce((s, x) => s + ((x && x.a) || 0), 0); // before _done joins the map
+    const owed = payersOf(j), all = owed.every(u => ps[u]);
+    const total = owed.reduce((s, u) => s + ((ps[u] && ps[u].a) || 0), 0); // only real payers, before _done joins the map
     if (all) ps._done = Date.now();
     r = await env.DB.prepare("UPDATE jobs SET pays=?,status=?,amt=?,hasfile=? WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), all ? "paid" : "printed", all ? total : null, all ? 0 : j.hasfile, id, raw).run();
     if (r.meta.changes) { if (all) await env.FILES.delete("f:" + id); ev.amt = ps[me.id].a; ev.mode = ps[me.id].m } else return { error: "Someone else paid at the same time. Refresh.", code: 409 };
@@ -754,5 +769,7 @@ const iceCache = new WeakMap(); // one credential set per isolate for 10 minutes
 const swept = new WeakMap();
 const maySweep = env => { const gap = env.SWEEP_GAP_MS == null ? 20000 : Number(env.SWEEP_GAP_MS), t = swept.get(env) || 0, n = Date.now(); if (n - t < gap) return false; swept.set(env, n); return true };
 
-// server-side copy of the price of one job row, same formula as pages/core.js bill()
-const CE = t => `(${t}.pages*(CASE ${t}.colour WHEN 1 THEN ${RC} ELSE ${RB} END)+(${t}.copies-1+COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${t}.wants)),0))*${t}.pages*(CASE ${t}.colour WHEN 1 THEN ${RC} ELSE ${XR} END)+${FEE})`;
+// server-side copy of the price of one job row, same formula as pages/core.js bill(). The runner's own +1
+// copies are money they hand the xerox, not a bill, so they come out of the sum (and out of the Rs 200 cap).
+const CEW = t => `COALESCE((SELECT CAST(value AS INTEGER) FROM json_each(${t}.wants) WHERE key=${t}.runner),0)`;
+const CE = t => `(${t}.pages*(CASE ${t}.colour WHEN 1 THEN ${RC} ELSE ${RB} END)+(${t}.copies-1+COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${t}.wants)),0)-${CEW(t)})*${t}.pages*(CASE ${t}.colour WHEN 1 THEN ${RC} ELSE ${XR} END)+${FEE})`;

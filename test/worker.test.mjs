@@ -143,6 +143,39 @@ test("take is atomic: no double-claim, and the Rs 200 cap holds", { skip }, asyn
   assert.match(t.error, /cap/i);
 });
 
+test("a runner never pays themselves, and the job still completes", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id } = await postJob(api, a, { pages: 4, copies: 1 });
+
+  // Riya asks for a copy, then carries the job: her copy is now hers to pay at the xerox
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/wants`, { method: "POST", token: b, body: { n: 1 } })).status, 200);
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} })).status, 200);
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/printed`, { method: "POST", token: b, body: {} })).status, 200);
+
+  const mine = await json(await req(api, api.ctx, "/api/state", { token: b }));
+  assert.equal(mine.jobs.find(j => j.id === id).upi, null, "the runner is never handed their own UPI to pay");
+
+  // an old client still shows her a Received button: it must not record a payment to herself
+  assert.equal((await json(await req(api, api.ctx, `/api/jobs/${id}/paid`, { method: "POST", token: b, body: { mode: "upi" } }))).status, 409, "nothing owed while the owner has not paid");
+
+  // the owner pays and the job closes: it never waits on the runner paying herself
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/paid`, { method: "POST", token: a, body: { mode: "upi" } })).status, 200);
+  const done = api.db.prepare("SELECT status,amt,pays FROM jobs WHERE id=?").get(id);
+  assert.equal(done.status, "paid");
+  assert.equal(done.amt, 11, "4 pages x Rs2 + Rs3 fee, and no phantom payment from the runner");
+  assert.equal(JSON.parse(done.pays).b, undefined, "no money moved from Riya to Riya");
+
+  // a row stranded before this fix (everyone else paid, the runner's self-payment missing) settles instead of charging
+  api.db.prepare("UPDATE jobs SET status='printed',amt=NULL WHERE id=?").run(id);
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/paid`, { method: "POST", token: b, body: { mode: "upi" } })).status, 200);
+  const fixed = api.db.prepare("SELECT status,amt,pays FROM jobs WHERE id=?").get(id);
+  assert.equal(fixed.status, "paid", "the stranded job completes");
+  assert.equal(fixed.amt, 11);
+  assert.equal(JSON.parse(fixed.pays).b, undefined);
+});
+
 test("batch take / release / printed is one round trip", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
