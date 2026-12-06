@@ -10,6 +10,17 @@ const lib = () => P || (P = new Promise((res, rej) => {
 }));
 export const pdfPages = async f => (await (await lib()).PDFDocument.load(await f.arrayBuffer(), { ignoreEncryption: true })).getPageCount();
 
+let J = null, PJ = null; // zip and page-render engines, loaded on first use like pdf-lib
+const cdn = (src, integrity, key) => new Promise((res, rej) => {
+  const s = document.createElement("script"); s.src = src; s.integrity = integrity; s.crossOrigin = "anonymous";
+  s.onload = () => res();
+  s.onerror = () => { if (key === "zip") J = null; else PJ = null; rej(new Error("Couldn\u2019t load the " + (key === "zip" ? "zip" : "PDF reader") + " engine. Check your connection.")) };
+  document.head.appendChild(s);
+});
+const jszip = () => J || (J = window.JSZip ? Promise.resolve(window.JSZip) : cdn("https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js", "sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG", "zip").then(() => window.JSZip));
+const pdfjs = () => PJ || (PJ = (window.pdfjsLib ? Promise.resolve(window.pdfjsLib) : cdn("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js", "sha384-/1qUCSGwTur9vjf/z9lmu/eCUYbpOTgSjmpbMQZ1/CtX2v/WcAIKqRv+U1DUCG6e", "pdf").then(() => window.pdfjsLib))
+  .then(p => { p.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"; return p }));
+
 /* ---------- helpers ---------- */
 const bytes = async f => new Uint8Array(await f.arrayBuffer());
 const kb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
@@ -33,6 +44,55 @@ const wrap = (f, text, sz, max) => {
 };
 const fit = (f, t, sz, max) => { while (sz > 8 && f.widthOfTextAtSize(t, sz) > max) sz--; return sz };
 const pdfBlob = async d => new Blob([await d.save()], { type: "application/pdf" });
+
+/* ---------- page render + zip engines ---------- */
+const openPdf = async f => (await pdfjs()).getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+async function pageCanvas(doc, n, scale) {
+  const pg = await doc.getPage(n), vp = pg.getViewport({ scale }), c = document.createElement("canvas");
+  c.width = Math.max(1, Math.round(vp.width)); c.height = Math.max(1, Math.round(vp.height));
+  await pg.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+  return c;
+}
+async function splitPdf(L, f, n) {
+  const src = await load(L, f), N = src.getPageCount(), zip = await jszip(), base = f.name.replace(/\.pdf$/i, "");
+  for (let i = 0; i < N; i += n) {
+    const d = await L.PDFDocument.create(), ix = [];
+    for (let j = i; j < Math.min(N, i + n); j++) ix.push(j);
+    (await d.copyPages(src, ix)).forEach(p => d.addPage(p));
+    zip.file(`${base}-${i + 1}${n > 1 ? "_" + Math.min(N, i + n) : ""}.pdf`, await d.save());
+  }
+  return { blob: await zip.generateAsync({ type: "blob" }), name: base + "-split.zip", note: Math.ceil(N / n) + " files \u00b7 " + N + " pages" };
+}
+async function pdfJpg(f, dpi) {
+  const doc = await openPdf(f), zip = await jszip(), base = f.name.replace(/\.pdf$/i, "");
+  for (let p = 1; p <= doc.numPages; p++) {
+    const c = await pageCanvas(doc, p, dpi / 72), b = await new Promise(r => c.toBlob(r, "image/jpeg", .9));
+    zip.file(`${base}-${String(p).padStart(2, "0")}.jpg`, b);
+  }
+  return { blob: await zip.generateAsync({ type: "blob" }), name: base + "-jpg.zip", note: doc.numPages + " images at " + dpi + " dpi" };
+}
+async function orderPdf(L, f, order) {
+  if (!order.length) throw new Error("Keep at least one page");
+  const src = await load(L, f), d = await L.PDFDocument.create();
+  (await d.copyPages(src, order)).forEach(p => d.addPage(p));
+  return { blob: await pdfBlob(d), name: f.name.replace(/\.pdf$/i, "") + "-ordered.pdf", note: order.length + " of " + src.getPageCount() + " pages kept" };
+}
+async function blackoutPdf(L, f, rects) {
+  const d = await load(L, f), { rgb } = L;
+  for (const p of d.getPages()) {
+    const { width, height } = p.getSize();
+    for (const r of rects) p.drawRectangle({ x: r.x * width, y: (1 - r.y - r.h) * height, width: r.w * width, height: r.h * height, color: rgb(0, 0, 0) });
+  }
+  return { blob: await pdfBlob(d), name: f.name.replace(/\.pdf$/i, "") + "-blacked.pdf", note: rects.length + " box" + (rects.length === 1 ? "" : "es") + " on every page" };
+}
+async function scanPdf(L, files) {
+  const d = await L.PDFDocument.create();
+  for (const f of files) {
+    const im = await d.embedJpg(await bytes(await scan(f, { m: "clean" }))), s = Math.min(535 / im.width, 782 / im.height);
+    d.addPage([595, 842]).drawImage(im, { x: (595 - im.width * s) / 2, y: (842 - im.height * s) / 2, width: im.width * s, height: im.height * s });
+  }
+  return { blob: await pdfBlob(d), name: "scan.pdf", note: files.length + " page" + (files.length === 1 ? "" : "s") + " \u00b7 cleaned" };
+}
 
 /* ---------- tool engines (all on-device) ---------- */
 async function textPdf(L, text) {
@@ -147,6 +207,9 @@ async function indexPdf(L, o) {
 }
 
 /* ---------- catalogue ---------- */
+// state for the two tools that need a canvas: the page grid and the blackout sheet
+let ord = [], ordImg = [], ordSel = -1, ordBusy = false, ordDead = false, bx = [], bPage = 0, bxImg = null, bxPage = -1, bxDrag = null, bxBusy = false, bxDead = false;
+const bxRect = d => ({ x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1), w: Math.abs(d.x1 - d.x0), h: Math.abs(d.y1 - d.y0) });
 const CATS = { pdf: ["PDF tools", "var(--accent)"], img: ["Images & photos", "var(--done)"], doc: ["Print-ready pages", "var(--urgent)"] };
 const RG = { k: "rg", t: "text", l: "Pages (e.g. 1-3,5)", ph: "1-3,5", def: "" };
 const TL = [
@@ -201,6 +264,54 @@ const TL = [
   { id: "text", cat: "doc", name: "Text \u2192 PDF", desc: "Paste notes, get a clean PDF.", ic: "M5 5h14M12 5v14M9 19h6", acc: null, loadTxt: 1,
     f: [{ k: "t", t: "area", l: "Your text", ph: "Paste text\u2026", rows: 9 }],
     run: async (L, _f, o) => { if (!o.t.trim()) throw new Error("Add some text first"); return { blob: await pdfBlob(await textPdf(L, o.t)), name: "notes.pdf", note: "" } } },
+
+  /* ---- added: split, crop, organize, add text, pdf\u2192jpg, compress, blackout, scan ---- */
+  { id: "split", cat: "pdf", name: "Split PDF", desc: "One file into many, zipped.", ic: "M12 3v4M12 10v4M12 17v4M3 12h4M10 12h4M17 12h4", acc: "application/pdf", noPrint: 1,
+    f: [{ k: "n", t: "pick", l: "Split into", c: [["Every page", 1], ["Every 2 pages", 2], ["Every 5 pages", 5], ["Every 10 pages", 10]], def: 1 }],
+    run: async (L, [f], o) => splitPdf(L, f, +o.n) },
+  { id: "crop", cat: "pdf", name: "Crop PDF", desc: "Trim the margins before printing.", ic: "M6 2v16h16M2 6h16v16", acc: "application/pdf",
+    f: [{ k: "m", t: "pick", l: "Trim each side by", c: [["5 mm", 5], ["10 mm", 10], ["20 mm", 20]], def: 10 }],
+    run: async (L, [f], o) => {
+      const d = await load(L, f), m = +o.m * MM; let n = 0;
+      for (const p of d.getPages()) {
+        const b = p.getMediaBox(), w = b.width - 2 * m, hh = b.height - 2 * m;
+        if (w < 60 || hh < 60) continue;
+        p.setMediaBox(b.x + m, b.y + m, w, hh); p.setCropBox(b.x + m, b.y + m, w, hh); n++;
+      }
+      if (!n) throw new Error("Those margins are too big for this page size");
+      return { blob: await pdfBlob(d), name: f.name.replace(/\.pdf$/i, "") + "-cropped.pdf", note: o.m + " mm off each side \u00b7 " + n + " pages" };
+    } },
+  { id: "organize", cat: "pdf", name: "Organize pages", desc: "Reorder and drop pages by tapping.", ic: "M4 5h6v6H4zM14 5h6v6h-6zM4 13h6v6H4zM14 13h6v6h-6z", acc: "application/pdf",
+    run: async (L, [f]) => { if (!ord.length) throw new Error("Still reading the pages \u2014 give it a second"); return orderPdf(L, f, ord) } },
+  { id: "edit", cat: "pdf", name: "Add text", desc: "Type a name, heading or note onto a page.", ic: "M4 20h4L18 10l-4-4L4 16zM14 6l4 4", acc: "application/pdf",
+    f: [{ k: "t", t: "text", l: "Text to add", ph: "Your name, a heading, a note\u2026" },
+      { k: "at", t: "pick", l: "Where", c: [["Top left", 0], ["Top centre", 1], ["Top right", 2], ["Middle", 4], ["Bottom left", 6], ["Bottom centre", 7], ["Bottom right", 8]], def: 1 },
+      { k: "sz", t: "pick", l: "Size", c: [["Small", 9], ["Normal", 12], ["Large", 18], ["Title", 26]], def: 12 },
+      { k: "pg", t: "pick", l: "On", c: [["First page", 0], ["Last page", 1], ["Every page", 2]], def: 0 }],
+    run: async (L, [f], o) => {
+      const t = san(o.t).trim(); if (!t) throw new Error("Type something first");
+      const d = await load(L, f), font = await d.embedFont(L.StandardFonts.Helvetica), pages = d.getPages(), sz = +o.sz, at = +o.at, pg = +o.pg, mg = 36;
+      const list = pg === 0 ? [pages[0]] : pg === 1 ? [pages[pages.length - 1]] : pages;
+      for (const p of list) {
+        const { width, height } = p.getSize(), w = font.widthOfTextAtSize(t, sz), col = at % 3, row = Math.floor(at / 3);
+        const x = Math.max(mg, Math.min(width - mg - w, mg + col * (width - 2 * mg - w) / 2));
+        const y = Math.max(mg, height - mg - sz - row * (height - 2 * mg - sz) / 2);
+        p.drawText(t, { x, y, size: sz, font, color: L.rgb(0, 0, 0) });
+      }
+      return { blob: await pdfBlob(d), name: f.name.replace(/\.pdf$/i, "") + "-text.pdf", note: list.length + (list.length === 1 ? " page" : " pages") + " marked" };
+    } },
+  { id: "p2jpg", cat: "pdf", name: "PDF \u2192 JPG", desc: "One image per page, zipped.", ic: "M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4", acc: "application/pdf", noPrint: 1,
+    f: [{ k: "d", t: "pick", l: "Quality", c: [["Screen \u00b7 96 dpi", 96], ["Print \u00b7 150 dpi", 150], ["Sharp \u00b7 200 dpi", 200]], def: 150 }],
+    run: async (_L, [f], o) => pdfJpg(f, +o.d) },
+  { id: "squeeze", cat: "pdf", name: "Compress PDF", desc: "Re-saves and drops junk. Small savings.", ic: "M12 3v6M12 21v-6M5 12h4M15 12h4M9 6l3 3 3-3M9 18l3-3 3 3", acc: "application/pdf",
+    run: async (L, [f]) => {
+      const d = await load(L, f), b = await d.save({ useObjectStreams: true, addDefaultPage: false }), blob = new Blob([b], { type: "application/pdf" });
+      return { blob, name: f.name.replace(/\.pdf$/i, "") + "-small.pdf", note: kb(f.size) + " \u2192 " + kb(blob.size) };
+    } },
+  { id: "blackout", cat: "pdf", name: "Black out", desc: "Cover an area with a solid box.", ic: "M4 5h16v14H4zM8 9h8v4H8z", acc: "application/pdf",
+    run: async (L, [f]) => { if (!bx.length) throw new Error("Drag a box on the page first"); return blackoutPdf(L, f, bx) } },
+  { id: "cam", cat: "img", name: "Scan to PDF", desc: "Photograph pages, get a clean PDF.", ic: "M4 8h3l2-3h6l2 3h3v12H4zM12 17a4 4 0 100-8 4 4 0 000 8", acc: "image/*", multi: 1, capture: "environment",
+    run: async (L, files) => scanPdf(L, files) },
 ];
 const BY = Object.fromEntries(TL.map(t => [t.id, t]));
 const defaults = t => Object.fromEntries((t.f || []).map(f => [f.k, typeof f.def === "function" ? f.def() : f.def ?? ""]));
@@ -211,11 +322,22 @@ const BACK = svg("M15 5l-7 7 7 7", 20, 2);
 const CSS = `
 .tcat{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin-top:8px}
 .tcat i{width:8px;height:8px;border-radius:99px;background:var(--c);flex:none}.tcat em{margin-left:auto;font-style:normal;font-weight:500;letter-spacing:0;text-transform:none;font-variant-numeric:tabular-nums}
-.tg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.tc{display:flex;flex-direction:column;align-items:flex-start;gap:10px;text-align:left;padding:14px;min-height:120px;border-radius:18px;background:var(--surface);border:1px solid var(--line);transition:transform .12s var(--ease),border-color .15s,box-shadow .15s}
-.tc:hover{border-color:color-mix(in srgb,var(--c) 45%,var(--line));box-shadow:0 6px 18px color-mix(in srgb,var(--c) 10%,transparent)}.tc:active{transform:scale(.97)}
-.ti{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;flex:none;background:color-mix(in srgb,var(--c) 13%,transparent);color:var(--c)}
-.tc b{display:block;font-size:14px;font-weight:600;line-height:1.25}.tc small{display:block;font-size:12px;color:var(--muted);line-height:1.35;margin-top:2px}
+.tg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tc{display:flex;align-items:center;gap:10px;text-align:left;padding:10px;border-radius:14px;background:var(--surface);border:1px solid var(--line);transition:background .15s,border-color .15s}
+.tc:hover{border-color:color-mix(in srgb,var(--c) 40%,var(--line))}.tc:active{background:var(--chip)}
+.tc[hidden],.trow[hidden],.tsec[hidden]{display:none}
+.ti{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:none;background:color-mix(in srgb,var(--c) 13%,transparent);color:var(--c)}
+.tcn{flex:1;min-width:0}
+.tcn b{display:block;font-size:13px;font-weight:600;line-height:1.2}
+.tcn small{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:11.5px;color:var(--muted);line-height:1.25;margin-top:1px}
+.tsearch{display:flex;align-items:center;gap:8px;height:44px;padding:0 12px;border-radius:12px;background:var(--surface);border:1px solid var(--line);color:var(--muted);margin:2px 0 12px}
+.tsearch input{flex:1;min-width:0;border:0;background:none;outline:none;font:inherit;font-size:14px;color:var(--ink)}
+.tsearch input::placeholder{color:var(--muted)}
+.og{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:4px}
+.ogp{position:relative;padding:0;border:2px solid transparent;border-radius:10px;background:var(--chip);overflow:hidden;line-height:0}
+.ogp img{display:block;width:100%;height:auto}
+.ogp span{position:absolute;left:4px;bottom:4px;font-size:11px;font-weight:600;line-height:1.5;background:rgba(0,0,0,.62);color:#fff;border-radius:5px;padding:0 5px}
+.ogp.on{border-color:var(--accent)}
 .trow{display:flex;align-items:center;gap:12px;text-align:left;padding:12px 14px;border-radius:14px;background:var(--surface);border:1px solid var(--line);transition:background .15s,border-color .15s}.trow:hover{border-color:color-mix(in srgb,var(--c) 45%,var(--line))}.trow:active{background:var(--chip)}
 .trow .ti{width:34px;height:34px;border-radius:10px}.trow b{display:block;font-size:14px;font-weight:600}.trow small{display:block;font-size:12px;color:var(--muted);margin-top:1px}.trow .cv{margin-left:auto;color:var(--muted);flex:none;display:grid;place-items:center}
 .tpriv{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);justify-content:center;padding:8px 0 4px}
@@ -236,20 +358,40 @@ export function mount(root, { onPrint, toast, preview, onBack }) {
   const $ = s => root.querySelector(s), col = t => CATS[t.cat][1];
 
   const setOut = r => { if (outUrl) URL.revokeObjectURL(outUrl); outUrl = URL.createObjectURL(r.blob); out = { blob: r.blob, name: r.name, url: outUrl, size: r.blob.size, note: r.note || "" } };
-  const open = id => { hubY = $("#runbody")?.scrollTop || 0; tool = id; files = []; o = defaults(BY[id]); out = null; err = ""; draw(); $("#runbody").scrollTop = 0 };
-  const home = () => { tool = null; files = []; out = null; err = ""; draw(); $("#runbody").scrollTop = hubY };
+  const open = id => {
+    hubY = $("#runbody")?.scrollTop || 0; tool = id; files = []; o = defaults(BY[id]); out = null; err = "";
+    ord = []; ordImg = []; ordSel = -1; ordBusy = false; ordDead = false; bx = []; bPage = 0; bxImg = null; bxPage = -1; bxDrag = null; bxBusy = false; bxDead = false;
+    try { const k = JSON.parse(localStorage.getItem("pl-tools") || "[]").filter(x => x !== id); k.unshift(id); localStorage.setItem("pl-tools", JSON.stringify(k.slice(0, 3))) } catch (_) { }
+    draw(); $("#runbody").scrollTop = 0;
+  };
+  const home = () => { tool = null; files = []; out = null; err = ""; ordImg = []; ordDead = false; bxImg = null; bxPage = -1; bx = []; bxDead = false; draw(); $("#runbody").scrollTop = hubY };
   const reset = () => { out = null; err = "" };
 
-  const card = t => h("button", { class: "tc", style: `--c:${col(t)}`, "data-open": t.id }, h("div", { class: "ti" }, svg(t.ic)), h("div", null, h("b", null, t.name), h("small", null, t.desc)));
-  const hub = () => [
-    h("header", { class: "top" }, h("div", null, h("h1", null, "Tools"), h("p", null, "Everything runs on your phone"))),
-    h("div", { id: "runbody" },
-      h("button", { class: "trow", style: "--c:var(--accent)", "data-open": "nup" }, h("div", { class: "ti" }, svg(BY.nup.ic, 20)), h("div", null, h("b", null, "Print fewer pages"), h("small", null, "Fit 2 or 4 pages on one sheet")), h("span", { class: "cv" }, svg("M9 5l7 7-7 7", 18, 2))),
-      ...Object.entries(CATS).flatMap(([c, [label, color]]) => [
-        h("div", { class: "tcat", style: `--c:${color}` }, h("i"), label, h("em", null, String(TL.filter(t => t.cat === c).length))),
-        h("div", { class: "tg" }, ...TL.filter(t => t.cat === c).map(card))]),
-      h("div", { class: "tpriv" }, svg("M7 11V8a5 5 0 0110 0v3M6 11h12v9H6z", 14), "Files stay on this device. Nothing is uploaded.")),
-  ];
+  // deliberate order: what people reach for first, first
+  const ORDER = { pdf: ["merge", "split", "organize", "rotate", "extract", "delete", "numbers", "mark", "crop", "edit", "p2jpg", "squeeze", "blackout"], img: ["img", "cam", "scan", "photo", "shrink", "sign"], doc: ["cover", "sheet", "index", "text"] };
+  const inCat = c => ORDER[c].map(id => BY[id]).filter(Boolean);
+  const card = (t, plain) => h("button", { class: "tc", style: `--c:${col(t)}`, "data-open": t.id, "data-q": plain ? "" : (t.name + " " + t.desc).toLowerCase() },
+    h("div", { class: "ti" }, svg(t.ic, 20)), h("div", { class: "tcn" }, h("b", null, t.name), h("small", null, t.desc)));
+  const recent = () => { try { return JSON.parse(localStorage.getItem("pl-tools") || "[]").map(id => BY[id]).filter(Boolean).slice(0, 2) } catch { return [] } };
+  const sec = (label, color, list, plain) => h("section", { class: "tsec", style: `--c:${color}` },
+    h("div", { class: "tcat" }, h("i"), label, h("em", null, String(list.length))),
+    h("div", { class: "tg" }, ...list.map(t => card(t, plain))));
+  const hub = () => {
+    const r = recent();
+    return [
+      h("header", { class: "top" }, h("div", null, h("h1", null, "Tools"), h("p", null, TL.length + " tools \u00b7 nothing leaves your phone"))),
+      h("div", { id: "runbody" },
+        h("label", { class: "tsearch" }, svg("M11 18a7 7 0 100-14 7 7 0 000 14M16.5 16.5L21 21", 18, 2),
+          h("input", { id: "tsearch", type: "search", placeholder: "Search " + TL.length + " tools", autocomplete: "off", "aria-label": "Search tools" })),
+        h("button", { class: "trow", style: "--c:var(--accent)", "data-open": "nup", "data-q": "print fewer pages fit on sheet nup" },
+          h("div", { class: "ti" }, svg(BY.nup.ic, 20)),
+          h("div", { class: "tcn" }, h("b", null, "Print fewer pages"), h("small", null, "Fit 2 or 4 pages on one sheet")),
+          h("span", { class: "cv" }, svg("M9 5l7 7-7 7", 16, 2))),
+        r.length ? sec("Recently used", "var(--muted)", r, 1) : null,
+        ...Object.entries(CATS).map(([c, [label, color]]) => sec(label, color, inCat(c))),
+        h("div", { class: "tpriv" }, svg("M7 11V8a5 5 0 0110 0v3M6 11h12v9H6z", 14), "Files stay on this device. Nothing is uploaded.")),
+    ];
+  };
 
   const field = f => {
     const lbl = h("div", { class: "lbl" }, f.l);
@@ -268,7 +410,7 @@ export function mount(root, { onPrint, toast, preview, onBack }) {
 
   const picker = (t, add) => h("label", add ? { class: "act ghost", style: "align-self:flex-start;cursor:pointer" } : { class: "drop" },
     add ? "Add more" : [h("div", { class: "ico" }, "+"), h("div", { class: "grow" }, h("div", { class: "fn" }, "Choose file" + (t.multi ? "s" : "")), h("div", { class: "sub" }, t.acc === "application/pdf" ? "PDF" : "Photo or image"))],
-    h("input", { type: "file", "data-fi": add ? "add" : "set", hidden: true, accept: t.acc, multiple: !!t.multi }));
+    h("input", { type: "file", "data-fi": add ? "add" : "set", hidden: true, accept: t.acc, multiple: !!t.multi, capture: t.capture || null }));
 
   const toolView = () => {
     const t = BY[tool], n = (() => { let i = 0; return () => ++i })(), step = l => h("div", { class: "tstep" }, h("i", null, String(n())), l);
@@ -282,6 +424,15 @@ export function mount(root, { onPrint, toast, preview, onBack }) {
         files.length && !t.multi ? h("button", { class: "act ghost", style: "align-self:flex-start", "data-preview": "1" }, "Preview") : null,
         t.loadTxt ? h("label", { class: "act ghost", style: "align-self:flex-start;cursor:pointer" }, "Load .txt file", h("input", { type: "file", "data-fi": "txt", hidden: true, accept: ".txt,.md,text/plain" })) : null,
         t.id === "sign" ? [step("Sign below"), h("div", { class: "sgw" }, h("canvas", { id: "sg", width: "640", height: "260", "aria-label": "Signature pad" })), h("button", { class: "act ghost", id: "clr", style: "align-self:flex-start" }, "Clear")] : null,
+        t.id === "organize" && files.length ? [step("Tap a page, then move or drop it"),
+          h("div", { class: "og" }, ord.length ? ord.map((p, i) => h("button", { class: "ogp" + (ordSel === i ? " on" : ""), "data-oi": i, "aria-label": "Page " + (p + 1) + (ordSel === i ? ", selected" : "") },
+            h("img", { src: ordImg[p] || "", alt: "" }), h("span", null, String(p + 1)))) : h("div", { class: "sub" }, "Reading pages\u2026")),
+          h("div", { class: "two" }, h("button", { class: "act ghost", "data-omv": "-1", disabled: ordSel < 1 }, "Move left"), h("button", { class: "act ghost", "data-omv": "1", disabled: ordSel < 0 || ordSel >= ord.length - 1 }, "Move right")),
+          h("div", { class: "two" }, h("button", { class: "act ghost", "data-orm": "1", disabled: ordSel < 0 }, "Drop page"), h("button", { class: "act ghost", "data-ores": "1" }, "Undo all"))] : null,
+        t.id === "blackout" && files.length ? [step("Drag a box over what to hide"),
+          h("div", { class: "sgw" }, h("canvas", { id: "bk", width: "600", height: "800", "aria-label": "Page preview: drag to draw a black box" })),
+          h("div", { class: "two" }, h("button", { class: "act ghost", "data-bpg": "-1", disabled: bPage < 1 }, "Previous page"), h("button", { class: "act ghost", "data-bpg": "1" }, "Next page")),
+          h("div", { class: "warn" }, "The box sits on top of the text \u2014 the words are still in the file underneath.")] : null,
         t.f && t.f.length ? [step("Options"), ...t.f.flatMap(field)] : null,
         h("button", { class: "big", id: "go", style: "margin-top:12px", disabled: busy || (t.acc && !files.length) }, busy ? "Working\u2026" : t.verb || "Run"),
         busy ? h("div", { class: "prog" }, h("i")) : null,
@@ -294,7 +445,41 @@ export function mount(root, { onPrint, toast, preview, onBack }) {
     ];
   };
 
-  const draw = () => mountAll(root, tool ? toolView() : hub());
+  const drawBk = () => {
+    const c = $("#bk"); if (!c || !bxImg) return;
+    const x = c.getContext("2d"); x.clearRect(0, 0, c.width, c.height); x.drawImage(bxImg, 0, 0, c.width, c.height);
+    x.fillStyle = "#000";
+    for (const r of bx) x.fillRect(r.x * c.width, r.y * c.height, r.w * c.width, r.h * c.height);
+    if (bxDrag) { const r = bxRect(bxDrag); x.fillStyle = "rgba(0,0,0,.45)"; x.fillRect(r.x * c.width, r.y * c.height, r.w * c.width, r.h * c.height) }
+  };
+  const renderBk = async () => {
+    if (bxBusy || !files.length) return;
+    bxBusy = true;
+    try {
+      const doc = await openPdf(files[0]);
+      if (bPage > doc.numPages - 1) bPage = Math.max(0, doc.numPages - 1);
+      const w = (await doc.getPage(bPage + 1)).getViewport({ scale: 1 }).width;
+      bxImg = await pageCanvas(doc, bPage + 1, Math.min(2, 600 / w)); bxPage = bPage;
+      const c = $("#bk"); if (c) { c.width = bxImg.width; c.height = bxImg.height }
+      drawBk();
+    } catch (e) { err = e.message || "Couldn\u2019t read that PDF"; bxDead = true }
+    bxBusy = false;
+  };
+  const ordInit = async () => {
+    if (ordBusy || !files.length) return;
+    ordBusy = true;
+    try {
+      const doc = await openPdf(files[0]); ordImg = [];
+      for (let i = 1; i <= doc.numPages; i++) ordImg.push((await pageCanvas(doc, i, .34)).toDataURL("image/jpeg", .6));
+      ord = ordImg.map((_, i) => i); ordSel = -1;
+    } catch (e) { err = e.message || "Couldn\u2019t read that PDF"; ordDead = true }
+    ordBusy = false; draw();
+  };
+  const draw = () => {
+    mountAll(root, tool ? toolView() : hub());
+    if (tool === "organize" && files.length && !ordImg.length && !ordDead) ordInit();
+    if (tool === "blackout" && files.length && bxPage !== bPage && !bxDead) renderBk();
+  };
   const work = async fn => {
     if (busy) return;
     busy = true; err = ""; out = null; draw();
@@ -312,6 +497,11 @@ export function mount(root, { onPrint, toast, preview, onBack }) {
     if (d.up) return mv(+d.up, +d.up - 1);
     if (d.dn) return mv(+d.dn, +d.dn + 1);
     if (d.rm) { files.splice(+d.rm, 1); reset(); return draw() }
+    if (d.oi !== undefined) { ordSel = +d.oi; return draw() }
+    if (d.omv) { const j = ordSel + (+d.omv); if (j < 0 || j >= ord.length) return; [ord[ordSel], ord[j]] = [ord[j], ord[ordSel]]; ordSel = j; reset(); return draw() }
+    if (d.orm) { ord.splice(ordSel, 1); ordSel = -1; reset(); return draw() }
+    if (d.ores) { ord = ordImg.map((_, i) => i); ordSel = -1; reset(); return draw() }
+    if (d.bpg) { bPage = Math.max(0, bPage + (+d.bpg)); bx = []; bxImg = null; bxPage = -1; return draw() }
     if (d.preview) { const f = out ? new File([out.blob], out.name, { type: out.blob.type }) : files[0]; return f && preview && preview(f) }
     if (d.print) return out && onPrint(new File([out.blob], out.name, { type: out.blob.type }));
     if (b.id === "clr") { const c = $("#sg"); c.getContext("2d").clearRect(0, 0, c.width, c.height); return }
@@ -325,12 +515,48 @@ export function mount(root, { onPrint, toast, preview, onBack }) {
     if (k === "txt") { o.t = (await picked[0].text()).slice(0, 60000); reset(); return draw() }
     files = k === "add" ? [...files, ...picked] : picked; reset(); draw();
   };
-  root.oninput = e => { const k = e.target.dataset.k; if (!k) return; o[k] = e.target.value; if (out) { reset(); draw() } };
+  root.oninput = e => {
+    if (e.target.id === "tsearch") {
+      const q = e.target.value.trim().toLowerCase();
+      root.querySelectorAll("[data-q]").forEach(el => { el.hidden = !!q && !el.dataset.q.includes(q) });
+      root.querySelectorAll(".tsec").forEach(s => {
+        const n = [...s.querySelectorAll("[data-q]")].filter(el => !el.hidden).length;
+        s.hidden = !n; const em = s.querySelector("em"); if (em) em.textContent = String(n);
+      });
+      return;
+    }
+    const k = e.target.dataset.k; if (!k) return; o[k] = e.target.value; if (out) { reset(); draw() }
+  };
 
   // signature pad
   const pt = (c, e) => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) * c.width / r.width, (e.clientY - r.top) * c.height / r.height] };
-  root.onpointerdown = e => { if (e.target.id !== "sg") return; const c = e.target, x = c.getContext("2d"); drawing = true; c.setPointerCapture(e.pointerId); x.strokeStyle = o.ink || "#14171C"; x.lineWidth = 4; x.lineCap = x.lineJoin = "round"; const [px, py] = pt(c, e); x.beginPath(); x.moveTo(px, py); x.lineTo(px + .1, py); x.stroke(); if (out) { reset(); draw() } };
-  root.onpointermove = e => { if (!drawing || e.target.id !== "sg") return; const c = e.target, x = c.getContext("2d"), [px, py] = pt(c, e); x.lineTo(px, py); x.stroke(); x.beginPath(); x.moveTo(px, py) };
-  root.onpointerup = root.onpointercancel = () => { drawing = false };
+  root.onpointerdown = e => {
+    if (e.target.id === "bk") {
+      if (!bxImg) return;
+      const c = e.target, [px, py] = pt(c, e);
+      bxDrag = { x0: px / c.width, y0: py / c.height, x1: px / c.width, y1: py / c.height };
+      try { c.setPointerCapture(e.pointerId) } catch (_) { }
+      return drawBk();
+    }
+    if (e.target.id !== "sg") return;
+    const c = e.target, x = c.getContext("2d"); drawing = true; c.setPointerCapture(e.pointerId); x.strokeStyle = o.ink || "#14171C"; x.lineWidth = 4; x.lineCap = x.lineJoin = "round"; const [px, py] = pt(c, e); x.beginPath(); x.moveTo(px, py); x.lineTo(px + .1, py); x.stroke(); if (out) { reset(); draw() }
+  };
+  root.onpointermove = e => {
+    if (e.target.id === "bk") {
+      if (!bxDrag) return;
+      const c = e.target, [px, py] = pt(c, e);
+      bxDrag.x1 = px / c.width; bxDrag.y1 = py / c.height;
+      return drawBk();
+    }
+    if (!drawing || e.target.id !== "sg") return;
+    const c = e.target, x = c.getContext("2d"), [px, py] = pt(c, e); x.lineTo(px, py); x.stroke(); x.beginPath(); x.moveTo(px, py)
+  };
+  root.onpointerup = root.onpointercancel = () => {
+    drawing = false;
+    if (!bxDrag) return;
+    const r = bxRect(bxDrag); bxDrag = null;
+    if (r.w > .01 && r.h > .01) { bx.push(r); reset() }
+    drawBk();
+  };
   draw();
 }
