@@ -106,7 +106,11 @@ async function boot() {
   cfg = cfg || await api("/api/config"); setLimits(cfg.limits); let d;
   try { d = await api("/api/state") } catch (e) { if (/profile/i.test(e.message)) { pf = {}; authProfile(); return true } throw e }
   me = d.me; group = d.group; members = d.members; jobs = d.jobs; runs = d.runs || [];
-  authEl.classList.remove("on"); sync(); connect(); askPush(true); if (window.__demo) toast("Demo mode \u00b7 fake data, resets on reload"); return true;
+  authEl.classList.remove("on"); sync(); connect(); askPush(true);
+  // a QR from another device: open Share with the code already typed, then drop it from the URL
+  const sm = /^#share=(\d{6})$/.exec(location.hash);
+  if (sm) { sharePrefill = sm[1]; try { history.replaceState(null, "", location.pathname + location.search) } catch (_) { } setPage("share") }
+  if (window.__demo) toast("Demo mode \u00b7 fake data, resets on reload"); return true;
 }
 async function start() {
   if (!cfg) cfg = await run(() => api("/api/config"), 0, true);
@@ -590,14 +594,15 @@ const showRun = () => { runEl.classList.add("on"); pushLayer("run", () => runEl.
 const hideRun = () => { if (!popLayer("run")) runEl.classList.remove("on") };
 /* bottom-nav pages: chat | shop | tools. Overlays (run, pay, sheet, preview) still sit on top of whichever page is open. */
 let toolsReady = false, shopMod = null, shopLoading = false, cartReady = false;
+let shareMod = null, shareReady = false, sharePrefill = ""; // a scanned QR arrives as #share=123456
 let todoReady = false, todoMod = null;
-const PORDER = { chat: 0, shop: 1, tools: 2, todo: 3, profile: 4 };
+const PORDER = { chat: 0, shop: 1, tools: 2, share: 3, todo: 4, profile: 5 };
 let curPage = "chat";
 // the page slides in from the side its tab sits on, so you feel which way you moved
 function pageSlide(from, to) {
   const a = PORDER[from] ?? 0, b = PORDER[to] ?? 0;
   if (a === b) return;
-  const el = to === "chat" ? feedEl : to === "shop" ? $("#pgshop") : to === "tools" ? toolsEl : to === "todo" ? $("#pgtodo") : to === "profile" ? $("#pgprofile") : null;
+  const el = to === "chat" ? feedEl : to === "shop" ? $("#pgshop") : to === "tools" ? toolsEl : to === "share" ? $("#pgshare") : to === "todo" ? $("#pgtodo") : to === "profile" ? $("#pgprofile") : null;
   if (!el) return;
   el.classList.remove("in-r", "in-l"); void el.offsetWidth;
   el.classList.add(b > a ? "in-r" : "in-l");
@@ -614,6 +619,12 @@ const hideCart = () => { if (!popLayer("cart")) cartEl.classList.remove("on") };
 const markNav = p => document.querySelectorAll(".nb").forEach(b => b.dataset.p === p ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
 async function setPage(p) {
   const app = $("#app");
+  // leaving Share hangs up: an open socket and an open data channel to a stranger is not something to leave running
+  if (curPage === "share" && p !== "share") { try { shareMod?.stop?.() } catch (_) { } shareMod = null; shareReady = false; const g = $("#pgshare"); if (g) g.innerHTML = "" }
+  if (p === "share" && !shareReady) {
+    const m = await run(() => import("./share.js"), "Couldn\u2019t load Share"); if (!m) return;
+    shareMod = m.mount($("#pgshare"), { api, toast, prefill: sharePrefill }); sharePrefill = ""; shareReady = true;
+  }
   if (p === "tools" && !toolsReady) {
     const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (!m) return;
     m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat") }); toolsReady = true;

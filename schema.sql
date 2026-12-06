@@ -25,3 +25,6 @@ CREATE INDEX IF NOT EXISTS todo_files_u ON todo_files(uid);
 -- because every push read is wrapped and a missing table only means no notifications.
 CREATE TABLE IF NOT EXISTS push_sub(uid TEXT NOT NULL, endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created INTEGER, fails INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS push_sub_u ON push_sub(uid);
+-- Device-to-device share codes (v3.8). A separate code space and a separate room from `drops`.
+CREATE TABLE IF NOT EXISTS shares(code TEXT PRIMARY KEY, uid TEXT, exp INTEGER, used INTEGER DEFAULT 0, created INTEGER);
+CREATE INDEX IF NOT EXISTS shares_uid ON shares(uid, created);
