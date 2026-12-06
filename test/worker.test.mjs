@@ -454,8 +454,15 @@ test("the shop PC reserves a code and the phone adopts it", { skip }, async () =
   assert.equal(row.uid, b ? row.uid : null);
   assert.ok(row.gid, "now owned by the runner and scoped to the group");
 
+  // the same runner may adopt again — that is how a job added after pairing gets sent
   const again = await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id], pair: p1.code } }));
-  assert.equal(again.status, 409, "a second phone cannot adopt the same code");
+  assert.equal(again.status, 200, "the same runner can re-adopt its own code");
+  // a different phone cannot
+  const c = await signup(api, "c@student.sfit.ac.in", { name: "Kabir", upi: "kabir@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const other = (await postJob(api, a, { pages: 3 })).id;
+  await req(api, api.ctx, `/api/jobs/${other}/take`, { method: "POST", token: c, body: {} });
+  const stolen = await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: c, body: { ids: [other], pair: p1.code } }));
+  assert.equal(stolen.status, 409, "another phone cannot adopt the same code");
 
   // a stale or invented code is refused with a message the UI can show
   const bad = await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id], pair: "000001" } }));
