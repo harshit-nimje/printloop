@@ -138,7 +138,10 @@ export default {
       const recent = async (k, win) => (await env.DB.prepare("SELECT COUNT(*) n FROM rl WHERE k=? AND ts>?").bind(k, now - win).first()).n;
       // write first, then count: two requests at the same moment can't both slip under the limit
       const limit = async (k, max, win) => { await env.DB.prepare("INSERT INTO rl(k,ts) VALUES(?,?)").bind(k, now).run(); return await recent(k, win) > max };
-      const tk = (req.headers.get("authorization") || "").replace(/^Bearer /, "") || url.searchParams.get("t") || "";
+      const qt = url.searchParams.get("t") || "";
+      // a ws ticket may ride in a socket URL (that is what tickets are for); a session token may not,
+      // because query strings land in logs, history and referrers
+      const tk = (req.headers.get("authorization") || "").replace(/^Bearer /, "") || (qt.startsWith("wt_") && p.startsWith("/ws/") ? qt : "");
       let me = null;
       // a ws ticket is stored as hash("ws:"+ticket), so it opens sockets only and never works as a session
       const wsTk = tk.startsWith("wt_");
@@ -153,11 +156,18 @@ export default {
         return J(out, out.ok ? 200 : 503);
       }
       if (p === "/api/ice") {
+        // the shop PC has no account, so this stays public — but it is the one route that can spend
+        // money (relayed TURN), so it is rate limited and the credential is reused for 10 minutes
+        if (await limit("ice:" + ip, 300, 3600000)) return J({ error: "Too many requests. Try later." }, 429);
         let iceServers = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
-        if (env.TURN_KEY_ID && env.TURN_KEY_TOKEN) try {
-          const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`, { method: "POST", headers: { authorization: "Bearer " + env.TURN_KEY_TOKEN, "content-type": "application/json" }, body: JSON.stringify({ ttl: 3600 }) });
-          if (r.ok) iceServers = (await r.json()).iceServers || iceServers;
-        } catch { }
+        if (env.TURN_KEY_ID && env.TURN_KEY_TOKEN) {
+          const cached = iceCache.get(env);
+          if (cached && cached.until > now) iceServers = cached.iceServers;
+          else try {
+            const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`, { method: "POST", headers: { authorization: "Bearer " + env.TURN_KEY_TOKEN, "content-type": "application/json" }, body: JSON.stringify({ ttl: 3600 }) });
+            if (r.ok) { iceServers = (await r.json()).iceServers || iceServers; iceCache.set(env, { iceServers, until: now + 600000 }) }
+          } catch { }
+        }
         return J({ iceServers });
       }
       /* ---- sign in with the college Google account: no mail, no code to type ---- */
@@ -248,7 +258,11 @@ export default {
         if (o.hash !== await sha(String(b.code || "") + ":" + e)) { await env.DB.prepare("UPDATE otps SET tries=tries+1 WHERE rowid=?").bind(o.r).run(); return J({ error: "Wrong code" }, 400) }
         await env.DB.prepare("DELETE FROM otps WHERE email=?").bind(e).run();
         await env.DB.prepare("INSERT OR IGNORE INTO users(id,email,created) VALUES(?,?,?)").bind(rnd(8), e, now).run();
-        const u = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(e).first(), t = rnd(32);
+        const u = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(e).first();
+        // the Google path refuses a recycled address that is already linked; this door has to agree,
+        // or the same takeover works by email code instead
+        if (u.google_sub) return J({ error: "This account signs in with Google. Use the college Google sign-in." }, 403);
+        const t = rnd(32);
         await env.DB.prepare("INSERT INTO sessions(hash,uid,exp) VALUES(?,?,?)").bind(await sha(t), u.id, now + 30 * 864e5).run();
         return J({ token: t, me: meOut(u), needsProfile: !u.name || !u.gid });
       }
@@ -298,6 +312,12 @@ export default {
         if (!UPI.test(upi)) return J({ error: "That doesn't look like a UPI ID" }, 400);
         if (!BRANCHES.includes(b.branch) || !YEARS.includes(b.yr) || !DIVS.includes(b.sec)) return J({ error: "Pick branch, year and division" }, 400);
         const gid = `${b.yr}-${b.branch}-${b.sec}`;
+        // membership is not a dropdown: the admin's roster decides it, and without one a group is
+        // chosen once and then fixed — otherwise anyone with a college account joins any class
+        let enrolled = null;
+        try { enrolled = await env.DB.prepare("SELECT gid FROM roster WHERE email=?").bind(me.email).first() } catch { } // database older than v2.4
+        if (enrolled && enrolled.gid !== gid) return J({ error: `You are enrolled in ${enrolled.gid}. Ask your class admin to move you.` }, 403);
+        if (!enrolled && me.gid && me.gid !== gid) return J({ error: "Your class is fixed once you join. Ask your class admin to change it." }, 403);
         await env.DB.prepare("INSERT OR IGNORE INTO groups(id,name) VALUES(?,?)").bind(gid, `${b.yr} · ${b.branch} · ${b.sec}`).run();
         await env.DB.prepare("UPDATE users SET name=?,upi=?,branch=?,yr=?,sec=?,gid=? WHERE id=?").bind(name, upi, b.branch, b.yr, b.sec, gid, me.id).run();
         return J({ me: meOut(await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(me.id).first()) });
@@ -489,6 +509,7 @@ async function sweep(env, now, ctx) {
 }
 // one sweep per isolate every 20 seconds: /api/state is polled by the whole class, and a write per poll
 // would cost more than the feature is worth
+const iceCache = new WeakMap(); // one credential set per isolate for 10 minutes
 const swept = new WeakMap();
 const maySweep = env => { const gap = env.SWEEP_GAP_MS == null ? 20000 : Number(env.SWEEP_GAP_MS), t = swept.get(env) || 0, n = Date.now(); if (n - t < gap) return false; swept.set(env, n); return true };
 
