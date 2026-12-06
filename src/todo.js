@@ -1,6 +1,7 @@
 // To-Do room backend. One user = one private room: tasks, reminders, notes, files, automations.
 // Wired into src/worker.js with a 4-line hook (see PR description). Nothing here touches other tables
 // except `jobs` (when an automation posts a file to the class group) and `users` (to find the group).
+import { looks } from './sniff.js';
 
 // ── HOST: the only names that depend on how worker.js is set up. Verify with the grep commands in the PR. ──
 export const HOST = {
@@ -11,7 +12,8 @@ export const HOST = {
   jobTtl: 349200,                 // due (24 h) + KEEP (3 days) + 1 h slack, so the file outlives its job
 };
 
-const LIM = { file: 10 * 1024 * 1024, files: 30, items: 400, title: 200, body: 20000 };
+// total: KV is 1 GB on the free plan and print files live there too, so one room must stay small
+const LIM = { file: 10 * 1024 * 1024, total: 25 * 1024 * 1024, files: 30, items: 400, title: 200, body: 20000 };
 const ID = /^[A-Za-z0-9_-]{8,40}$/;
 const KINDS = ['task', 'reminder', 'note', 'rule'];
 const now = () => Date.now();
@@ -60,7 +62,7 @@ export async function handleTodo(req, env, user) {
       db.prepare('SELECT * FROM todo_items WHERE uid=? ORDER BY created DESC LIMIT ?').bind(user.id, LIM.items + 50).all(),
       db.prepare('SELECT * FROM todo_files WHERE uid=? ORDER BY created DESC LIMIT ?').bind(user.id, LIM.files + 20).all(),
     ]);
-    return J({ items: (it.results || []).map(outItem), files: (fl.results || []).map(outFile), lim: { file: LIM.file, files: LIM.files }, group: !!user.gid });
+    return J({ items: (it.results || []).map(outItem), files: (fl.results || []).map(outFile), lim: { file: LIM.file, files: LIM.files, total: LIM.total }, group: !!user.gid });
   }
 
   // POST /api/todo/items → create or update (rules are create-only; use /rules/:id/toggle)
@@ -104,19 +106,20 @@ export async function handleTodo(req, env, user) {
       return J({ ok: true });
     }
     if (path[2] === 'fire') {
-      if (r.due > now() + 1500) return err('too-early', 409);
+      if (r.due > now() + 60000) return err('too-early', 409); // a minute of slack: the phone's clock sets due
       return J(await fireRule(env, user, r));
     }
   }
 
   // POST /api/todo/files?name=x  (raw bytes)   ·   POST /api/todo/files/link {name,url}
   if (path[0] === 'files' && !path[1] && M === 'POST') {
-    const cnt = await db.prepare('SELECT COUNT(*) c FROM todo_files WHERE uid=?').bind(user.id).first();
+    const cnt = await db.prepare("SELECT COUNT(*) c, COALESCE(SUM(CASE WHEN src='kv' THEN size END),0) s FROM todo_files WHERE uid=?").bind(user.id).first();
     if ((cnt?.c || 0) >= LIM.files) return err('too-many-files', 409);
     const name = str(url.searchParams.get('name'), 120).replace(/[\\/\r\n"]/g, '_') || 'file';
     const bytes = await req.arrayBuffer();
     if (!bytes.byteLength) return err('empty');
     if (bytes.byteLength > LIM.file) return err('too-big', 413);
+    if ((cnt?.s || 0) + bytes.byteLength > LIM.total) return err('room-full', 413);
     const head = new Uint8Array(bytes.slice(0, 4));
     if ((head[0] === 0x4d && head[1] === 0x5a) || (head[0] === 0x7f && head[1] === 0x45 && head[2] === 0x4c)) return err('type-not-allowed', 415);
     const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
@@ -168,11 +171,15 @@ async function postToGroup(env, user, m) {
   if (f.src !== 'kv') throw new Error('drive-link');
   const bytes = await kv.get(`tf:${user.id}:${f.id}`, 'arrayBuffer');
   if (!bytes) throw new Error('file-missing');
+  const type = looks(bytes, f.name); // same check as a normal post, so the runner only gets printable files
+  if (!type) throw new Error('type-not-printable');
   const id = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
-  await kv.put(HOST.jobFileKey(id), bytes, { expirationTtl: HOST.jobTtl });
-  const pages = /pdf/i.test(f.mime) || /\.pdf$/i.test(f.name) ? countPdfPages(bytes) : 1;
+  await kv.put(HOST.jobFileKey(id), bytes, { expirationTtl: HOST.jobTtl, metadata: { type } });
+  const pages = type === 'application/pdf' ? countPdfPages(bytes) : 1;
   await db.prepare('INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
     .bind(id, user.gid, user.id, f.name, pages, now() + 86400000, m.colour ? 1 : 0, m.two ? 1 : 0, m.copies || 1, m.note || '', HOST.jobOpen, 1, now()).run();
+  // tell open feeds, like worker.js does for a normal post; the job is saved either way
+  try { await env.HUB.get(env.HUB.idFromName('g:' + user.gid)).fetch('https://h/ping', { method: 'POST', body: JSON.stringify({ k: 'new', id, owner: user.id, actor: user.id }) }); } catch {}
   return { jobId: id };
 }
 

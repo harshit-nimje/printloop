@@ -889,3 +889,30 @@ test("a sign-up without a batch still works, and is asked for one", { skip }, as
   assert.equal(p.status, 200, "an old frontend that doesn't send batch can still sign people up");
   assert.equal(p.needsBatch, true);
 });
+
+test("To-Do through the worker: CORS on every reply, and each room is private", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "aarav@student.sfit.ac.in", { name: "Aarav Mehta", upi: "aarav@okbank", branch: "EXTC", yr: "TE", sec: "B" });
+  const b = await signup(api, "riya@student.sfit.ac.in", { name: "Riya Shah", upi: "riya@okhdfc", branch: "EXTC", yr: "TE", sec: "B" });
+  const put = await req(api, api.ctx, "/api/todo/items", { method: "POST", token: a, body: { id: "task0001aa", kind: "task", title: "Lab journal" } });
+  assert.equal(put.status, 200);
+  assert.equal(put.headers.get("access-control-allow-origin"), "https://printloop.pages.dev");
+  const ra = await json(await req(api, api.ctx, "/api/todo", { token: a }));
+  assert.deepEqual(ra.items.map(i => i.title), ["Lab journal"]);
+  const rb = await json(await req(api, api.ctx, "/api/todo", { token: b }));
+  assert.equal(rb.items.length, 0);
+  // B can neither overwrite nor delete A's task by guessing its id
+  assert.equal((await req(api, api.ctx, "/api/todo/items", { method: "POST", token: b, body: { id: "task0001aa", kind: "task", title: "mine now" } })).status, 409);
+  await req(api, api.ctx, "/api/todo/items/task0001aa", { method: "DELETE", token: b });
+  assert.equal((await json(await req(api, api.ctx, "/api/todo", { token: a }))).items[0].title, "Lab journal");
+  assert.equal((await req(api, api.ctx, "/api/todo")).status, 401);
+});
+
+test("cron: finished To-Do items and old reminders go after 30 days, open tasks stay", { skip }, async () => {
+  const api = await load(), old = Date.now() - 31 * 864e5;
+  const add = (id, kind, done, due, updated) => api.db.prepare("INSERT INTO todo_items(id,uid,kind,title,due,done,updated) VALUES(?,?,?,?,?,?,?)").run(id, "u", kind, id, due, done, updated);
+  add("olddone", "task", 1, null, old); add("newdone", "task", 1, null, Date.now()); add("oldopen", "task", 0, old, old); add("oldrem", "reminder", 0, old, old);
+  await api.default.scheduled({ cron: "17 * * * *" }, api.env, { waitUntil: p => p });
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(api.db.prepare("SELECT id FROM todo_items ORDER BY id").all().map(r => r.id), ["newdone", "oldopen"]);
+});

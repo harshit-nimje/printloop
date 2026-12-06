@@ -94,7 +94,7 @@ const authProfile = () => authShow([
 
 function logout() {
   if (token) fetch(API + "/api/logout", { method: "POST", headers: { Authorization: "Bearer " + token } }).catch(() => { }); // end the session on the server too
-  try { localStorage.removeItem("pl-token") } catch (_) { }
+  try { localStorage.removeItem("pl-token"); Object.keys(localStorage).filter(k => k.startsWith("pl_todo_cache")).forEach(k => localStorage.removeItem(k)) } catch (_) { } // a shared phone keeps no one's To-Do
   token = ""; me = null; online = true; pairC = null; stopScan();
   if (ws) { ws.onclose = null; ws.close(); ws = null }
   layers.splice(0).forEach(l => l.close()); // drop every open overlay without fighting history
@@ -584,12 +584,12 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v47"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v50"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
     }
-    todoMod.show();
+    todoMod.show(undefined, me?.id || "");
   }
   if (p === "shop" && !shopMod) {
     if (shopLoading) return; // a second tap while the module is still loading
