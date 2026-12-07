@@ -480,6 +480,11 @@ function changeSheet() {
     h("button", { class: "big", style: "margin-top:16px", "data-act": "reqsend" }, "Send request"),
   ]);
 }
+const SEEDS = [["#2447F5", "Blue"], ["#B3263E", "Red"], ["#1E7A46", "Green"], ["#6750A4", "Purple"], ["#B35A00", "Orange"], ["#A3367A", "Pink"], ["#00696E", "Teal"]];
+const seed = () => { try { return localStorage.getItem("pl-seed") || SEEDS[0][0] } catch (_) { return SEEDS[0][0] } };
+// the status bar takes the page colour, so the Material theme reaches the top of the screen
+const tint = () => { const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = getComputedStyle(document.body).backgroundColor };
+tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tint);
 function profileV(d) {
   const st = d?.stats, ch = d?.change, pend = ch?.status === "pending";
   if (cf.batch === undefined) cf = { batch: me.batch || null };
@@ -506,6 +511,9 @@ function profileV(d) {
       h("input", { type: "text", id: "pfn", value: me.name || "", maxlength: "40", "aria-label": "Full name", placeholder: "Full name" }),
       h("input", { type: "text", id: "pfu", value: me.upi || "", "aria-label": "UPI ID", autocapitalize: "off", placeholder: "UPI ID (name@bank)" }),
       h("button", { class: "big", style: "margin-top:2px", "data-act": "saveprofile" }, "Save")),
+    // Android only (html.md): the whole Material palette is worked out from this one colour
+    h("div", { class: "pcard mdonly" }, h("h3", null, "Colour"),
+      h("div", { class: "swatches" }, SEEDS.map(([c, n]) => h("button", { class: "sw", style: "--c:" + c, "data-act": "seed", "data-v": c, "aria-label": n, "aria-pressed": String(seed() === c) })))),
     h("button", { class: "big ghost", "data-act": "logout" }, "Sign out"),
     // the version the server is actually running, not one written into the page: they used to disagree
     h("div", { class: "pver" }, "PrintLoop " + (cfg?.ver || "")));
@@ -673,7 +681,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v63"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v64"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -981,7 +989,8 @@ document.addEventListener("click", async e => {
   if (a === "pvclose") return pvEl.close();
   if (a === "pv") return previewJob(id);
   if (a === "pvdraft") return draft?.fileObj ? previewFile(draft.fileObj, draft.pages) : null;
-  if (a === "theme") { const r = document.documentElement; r.dataset.theme = getComputedStyle(r).colorScheme === "dark" ? "light" : "dark"; try { localStorage.setItem("pl-t", r.dataset.theme) } catch (_) { } return }
+  if (a === "theme") { const r = document.documentElement; r.dataset.theme = getComputedStyle(r).colorScheme === "dark" ? "light" : "dark"; try { localStorage.setItem("pl-t", r.dataset.theme) } catch (_) { } tint(); return }
+  if (a === "seed") { document.documentElement.style.setProperty("--seed", t.dataset.v); try { localStorage.setItem("pl-seed", t.dataset.v) } catch (_) { } tint(); renderProfile(); return }
   if (a === "otp" || a === "otp2") {
     const em = a === "otp" ? $("#em").value.trim().toLowerCase() : t.dataset.email;
     if (!/^[a-z0-9._-]+@student\.sfit\.ac\.in$/.test(em)) return toast("Use your @student.sfit.ac.in email");
