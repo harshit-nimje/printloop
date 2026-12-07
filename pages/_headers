@@ -4,6 +4,7 @@
 # Content-Security-Policy. The session token is in localStorage, so a CSP is the backstop against a script
 # injection reaching it. What it has to allow, and why:
 #   cdnjs                    mammoth (Word preview) and pdf-lib (tools), each pinned with an SRI hash
+#   (no font origin: Instrument Sans is served from this origin, so font-src is 'self')
 #   accounts.google.com      the Drive connect popup (script + frame) and the token endpoint
 #   apis.google.com          the Drive picker's own loader
 #   docs.google.com          the picker's iframe
@@ -16,5 +17,5 @@
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(self), microphone=(), geolocation=()
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://printloop-api.harshitnimje08.workers.dev wss://printloop-api.harshitnimje08.workers.dev https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com; frame-src blob: https://accounts.google.com https://content.googleapis.com https://docs.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://printloop-api.harshitnimje08.workers.dev wss://printloop-api.harshitnimje08.workers.dev https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com; frame-src blob: https://accounts.google.com https://content.googleapis.com https://docs.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'
 */

@@ -1,6 +1,6 @@
 // App shell cached, network preferred for pages. API calls (other origin) are never cached.
-const C = "pl-v68";
-const S = ["./", "index.html", "app.js", "ui.js", "core.js", "tools.js", "shop.js", "scan.js", "qr.js", "store.js", "preview.js", "demo.js", "config.js", "todo.js", "todo.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
+const C = "pl-v70";
+const S = ["./", "index.html", "app.css", "fonts/instrument-sans-latin.woff2", "app.js", "ui.js", "core.js", "tools.js", "shop.js", "scan.js", "qr.js", "store.js", "preview.js", "demo.js", "config.js", "todo.js", "todo.css", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => e.waitUntil(
   caches.open(C).then(c => c.addAll(S)).catch(() => { }).then(() => self.skipWaiting())));
@@ -13,7 +13,11 @@ self.addEventListener("fetch", e => {
   if (r.method !== "GET" || u.origin !== location.origin) return;
   // a navigation must be fresh when the network is there, and must still open offline
   if (r.mode === "navigate") {
-    e.respondWith(fetch(r).then(x => { const y = x.clone(); caches.open(C).then(c => c.put(r, y)); return x }).catch(() => caches.match(r).then(c => c || caches.match("index.html"))));
+    // the network gets 2.5 s, then the shell opens from cache. A dying 2G connection used to hold a white
+    // screen for as long as the fetch took to fail, which on the college wifi is not a short time.
+    const net = fetch(r).then(x => { const y = x.clone(); caches.open(C).then(c => c.put(r, y)); return x });
+    const slow = new Promise(res => setTimeout(() => res(caches.match(r).then(c => c || caches.match("index.html")).catch(() => null)), 2500));
+    e.respondWith(Promise.race([net, slow]).then(x => x || net).catch(() => caches.match("index.html")));
     return;
   }
   // code and styles go to the network first: a deploy must never be masked by an old cache
