@@ -163,19 +163,24 @@ export default {
         return J(out, out.ok ? 200 : 503);
       }
       if (p === "/api/ice") {
-        // the shop PC has no account, so this stays public — but it is the one route that can spend
-        // money (relayed TURN), so it is rate limited and the credential is reused for 10 minutes
-        if (await limit("ice:" + ip, 300, 3600000)) return J({ error: "Too many requests. Try later." }, 429);
-        let iceServers = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
-        if (env.TURN_KEY_ID && env.TURN_KEY_TOKEN) {
-          const cached = iceCache.get(env);
-          if (cached && cached.until > now) iceServers = cached.iceServers;
-          else try {
-            const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`, { method: "POST", headers: { authorization: "Bearer " + env.TURN_KEY_TOKEN, "content-type": "application/json" }, body: JSON.stringify({ ttl: 3600 }) });
-            if (r.ok) { iceServers = (await r.json()).iceServers || iceServers; iceCache.set(env, { iceServers, until: now + 600000 }) }
-          } catch { }
-        }
-        return J({ iceServers });
+        // STUN is free and is always returned, even past the limit. Only minting a TURN credential costs
+        // money, so only that part is rate limited — and a limited request gets STUN back, never a 429.
+        // (A 429 here used to reach the browser as an empty iceServers list, which silently killed STUN and
+        // made every cross-network transfer fail with "add a TURN key".)
+        const stun = ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:global.stun.twilio.com:3478", "stun:stun.nextcloud.com:443"].map(urls => ({ urls }));
+        if (!(env.TURN_KEY_ID && env.TURN_KEY_TOKEN)) return J({ iceServers: stun, turn: false });
+        if (await limit("ice:" + ip, 300, 3600000)) return J({ iceServers: stun, turn: false, limited: true });
+        let iceServers = stun;
+        const cached = iceCache.get(env);
+        if (cached && cached.until > now) iceServers = cached.iceServers;
+        else try {
+          const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`, { method: "POST", headers: { authorization: "Bearer " + env.TURN_KEY_TOKEN, "content-type": "application/json" }, body: JSON.stringify({ ttl: 3600 }) });
+          if (r.ok) { iceServers = (await r.json()).iceServers || stun; iceCache.set(env, { iceServers, until: now + 600000 }) }
+        } catch { }
+        // a TURN answer that came back without its stun entries still gets them: the relay is the bonus, not the base
+        const has = Array.isArray(iceServers) && iceServers.some(s => String(s.urls).includes("stun:"));
+        const turn = iceServers.some(s => /^turns?:/.test(String(s.urls)));
+        return J({ iceServers: has ? iceServers : [...stun, ...(Array.isArray(iceServers) ? iceServers : [])], turn });
       }
       /* ---- sign in with the college Google account: no mail, no code to type ---- */
       if (p === "/api/auth/google/start") {

@@ -48,6 +48,30 @@ export const left = (j, now = Date.now()) => j.lease ? Math.max(0, Math.round((j
 export const bucket = (j, now = Date.now()) => { const d = j.due - now; return d < 60 * M ? "Due soon" : d < 864e5 ? "Today" : "Later" };
 // "1-3,5" -> [0,1,2,4] (0-based, in order, no repeats, within n pages)
 export const parseRange = (s, n) => { const o = [], seen = new Set(); for (const part of String(s).split(",")) { const m = part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/); if (!m) continue; let a = +m[1], b = +(m[2] ?? m[1]); const step = a <= b ? 1 : -1; for (let i = a; step > 0 ? i <= b : i >= b; i += step) if (i >= 1 && i <= n && !seen.has(i)) { seen.add(i); o.push(i - 1) } } return o };
-export const ice = async () => (await fetch(API + "/api/ice").then(r => r.json()).catch(() => ({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] }))).iceServers;
+// STUN servers, one entry each so ICE gathers a reflexive candidate from every provider: a network that
+// blocks or breaks one does not block all five. The last two listen on 443/3478 for networks that allow
+// nothing else. No TURN here — that is the server's job, and only when it has a key.
+const STUN = [
+  "stun:stun.cloudflare.com:3478",
+  "stun:stun.l.google.com:19302",
+  "stun:stun1.l.google.com:19302",
+  "stun:global.stun.twilio.com:3478",
+  "stun:stun.nextcloud.com:443",
+].map(urls => ({ urls }));
+// The ICE config, and the one rule that matters: never hand back an empty list. A 429, a bad deploy or a
+// captive portal used to come back as `{ error }`, which read as `iceServers: undefined` — a peer connection
+// with no STUN at all, which works on the same wifi and fails everywhere else. Fall back, always.
+export const ice = async () => {
+  try {
+    const c = JSON.parse(sessionStorage.getItem("pl-ice") || "null");
+    if (c && c.until > Date.now() && Array.isArray(c.iceServers) && c.iceServers.length) return c.iceServers;
+  } catch (_) { }
+  let s = null;
+  try { const r = await fetch(API + "/api/ice"); if (r.ok) s = await r.json() } catch (_) { }
+  const iceServers = s && Array.isArray(s.iceServers) && s.iceServers.length ? s.iceServers : STUN;
+  try { sessionStorage.setItem("pl-ice", JSON.stringify({ iceServers, until: Date.now() + 5 * 60000 })) } catch (_) { }
+  return iceServers;
+};
+export const stunOnly = () => STUN;
 // what to show in a preview: pdf gets an embed, images get an <img>, anything else gets a download card
 export const kind = n => /\.pdf$/i.test(String(n)) ? "pdf" : /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(n)) ? "img" : "other";
