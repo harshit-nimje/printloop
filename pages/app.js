@@ -63,7 +63,7 @@ const authEmail = (err = "") => authShow([
   h("div", { class: "av", style: "--c:var(--accent);width:56px;height:56px;font-size:24px" }, "P"),
   h("h2", { style: "font-size:28px;font-weight:600" }, "PrintLoop"),
   h("div", { class: "sub" }, "Print pooling for SFIT. Use your college email."),
-  h("input", { type: "text", id: "em", placeholder: "you@student.sfit.ac.in", inputmode: "email", autocapitalize: "off", autocomplete: "email" }),
+  h("input", { type: "text", id: "em", placeholder: "you@student.sfit.ac.in", inputmode: "email", autocapitalize: "off", autocomplete: "email", "aria-label": "College email" }),
   h("button", { class: "big", "data-act": "otp" }, "Send code"),
   h("div", { class: "sub" }, "We\u2019ll email you a 6-digit code. No passwords."),
   cfg?.auth === "google" ? h("a", { class: "big ghost", href: googleHref() }, "Continue with college Google") : null,
@@ -72,7 +72,7 @@ const authEmail = (err = "") => authShow([
 const authCode = email => authShow([
   h("h2", { style: "font-size:28px;font-weight:600" }, "Check your email"),
   h("div", { class: "sub" }, "Code sent to " + email),
-  h("input", { type: "text", id: "oc", inputmode: "numeric", maxlength: "6", placeholder: "000000", style: "font-size:28px;height:64px;text-align:center;letter-spacing:8px", autocomplete: "one-time-code" }),
+  h("input", { type: "text", id: "oc", inputmode: "numeric", maxlength: "6", placeholder: "000000", "aria-label": "Six-digit code from the email", style: "font-size:28px;height:64px;text-align:center;letter-spacing:8px", autocomplete: "one-time-code" }),
   h("button", { class: "big", "data-act": "verify", "data-email": email }, "Verify"),
   h("div", { class: "two" }, h("button", { class: "big ghost", "data-act": "otp2", "data-email": email }, "Resend code"), h("button", { class: "big ghost", "data-act": "reemail" }, "Change email")),
 ]);
@@ -377,7 +377,10 @@ const stopScan = () => { scanCtl?.stop(); scanCtl = null }; // the camera light 
 function open(v) {
   stopScan(); clearTimeout(closeT); sh.classList.remove("closing");
   const was = sh.open, k = was ? sh.scrollTop : 0, f = was ? document.activeElement?.dataset : null;
-  mount(sh, h("div", null, h("div", { class: "grab" }), ...(Array.isArray(v) ? v : [v])));
+  mount(sh, h("div", { class: "sheetin" }, h("div", { class: "grab" }),
+    h("button", { class: "sheetx", "data-act": "close", "aria-label": "Close" },
+      h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "aria-hidden": "true" }, h("path", { d: "M6 6l12 12M18 6L6 18" }))),
+    ...(Array.isArray(v) ? v : [v])));
   sh.setAttribute("aria-label", sh.querySelector("h2")?.textContent || "Dialog");
   if (!was) { sh.tabIndex = -1; sh.showModal(); sh.focus({ preventScroll: true }) } else sh.scrollTop = k;
   pushLayer("sheet", closeSheet); // no-op when already tracked; covers reopening mid-close
@@ -422,7 +425,7 @@ function addSheet() {
         h("button", { class: "opt" + (d.batch == null ? " on" : ""), "data-act": "vis", "data-v": "" }, "Whole class"),
         h("button", { class: "opt" + (d.batch === me.batch ? " on" : ""), "data-act": "vis", "data-v": me.batch }, "Batch " + me.batch))] : null,
     h("div", { class: "lbl" }, "Note (optional)"),
-    h("input", { type: "text", id: "nt", maxlength: "120", placeholder: "Stapled, pages 3\u20135 only\u2026", value: d.note }),
+    h("input", { type: "text", id: "nt", maxlength: "120", placeholder: "Stapled, pages 3\u20135 only\u2026", "aria-label": "Note", value: d.note }),
     // joining a run happens from the run card; announcing happens from the dock
     h("button", { class: "big", style: "margin-top:16px", "data-act": "send", disabled: !d.file || d.busy || d.counting }, d.busy ? "Uploading\u2026" : d.counting ? "Reading pages\u2026" : d.run ? "Send with " + nm((runs.find(x => x.id === d.run) || {}).runner) : "Send to group"),
   ]);
@@ -440,12 +443,12 @@ function runNewSheet() {
     h("div", { class: "sub" }, "Classmates attach their prints until you start. Then one tap takes them all \u2014 same Rs " + L.CAP + " cap as any run."),
     h("div", { class: "lbl" }, "You leave at"),
     h("div", { class: "two" },
-      h("input", { type: "date", class: "field", id: "rd", value: today, min: today, max: last }),
-      h("input", { type: "time", class: "field", id: "rt", value: tval(at), step: "60" })),
+      h("input", { type: "date", class: "field", id: "rd", value: today, min: today, max: last, "aria-label": "Day you leave" }),
+      h("input", { type: "time", class: "field", id: "rt", value: tval(at), step: "60", "aria-label": "Time you leave" })),
     h("div", { class: "sub" }, "Between 5 minutes and 12 hours from now."),
     h("div", { class: "err", id: "rerr", hidden: true }),
     h("div", { class: "lbl" }, "Note (optional)"),
-    h("input", { type: "text", id: "rn", maxlength: "80", placeholder: "Main gate \u00b7 back by 5" }),
+    h("input", { type: "text", id: "rn", maxlength: "80", placeholder: "Main gate \u00b7 back by 5", "aria-label": "Note" }),
     h("button", { class: "big", style: "margin-top:16px", "data-act": "runpost" }, "Announce"),
   ]);
 }
@@ -481,7 +484,7 @@ function changeSheet() {
     h("div", { class: "lbl" }, "Division"), chipCf("sec", cfg.divs, cf.sec),
     h("div", { class: "lbl" }, "Batch"), chipCf("batch", [1, 2, 3], cf.batch),
     h("div", { class: "lbl" }, "Why (optional)"),
-    h("input", { type: "text", id: "cnote", maxlength: "200", placeholder: "Moved to another batch" }),
+    h("input", { type: "text", id: "cnote", maxlength: "200", placeholder: "Moved to another batch", "aria-label": "What should change" }),
     h("button", { class: "big", style: "margin-top:16px", "data-act": "reqsend" }, "Send request"),
   ]);
 }
@@ -489,6 +492,12 @@ const SEEDS = [["#2447F5", "Blue"], ["#B3263E", "Red"], ["#1E7A46", "Green"], ["
 const seed = () => { try { return localStorage.getItem("pl-seed") || SEEDS[0][0] } catch (_) { return SEEDS[0][0] } };
 // the status bar takes the page colour, so the Material theme reaches the top of the screen
 const tint = () => { const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = getComputedStyle(document.body).backgroundColor };
+// "Switch theme" told a screen reader nothing about what would happen; the button now names its destination
+const themeName = () => {
+  const b = document.querySelector('[data-act="theme"]'), dark = getComputedStyle(document.documentElement).colorScheme === "dark";
+  if (b) b.setAttribute("aria-label", dark ? "Light theme" : "Dark theme");
+};
+themeName();
 tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tint);
 function profileV(d) {
   const st = d?.stats, ch = d?.change, pend = ch?.status === "pending";
@@ -640,7 +649,7 @@ function orderSheet() {
 const meSheet = () => open([
   h("h2", null, me.name), h("div", { class: "sub" }, `${me.email} \u00b7 ${group?.name || ""}`),
   h("div", { class: "lbl" }, "UPI ID (owners pay you here)"),
-  h("input", { type: "text", id: "mu", value: me.upi || "", autocapitalize: "off" }),
+  h("input", { type: "text", id: "mu", value: me.upi || "", autocapitalize: "off", "aria-label": "UPI ID" }),
   h("button", { class: "big", style: "margin-top:16px", "data-act": "saveupi" }, "Save"),
   h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "logout" }, "Sign out"),
   h("a", { class: "sub", style: "display:block;text-align:center;margin-top:16px", href: "#shop" }, "Open shop PC view"),
@@ -690,7 +699,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v67"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v68"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -795,7 +804,7 @@ function scanSheet() {
 const typeSheet = (err = "") => open([
   h("h2", null, "Type the PC code"),
   h("div", { class: "sub" }, "The six digits under the QR on the shop PC."),
-  h("input", { type: "text", id: "pcc", inputmode: "numeric", maxlength: "6", placeholder: "000000", autocomplete: "off", style: "font-size:32px;height:72px;text-align:center;letter-spacing:10px;margin-top:12px" }),
+  h("input", { type: "text", id: "pcc", inputmode: "numeric", maxlength: "6", placeholder: "000000", "aria-label": "Six digits shown on the shop PC", autocomplete: "off", style: "font-size:32px;height:72px;text-align:center;letter-spacing:10px;margin-top:12px" }),
   err ? h("div", { class: "warn", style: "margin-top:8px" }, err) : null,
   h("div", { class: "two", style: "margin-top:12px" }, h("button", { class: "big ghost", "data-act": "pairscan" }, "Scan instead"), h("button", { class: "big", "data-act": "pairgo" }, "Connect")),
 ]);
@@ -998,7 +1007,12 @@ document.addEventListener("click", async e => {
   if (a === "pvclose") return pvEl.close();
   if (a === "pv") return previewJob(id);
   if (a === "pvdraft") return draft?.fileObj ? previewFile(draft.fileObj, draft.pages) : null;
-  if (a === "theme") { const r = document.documentElement; r.dataset.theme = getComputedStyle(r).colorScheme === "dark" ? "light" : "dark"; try { localStorage.setItem("pl-t", r.dataset.theme) } catch (_) { } tint(); return }
+  if (a === "theme") {
+    const r = document.documentElement;
+    r.dataset.theme = getComputedStyle(r).colorScheme === "dark" ? "light" : "dark";
+    try { localStorage.setItem("pl-t", r.dataset.theme) } catch (_) { }
+    tint(); themeName(); return;
+  }
   if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); return }
   if (a === "seed") { document.documentElement.style.setProperty("--seed", t.dataset.v); try { localStorage.setItem("pl-seed", t.dataset.v) } catch (_) { } tint(); renderProfile(); return }
   if (a === "otp" || a === "otp2") {

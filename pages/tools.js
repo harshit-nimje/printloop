@@ -401,8 +401,8 @@ export function mount(root, { onPrint, toast, preview, onBack }) {
   const field = f => {
     const lbl = h("div", { class: "lbl" }, f.l);
     if (f.t === "pick") return [lbl, h("div", { class: "opts" }, ...f.c.map(([l, v], i) => h("button", { class: "opt" + (JSON.stringify(o[f.k]) === JSON.stringify(v) ? " on" : ""), "data-pk": f.k, "data-pi": i }, l)))];
-    if (f.t === "area") return [lbl, h("textarea", { "data-k": f.k, rows: String(f.rows || 6), placeholder: f.ph || "", value: o[f.k] || "", style: "height:auto;padding:12px;line-height:1.45;resize:vertical" })];
-    return [lbl, h("input", { type: "text", "data-k": f.k, placeholder: f.ph || "", value: o[f.k] ?? "", maxlength: "120" })];
+    if (f.t === "area") return [lbl, h("textarea", { "data-k": f.k, "aria-label": f.l, rows: String(f.rows || 6), placeholder: f.ph || "", value: o[f.k] || "", style: "height:auto;padding:12px;line-height:1.45;resize:vertical" })];
+    return [lbl, h("input", { type: "text", "data-k": f.k, "aria-label": f.l, placeholder: f.ph || "", value: o[f.k] ?? "", maxlength: "120" })];
   };
 
   const fileRow = (f, i) => h("div", { class: "frow" },
