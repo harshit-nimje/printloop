@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.7.4-3-2-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.8.0-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-114%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,23 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.8.0
+
+**You can carry your own print.** Taking a job used to be refused outright when the print was yours, so a
+classmate who was already going to the xerox could carry six of their classmates' prints and not their own.
+Take now accepts your own print, singly from the card's **Carry it** or in a batch from **+ Add jobs**, and it
+travels through the same run, the same **Send to PC** pairing and the same cap as anything else.
+
+**Nobody pays themselves.** The runner is not a payer on a job they carry — that was already true when the
+runner was a classmate, and it now holds when the runner is the owner. A self-carried print with no +1 copies
+settles itself the moment it is printed, with `amt` 0, instead of sitting in the feed waiting for a payment
+that could never happen. If classmates joined, the job stays open and you collect from them, exactly as before.
+
+**Files can be saved to the phone.** The download button was only inside the preview overlay, which is no use
+for a format that does not preview. Every row in To-Do → Files now has one, next to Post and Delete, and the
+same sheet gained **Post and carry it**: post the file to the group and claim it in one tap, so a file that
+lives in your room can go straight to the xerox with you.
 
 ## What's new in 5.7
 

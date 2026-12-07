@@ -222,6 +222,8 @@ function actionV(j) {
     return [h("span", { class: "status" }, `${hrs < 48 ? hrs + "h" : Math.round(hrs / 24) + "d"} left`),
       h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Remove"),
       h("button", { class: "act", "data-act": "renew", "data-id": id }, "Renew")];
+    // a stale print keeps its two actions: Carry it lives on a live print and in "+ Add jobs", which lists
+    // every open print including this one
   }
   if (isOrder(j) && j.status !== "printed") {
     // you buy the whole cart or nothing: no +1 copies, no page stepper. A printed order falls through
@@ -234,7 +236,9 @@ function actionV(j) {
       : [h("span", { class: "status" }, "Being brought by " + nm(j.runner))];
   }
   if (j.status === "open") {
-    if (mine) return [h("span", { class: "status" }, "Copies"), stepperV(j.copies, "mc", id), h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw")];
+    if (mine) return [h("span", { class: "status" }, "Copies"), stepperV(j.copies, "mc", id),
+      h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw"),
+      h("button", { class: "act", "data-act": "take1", "data-id": id, title: "Carry this to the xerox yourself" }, "Carry it")];
     const w = j.wants?.[me.id];
     if (w) return [h("span", { class: "status" }, "Your copies \u00b7 ", h("b", null, "Rs " + bill(j, me.id).total)), stepperV(w, "wc", id)];
     return [h("span", { class: "status" }, "Need a copy too?"), h("button", { class: "act", "data-act": "wc+", "data-id": id }, "+ 1 copy \u00b7 Rs " + unit(j))];
@@ -243,7 +247,9 @@ function actionV(j) {
     ? [h("span", { class: "status" }, "In your run"), h("button", { class: "act ghost", "data-act": "run" }, "Open run")]
     : [h("span", { class: "status" }, `${pl(T(j), "copy")} \u00b7 ${j.pages * T(j)} pages`)];
   if (j.status === "printed") {
-    const p = j.pays?.[me.id], carrying = j.runner === me.id && !mine;
+    // carrying covers your own print as well: a self-carried job settles itself on print, so this is only the
+    // case where classmates joined it and you are the one collecting from them
+    const p = j.pays?.[me.id], carrying = j.runner === me.id;
     // carrying it means you already handed the xerox the money for your own copies: no bill, no "Received"
     if (carrying) {
       const got = Object.values(j.pays || {}).reduce((s, x) => s + ((x && x.a) || 0), 0);
@@ -602,14 +608,16 @@ async function startDraft(f) {
 }
 
 function pickSheet() {
-  const Lst = jobs.filter(j => j.status === "open" && j.owner !== me.id).sort((a, b) => a.due - b.due);
+  // your own prints are here too: if you are already going to the xerox, carrying your own pages costs nobody
+  // anything. They are listed first, because they are the ones you know the deadline for.
+  const Lst = jobs.filter(j => j.status === "open").sort((a, b) => (a.owner === me.id ? 0 : 1) - (b.owner === me.id ? 0 : 1) || a.due - b.due);
   const have = myRun().reduce((a, j) => a + cost(j), 0), S = Lst.filter(j => picks.has(j.id)), sum = S.reduce((a, j) => a + cost(j), 0) + have;
   open([
     h("h2", null, have ? "Add to your run" : "I\u2019m heading to the xerox"),
     Lst.length ? h("div", null, ...Lst.map(j => h("label", { class: "pick" },
       h("input", { type: "checkbox", "data-act": "pk", "data-id": j.id, checked: picks.has(j.id) }),
       avV(j.owner, "sm"),
-      h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, `${nm(j.owner)} \u00b7 ${isOrder(j) ? "to buy" : j.pages * T(j) + " pages"} \u00b7 ${due(j)[0]}`)),
+      h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, `${j.owner === me.id ? "Yours" : nm(j.owner)} \u00b7 ${isOrder(j) ? "to buy" : j.pages * T(j) + " pages"} \u00b7 ${due(j)[0]}`)),
       h("span", null, "Rs " + cost(j)))))
       : h("div", { class: "empty", style: "padding:24px" }, "Nothing to carry right now."),
     h("div", { class: "ln sub", style: "margin-top:12px" }, h("span", null, `${S.length} selected`), h("span", null, `You front Rs ${sum} / ${L.CAP}`)),
@@ -699,7 +707,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v70"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v71"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -753,7 +761,9 @@ function runV() {
             h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, nm(j.owner))),
             h("b", null, isOrder(j) ? "Rs " + cost(j) : `${j.pages * T(j)} pg`)),
           chipsV(j),
-          h("div", { class: "sub" }, "Collect \u00b7 " + payers(j).map(u => `${u === me.id ? "You" : nm(u)} Rs ${bill(j, u).total}`).join(" \u00b7 ")),
+          payers(j).length
+            ? h("div", { class: "sub" }, "Collect \u00b7 " + payers(j).map(u => `${u === me.id ? "You" : nm(u)} Rs ${bill(j, u).total}`).join(" \u00b7 "))
+            : h("div", { class: "sub" }, j.owner === me.id ? "Yours \u00b7 you pay the xerox, nothing to collect" : "Nothing to collect"),
           j.note ? h("div", { class: "note" }, j.note) : null,
           j.hasfile
             ? h("button", { class: "act ghost", style: "align-self:flex-start", "data-act": "pv", "data-id": j.id }, "Preview file")
@@ -1148,6 +1158,13 @@ document.addEventListener("click", async e => {
     await refresh();
     if (d && d.failed?.length) toast(`${d.failed.length} job${d.failed.length === 1 ? "" : "s"} already gone`);
     if (myRun().length) showRun()
+    return;
+  }
+  if (a === "take1") {
+    const d = await run(() => api("/api/jobs/batch", { method: "POST", json: { act: "take", ids: [id] } }));
+    await refresh();
+    if (d?.failed?.length) return toast(d.failed[0].error);
+    if (myRun().length) showRun();
     return;
   }
   if (a === "share") {

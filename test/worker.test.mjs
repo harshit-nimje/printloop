@@ -200,6 +200,44 @@ test("a runner never pays themselves, and the job still completes", { skip }, as
   assert.equal(JSON.parse(fixed.pays).b, undefined);
 });
 
+test("you can carry your own print, and nobody pays anybody", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+
+  // taking your own print used to be a flat 400: a classmate already going to the xerox can carry their own pages
+  const solo = await postJob(api, a, { pages: 6 });
+  assert.equal((await req(api, api.ctx, `/api/jobs/${solo.id}/take`, { method: "POST", token: a, body: {} })).status, 200);
+  const mine = (await json(await req(api, api.ctx, "/api/state", { token: a }))).jobs.find(j => j.id === solo.id);
+  assert.equal(mine.runner, mine.owner, "you are the runner on your own print");
+  assert.equal(mine.upi, null, "no UPI to pay yourself with");
+
+  // printing it finishes it on the spot: there is no one to collect from
+  assert.equal((await req(api, api.ctx, `/api/jobs/${solo.id}/printed`, { method: "POST", token: a, body: {} })).status, 200);
+  const done = api.db.prepare("SELECT status,amt,hasfile FROM jobs WHERE id=?").get(solo.id);
+  assert.equal(done.status, "paid", "a self-carried print must not sit in the feed waiting for a payment");
+  assert.equal(done.amt, 0, "no money moved");
+  assert.equal(done.hasfile, 0, "and the file went with it");
+
+  // with a classmate joined, you collect from them — the job waits for that, and never for you
+  const shared = await postJob(api, a, { pages: 4, copies: 1 });
+  assert.equal((await req(api, api.ctx, `/api/jobs/${shared.id}/wants`, { method: "POST", token: b, body: { n: 1 } })).status, 200);
+  assert.equal((await req(api, api.ctx, `/api/jobs/${shared.id}/take`, { method: "POST", token: a, body: {} })).status, 200);
+  assert.equal((await req(api, api.ctx, `/api/jobs/${shared.id}/printed`, { method: "POST", token: a, body: {} })).status, 200);
+  assert.equal(api.db.prepare("SELECT status FROM jobs WHERE id=?").get(shared.id).status, "printed", "a classmate still owes");
+
+  const paid = await json(await req(api, api.ctx, `/api/jobs/${shared.id}/paid`, { method: "POST", token: b, body: { mode: "upi" } }));
+  assert.equal(paid.status, 200);
+  const closed = api.db.prepare("SELECT status,amt,pays FROM jobs WHERE id=?").get(shared.id);
+  assert.equal(closed.status, "paid");
+  assert.ok(closed.amt > 0, "the classmate's copies are what was collected");
+  assert.equal(JSON.parse(closed.pays)[a], undefined, "the owner never pays themselves");
+
+  // and the runner's own share is not in the bill: the owner is not a payer on a job they carry
+  const owner = (await json(await req(api, api.ctx, "/api/state", { token: a }))).jobs.find(j => j.id === shared.id);
+  assert.equal(owner.pays[a], undefined);
+});
+
 test("batch take / release / printed is one round trip", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });

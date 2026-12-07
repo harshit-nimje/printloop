@@ -5,7 +5,7 @@ import { createJob } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "5.7.4";
+const VER = "5.8.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -58,7 +58,7 @@ export class Hub {
 /* ---- money rules: one source, pages/core.js. A DB row keeps wants as JSON text, so parse it first ---- */
 const wantsOf = j => { try { return JSON.parse(j.wants || "{}") } catch { return {} } };
 // who owes the runner money on a row: the owner and every +1 classmate, never the runner themselves
-const payersOf = j => { const w = wantsOf(j), out = [j.owner]; for (const u of Object.keys(w)) if (u !== j.owner && u !== j.runner) out.push(u); return out };
+const payersOf = j => { const w = wantsOf(j), out = j.owner === j.runner ? [] : [j.owner]; for (const u of Object.keys(w)) if (u !== j.owner && u !== j.runner) out.push(u); return out };
 const row = j => ({ ...j, colour: !!j.colour, wants: wantsOf(j) });
 const share = (j, u) => bill(row(j), u).total;
 const cost = j => costOf(row(j));
@@ -683,11 +683,12 @@ async function actOn(env, gid, me, id, act, b) {
   const ev = { k: act, id, file: j.file, owner: j.owner, runner: j.runner, actor: me.id, b: j.batch || null };
   let r;
   if (act === "take") {
-    if (j.owner === me.id) return { error: "That's your own print", code: 400 };
+    // your own print is takeable: a classmate who runs to the xerox may as well carry their own pages, and
+    // nothing is owed either way. The cap still counts the paper.
     if (j.status !== "open") return { error: "Someone already took it", code: 409 };
     // cap + claim in one statement: two runners can't both slip under Rs 200
-    r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=?,lease=? WHERE id=? AND gid=? AND status='open' AND owner<>? AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(COALESCE(t.amt, ${CE("t")})),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
-      .bind(me.id, Date.now() + LEASE_TAKE, id, gid, me.id, j.copies, j.wants || "{}", cost(j), me.id).run();
+    r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=?,lease=? WHERE id=? AND gid=? AND status='open' AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(COALESCE(t.amt, ${CE("t")})),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
+      .bind(me.id, Date.now() + LEASE_TAKE, id, gid, j.copies, j.wants || "{}", cost(j), me.id).run();
     if (!r.meta.changes) {
       const now2 = await env.DB.prepare("SELECT status FROM jobs WHERE id=?").bind(id).first();
       return { error: now2?.status === "open" ? `Run cap is Rs ${CAP}` : "Someone already took it", code: 409 };
@@ -698,12 +699,19 @@ async function actOn(env, gid, me, id, act, b) {
   } else if (act === "printed") {
     // printed jobs keep no clock: the owner may collect hours later, and reopening would lose the money owed
     r = await env.DB.prepare("UPDATE jobs SET status='printed',lease=NULL WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run();
+    // carrying your own print finishes it: there is no one to collect from, so it must not sit in the feed
+    // waiting for a payment that can never happen. If classmates joined, it stays printed and they pay you.
+    if (r.meta.changes && !payersOf(j).length) {
+      const ps = JSON.parse(j.pays || "{}"); ps._done = Date.now();
+      const done = await env.DB.prepare("UPDATE jobs SET pays=?,status='paid',amt=?,hasfile=0 WHERE id=? AND status='printed'").bind(JSON.stringify(ps), cost(j), id).run();
+      if (done.meta.changes) await env.FILES.delete("f:" + id);
+    }
   } else if (act === "paid") { // owner or a +1 classmate pays their own share; the amount is computed here, never taken from the client
     const ws = wantsOf(j), raw = j.pays || "{}", ps = JSON.parse(raw);
     if (j.status !== "printed") return { error: "Nothing to pay on this one", code: 409 };
     // the runner is never a payer on a job they carry. An old client, or a tab opened before this fix, can
     // still send this: settle the job (everyone else has paid) instead of charging them for their own copies.
-    if (me.id === j.runner && me.id !== j.owner) {
+    if (me.id === j.runner) { // covers the runner carrying their own print too
       const owed = payersOf(j);
       if (!owed.every(u => ps[u])) return { error: "Nothing to pay on this one", code: 409 };
       const total = owed.reduce((s, u) => s + ((ps[u] && ps[u].a) || 0), 0);

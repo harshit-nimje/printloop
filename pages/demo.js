@@ -31,6 +31,11 @@ const R = (o, s = 200) => new Response(JSON.stringify(o), { status: s, headers: 
 const out = j => { const { _done, ...pays } = j.pays || {}; return { ...j, pays, done: _done || null, upi: (j.owner === "u1" || j.wants.u1) && j.status === "printed" ? j.upi || "kabir@okicici" : null } };
 function settle(j, u, mode) { j.pays[u] = { a: bill(j, u).total, m: mode === "cash" ? "cash" : "upi" }; if (payers(j).every(x => j.pays[x])) Object.assign(j, { status: "paid", amt: Object.values(j.pays).reduce((s, p) => s + p.a, 0), hasfile: false }) }
 const after = (ms, f) => setTimeout(f, ms);
+// carrying your own print finishes it on the spot — mirrors the worker, so the demo shows the real flow
+function settleSelf(j) {
+  if (payers(j).length) return;
+  Object.assign(j, { status: "paid", amt: cost(j), hasfile: false, pays: { ...(j.pays || {}), _done: Date.now() } });
+}
 
 // a classmate picks up what you post: accepted -> printing -> printed
 function simulate(id) {
@@ -51,7 +56,7 @@ async function route(p, o = {}) {
       if (!j) { failed.push({ id, error: "Not found" }); continue }
       if (b.act === "take") { if (j.status !== "open") { failed.push({ id, error: "Someone already took it" }); continue } Object.assign(j, { status: "taken", runner: "u1" }) }
       else if (b.act === "release") { if (j.runner !== "u1") { failed.push({ id, error: "Not yours" }); continue } Object.assign(j, { status: "open", runner: null, sent: false }) }
-      else if (b.act === "printed") { if (j.runner !== "u1" || j.status !== "taken") { failed.push({ id, error: "Not yours" }); continue } j.status = "printed"; j.upi = ME.upi }
+      else if (b.act === "printed") { if (j.runner !== "u1" || j.status !== "taken") { failed.push({ id, error: "Not yours" }); continue } j.status = "printed"; j.upi = ME.upi; settleSelf(j) }
       done.push(id);
     }
     return R({ done, failed });

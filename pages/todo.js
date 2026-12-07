@@ -104,6 +104,13 @@ const call = async (method, path, body) => {
   if (!r.ok) throw Object.assign(new Error(j.error || r.status), { status: r.status });
   return j;
 };
+// the job endpoints sit beside the todo ones, not under them
+const call2 = async (method, path, body) => {
+  const r = await fetch(HOST.api() + path, { method, headers: { authorization: 'Bearer ' + HOST.token(), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || r.status), { status: r.status });
+  return j;
+};
 const Remote = {
   load: () => call('GET', ''), put: (it) => call('POST', '/items', it), del: (id) => call('DELETE', '/items/' + id),
   link: (b) => call('POST', '/files/link', b), rmFile: (id) => call('DELETE', '/files/' + id),
@@ -391,13 +398,47 @@ async function openFile(f) {
     h('div', { class: 'stage' }, isImg ? h('img', { src: url, alt: f.name }) : isPdf ? h('iframe', { src: url, title: f.name }) : h('div', { style: 'color:#fff;text-align:center' }, 'No preview for this type. Use the download button.')));
   root.append(v); requestAnimationFrame(() => v.classList.add('on'));
 }
+// Save a saved file back to the phone. Until now the only way was to open the preview and find the button in
+// its header — and a PDF in an iframe does not always offer one.
+async function saveFile(f) {
+  if (f.src === 'drive') return window.open(f.ref, '_blank', 'noopener'); // a link is only a pointer: Drive hands it over
+  let blob;
+  try {
+    if (inDrive(f) && !LOCAL) { if (!GD.ready()) await GD.connect(); blob = await GD.get(f.ref); }
+    else blob = await BE.blob(f);
+  } catch (e) { return toast(e.message); }
+  const url = URL.createObjectURL(blob), a = h('a', { href: url, download: f.name, style: 'display:none' });
+  document.body.append(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 4000);
+  toast('Saving ' + f.name);
+}
 function postSheet(f) {
   const o = { copies: 1, colour: 0, two: 0, note: '' }, cp = h('b', {}, '1');
   const stepper = h('div', { class: 'step' }, h('button', { onclick: () => { o.copies = Math.max(1, o.copies - 1); cp.textContent = o.copies; } }, '−'), cp, h('button', { onclick: () => { o.copies = Math.min(50, o.copies + 1); cp.textContent = o.copies; } }, '+'));
   const note = inp({ placeholder: 'Optional note for the runner', maxlength: 200 });
-  const go = h('button', { class: 'btn', onclick: async () => { go.disabled = true; o.note = note.value; const rule = ruleItem({ trigger: 'at', fileId: f.id, due: Date.now(), ...o, title: 'Post ' + f.name }); try { await stage(f, Date.now()); } catch (e) { go.disabled = false; return toast(e.message); } S.items.unshift(rule); await q; try { await BE.put(rule); const r = await BE.fire(rule.id); rule.done = 1; rule.meta.state = r.state; rule.meta.err = r.error; cache(); render(); toast(r.state === 'sent' ? 'Posted to your group' : 'Couldn’t post: ' + (r.error || r.state)); } catch (e) { fail(e); } sh.close(); } }, 'Post to group');
+  // carrying it yourself is the same post with one more step: the file lands in the feed, then you claim it.
+  // Nothing is owed on it — you hand the xerox the money at the counter.
+  const send = (carry) => async (ev) => {
+    const btn = ev.currentTarget; btn.disabled = true;
+    o.note = note.value;
+    const rule = ruleItem({ trigger: 'at', fileId: f.id, due: Date.now(), ...o, title: 'Post ' + f.name });
+    try { await stage(f, Date.now()); } catch (e) { btn.disabled = false; return toast(e.message); }
+    S.items.unshift(rule); await q;
+    try {
+      await BE.put(rule);
+      const r = await BE.fire(rule.id);
+      rule.done = 1; rule.meta.state = r.state; rule.meta.err = r.error; cache(); render();
+      if (r.state !== 'sent') return toast('Couldn’t post: ' + (r.error || r.state));
+      if (!carry) return toast('Posted to your group');
+      if (!r.jobId) return toast('Posted. Open the feed to carry it.');
+      await call2('POST', '/api/jobs/batch', { act: 'take', ids: [r.jobId] });
+      toast('Posted \u00b7 in your run');
+    } catch (e) { fail(e); } finally { sh.close(); }
+  };
+  const go = h('button', { class: 'btn', onclick: send(false) }, 'Post to group');
+  const goMe = h('button', { class: 'btn ghost', style: 'margin-top:8px', onclick: send(true) }, 'Post and carry it');
   const sh = sheet('Post to group', h('div', { class: 'row', style: 'box-shadow:none;background:var(--bg)' }, h('div', { class: 'fi', style: `--h:${hue(ext(f.name))}` }, ext(f.name).slice(0, 4)), h('div', { class: 'main', style: 'cursor:default' }, h('div', { class: 't' }, f.name), h('div', { class: 'm' }, h('span', { class: 'chip' }, bytes(f.size))))),
-    h('div', { class: 'opt' }, 'Copies', stepper), h('div', { class: 'opt' }, 'Colour', sw(0, (v) => (o.colour = v ? 1 : 0))), h('div', { class: 'opt' }, 'Two-sided', sw(0, (v) => (o.two = v ? 1 : 0))), fld('Note', note), go);
+    h('div', { class: 'opt' }, 'Copies', stepper), h('div', { class: 'opt' }, 'Colour', sw(0, (v) => (o.colour = v ? 1 : 0))), h('div', { class: 'opt' }, 'Two-sided', sw(0, (v) => (o.two = v ? 1 : 0))), fld('Note', note), go, S.group ? goMe : null);
 }
 function drawFiles() {
   const entries = [...S.up.map((u) => ({ k: 'up:' + u.id, u, s: 'u' + u.id })), ...S.files.map((f) => ({ k: f.id, f, s: [f.name, f.size, f.src].join('|') }))];
@@ -406,6 +447,7 @@ function drawFiles() {
     const f = e.f, E = ext(f.name);
     el.replaceChildren(h('div', { class: 'fi', style: `--h:${f.src === 'drive' ? 145 : hue(E)}` }, f.src === 'drive' ? ic('drive', 20) : E.slice(0, 4)),
       h('div', { class: 'main', onclick: () => openFile(f) }, h('div', { class: 't' }, f.name), h('div', { class: 'm' }, h('span', { class: 'chip' }, f.src === 'drive' ? 'Google Drive link' : inDrive(f) ? 'In your Drive · ' + bytes(f.size) : bytes(f.size)), h('span', { class: 'chip' }, dayName(f.created)))),
+      h('button', { class: 'ibtn', 'aria-label': 'Download ' + f.name, title: 'Download', onclick: () => saveFile(f) }, ic('dl', 18)),
       postable(f) && S.group && h('button', { class: 'ibtn', 'aria-label': 'Post to group', onclick: () => postSheet(f) }, ic('send', 18)),
       h('button', { class: 'ibtn del', 'aria-label': 'Delete file', onclick: async () => {
         // a Drive file goes to the Drive bin too when Drive is connected; otherwise it only leaves this list
