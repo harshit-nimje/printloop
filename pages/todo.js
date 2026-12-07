@@ -1,4 +1,5 @@
-// To-Do room: tasks · reminders · files · notes · automations. Self-contained ES module, no build step.
+// To-Do room: tasks · reminders · files (with automations on top). Self-contained ES module, no build step.
+// Notes was retired in 5.4: the rows are still in the database, nothing reads them, nothing was deleted.
 // The dock's To-Do tab is this page: app.js imports it on first tap and calls mount() once, show() each visit.
 
 import { swipeDown } from './ui.js';
@@ -19,6 +20,15 @@ const h = (t, a = {}, ...k) => {
     else if (n.startsWith('on')) e.addEventListener(n.slice(2), v); else e.setAttribute(n, v === true ? '' : v);
   }
   for (const c of k.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(c));
+  return e;
+};
+const NS = 'http://www.w3.org/2000/svg';
+// SVG needs createElementNS. createElement('svg') returns an HTMLUnknownElement: 0×0, draws nothing, which is
+// why the progress ring beside "Your room" has been invisible since it was written.
+const sEl = (t, a = {}, ...k) => {
+  const e = document.createElementNS(NS, t);
+  for (const [n, v] of Object.entries(a)) if (v != null && v !== false) e.setAttribute(n, v);
+  for (const c of k.flat()) if (c != null && c !== false) e.append(c);
   return e;
 };
 const P = {
@@ -178,7 +188,9 @@ async function stage(f, until) {
 
 // ── state ────────────────────────────────────────────────────────────────────────────────────────────────────
 const S = { tab: 'tasks', items: [], files: [], up: [], lim: { file: 10 << 20, files: 30, total: 25 << 20 }, group: true, ready: false, showDone: false, showPast: false, draft: '' };
-const TABS = [['tasks', 'Tasks'], ['rem', 'Remind'], ['files', 'Files'], ['notes', 'Notes'], ['auto', 'Auto']];
+// three tabs, not five. Notes is retired (its rows stay in the database, unread); automations moved to the
+// top of Files, where the files they post from already live.
+const TABS = [['tasks', 'Tasks'], ['rem', 'Remind'], ['files', 'Files']];
 const of = (k) => S.items.filter((i) => i.kind === k);
 const byId = (id) => S.items.find((i) => i.id === id);
 const fileOf = (id) => S.files.find((f) => f.id === id);
@@ -425,26 +437,6 @@ function linkSheet() {
   const sh = sheet('Add from Drive', h('p', { style: 'margin:0 0 14px;color:var(--mut)' }, 'Paste a share link from Google Drive or Docs. It stays in your Drive and opens from here.'), fld('Name', name), fld('Link', url), go);
 }
 
-// ── notes ────────────────────────────────────────────────────────────────────────────────────────────────────
-function noteSheet(n) {
-  const fresh = !n, it = n || mk('note', { meta: { pin: 0 } });
-  const title = inp({ placeholder: 'Title', value: it.title, maxlength: 200, style: 'font-weight:700;font-size:18px' }), body = inp({ rows: 10, placeholder: 'Write anything…', value: it.body, maxlength: 20000 });
-  let tm, added = !fresh; const status = () => sh.querySelector('[data-saved]');
-  const flush = () => { if (!title.value.trim() && !body.value.trim()) return; it.title = title.value.trim(); it.body = body.value; if (!added) { S.items.unshift(it); added = true; } put(it); const s = status(); if (s) s.textContent = 'Saved'; };
-  const typing = () => { const s = status(); if (s) s.textContent = '…'; clearTimeout(tm); tm = setTimeout(flush, 500); };
-  title.oninput = body.oninput = typing;
-  const sh = sheet(fresh ? 'New note' : 'Note', fld('', title), fld('', body), !fresh && h('button', { class: 'btn danger', onclick: () => { clearTimeout(tm); drop(it.id); sh.onclose = null; sh.close(); } }, 'Delete note'));
-  sh.onclose = () => { clearTimeout(tm); flush(); };
-}
-function drawNotes() {
-  const list = of('note').sort((a, b) => (b.meta.pin || 0) - (a.meta.pin || 0) || b.updated - a.updated);
-  sync(els.noteList, list.map((n) => ({ k: n.id, n, s: [n.title, n.body, n.updated].join('|') })), () => h('button', { class: 'note' }), (el, e) => {
-    const n = e.n; el.onclick = () => noteSheet(byId(n.id));
-    el.replaceChildren(...[n.title && h('b', {}, n.title), n.body && h('p', {}, n.body), h('small', {}, dayName(n.updated))].filter(Boolean));
-  });
-  els.noteEmpty.hidden = list.length > 0;
-}
-
 // ── automations ──────────────────────────────────────────────────────────────────────────────────────────────
 const ruleItem = ({ trigger, taskId = null, fileId, due, copies = 1, colour = 0, two = 0, note = '', title = '' }) =>
   mk('rule', { title, due, meta: { trigger, taskId, fileId, copies, colour, two, note, on: 1, state: 'wait', err: null, jobId: null } });
@@ -486,6 +478,8 @@ function drawAuto() {
         h('button', { class: 'ibtn del', 'aria-label': 'Delete automation', onclick: () => drop(r.id) }, ic('trash', 18))));
   });
   els.autoEmpty.hidden = rules.length > 0;
+  const onRules = rules.filter((r) => !r.done && r.meta.on).length;
+  els.autoCount.textContent = rules.length ? (onRules ? `${onRules} on` : `${rules.length} paused`) : '';
 }
 
 // ── shell ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -494,22 +488,22 @@ function draw() {
   const doneToday = tasks.filter((t) => t.done && t.updated >= a).length, den = doneToday + dueT.length, pct = den ? doneToday / den : 0;
   els.sub.textContent = !S.ready ? 'Loading…' : over.length ? `${dueT.length - over.length} due today · ${over.length} overdue` : dueT.length ? `${dueT.length} due today` : openT.length ? `${openT.length} open · nothing due today` : 'All clear';
   els.ringFg.style.strokeDashoffset = 113.1 * (1 - pct); els.ringTxt.textContent = den ? `${doneToday}/${den}` : '✓';
-  const live = { tasks: openT.length, rem: of('reminder').filter((r) => !r.done).length, files: S.files.length, notes: of('note').length, auto: of('rule').filter((r) => !r.done && r.meta.on).length };
+  const live = { tasks: openT.length, rem: of('reminder').filter((r) => !r.done).length, files: S.files.length };
   els.tabs.style.setProperty('--i', TABS.findIndex(([k]) => k === S.tab));
   TABS.forEach(([k], i) => { const b = els.tabs.children[i]; b.setAttribute('aria-selected', String(k === S.tab)); b.querySelector('.n').textContent = live[k] || ''; els.panels[k].hidden = k !== S.tab; });
   els.dock.hidden = S.tab !== 'tasks'; els.fab.hidden = S.tab === 'tasks';
-  els.fab.setAttribute('aria-label', { rem: 'New reminder', files: 'Add files', notes: 'New note', auto: 'New automation' }[S.tab] || 'Add');
-  drawTasks(); drawRem(); drawFiles(); drawNotes(); drawAuto();
+  els.fab.setAttribute('aria-label', { rem: 'New reminder', files: 'Add files' }[S.tab] || 'Add');
+  drawTasks(); drawRem(); drawFiles(); drawAuto();
 }
 const empty = (icon, title, text) => h('div', { class: 'empty', hidden: true }, ic(icon, 30), h('b', {}, title), text);
 function build(host) {
   root = h('div', { class: 'td', role: 'region', 'aria-label': 'To-Do room' });
   const C = 2 * Math.PI * 18; // r=18 → 113.1
-  els.ringFg = h('circle', { class: 'fg', cx: 23, cy: 23, r: 18, 'stroke-dasharray': C, 'stroke-dashoffset': C }); els.ringTxt = h('b', {}, '');
+  els.ringFg = sEl('circle', { class: 'fg', cx: 23, cy: 23, r: 18, 'stroke-dasharray': C, 'stroke-dashoffset': C }); els.ringTxt = h('b', {}, '');
   els.sub = h('div', { class: 'td-sub' }, '');
   root.append(h('div', { class: 'wrap td-head' }, h('div', {}, h('h1', {}, 'Your room'), els.sub),
-    h('div', { class: 'td-ring' }, h('svg', { width: 46, height: 46, viewBox: '0 0 46 46' }, h('circle', { class: 'bg', cx: 23, cy: 23, r: 18 }), els.ringFg), els.ringTxt)));
-  els.tabs = h('div', { class: 'wrap td-tabs', role: 'tablist' }, TABS.map(([k, l]) => h('button', { role: 'tab', onclick: () => { S.tab = k; render(); els.body.scrollTo({ top: 0 }); } }, l, h('span', { class: 'n' }))));
+    h('div', { class: 'td-ring' }, sEl('svg', { width: 46, height: 46, viewBox: '0 0 46 46' }, sEl('circle', { class: 'bg', cx: 23, cy: 23, r: 18 }), els.ringFg), els.ringTxt)));
+  els.tabs = h('div', { class: 'td-tabs', role: 'tablist' }, TABS.map(([k, l]) => h('button', { role: 'tab', onclick: () => { S.tab = k; render(); els.body.scrollTo({ top: 0 }); } }, l, h('span', { class: 'n' }))));
   els.body = h('div', { class: 'td-body' });
   els.panels = {};
   const panel = (k, ...c) => (els.panels[k] = h('section', { class: 'wrap td-panel', hidden: true }, ...c));
@@ -525,17 +519,27 @@ function build(host) {
   ['dragenter', 'dragover'].forEach((ev) => els.drop.addEventListener(ev, (e) => { e.preventDefault(); els.drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach((ev) => els.drop.addEventListener(ev, (e) => { e.preventDefault(); els.drop.classList.remove('over'); }));
   els.drop.addEventListener('drop', (e) => addFiles(e.dataTransfer.files));
-  els.noteList = h('div', { class: 'notes' }); els.noteEmpty = empty('note', 'No notes', 'Tap + to jot something down. It saves as you type.');
-  els.ruleList = h('div'); els.autoEmpty = empty('bolt', 'Put printing on autopilot', 'Pick a file and a time (or a task’s due date) and it posts to your group for you.');
+  els.ruleList = h('div', { class: 'rules' });
+  els.autoEmpty = h('div', { class: 'sec-empty' }, 'Post a file to your group on a schedule, or when a task is due. It keeps running with this page closed.');
+  els.autoCount = h('span', { class: 'sec-n' });
   els.dockIn = h('input', { placeholder: 'Add a task…', enterkeyhint: 'done', 'aria-label': 'New task', maxlength: 240, oninput: render, onkeydown: (e) => e.key === 'Enter' && addQuick() });
   panel('tasks', els.taskList, els.taskEmpty); panel('rem', els.remBanner, els.remList, els.remEmpty);
-  panel('files', els.connect, els.drop, h('div', { class: 'btnrow' }, h('button', { class: 'pill', onclick: pickDrive }, ic('drive', 18), 'From Google Drive'), pickr), els.fileList, els.quota);
-  panel('notes', els.noteList, els.noteEmpty); panel('auto', els.ruleList, els.autoEmpty);
+  panel('files',
+    h('section', { class: 'sec' },
+      h('div', { class: 'sec-h' },
+        h('div', { class: 'sec-t' }, h('b', {}, 'Automations'), els.autoCount),
+        h('button', { class: 'mini', onclick: ruleSheet }, ic('plus', 13), 'New')),
+      els.ruleList, els.autoEmpty),
+    h('div', { class: 'sec-h' }, h('div', { class: 'sec-t' }, h('b', {}, 'Files'))),
+    els.quota,
+    els.connect, els.drop,
+    h('div', { class: 'btnrow' }, h('button', { class: 'pill', onclick: pickDrive }, ic('drive', 18), 'From Google Drive'), pickr),
+    els.fileList);
   els.body.append(...Object.values(els.panels)); root.append(els.tabs, els.body);
   els.addBtn = h('button', { class: 'round', 'aria-label': 'Add task', onclick: addQuick }, ic('up', 20));
   els.prev = h('div', { class: 'prev' });
   els.dock = h('div', { class: 'dock' }, h('div', { class: 'dock-in' }, h('div', { class: 'dock-row' }, els.dockIn, h('button', { class: 'round soft', 'aria-label': 'More options', onclick: () => taskSheet() }, ic('plus', 20)), els.addBtn), els.prev));
-  els.fab = h('button', { class: 'fab', hidden: true, onclick: () => ({ rem: remSheet, files: () => (els.drop.hidden ? els.connect : els.drop).click(), notes: () => noteSheet(), auto: ruleSheet }[S.tab]?.()) }, ic('plus', 26));
+  els.fab = h('button', { class: 'fab', hidden: true, onclick: () => ({ rem: remSheet, files: () => (els.drop.hidden ? els.connect : els.drop).click() }[S.tab]?.()) }, ic('plus', 26));
   root.append(els.dock, els.fab);
   els.body.addEventListener('dragover', (e) => e.preventDefault()); els.body.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files.length) { S.tab = 'files'; render(); addFiles(e.dataTransfer.files); } });
   host.append(root);
