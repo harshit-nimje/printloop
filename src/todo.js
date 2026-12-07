@@ -13,7 +13,10 @@ export const HOST = {
 };
 
 // total: KV is 1 GB on the free plan and print files live there too, so one room must stay small
-const LIM = { file: 10 * 1024 * 1024, total: 25 * 1024 * 1024, files: 30, items: 400, title: 200, body: 20000 };
+// rows: Drive files and links cost us one D1 row each, the bytes are in the student's own Drive
+const LIM = { file: 10 * 1024 * 1024, total: 25 * 1024 * 1024, files: 30, rows: 300, items: 400, title: 200, body: 20000 };
+const DRIVE_ID = /^[\w-]{10,100}$/;
+const rows = async (db, uid) => (await db.prepare('SELECT COUNT(*) c FROM todo_files WHERE uid=?').bind(uid).first())?.c || 0;
 const ID = /^[A-Za-z0-9_-]{8,40}$/;
 const KINDS = ['task', 'reminder', 'note', 'rule'];
 const now = () => Date.now();
@@ -39,7 +42,7 @@ function cleanMeta(kind, m = {}) {
 }
 
 const outItem = (r) => ({ id: r.id, kind: r.kind, title: r.title || '', body: r.body || '', due: r.due, done: r.done, meta: parse(r.meta), created: r.created, updated: r.updated });
-const outFile = (r) => ({ id: r.id, name: r.name, mime: r.mime, size: r.size, src: r.src, ref: r.src === 'drive' ? r.ref : null, created: r.created });
+const outFile = (r) => ({ id: r.id, name: r.name, mime: r.mime, size: r.size, src: r.src, ref: r.src === 'kv' ? null : r.ref, created: r.created });
 
 const countPdfPages = (bytes) => {
   if (bytes.byteLength > 8 * 1024 * 1024) return 1;
@@ -129,8 +132,20 @@ export async function handleTodo(req, env, user) {
       .bind(id, user.id, row.name, row.mime, row.size, 'kv', null, row.created).run();
     return J(outFile(row));
   }
+  // POST /api/todo/files/gdrive {id,name,mime,size}: the browser already put the bytes in the student's Drive
+  if (path[0] === 'files' && path[1] === 'gdrive' && M === 'POST') {
+    const b = await req.json().catch(() => ({}));
+    if (!DRIVE_ID.test(b.id || '')) return err('bad-drive-id');
+    if (await rows(db, user.id) >= LIM.rows) return err('too-many-files', 409);
+    const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+    const row = { id, name: str(b.name, 120).replace(/[\\/\r\n"]/g, '_') || 'file', mime: str(b.mime, 80), size: int(b.size, 0, 1e12), src: 'gdrive', ref: b.id, created: now() };
+    await db.prepare('INSERT INTO todo_files(id,uid,name,mime,size,src,ref,created) VALUES(?,?,?,?,?,?,?,?)')
+      .bind(id, user.id, row.name, row.mime, row.size, 'gdrive', row.ref, row.created).run();
+    return J(outFile(row));
+  }
   if (path[0] === 'files' && path[1] === 'link' && M === 'POST') {
     const b = await req.json().catch(() => ({}));
+    if (await rows(db, user.id) >= LIM.rows) return err('too-many-files', 409);
     let u; try { u = new URL(b.url); } catch { return err('bad-url'); }
     if (u.protocol !== 'https:' || !/(^|\.)google\.com$/.test(u.hostname)) return err('drive-links-only');
     const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
@@ -144,8 +159,19 @@ export async function handleTodo(req, env, user) {
   if (path[0] === 'files' && path[1] && path[1] !== 'link') {
     const f = await db.prepare('SELECT * FROM todo_files WHERE id=? AND uid=?').bind(path[1], user.id).first();
     if (!f) return err('not-found', 404);
+    // POST /api/todo/files/:id/stage?until=ms (raw bytes): a Drive file about to be posted to the group.
+    // The cron can't reach anyone's Drive, so the browser leaves a copy here until the post is done.
+    if (M === 'POST' && path[2] === 'stage' && f.src === 'gdrive') {
+      const bytes = await req.arrayBuffer();
+      if (!bytes.byteLength) return err('empty');
+      if (bytes.byteLength > LIM.file) return err('too-big', 413);
+      const until = int(url.searchParams.get('until'), 0, now() + 30 * 864e5, now());
+      // shortcut: one copy per file, kept a day past the post; enough while staging only happens on a tap
+      await kv.put(`tf:${user.id}:${f.id}`, bytes, { expirationTtl: Math.max(3600, Math.ceil((until - now()) / 1000) + 86400) });
+      return J({ ok: true });
+    }
     if (M === 'DELETE') {
-      if (f.src === 'kv') await kv.delete(`tf:${user.id}:${f.id}`);
+      if (f.src !== 'drive') await kv.delete(`tf:${user.id}:${f.id}`); // a Drive file may have a staged copy
       await db.prepare('DELETE FROM todo_files WHERE id=? AND uid=?').bind(f.id, user.id).run();
       return J({ ok: true });
     }
@@ -168,9 +194,9 @@ async function postToGroup(env, user, m) {
   if (!user.gid) throw new Error('no-group');
   const f = await db.prepare('SELECT * FROM todo_files WHERE id=? AND uid=?').bind(m.fileId, user.id).first();
   if (!f) throw new Error('file-missing');
-  if (f.src !== 'kv') throw new Error('drive-link');
+  if (f.src === 'drive') throw new Error('drive-link');
   const bytes = await kv.get(`tf:${user.id}:${f.id}`, 'arrayBuffer');
-  if (!bytes) throw new Error('file-missing');
+  if (!bytes) throw new Error(f.src === 'gdrive' ? 'not-staged' : 'file-missing');
   const type = looks(bytes, f.name); // same check as a normal post, so the runner only gets printable files
   if (!type) throw new Error('type-not-printable');
   const id = crypto.randomUUID().replace(/-/g, '').slice(0, 12);

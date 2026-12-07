@@ -93,3 +93,23 @@ test('automation post: printable files only, stored with their type, and open fe
   assert.deepEqual((await go(e, A, 'POST', '/rules/rule0000000b/fire'))[1].error, 'type-not-printable');
   assert.equal(e.sqlite.prepare('SELECT COUNT(*) c FROM jobs').get().c, 1);
 });
+
+test('Drive files: a row per file, private, posted only after the browser stages a copy', async () => {
+  const e = env();
+  assert.equal((await go(e, A, 'POST', '/files/gdrive', { id: 'bad id!', name: 'x' }))[0], 400);
+  const [s, f] = await go(e, A, 'POST', '/files/gdrive', { id: '1AbCdEfGhIjKlMnOp', name: 'unit3.pdf', mime: 'application/pdf', size: 123456789 });
+  assert.equal(s, 200); assert.equal(f.src, 'gdrive'); assert.equal(f.ref, '1AbCdEfGhIjKlMnOp');
+  assert.equal(e.kv.size, 0, 'the bytes are in Drive, not here');
+  assert.equal((await go(e, B, 'GET', ''))[1].files.length, 0);
+  assert.equal((await go(e, B, 'POST', `/files/${f.id}/stage`, new Uint8Array([1])))[0], 404);
+  await go(e, A, 'POST', '/items', { id: 'rule0000000d', kind: 'rule', due: Date.now(), meta: { fileId: f.id } });
+  await go(e, A, 'POST', '/items', { id: 'rule0000000e', kind: 'rule', due: Date.now(), meta: { fileId: f.id } });
+  assert.equal((await go(e, A, 'POST', '/rules/rule0000000d/fire'))[1].error, 'not-staged');
+  const pdf = new TextEncoder().encode('%PDF-1.4\n/Type /Page\n');
+  assert.equal((await go(e, A, 'POST', `/files/${f.id}/stage?until=${Date.now()}`, pdf))[0], 200);
+  const ok = (await go(e, A, 'POST', '/rules/rule0000000e/fire'))[1];
+  assert.equal(ok.state, 'sent');
+  assert.deepEqual(e.meta.get('f:' + ok.jobId), { type: 'application/pdf' });
+  await go(e, A, 'DELETE', '/files/' + f.id);
+  assert.equal(e.kv.has(`tf:uA:${f.id}`), false, 'deleting the row drops the staged copy');
+});
