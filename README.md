@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.4-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-98%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.5-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-102%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,22 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.5
+
+**The Share tab scans its own QR.** The receive screen has a camera button now, so nobody has to leave the site
+for their camera app: tap Scan, point at the other device, and the code *and* the encryption key arrive together
+— which is what keeps a scanned transfer end to end. It reuses the scanner the shop pairing already ships
+(`scan.js`), so BarcodeDetector where it exists and jsQR everywhere else.
+
+**The direct link gets a fair chance.** The relay used to take over after nine seconds and close the peer
+connection, so a slow-but-working link was thrown away and could never come back. Now the connection stays alive,
+a channel that opens before a single byte has crossed the relay takes the transfer back, candidates that arrive
+before the connection exists are queued instead of dropped, and the wait is 12 s (18 s on a metered connection)
+with one honest "still trying" line at five.
+
+**Android, full screen.** The app reserves `env(safe-area-inset-top)` now, so in standalone or full-screen mode
+the header no longer sits under the status bar.
 
 ## What's new in 5.4
 
