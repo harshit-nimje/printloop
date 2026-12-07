@@ -4,7 +4,9 @@ compatibility_date = "2025-09-01"
 
 [vars]
 ALLOW_ORIGIN = "https://printloop.pages.dev"   # your Pages URL(s), comma separated, no trailing slash
-DEV_OTP = "0"                                   # "1" returns the email code in the response (testing only)
+# DEV_OTP is not set here on purpose. It returns the email login code in the API response, so a "1" in a
+# committed file would let anyone sign in as any known student. Put it in .dev.vars (gitignored) for local work:
+#   DEV_OTP=1
 
 # Sign in with Google. Leave GOOGLE_CLIENT_ID empty and the app falls back to emailed codes.
 # The secret goes in with: npx wrangler secret put GOOGLE_CLIENT_SECRET
@@ -14,7 +16,9 @@ GOOGLE_DRIVE_CLIENT_ID = "1095108634062-v4piraqrrli85oofgm6v3r8iuoooruu0.apps.go
 # "1" = only accounts Google itself hosts for the college (Workspace); "0" = any verified @student.sfit.ac.in Google account
 REQUIRE_HD = "0"
 # who may approve class/batch change requests (GET/POST /api/admin/changes): college emails, comma separated
-ADMINS = ""
+# ADMINS = "you@student.sfit.ac.in,someone@student.sfit.ac.in"
+# Who may approve class/batch change requests. Empty = nobody, and every request waits forever. Set it here,
+# or with `wrangler secret put ADMINS` — a secret wins over this file and survives a redeploy.
 
 # Email codes try each sender in turn (src/worker.js SENDERS); one without its secrets is skipped.
 #   Brevo (~300/day):  wrangler secret put BREVO_API_KEY, plus MAIL_FROM (a Brevo-verified sender)

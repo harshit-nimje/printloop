@@ -105,14 +105,21 @@ test("posting: magic-byte check, page clamp, and the group feed", { skip }, asyn
   const evil = await postJob(api, a, { name: "fake.pdf", bytes: new Uint8Array([0x4d, 0x5a, 0x90, 0x00]) });
   assert.equal(evil.status, 415);
 
-  const ok = await postJob(api, a, { name: "dsp.pdf", pages: 9999, copies: 99 });
+  // copies is clamped to 50 before anything else: 1 page x 50 copies = Rs 103, which a runner can carry
+  const ok = await postJob(api, a, { name: "dsp.pdf", pages: 1, copies: 99 });
   assert.equal(ok.status, 200);
   const s = await json(await req(api, api.ctx, "/api/state", { token: b }));
   const j = s.jobs.find(x => x.id === ok.id);
-  assert.equal(j.pages, 500);          // clamped to maxPages
+  assert.equal(j.pages, 1);
   assert.equal(j.copies, 50);          // clamped to maxCopies
   assert.equal(j.status, "open");
   assert.equal(j.hasfile, true);
+
+  // pages is clamped to 500 too, and the result is refused at post time: 500 x Rs 2 is over the cap, so
+  // nobody can post a print a runner could not carry
+  const huge = await postJob(api, a, { name: "huge.pdf", pages: 9999, copies: 1 });
+  assert.equal(huge.status, 400);
+  assert.match(huge.error, /200/);
 });
 
 test("a classmate can preview the file before accepting the job", { skip }, async () => {
@@ -154,12 +161,10 @@ test("take is atomic: no double-claim, and the Rs 200 cap holds", { skip }, asyn
     assert.equal((await req(api, api.ctx, `/api/jobs/${j3.id}/take`, { method: "POST", token: r, body: {} })).status, 409);
     assert.equal((await req(api, api.ctx, `/api/jobs/${j2.id}/take`, { method: "POST", token: r, body: {} })).status, 200);
   }
-  // a run that would cross the cap is refused
-  const c = await signup(api, "c@student.sfit.ac.in", { name: "Kabir", upi: "kabir@okbank", branch: "COMP", yr: "SE", sec: "A" });
-  const big = await postJob(api, a, { pages: 400, copies: 1 }); // 400*2 + 3 = 803
-  const t = await json(await req(api, api.ctx, `/api/jobs/${big.id}/take`, { method: "POST", token: c, body: {} }));
-  assert.equal(t.status, 409);
-  assert.match(t.error, /cap/i);
+  // a job above the cap can no longer exist to be taken: 400 x Rs 2 = Rs 803 is refused when it is posted
+  const big = await postJob(api, a, { pages: 400, copies: 1 });
+  assert.equal(big.status, 400);
+  assert.match(big.error, /200/);
 });
 
 test("a runner never pays themselves, and the job still completes", { skip }, async () => {

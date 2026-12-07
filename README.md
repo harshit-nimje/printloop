@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.5-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-102%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.6-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-113%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,29 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.6
+
+**A print a runner could never carry is refused when it is posted.** The Rs 200 front cap was only checked on
+"take", so a 120-page job was accepted and every attempt to carry it answered `Run cap is Rs 200` — the owner
+waited with no explanation and the job was swept three days later. The cap is now checked at post time, along
+with the hourly limit and the ten-active cap, in one `createJob()` that the feed and the To-Do automations both
+call. An automation had none of those before.
+
+**A job that reached the shop PC keeps its claim.** Sending to the PC refreshes the 30-minute lease, so a slow
+xerox queue no longer sweeps a printed job back into the feed. And a rule that is killed mid-post is retried
+after two minutes instead of being marked done before the print exists.
+
+**Polling stopped writing to the database.** The shop PC asks every four seconds whether a phone joined; each
+poll used to insert a rate-limit row, which is roughly 43,000 row writes a day for one idle tab. Only a *miss*
+is counted now, on both the shop and the Share code, so guessing is still budgeted and joining is free.
+
+**Smaller:** the Share and shop code guess limits are real (30 per ten minutes on the shop pairing, 120 an hour
+on Share); Send to group can no longer double-post; the Excel preview is gone rather than shipping SheetJS
+0.18.5, whose prototype-pollution and ReDoS flaws have no fix on that CDN (CSV previews are parsed locally); the
+Word preview cleans children before unwrapping them; `?demo` no longer overwrites a real session; `DEV_OTP`
+moved out of the committed config; the CSP is on, with the Google origins the Drive upload needs; and one test
+now fails the build if the cache key or the version drifts between `index.html`, `sw.js`, `app.js` and the worker.
 
 ## What's new in 5.5
 
@@ -265,7 +288,7 @@ Nothing is bundled. The browser loads `core.js`, `ui.js` and `app.js` (≈29 KB 
   over TLS. Accounts are keyed on the stable `sub`, not the email, so a recycled address can't take
   over an account. Email codes remain a fallback but cannot open a Google-linked account.
 - **Membership** — `roster(email, gid)`. The roster decides; without a row, a class is chosen once.
-- **Sessions** — 1 year, revocable with `POST /api/logout`, never accepted in a URL.
+- **Sessions** — 90 days, revocable with `POST /api/logout`, never accepted in a URL.
 - **Files** — group-scoped, magic-byte sniffed, live until 3 days past due (renew extends), deleted on payment.
 - **Transfers** — a 6-digit code with two roles only (the runner's signed-in phone, and the first shop PC
   socket, since the code sits on a public screen), a 10-minute life, and an atomic claim.
