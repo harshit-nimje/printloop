@@ -28,6 +28,13 @@ function env() {
 const A = { id: 'uA', gid: 'TE-EXTC-B' }, B = { id: 'uB', gid: 'TE-EXTC-B' };
 const req = (m, p, body, headers = {}) => new Request('https://x.test' + p, { method: m, headers: { ...(body && !(body instanceof Uint8Array) ? { 'content-type': 'application/json' } : {}), ...headers }, body: body instanceof Uint8Array ? body : body ? JSON.stringify(body) : undefined });
 const go = async (e, u, m, p, body, h) => { const r = await handleTodo(req(m, '/api/todo' + p, body, h), e, u); return [r.status, r.headers.get('content-type')?.includes('json') ? await r.json() : r]; };
+// the KV upload route is gone (new To-Do files live in Drive), but rows stored there before still exist and must keep working
+const kvFile = async (e, u, name, bytes, h = {}) => {
+  const id = ('kvf' + Math.random().toString(36).slice(2)).padEnd(14, '0').slice(0, 14), mime = h['content-type'] || 'application/octet-stream', created = Date.now();
+  e.sqlite.prepare("INSERT INTO todo_files(id,uid,name,mime,size,src,ref,created) VALUES(?,?,?,?,?,'kv',NULL,?)").run(id, u.id, name, mime, bytes.byteLength, created);
+  await e.FILES.put(`tf:${u.id}:${id}`, bytes.slice().buffer);
+  return [200, { id, name, mime, size: bytes.byteLength, src: 'kv', ref: null, created }];
+};
 
 test('items: create, update, list, delete — and nobody else can touch them', { skip }, async () => {
   const e = env();
@@ -44,14 +51,13 @@ test('items: create, update, list, delete — and nobody else can touch them', {
   assert.equal((await go(e, null, 'GET', ''))[0], 401);
 });
 
-test('files: upload, private raw read, exe refused, delete clears KV', { skip }, async () => {
+test('files: an older KV file is private to its owner, Drive links only, delete clears KV', { skip }, async () => {
   const e = env();
-  const [s, f] = await go(e, A, 'POST', '/files?name=notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
+  const [s, f] = await kvFile(e, A, 'notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
   assert.equal(s, 200); assert.equal(f.src, 'kv');
   const raw = await handleTodo(req('GET', `/api/todo/files/${f.id}/raw`), e, A);
   assert.equal(raw.status, 200); assert.equal(raw.headers.get('content-security-policy'), 'sandbox');
   assert.equal((await handleTodo(req('GET', `/api/todo/files/${f.id}/raw`), e, B)).status, 404);
-  assert.equal((await go(e, A, 'POST', '/files?name=a.exe', new Uint8Array([0x4d, 0x5a, 0, 0])))[0], 415);
   assert.equal((await go(e, A, 'POST', '/files/link', { name: 'x', url: 'https://evil.example/x' }))[0], 400);
   assert.equal((await go(e, A, 'POST', '/files/link', { name: 'Unit 3', url: 'https://drive.google.com/file/d/abc/view' }))[0], 200);
   await go(e, A, 'DELETE', '/files/' + f.id);
@@ -60,7 +66,7 @@ test('files: upload, private raw read, exe refused, delete clears KV', { skip },
 
 test('automation: fires once, posts a real job, skips when the task is already done', { skip }, async () => {
   const e = env();
-  const [, f] = await go(e, A, 'POST', '/files?name=u3.pdf', new TextEncoder().encode('%PDF-1.4\n/Type /Page\n/Type /Page\n%%EOF\n'), { 'content-type': 'application/pdf' });
+  const [, f] = await kvFile(e, A, 'u3.pdf', new TextEncoder().encode('%PDF-1.4\n/Type /Page\n/Type /Page\n%%EOF\n'), { 'content-type': 'application/pdf' });
   await go(e, A, 'POST', '/items', { id: 'rule00000001', kind: 'rule', title: 'x', due: Date.now() - 1000, meta: { trigger: 'at', fileId: f.id, copies: 3, colour: 1 } });
   assert.equal((await go(e, A, 'POST', '/rules/rule00000001/fire'))[1].state, 'sent');
   assert.equal((await go(e, A, 'POST', '/rules/rule00000001/fire'))[1].error, 'already-fired');
@@ -77,17 +83,14 @@ test('automation: fires once, posts a real job, skips when the task is already d
   assert.equal((await go(e, A, 'POST', '/items', { id: 'rule00000003', kind: 'rule', due: Date.now() + 9e6, meta: { fileId: f.id } }).then(() => go(e, B, 'POST', '/rules/rule00000003/fire')))[0], 404);
 });
 
-test('room cap: 25 MB of stored files per user, and only that user is blocked', { skip }, async () => {
-  const e = env(), nine = new Uint8Array(9 << 20).fill(32);
-  for (const n of [1, 2]) assert.equal((await go(e, A, 'POST', `/files?name=n${n}.txt`, nine))[0], 200);
-  assert.deepEqual(await go(e, A, 'POST', '/files?name=n3.txt', nine), [413, { error: 'room-full' }]);
-  assert.equal((await go(e, B, 'POST', '/files?name=b.txt', nine))[0], 200);
+test('the KV upload route is closed: new files go to Drive', { skip }, async () => {
+  assert.equal((await go(env(), A, 'POST', '/files?name=n.txt', new Uint8Array([32])))[0], 404);
 });
 
 test('automation post: printable files only, stored with their type, and open feeds are told', { skip }, async () => {
   const e = env();
-  const [, pdf] = await go(e, A, 'POST', '/files?name=u3.pdf', new TextEncoder().encode('%PDF-1.4\n/Type /Page\n'), { 'content-type': 'application/pdf' });
-  const [, zip] = await go(e, A, 'POST', '/files?name=x.zip', new Uint8Array([0x50, 0x4b, 3, 4, 0, 0]));
+  const [, pdf] = await kvFile(e, A, 'u3.pdf', new TextEncoder().encode('%PDF-1.4\n/Type /Page\n'), { 'content-type': 'application/pdf' });
+  const [, zip] = await kvFile(e, A, 'x.zip', new Uint8Array([0x50, 0x4b, 3, 4, 0, 0]));
   await go(e, A, 'POST', '/items', { id: 'rule0000000a', kind: 'rule', due: Date.now(), meta: { fileId: pdf.id } });
   await go(e, A, 'POST', '/items', { id: 'rule0000000b', kind: 'rule', due: Date.now() + 30000, meta: { fileId: zip.id } }); // 30 s early is within the slack
   const ok = (await go(e, A, 'POST', '/rules/rule0000000a/fire'))[1];
@@ -114,6 +117,8 @@ test('Drive files: a row per file, private, posted only after the browser stages
   const ok = (await go(e, A, 'POST', '/rules/rule0000000e/fire'))[1];
   assert.equal(ok.state, 'sent');
   assert.deepEqual(e.meta.get('f:' + ok.jobId), { type: 'application/pdf' });
+  for (let i = 1; i < 20; i++) await go(e, A, 'POST', `/files/${f.id}/stage`, pdf);
+  assert.deepEqual(await go(e, A, 'POST', `/files/${f.id}/stage`, pdf), [429, { error: 'rate' }], 'twenty staged copies a day, then KV is left for prints');
   await go(e, A, 'DELETE', '/files/' + f.id);
   assert.equal(e.kv.has(`tf:uA:${f.id}`), false, 'deleting the row drops the staged copy');
 });
@@ -121,7 +126,7 @@ test('Drive files: a row per file, private, posted only after the browser stages
 /* ---- 5.5: an automation goes through the same creator as a normal post ---- */
 test('automation: the Rs 200 cap applies, and nothing is posted', { skip }, async () => {
   const e = env();
-  const [s, f] = await go(e, A, 'POST', '/files?name=notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
+  const [s, f] = await kvFile(e, A, 'notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
   assert.equal(s, 200);
   // 1 page in colour x 50 copies = Rs 403, over the Rs 200 a runner may front
   await go(e, A, 'POST', '/items', { id: 'rule00000009', kind: 'rule', title: 'x', due: Date.now() - 1000, meta: { trigger: 'at', fileId: f.id, copies: 50, colour: 1 } });
@@ -134,7 +139,7 @@ test('automation: the Rs 200 cap applies, and nothing is posted', { skip }, asyn
 
 test('automation: ten active prints is the ceiling here too', { skip }, async () => {
   const e = env();
-  const [s, f] = await go(e, A, 'POST', '/files?name=notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
+  const [s, f] = await kvFile(e, A, 'notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
   assert.equal(s, 200);
   for (let i = 0; i < 10; i++) e.sqlite.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created) VALUES(?,?,?,'x',1,?,0,0,1,'','open',1,?)").run('job' + i, 'TE-EXTC-B', 'uA', Date.now() + 1e6, Date.now());
   await go(e, A, 'POST', '/items', { id: 'rule00000010', kind: 'rule', title: 'x', due: Date.now() - 1000, meta: { trigger: 'at', fileId: f.id } });
@@ -146,7 +151,7 @@ test('automation: ten active prints is the ceiling here too', { skip }, async ()
 
 test('automation: a run killed mid-post is retried, not lost', { skip }, async () => {
   const e = env();
-  const [s, f] = await go(e, A, 'POST', '/files?name=notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
+  const [s, f] = await kvFile(e, A, 'notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
   assert.equal(s, 200);
   await go(e, A, 'POST', '/items', { id: 'rule00000011', kind: 'rule', title: 'x', due: Date.now() - 1000, meta: { trigger: 'at', fileId: f.id } });
   // simulate a worker that claimed the rule and died: state 'firing', done still 0

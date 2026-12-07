@@ -115,14 +115,6 @@ const Remote = {
   load: () => call('GET', ''), put: (it) => call('POST', '/items', it), del: (id) => call('DELETE', '/items/' + id),
   link: (b) => call('POST', '/files/link', b), rmFile: (id) => call('DELETE', '/files/' + id),
   toggle: (id, on) => call('POST', `/rules/${id}/toggle`, { on }), fire: (id) => call('POST', `/rules/${id}/fire`),
-  upload: (file, on) => new Promise((res, rej) => {
-    const x = new XMLHttpRequest();
-    x.open('POST', `${HOST.api()}/api/todo/files?name=${encodeURIComponent(file.name)}`);
-    x.setRequestHeader('authorization', 'Bearer ' + HOST.token()); x.setRequestHeader('content-type', file.type || 'application/octet-stream');
-    x.upload.onprogress = (e) => e.lengthComputable && on(e.loaded / e.total);
-    x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch {} x.status < 300 ? res(j) : rej(Object.assign(new Error(j.error || x.status), { status: x.status })); };
-    x.onerror = () => rej(new Error('network')); x.send(file);
-  }),
   async blob(f) { const r = await fetch(`${HOST.api()}/api/todo/files/${f.id}/raw`, { headers: { authorization: 'Bearer ' + HOST.token() } }); if (!r.ok) throw new Error('Couldn’t open that file'); return r.blob(); },
 };
 const BE = LOCAL ? Local : Remote;
@@ -203,9 +195,12 @@ const GD = {
     try { localStorage.setItem(k, id); } catch {}
     return id;
   },
-  async upload(file, on) { // resumable: one request opens the session, the bytes go up with progress
+  async upload(file, on, again) { // resumable: one request opens the session, the bytes go up with progress
     const init = await GD.call(`${GDU}?uploadType=resumable&fields=id`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-upload-content-type': file.type || 'application/octet-stream' }, body: JSON.stringify({ name: file.name, parents: [await GD.dir()] }) });
-    const loc = init.headers.get('location'); if (!loc) throw new Error('Google Drive didn’t start the upload');
+    const loc = init.headers.get('location');
+    // 404: the saved PrintLoop folder was deleted in Drive. Forget it and make a new one, once
+    if (!loc && init.status === 404 && !again) { try { localStorage.removeItem('pl_gd_dir:' + UID); } catch {} return GD.upload(file, on, true); }
+    if (!loc) throw new Error('Google Drive didn’t start the upload');
     return new Promise((res, rej) => {
       const x = new XMLHttpRequest(); x.open('PUT', loc);
       x.upload.onprogress = (e) => e.lengthComputable && on(e.loaded / e.total);
@@ -246,7 +241,7 @@ function toast(msg) {
   requestAnimationFrame(() => t.classList.add('on'));
   setTimeout(() => { t.classList.remove('on'); setTimeout(() => t.remove(), 400); }, 2600);
 }
-const fail = (e) => toast(e.status === 401 ? 'Sign in again to sync' : e.message === 'too-big' ? 'That file is over 10 MB' : e.message === 'too-many-files' ? 'File limit reached. Delete one first' : e.message === 'room-full' ? `Your files are full (${bytes(S.lim.total)}). Delete one first` : e.message === 'full' ? 'Your To-Do is full. Delete some finished items' : 'Couldn’t save that. Check your connection');
+const fail = (e) => toast(e.status === 401 ? 'Sign in again to sync' : e.message === 'too-big' ? 'That file is over 10 MB' : e.message === 'too-many-files' ? 'File limit reached. Delete one first' : e.message === 'rate' ? 'That’s a lot of files posted today. Try again tomorrow' : e.message === 'full' ? 'Your To-Do is full. Delete some finished items' : 'Couldn’t save that. Check your connection');
 function put(it) { it.updated = Date.now(); q = q.then(() => BE.put(it)).catch(fail); cache(); render(); }
 function drop(id) { S.items = S.items.filter((i) => i.id !== id); q = q.then(() => BE.del(id)).catch(fail); cache(); render(); }
 const mk = (kind, p = {}) => ({ id: uid(), kind, title: '', body: '', due: null, done: 0, meta: {}, created: Date.now(), updated: Date.now(), ...p });

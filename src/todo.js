@@ -118,25 +118,9 @@ export async function handleTodo(req, env, user) {
     }
   }
 
-  // POST /api/todo/files?name=x  (raw bytes)   ·   POST /api/todo/files/link {name,url}
-  if (path[0] === 'files' && !path[1] && M === 'POST') {
-    const cnt = await db.prepare("SELECT COUNT(*) c, COALESCE(SUM(CASE WHEN src='kv' THEN size END),0) s FROM todo_files WHERE uid=?").bind(user.id).first();
-    if ((cnt?.c || 0) >= LIM.files) return err('too-many-files', 409);
-    const name = str(url.searchParams.get('name'), 120).replace(/[\\/\r\n"]/g, '_') || 'file';
-    const bytes = await req.arrayBuffer();
-    if (!bytes.byteLength) return err('empty');
-    if (bytes.byteLength > LIM.file) return err('too-big', 413);
-    if ((cnt?.s || 0) + bytes.byteLength > LIM.total) return err('room-full', 413);
-    const head = new Uint8Array(bytes.slice(0, 4));
-    if ((head[0] === 0x4d && head[1] === 0x5a) || (head[0] === 0x7f && head[1] === 0x45 && head[2] === 0x4c)) return err('type-not-allowed', 415);
-    const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
-    await kv.put(`tf:${user.id}:${id}`, bytes);
-    const row = { id, name, mime: str(req.headers.get('content-type'), 80) || 'application/octet-stream', size: bytes.byteLength, src: 'kv', ref: null, created: now() };
-    await db.prepare('INSERT INTO todo_files(id,uid,name,mime,size,src,ref,created) VALUES(?,?,?,?,?,?,?,?)')
-      .bind(id, user.id, row.name, row.mime, row.size, 'kv', null, row.created).run();
-    return J(outFile(row));
-  }
-  // POST /api/todo/files/gdrive {id,name,mime,size}: the browser already put the bytes in the student's Drive
+  // POST /api/todo/files/gdrive {id,name,mime,size}   ·   POST /api/todo/files/link {name,url}
+  // (the old raw upload into KV is gone: new files live in the student's Drive, so KV stays for print files)
+  // gdrive: the browser already put the bytes in the student's Drive
   if (path[0] === 'files' && path[1] === 'gdrive' && M === 'POST') {
     const b = await req.json().catch(() => ({}));
     if (!DRIVE_ID.test(b.id || '')) return err('bad-drive-id');
@@ -169,6 +153,8 @@ export async function handleTodo(req, env, user) {
       const bytes = await req.arrayBuffer();
       if (!bytes.byteLength) return err('empty');
       if (bytes.byteLength > LIM.file) return err('too-big', 413);
+      // each copy is up to 10 MB of the 1 GB KV that print files need: a day's budget per student
+      if (await limit(env, 'stage:' + user.id, 20, 864e5)) return err('rate', 429);
       const until = int(url.searchParams.get('until'), 0, now() + 30 * 864e5, now());
       // shortcut: one copy per file, kept a day past the post; enough while staging only happens on a tap
       await kv.put(`tf:${user.id}:${f.id}`, bytes, { expirationTtl: Math.max(3600, Math.ceil((until - now()) / 1000) + 86400) });
@@ -210,10 +196,11 @@ async function postToGroup(env, user, m) {
     due: now() + 86400000, note: m.note || '', batch: null, type, buf: bytes, ttl: HOST.jobTtl, now: now(),
     limit: (k, max, win) => limit(env, k, max, win),
     // broadcast to the group *and* push, which is what worker.js's ping() does for a normal post
-    ping: (gid, ev) => {
-      try { env.HUB.get(env.HUB.idFromName('g:' + gid)).fetch('https://h/ping', { method: 'POST', body: JSON.stringify(ev) }); } catch { }
-      try { pushEvent(env, ev); } catch { }
-    },
+    // awaited: a request or cron run that ends first cancels whatever it left running
+    ping: (gid, ev) => Promise.all([
+      env.HUB.get(env.HUB.idFromName('g:' + gid)).fetch('https://h/ping', { method: 'POST', body: JSON.stringify(ev) }).catch(() => 0),
+      pushEvent(env, ev).catch(() => 0),
+    ]),
   });
   if (made.error) throw new Error({ cap: 'over-cap', rate: 'rate', active: 'too-many' }[made.why] || made.error);
   return { jobId: made.id };
