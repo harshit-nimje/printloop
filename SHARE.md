@@ -27,7 +27,9 @@ look simple:
 
 | | |
 |---|---|
-| Chunks | 16 KB — the size every SCTP stack accepts, whatever it advertises as `maxMessageSize` |
+| Chunks | 16 KB on the data channel (what every SCTP stack accepts); 64 KB over the relay |
+| ICE | five STUN providers, one entry each, `iceCandidatePoolSize: 4`, `max-bundle`, end-of-candidates |
+| Fallback | 9 s without a channel, or a failed connection after one ICE restart, switches to the relay |
 | Backpressure | the pump waits for `bufferedamountlow` past 1 MB buffered instead of flooding the channel |
 | Framing | `meta` (name, size, type) → binary chunks → `end`, so a short read is a failed file, not a corrupt one |
 | Acks | the receiver acks every file; the sender says *sent* on the wire and *received* on the ack |
@@ -36,12 +38,38 @@ look simple:
 | Stop | cancels the pump, tells the other side, closes the channel |
 | Re-offer | a second `peer` message never tears down a link that is already carrying a file |
 
+## When the direct link cannot be made
+
+STUN introduces two devices to each other. It cannot get through when **both** sides sit behind a symmetric
+NAT, which is what a mobile carrier gives you: there is no port mapping to aim at, so there is nothing to punch.
+No amount of STUN fixes that, and that is what TURN exists for.
+
+Rather than make every transfer depend on a paid relay, the page has a second path that costs nothing: **the
+worker's own socket**. The room that carried the handshake can carry bytes, because the Durable Object already
+forwards every message from one socket to the other. So:
+
+1. The sender offers a data channel and waits `RELAY_WAIT` (9 s) for it to open.
+2. A connection that goes to `failed` gets one ICE restart first, because a NAT rebinding or a wifi blip
+   usually recovers on the second try.
+3. Still nothing? The sender sends `{t:"relay"}` and both ends switch to the socket. Same framing, same acks,
+   same progress — just slower, and it works on any network.
+4. The page says so: a **Relayed · slower** chip, and the receipt says the bytes went through the relay.
+
+The relay is not free of cost, but it is not bandwidth: a Durable Object counts WebSocket messages as requests,
+so a 40 MB file at 64 KB a message is ~640 requests. That is fractions of a paisa, against a TURN relay that
+bills per gigabyte.
+
+It is also not private in the same way. A direct transfer never touches the server; a relayed one passes
+through it, one chunk at a time, forwarded and never stored. The pick screen says exactly that, and the chip
+tells you which one you got.
+
 ## Backend
 
 | Route | What it does | Limits |
 |---|---|---|
 | `POST /api/share` | mint a code, signed in only | 30/hour per account |
 | `GET /api/share?code=` | `{ ok: true }` or `{ ok: false }`, nothing else | 3000/hour per IP |
+| `GET /api/ice` | STUN always; a TURN credential only when the worker has a key | 300/hour per IP, TURN only |
 | `/ws/s?code=&role=s` | the sender's socket; must be the account that minted the code | 12 failures / 5 min per code, 60 per IP |
 | `/ws/s?code=&role=r` | the receiver's socket; no account needed, up to 3 joins per code | same |
 
