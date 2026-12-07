@@ -21,6 +21,7 @@
 import { WSB, ice } from "./core.js";
 import { h, mountAll, fileIco } from "./ui.js";
 import qrcode from "./qr.js";
+import { startScan } from "./scan.js";
 
 const qrImg = text => { const q = qrcode(0, "M"); q.addData(text); q.make(); return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(q.createSvgTag({ cellSize: 6, margin: 2, scalable: true })) };
 const MAXFILE = 100 * 1024 * 1024;
@@ -34,7 +35,7 @@ const pct = (a, b) => b ? Math.max(0, Math.min(100, Math.round(a / b * 100))) : 
 // a metered connection deserves a longer attempt at the direct link: it is half the bytes of a relay
 const conn = () => (typeof navigator !== "undefined" && navigator.connection) || {};
 const saver = () => { try { const c = conn(); return !!(c.saveData || /^(slow-2g|2g)$/.test(c.effectiveType || "")) } catch (_) { return false } };
-const relayWait = () => saver() ? 15000 : 9000;
+const relayWait = () => saver() ? 18000 : 12000; // a slow link is still a link: relaying is the fallback, not the default
 
 /* ---------- crypto: AES-256-GCM, one random nonce per chunk, key never derived from the code ---------- */
 const hasCrypto = () => { try { return !!(globalThis.crypto?.subtle && globalThis.crypto?.getRandomValues) } catch (_) { return false } };
@@ -123,6 +124,25 @@ const CSS = `
 .zen-spin{width:26px;height:26px;border-radius:99px;border:2px solid var(--line);border-top-color:var(--accent);animation:zenSpin 1s linear infinite}
 @keyframes zenSpin{to{transform:rotate(360deg)}}
 .zen-warn{font-size:12px;line-height:1.45;color:var(--urgent);text-align:center}
+.zen-scan{position:fixed;inset:0;z-index:40;background:#000;overflow:hidden;display:flex;flex-direction:column;
+  padding:calc(14px + env(safe-area-inset-top,0px)) 16px calc(18px + env(safe-area-inset-bottom,0px));animation:zenFade .3s var(--zen)}
+@keyframes zenFade{from{opacity:0}to{opacity:1}}
+.zen-scan video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+.zen-scan .frame{position:relative;z-index:1;width:min(62vw,240px);aspect-ratio:1;margin:auto;border-radius:24px;
+  box-shadow:0 0 0 1.5px rgba(255,255,255,.55),0 0 0 100vmax rgba(0,0,0,.6)}
+.zen-scan .frame i{position:absolute;width:30px;height:30px;border:3px solid #fff;border-radius:6px}
+.zen-scan .frame i:nth-child(1){top:-2px;left:-2px;border-right:0;border-bottom:0;border-radius:12px 0 0 0}
+.zen-scan .frame i:nth-child(2){top:-2px;right:-2px;border-left:0;border-bottom:0;border-radius:0 12px 0 0}
+.zen-scan .frame i:nth-child(3){bottom:-2px;left:-2px;border-right:0;border-top:0;border-radius:0 0 0 12px}
+.zen-scan .frame i:nth-child(4){bottom:-2px;right:-2px;border-left:0;border-top:0;border-radius:0 0 12px 0}
+.zen-scan .cap{position:relative;z-index:2;text-align:center;color:#fff;font-size:13px;line-height:1.45;text-shadow:0 1px 8px rgba(0,0,0,.6);margin-bottom:auto}
+.zen-scan .cap b{display:block;font-size:15px;font-weight:600;margin-bottom:4px}
+.zen-scan .cap small{font-size:12px;opacity:.8}
+.zen-scan .x{position:relative;z-index:2;align-self:center;width:52px;height:52px;border-radius:99px;display:grid;place-items:center;background:rgba(255,255,255,.14);color:#fff;backdrop-filter:blur(6px)}
+.zen-scan .x:active{transform:scale(.94)}
+.zen-scan .fail{position:relative;z-index:2;margin:auto;max-width:34ch;text-align:center;color:#fff;font-size:13px;line-height:1.5}
+.zen-scan .fail b{display:block;font-size:15px;margin-bottom:6px}
+.zen-scan .fail small{display:block;margin-top:10px;font-size:11px;opacity:.6;word-break:break-word}
 @media (prefers-reduced-motion:reduce){.share *{animation:none!important;transition:none!important}}
 `;
 
@@ -132,7 +152,15 @@ const I = {
   back: h("svg", { width: 21, height: 21, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M15 5l-7 7 7 7" })),
   copy: h("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M9 9h10v10H9zM5 15V5h10" })),
   lock: h("svg", { width: 13, height: 13, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M6 11h12v9H6zM9 11V8a3 3 0 016 0v3" })),
+  x: h("svg", { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "aria-hidden": "true" }, h("path", { d: "M6 6l12 12M18 6L6 18" })),
   tick: h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.4, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M4.5 12.5l5 5 10-11" })),
+};
+
+// a scanned QR is a link with the code and the key in the fragment, or just the six digits
+export const parseScan = text => {
+  const t = String(text || "");
+  const m = /share=(\d{6})(?:&k=([\w-]+))?/i.exec(t) || /(?:^|\D)(\d{6})(?!\d)/.exec(t);
+  return m ? { code: m[1], key: m[2] || "" } : null;
 };
 
 export function mount(root, { api, toast, prefill, prefillKey }) {
@@ -149,6 +177,9 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
   let keyText = "";                                       // the raw key, only for the QR and the handshake
   let peerVia = "";                                       // how the other device got the key: link | socket
   let cur = null, want = 0, myRole = "";
+  let scanOn = false, scanH = null, scanErr = ""; // the camera, while the receive screen has it open
+  let pendingIce = [];                  // candidates that arrived before the connection existed
+  let relayAt = 0, nudgeT = 0;          // when the relay took over, and the "still trying" nudge
   let tick = 0, paintT = 0;
 
   const draw = () => { try { mountAll(root, view()) } catch (_) { } };
@@ -160,7 +191,8 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
     dead = true; aborted = true; clearInterval(tick); clearTimeout(paintT); clearTimeout(relayT); clearTimeout(retryT); clearTimeout(syncT);
     paintT = relayT = retryT = syncT = 0;
     try { dc?.close() } catch (_) { } try { pc?.close() } catch (_) { } try { ws?.close() } catch (_) { }
-    dc = pc = ws = null; cur = null;
+    try { scanH?.stop?.() } catch (_) { }
+    dc = pc = ws = null; cur = null; scanH = null; scanOn = false;
     for (const g of got) if (g.url) URL.revokeObjectURL(g.url);
   }
 
@@ -191,12 +223,13 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
 
   function startRelay(why) {
     if (relay || dead || !ws || ws.readyState !== 1) return false;
-    relay = true; clearTimeout(relayT); relayT = 0;
-    try { dc?.close() } catch (_) { } dc = null;
+    relay = true; relayAt = Date.now(); clearTimeout(relayT); clearTimeout(nudgeT); relayT = nudgeT = 0;
+    // the peer connection is left alive on purpose: if it comes up before a single byte has gone over the
+    // relay, dc.onopen takes the transfer back. Closing it here is what made a slow-but-working link a relay.
     try { ws.send(JSON.stringify({ t: "relay" })) } catch (_) { return false }
     phase = "live"; tries = 0;
     // srflx === 0 means no STUN server answered at all, so a direct path was never on the table
-    say(why || (srflx ? "Relayed \u00b7 works on any network" : "Relayed \u00b7 this network blocks STUN, so there is no direct path"), { tone: "" });
+    say(why || (srflx ? "Relayed \u00b7 works on any network" : "Relayed \u00b7 no STUN reply from this network, so there is no direct path"), { tone: "" });
     if (out.length) askSync(); // resume from what the receiver actually holds, not from what we pushed
     return true;
   }
@@ -242,6 +275,28 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
       }
       cur = null; paint(true);
     } else if (m.t === "done") { phase = "done"; tone = "ok"; msg = ""; paint(true) }
+  }
+
+  /* ---------- the camera: scan the other device's QR instead of typing ---------- */
+  function openScan() {
+    if (scanOn) return;
+    scanOn = true; scanErr = ""; draw();
+    requestAnimationFrame(() => {
+      const v = root.querySelector(".zen-scan video"); // the vnode is not an element: this is the mounted node
+      if (!v || !scanOn) return;
+      scanH = startScan(v, text => {
+        const p = parseScan(text);
+        closeScan();
+        if (p) join(p.code, p.key);
+        else toast("That QR is not a PrintLoop code");
+      }, f => { scanErr = f.msg || "The camera didn\u2019t start."; scanH = null; draw(); }, { raw: true });
+    });
+  }
+  function closeScan() {
+    if (!scanOn && !scanH) return;
+    scanOn = false; scanErr = "";
+    try { scanH?.stop?.() } catch (_) { }
+    scanH = null; draw();
   }
 
   /* ---------- sender ---------- */
@@ -341,6 +396,7 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
     // awaited, so the sender's ICE candidates queued behind it find a connection that has the offer
     else if (m.t === "sdp" && role === "r" && !relay && !pumping) await answer(m.d, m.r).catch(() => say("Couldn\u2019t open the link \u00b7 ask for a new code", { tone: "warn" }));
     else if (m.t === "ice" && pc) { try { await pc.addIceCandidate(m.c || null) } catch (_) { } }
+    else if (m.t === "direct") { if (!got.length && !cur) { relay = false; say("Direct link came up", { tone: "ok" }) } }
     else if (m.t === "relay") {
       relay = true; clearTimeout(relayT); phase = "live";
       try { dc?.close() } catch (_) { } dc = null;
@@ -390,8 +446,15 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
     const p = await rtc();
     dc = p.createDataChannel("f"); dc.binaryType = "arraybuffer"; dc.bufferedAmountLowThreshold = HIGH;
     dc.onopen = () => {
-      if (relay) return;
-      clearTimeout(relayT); relayT = 0;
+      clearTimeout(relayT); clearTimeout(nudgeT); relayT = nudgeT = 0;
+      // a channel that arrives late, before anything has crossed the relay, wins: direct is the faster path
+      if (relay) {
+        if (sentBytes() === 0 && !got.length && Date.now() - relayAt < 60000) {
+          relay = false;
+          try { ws?.send(JSON.stringify({ t: "direct" })) } catch (_) { }
+          say("Direct link came up \u00b7 using it", { tone: "ok" });
+        } else return; // mid-transfer: finishing on the relay beats switching under it
+      }
       phase = "live"; restarted = false;
       if (!out.length) say("Connected \u00b7 add files to send", { tone: "ok" });
       else { say("Direct \u00b7 fastest", { tone: "ok" }); for (const f of out) if (f.state !== "done") f.state = "wait"; pump() }
@@ -402,6 +465,8 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
     await p.setLocalDescription(await p.createOffer());
     ws?.readyState === 1 && ws.send(JSON.stringify({ t: "sdp", d: p.localDescription }));
     clearTimeout(relayT);
+    clearTimeout(nudgeT);
+    nudgeT = setTimeout(() => { if (!dead && !relay && (!dc || dc.readyState !== "open")) say("Still trying a direct link \u00b7 the relay is ready if it does not come up") }, 5000);
     relayT = setTimeout(() => { if (!dead && !relay && (!dc || dc.readyState !== "open")) startRelay() }, relayWait());
   }
 
@@ -462,7 +527,10 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
       dc.onclose = () => { if (!relay && phase !== "done") say("The sender stepped away \u00b7 waiting", { tone: "" }) };
       dc.onerror = () => { if (!relay && phase !== "done") say("The link slipped \u00b7 waiting", { tone: "" }) };
     };
-    await p.setRemoteDescription(d); await p.setLocalDescription(await p.createAnswer());
+    await p.setRemoteDescription(d);
+    const held = pendingIce; pendingIce = [];
+    for (const c of held) { try { await p.addIceCandidate(c || null) } catch (_) { } }
+    await p.setLocalDescription(await p.createAnswer());
     ws?.readyState === 1 && ws.send(JSON.stringify({ t: "sdp", d: p.localDescription }));
   }
 
@@ -575,7 +643,8 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
           h("div", { class: "zen-input" },
             h("input", { id: "shc", type: "text", inputmode: "numeric", autocomplete: "off", maxlength: "6", placeholder: "\u2022\u2022\u2022\u2022\u2022\u2022", value: typed, "data-typed": "1", "aria-label": "Six-digit share code" }),
             h("button", { class: "big go", "data-act": "shjoin", disabled: typed.replace(/\D/g, "").length !== 6 }, "Join")),
-          h("div", { class: "zen-meta", style: "max-width:30ch" }, "Or scan the QR on the other device \u2014 it opens this page with the code and the key already in place."),
+          h("button", { class: "big ghost", "data-act": "shscan" }, "Scan the QR with this camera"),
+          h("div", { class: "zen-meta", style: "max-width:32ch" }, "Scanning also carries the encryption key, so the transfer stays end to end."),
           err ? h("div", { class: "zen-warn" }, err) : null),
         h("div", { class: "zen-acts" }, h("button", { class: "big ghost", "data-act": "shagain" }, "Back")))];
 
@@ -603,7 +672,21 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
         done ? h("div", { class: "zen-acts" }, h("button", { class: "big ghost", "data-act": "shagain" }, "Receive something else")) : null)];
   }
 
-  function view() { return mode === "send" ? sendView() : mode === "recv" ? recvView() : pickView() }
+  function scanOverlay() {
+    // the video node is created once and kept: the camera is attached to it, and a repaint must not drop it
+    return h("div", { class: "zen-scan", role: "dialog", "aria-modal": "true", "aria-label": "Scan the QR" },
+      h("video", { playsinline: true, autoplay: true, muted: true }),
+      h("div", { class: "cap" }, h("b", {}, scanErr ? "Camera" : "Point at the QR on the other device"),
+        h("small", {}, scanErr || "It is on their Share screen, under the six digits")),
+      scanErr ? null : h("div", { class: "frame" }, h("i"), h("i"), h("i"), h("i")),
+      h("button", { class: "x", "data-act": "shscanx", "aria-label": "Close the camera" }, I.x));
+  }
+
+  function view() {
+    const v = mode === "send" ? sendView() : mode === "recv" ? recvView() : pickView();
+    if (scanOn) v.push(scanOverlay()); // appended last, so a repaint never shifts what came before it
+    return v;
+  }
 
   /* ---------- events ---------- */
   const reset = () => { stop(); dead = false; aborted = false; mode = "pick"; code = ""; typed = ""; phase = "idle"; out = []; got = []; err = ""; msg = ""; tone = ""; exp = 0; copied = false; want = 0; relay = false; restarted = false; tries = 0; key = null; keySrc = "none"; keyText = ""; };
@@ -618,6 +701,8 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
     if (act === "shsend") { stop(); dead = false; aborted = false; return roll() }
     if (act === "shrecv") { stop(); dead = false; mode = "recv"; typed = ""; code = ""; phase = "idle"; err = ""; msg = ""; tone = ""; return draw() }
     if (act === "shjoin") return join(typed, prefillKey);
+    if (act === "shscan") return openScan();
+    if (act === "shscanx") return closeScan();
     if (act === "shcopy") return copyCode();
     if (act === "shcancel") { aborted = true; try { dc?.send(JSON.stringify({ t: "abort" })) } catch (_) { } try { dc?.close() } catch (_) { } say("Stopped \u00b7 nothing else was sent", { tone: "warn" }); return draw() }
     if (act === "shagain") { reset(); return draw() }

@@ -17,7 +17,9 @@ async function why(e) {
 }
 
 // Returns at once. stop() is safe at any moment, even before the permission prompt is answered.
-export function startScan(video, onCode, onFail) {
+// opts.raw hands back the whole decoded string instead of the six digits: the Share tab's QR carries the
+// code and the encryption key in one link, so it needs the text, not just the number.
+export function startScan(video, onCode, onFail, opts = {}) {
   let stopped = false, stream = null, timer = 0;
   const stop = () => { stopped = true; clearInterval(timer); stream?.getTracks().forEach(t => t.stop()); stream = null; try { video.srcObject = null } catch (_) { } };
   (async () => {
@@ -39,8 +41,8 @@ export function startScan(video, onCode, onFail) {
         let text = "";
         if (det) text = (await det.detect(video))[0]?.rawValue || "";
         else { const w = Math.min(640, video.videoWidth), ht = Math.round(w * video.videoHeight / video.videoWidth); cv.width = w; cv.height = ht; cx.drawImage(video, 0, 0, w, ht); const im = cx.getImageData(0, 0, w, ht); text = jsqr(im.data, w, ht, { inversionAttempts: "dontInvert" })?.data || "" }
-        const m = text.match(/(?:^|\D)(\d{6})(?:\D|$)/);
-        if (m && !stopped) { stop(); onCode(m[1]) }
+        if (opts.raw) { if (text && !stopped) { stop(); onCode(text) } }
+        else { const m = text.match(/(?:^|\D)(\d{6})(?:\D|$)/); if (m && !stopped) { stop(); onCode(m[1]) } }
       } catch (_) { } finally { busy = false }
     }, 200);
   })();
