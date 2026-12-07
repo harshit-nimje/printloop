@@ -218,7 +218,8 @@ function actionV(j) {
   const mine = j.owner === me.id, id = j.id;
   if (j.status === "open" && mine && stale(j)) {
     const hrs = Math.max(1, Math.round((goneAt(j) - Date.now()) / 36e5));
-    return [h("span", { class: "status" }, `Overdue · deleted in ${hrs < 48 ? hrs + "h" : Math.round(hrs / 24) + "d"}`),
+    // the chip on the same card already says Overdue: this line is only the clock
+    return [h("span", { class: "status" }, `${hrs < 48 ? hrs + "h" : Math.round(hrs / 24) + "d"} left`),
       h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Remove"),
       h("button", { class: "act", "data-act": "renew", "data-id": id }, "Renew")];
   }
@@ -240,7 +241,7 @@ function actionV(j) {
   }
   if (j.status === "taken") return j.runner === me.id
     ? [h("span", { class: "status" }, "In your run"), h("button", { class: "act ghost", "data-act": "run" }, "Open run")]
-    : [h("span", { class: "status" }, `${T(j)} copies \u00b7 ${j.pages * T(j)} pages`)];
+    : [h("span", { class: "status" }, `${pl(T(j), "copy")} \u00b7 ${j.pages * T(j)} pages`)];
   if (j.status === "printed") {
     const p = j.pays?.[me.id], carrying = j.runner === me.id && !mine;
     // carrying it means you already handed the xerox the money for your own copies: no bill, no "Received"
@@ -250,13 +251,13 @@ function actionV(j) {
     }
     if (mine || j.wants?.[me.id]) return p
       ? [h("span", { class: "status" }, `You paid Rs ${p.a} \u00b7 ${p.m === "cash" ? "cash" : "UPI"} \u2713`)]
-      : [h("span", { class: "status" }, "Collect from ", h("b", null, nm(j.runner))), h("button", { class: "act green", "data-act": "pay", "data-id": id }, "\u2713 Received")];
+      : [h("span", { class: "status" }, "Collect from ", h("b", null, nm(j.runner))), h("button", { class: "act green", "data-act": "pay", "data-id": id }, `I\u2019ve paid Rs ${bill(j, me.id).total}`)];
     return [h("span", { class: "status" }, "Waiting for " + nm(j.owner))];
   }
-  return [h("span", { class: "status" }, isOrder(j) ? "Rs " + cost(j) : `${j.pages * T(j)} pages`)];
+  return [h("span", { class: "status" }, isOrder(j) ? "Rs " + cost(j) : `${pl(j.pages * T(j), "page")}`)];
 }
 const plusV = j => { const e = Object.entries(j.wants || {}); return e.length ? h("div", { class: "sub" }, "+1 copies \u00b7 " + e.map(([u, n]) => `${u === me.id ? (j.runner === me.id ? "You (carrying, free)" : "You") : nm(u)} \u00d7${n}`).join(", ")) : null };
-const clearsIn = d => { const left = d + 864e5 - Date.now(); return "Clears in " + Math.max(1, Math.round(left / 36e5)) + "h" };
+const clearsIn = d => { const left = d + 864e5 - Date.now(); return "Removed in " + Math.max(1, Math.round(left / 36e5)) + "h" };
 // a claim has a clock, and showing it is what makes it real: "24m left" on the runner's own card
 const leaseChip = j => { const m = left(j); return m == null || j.status !== "taken" ? null : h("span", { class: "chip " + (m <= 5 ? "urgent" : "") }, m <= 0 ? "expiring" : m + "m left"); };
 function chipsV(j) {
@@ -269,7 +270,7 @@ function chipsV(j) {
     leaseChip(j),
     j.batch ? h("span", { class: "chip acc" }, "Batch " + j.batch) : null,
     j.run && runs.some(x => x.id === j.run) ? h("span", { class: "chip" }, "In " + nm((runs.find(x => x.id === j.run) || {}).runner) + "\u2019s run") : null,
-    h("span", { class: "spec" }, `${j.colour ? "Colour" : "B&W"} \u00b7 ${j.two ? "2-sided" : "1-sided"} \u00b7 ${T(j)}\u00d7 copy`));
+    h("span", { class: "spec" }, `${j.colour ? "Colour" : "B&W"} \u00b7 ${j.two ? "2-sided" : "1-sided"} \u00b7 ${pl(T(j), "copy")}`));
 }
 function cardV(j) {
   const mine = j.owner === me.id;
@@ -604,7 +605,7 @@ function pickSheet() {
 }
 /* ---------- group leaderboard ---------- */
 const lbLine = (k, v) => h("div", null, h("span", null, k), h("b", null, v));
-const pl = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const pl = (n, w) => `${n} ${n === 1 ? w : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + "ies" : w + "s"}`; // copy -> copies
 function openBoard() { boardSheet() }
 function boardSheet() {
   const ids = Object.keys(members).sort((x, y) => (x === me.id ? -1 : y === me.id ? 1 : nm(x).localeCompare(nm(y))));
@@ -685,7 +686,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v65"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v66"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;

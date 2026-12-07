@@ -5,7 +5,10 @@ import { readFileSync } from 'node:fs';
 import { handleTodo, runDueRules } from '../src/todo.js';
 
 let Db;
-try { const M = (await import('better-sqlite3')).default; new M(':memory:'); Db = M; } catch { Db = (await import('node:sqlite')).DatabaseSync; }
+try { const M = (await import('better-sqlite3')).default; new M(':memory:'); Db = M; }
+catch { try { Db = (await import('node:sqlite')).DatabaseSync; } catch { Db = null; } }
+// Node 20 has neither built-in: skip the way harness.mjs does, instead of throwing at import
+const skip = Db ? false : "npm i -D better-sqlite3";
 const sql = ['../schema.sql', '../migrate-todo.sql'].map((f) => readFileSync(new URL(f, import.meta.url), 'utf8')).join('\n');
 
 function env() {
@@ -25,7 +28,7 @@ const A = { id: 'uA', gid: 'TE-EXTC-B' }, B = { id: 'uB', gid: 'TE-EXTC-B' };
 const req = (m, p, body, headers = {}) => new Request('https://x.test' + p, { method: m, headers: { ...(body && !(body instanceof Uint8Array) ? { 'content-type': 'application/json' } : {}), ...headers }, body: body instanceof Uint8Array ? body : body ? JSON.stringify(body) : undefined });
 const go = async (e, u, m, p, body, h) => { const r = await handleTodo(req(m, '/api/todo' + p, body, h), e, u); return [r.status, r.headers.get('content-type')?.includes('json') ? await r.json() : r]; };
 
-test('items: create, update, list, delete — and nobody else can touch them', async () => {
+test('items: create, update, list, delete — and nobody else can touch them', { skip }, async () => {
   const e = env();
   assert.equal((await go(e, A, 'POST', '/items', { id: 'task00000001', kind: 'task', title: 'read ch3', due: Date.now() + 1e5, meta: { pri: 2, tag: 'phy!' } }))[0], 200);
   await go(e, A, 'POST', '/items', { id: 'task00000001', kind: 'task', title: 'read ch3', done: 1, meta: { pri: 2, tag: 'phy' } });
@@ -40,7 +43,7 @@ test('items: create, update, list, delete — and nobody else can touch them', a
   assert.equal((await go(e, null, 'GET', ''))[0], 401);
 });
 
-test('files: upload, private raw read, exe refused, delete clears KV', async () => {
+test('files: upload, private raw read, exe refused, delete clears KV', { skip }, async () => {
   const e = env();
   const [s, f] = await go(e, A, 'POST', '/files?name=notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
   assert.equal(s, 200); assert.equal(f.src, 'kv');
@@ -54,7 +57,7 @@ test('files: upload, private raw read, exe refused, delete clears KV', async () 
   assert.equal(e.kv.size, 0);
 });
 
-test('automation: fires once, posts a real job, skips when the task is already done', async () => {
+test('automation: fires once, posts a real job, skips when the task is already done', { skip }, async () => {
   const e = env();
   const [, f] = await go(e, A, 'POST', '/files?name=u3.pdf', new TextEncoder().encode('%PDF-1.4\n/Type /Page\n/Type /Page\n%%EOF\n'), { 'content-type': 'application/pdf' });
   await go(e, A, 'POST', '/items', { id: 'rule00000001', kind: 'rule', title: 'x', due: Date.now() - 1000, meta: { trigger: 'at', fileId: f.id, copies: 3, colour: 1 } });
@@ -73,14 +76,14 @@ test('automation: fires once, posts a real job, skips when the task is already d
   assert.equal((await go(e, A, 'POST', '/items', { id: 'rule00000003', kind: 'rule', due: Date.now() + 9e6, meta: { fileId: f.id } }).then(() => go(e, B, 'POST', '/rules/rule00000003/fire')))[0], 404);
 });
 
-test('room cap: 25 MB of stored files per user, and only that user is blocked', async () => {
+test('room cap: 25 MB of stored files per user, and only that user is blocked', { skip }, async () => {
   const e = env(), nine = new Uint8Array(9 << 20).fill(32);
   for (const n of [1, 2]) assert.equal((await go(e, A, 'POST', `/files?name=n${n}.txt`, nine))[0], 200);
   assert.deepEqual(await go(e, A, 'POST', '/files?name=n3.txt', nine), [413, { error: 'room-full' }]);
   assert.equal((await go(e, B, 'POST', '/files?name=b.txt', nine))[0], 200);
 });
 
-test('automation post: printable files only, stored with their type, and open feeds are told', async () => {
+test('automation post: printable files only, stored with their type, and open feeds are told', { skip }, async () => {
   const e = env();
   const [, pdf] = await go(e, A, 'POST', '/files?name=u3.pdf', new TextEncoder().encode('%PDF-1.4\n/Type /Page\n'), { 'content-type': 'application/pdf' });
   const [, zip] = await go(e, A, 'POST', '/files?name=x.zip', new Uint8Array([0x50, 0x4b, 3, 4, 0, 0]));
@@ -94,7 +97,7 @@ test('automation post: printable files only, stored with their type, and open fe
   assert.equal(e.sqlite.prepare('SELECT COUNT(*) c FROM jobs').get().c, 1);
 });
 
-test('Drive files: a row per file, private, posted only after the browser stages a copy', async () => {
+test('Drive files: a row per file, private, posted only after the browser stages a copy', { skip }, async () => {
   const e = env();
   assert.equal((await go(e, A, 'POST', '/files/gdrive', { id: 'bad id!', name: 'x' }))[0], 400);
   const [s, f] = await go(e, A, 'POST', '/files/gdrive', { id: '1AbCdEfGhIjKlMnOp', name: 'unit3.pdf', mime: 'application/pdf', size: 123456789 });
@@ -115,7 +118,7 @@ test('Drive files: a row per file, private, posted only after the browser stages
 });
 
 /* ---- 5.5: an automation goes through the same creator as a normal post ---- */
-test('automation: the Rs 200 cap applies, and nothing is posted', async () => {
+test('automation: the Rs 200 cap applies, and nothing is posted', { skip }, async () => {
   const e = env();
   const [s, f] = await go(e, A, 'POST', '/files?name=notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
   assert.equal(s, 200);
@@ -128,7 +131,7 @@ test('automation: the Rs 200 cap applies, and nothing is posted', async () => {
   assert.equal([...e.kv.keys()].filter(k => k.startsWith('f:')).length, 0, 'and no job file copied into KV');
 });
 
-test('automation: ten active prints is the ceiling here too', async () => {
+test('automation: ten active prints is the ceiling here too', { skip }, async () => {
   const e = env();
   const [s, f] = await go(e, A, 'POST', '/files?name=notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
   assert.equal(s, 200);
@@ -140,7 +143,7 @@ test('automation: ten active prints is the ceiling here too', async () => {
   assert.equal(e.sqlite.prepare('SELECT COUNT(*) n FROM jobs').get().n, 10, 'still ten, none added');
 });
 
-test('automation: a run killed mid-post is retried, not lost', async () => {
+test('automation: a run killed mid-post is retried, not lost', { skip }, async () => {
   const e = env();
   const [s, f] = await go(e, A, 'POST', '/files?name=notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
   assert.equal(s, 200);
