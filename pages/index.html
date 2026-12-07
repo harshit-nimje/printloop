@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<script>try{var d=document.documentElement,t=localStorage.getItem("pl-t");if(t)d.dataset.theme=t;if(/Android/i.test(navigator.userAgent)){d.classList.add("md");var c=localStorage.getItem("pl-seed");if(c)d.style.setProperty("--seed",c)}}catch(_){}</script>
+<script>try{var d=document.documentElement,t=localStorage.getItem("pl-t");if(t)d.dataset.theme=t;if(localStorage.getItem("pl-amoled"))d.classList.add("amoled");if(/Android/i.test(navigator.userAgent)){d.classList.add("md");var c=localStorage.getItem("pl-seed");if(c)d.style.setProperty("--seed",c)}}catch(_){}</script>
 <style>
 :root{--bg:#F5F6F8;--surface:#fff;--mine:#E8EDFF;--ink:#14171C;--muted:#5B6270;--line:#E4E7EC;--accent:#2447F5;--on:#fff;--urgent:#B93A08;--ubg:#FDEBE3;--done:#1B7F4B;--dbg:#E3F4EB;--chip:#EFF1F4;--ease:cubic-bezier(.2,.8,.2,1);color-scheme:light}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0F1115;--surface:#181B21;--mine:#142057;--ink:#ECEEF2;--muted:#8A91A0;--line:#262A33;--accent:#6C86FF;--on:#0F1115;--urgent:#FF8A5C;--ubg:#2A160D;--done:#4CC38A;--dbg:#0D2318;--chip:#1F232B;color-scheme:dark}}
@@ -416,9 +416,9 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
  #pv{inset:50% auto auto 50%;transform:translate(-50%,-50%);width:min(920px,92vw);height:88dvh;max-height:88dvh;border-radius:20px;border:1px solid var(--line)}
 }
 
-/* ---------- Material 3 on Android (html.md, set in <head>): every colour from one seed, M3 shapes, no hairlines.
+/* ---------- Material 3 on Android (html.md, set in <head>): every colour from one seed. Colours only: shapes stay PrintLoop's own.
    A browser without relative colours ignores the token lines and keeps the palette above. ---------- */
-:root.md{--seed:#2447F5;--navh:calc(80px + env(safe-area-inset-bottom,0px));
+:root.md{--seed:#2447F5;
   --bg:oklch(from var(--seed) .985 calc(c*.06) h);--surface:oklch(from var(--seed) .955 calc(c*.14) h);--chip:oklch(from var(--seed) .915 calc(c*.24) h);
   --mine:oklch(from var(--seed) .9 calc(c*.38) h);--line:oklch(from var(--seed) .86 calc(c*.12) h);--ink:oklch(from var(--seed) .22 calc(c*.1) h);
   --muted:oklch(from var(--seed) .45 calc(c*.12) h);--accent:oklch(from var(--seed) .47 c h);--on:#fff}
@@ -430,36 +430,9 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
   --bg:oklch(from var(--seed) .17 calc(c*.1) h);--surface:oklch(from var(--seed) .22 calc(c*.14) h);--chip:oklch(from var(--seed) .3 calc(c*.22) h);
   --mine:oklch(from var(--seed) .32 calc(c*.4) h);--line:oklch(from var(--seed) .34 calc(c*.12) h);--ink:oklch(from var(--seed) .93 calc(c*.05) h);
   --muted:oklch(from var(--seed) .76 calc(c*.1) h);--accent:oklch(from var(--seed) .8 calc(c*.6) h);--on:oklch(from var(--seed) .25 calc(c*.5) h)}
-.md body{font-family:system-ui,Roboto,sans-serif}
-/* surfaces are tonal, not outlined */
-.md :is(.card,.job,.bill,.crow,.pcard,.pill,.runpair,#sheet,.drop,.pin){border-color:transparent}
-.md .pin{background:var(--surface)}
-/* Roboto is wider than Instrument Sans: the status text gives way, so the buttons stay on one line */
-.md .row>.status{flex:1 1 0;min-width:0}
-.md :is(.top){border-bottom-color:transparent}
-.md :is(.job,.bill,.crow,.pcard){border-radius:16px}
-.md .card{border-radius:16px 16px 16px 4px}.md .me .card{border-radius:16px 16px 4px 16px}
-.md #sheet{border-radius:28px 28px 0 0}
-.md .grab{width:32px;background:var(--muted);opacity:.4}
-.md .pill.main,.md .runpair{border-radius:16px;height:56px}
-.md .pill.main{box-shadow:0 1px 3px rgba(0,0,0,.2),0 4px 8px rgba(0,0,0,.12)}
-.md .runpair{background:var(--chip)}
-.md :is(.chip,.opt){border-radius:8px}
-.md .opt{border-color:var(--line);background:transparent}
-.md .opt.on{background:var(--chip);border-color:transparent;color:var(--ink)}
-/* filled text field */
-.md :is(input[type=text],input[type=number],textarea){border:0;border-bottom:1px solid var(--muted);border-radius:4px 4px 0 0;background:var(--chip)}
-.md :is(input[type=text],input[type=number],textarea):focus{outline:0;border-bottom:2px solid var(--accent)}
-.md #toast{border-radius:4px;text-align:left}
-/* navigation bar: full width, a 64x32 indicator behind the icon, the label under it */
-.md .nav{padding:0;background:var(--surface)}
-.md .navpill{width:100%;max-width:none;height:80px;grid-template-columns:repeat(5,1fr);padding:0;border:0;border-radius:0;background:none;box-shadow:none}
-.md .ind{top:12px;left:0;width:20%;height:32px;background:none}
-.md .ind::before{content:"";position:absolute;left:50%;top:0;width:64px;height:32px;margin-left:-32px;border-radius:99px;background:var(--chip)}
-.md .nb{justify-content:flex-start;padding-top:16px;gap:4px;font-size:12px;font-weight:500;border-radius:0}
-.md .nb svg{width:24px;height:24px}
-.md .nb[aria-current=page]{color:var(--ink)}
-.md .nb[aria-current=page] svg{transform:none}
+/* AMOLED (html.amoled, profile toggle): pure black in dark mode, every platform. Comes after the dark blocks so it wins ties */
+@media (prefers-color-scheme:dark){:root.amoled:not([data-theme="light"]){--bg:#000;--surface:#0C0D10;--line:#1C1F26}}
+:root.amoled[data-theme="dark"]{--bg:#000;--surface:#0C0D10;--line:#1C1F26}
 /* colour picker on the profile page; only Android has the Material theme */
 .pcard.mdonly{display:none}.md .pcard.mdonly{display:block}
 .swatches{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px}
@@ -512,5 +485,5 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 <dialog id="pv" aria-label="Document preview"></dialog>
 <div id="toast" popover="manual" role="status"></div>
 <script src="config.js"></script>
-<script type="module" src="app.js?v=pl-v64"></script>
+<script type="module" src="app.js?v=pl-v65"></script>
 </body></html>

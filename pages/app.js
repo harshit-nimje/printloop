@@ -514,6 +514,10 @@ function profileV(d) {
     // Android only (html.md): the whole Material palette is worked out from this one colour
     h("div", { class: "pcard mdonly" }, h("h3", null, "Colour"),
       h("div", { class: "swatches" }, SEEDS.map(([c, n]) => h("button", { class: "sw", style: "--c:" + c, "data-act": "seed", "data-v": c, "aria-label": n, "aria-pressed": String(seed() === c) })))),
+    h("div", { class: "pcard" }, h("h3", null, "Dark mode"),
+      h("div", { class: "opts" }, ...[["", "Dark grey"], ["1", "Pure black"]].map(([v, n]) =>
+        h("button", { class: "opt" + (document.documentElement.classList.contains("amoled") === !!v ? " on" : ""), "data-act": "amoled", "data-v": v }, n))),
+      h("div", { class: "sub", style: "margin-top:8px" }, "Pure black saves battery on AMOLED screens.")),
     h("button", { class: "big ghost", "data-act": "logout" }, "Sign out"),
     // the version the server is actually running, not one written into the page: they used to disagree
     h("div", { class: "pver" }, "PrintLoop " + (cfg?.ver || "")));
@@ -681,7 +685,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v64"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v65"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -990,6 +994,7 @@ document.addEventListener("click", async e => {
   if (a === "pv") return previewJob(id);
   if (a === "pvdraft") return draft?.fileObj ? previewFile(draft.fileObj, draft.pages) : null;
   if (a === "theme") { const r = document.documentElement; r.dataset.theme = getComputedStyle(r).colorScheme === "dark" ? "light" : "dark"; try { localStorage.setItem("pl-t", r.dataset.theme) } catch (_) { } tint(); return }
+  if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); return }
   if (a === "seed") { document.documentElement.style.setProperty("--seed", t.dataset.v); try { localStorage.setItem("pl-seed", t.dataset.v) } catch (_) { } tint(); renderProfile(); return }
   if (a === "otp" || a === "otp2") {
     const em = a === "otp" ? $("#em").value.trim().toLowerCase() : t.dataset.email;
