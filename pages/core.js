@@ -7,7 +7,11 @@ export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const T = j => j.copies + Object.values(j.wants || {}).reduce((a, b) => a + b, 0);
 // Original = print rate. Every extra copy (owner extras + classmates' +1) = xerox, per page (one side = one page).
 export const rate = j => j.colour ? L.RC : L.RB, cr = j => j.colour ? L.RC : L.XR, unit = j => j.pages * cr(j);
-export const payers = j => [j.owner, ...Object.keys(j.wants || {})];
+// Who owes the runner money: the owner, plus every classmate who asked for +1 copies. The runner is never
+// on this list — they are standing at the xerox, so their own extra copies are paid there and then, not to
+// themselves. Without this, carrying a job you had also asked a copy of meant paying your own UPI.
+export const payers = j => [j.owner, ...Object.keys(j.wants || {})]
+  .filter((u, i, a) => a.indexOf(u) === i && (u === j.owner || u !== j.runner));
 // The Shop page sells pages the xerox hands over. The list lives here so the worker can price an order
 // itself instead of trusting a total sent by the browser.
 export const ITEMS = [
@@ -23,6 +27,8 @@ export const ITEMS = [
 export const bill = (j, u) => {
   // a shop order has one price for the whole cart, so it is one line — never pages × rate
   if (j.amt) return { ls: [{ t: "Shop order", d: "", a: j.amt }], total: j.amt };
+  // carrying the job means you hand the xerox the money for your own copies: nobody owes anybody here
+  if (u === j.runner && u !== j.owner) return { ls: [], total: 0 };
   const o = u === j.owner, n = o ? j.copies - 1 : j.wants?.[u] || 0, ls = [];
   if (o) ls.push({ t: "Print", d: `${j.pages} pg × Rs ${rate(j)}`, a: j.pages * rate(j) });
   if (n) ls.push({ t: o ? "Extra copies · xerox" : "+1 copies · xerox", d: `${n} × ${j.pages} pg × Rs ${cr(j)}`, a: n * unit(j) });

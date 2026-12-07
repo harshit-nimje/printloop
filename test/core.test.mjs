@@ -13,6 +13,18 @@ test("bill: +1 classmate pays xerox only, Rs2 per page, no fee", () => assert.eq
 test("bill: colour copies use the colour rate", () => assert.equal(bill(j({ colour: true, wants: { a: 1 } }), "a").total, 80));
 test("bill: a shop order is one line at its fixed amount, not pages x rate", () => { const o = j({ amt: 52, pages: 1 }); assert.equal(bill(o, "o").total, 52); assert.equal(bill(o, "o").ls.length, 1); assert.equal(cost(o), 52) });
 test("everyone's bills add up to cost()", () => { const x = j({ copies: 2, wants: { a: 1, b: 2 }, colour: true }); assert.equal(payers(x).reduce((s, u) => s + bill(x, u).total, 0), cost(x)) });
+test("the runner never pays themselves: carrying a job you asked a copy of is free", () => {
+  const x = j({ copies: 1, wants: { a: 1 }, runner: "a" });
+  assert.deepEqual(bill(x, "a"), { ls: [], total: 0 }, "no bill from yourself");
+  assert.deepEqual(payers(x), ["o"], "the runner is not a payer");
+  assert.equal(cost(x), 23, "cost is what the owner owes: 10x2 + 3");
+  assert.equal(payers(x).reduce((s, u) => s + bill(x, u).total, 0), cost(x), "and the bills still add up");
+});
+test("a runner's own copies still count in T, so the pages printed stay honest", () => {
+  const x = j({ copies: 1, wants: { a: 2, b: 1 }, runner: "a" });
+  assert.equal(T(x), 4);
+  assert.deepEqual(payers(x).sort(), ["b", "o"]);
+});
 test("overdue: stale 12h past due, deleted 3 days past due, only while open", async () => {
   const { stale, goneAt, KEEP } = await import("../pages/core.js");
   const n = 1e12, h = 36e5;

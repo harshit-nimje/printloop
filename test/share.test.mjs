@@ -41,7 +41,7 @@ test("a receiver can check a code without an account, and a wrong one looks expi
   const { code } = await mint(api, t);
   const ok = await json(await req(api, api.ctx, `/api/share?code=${code}`));
   assert.equal(ok.ok, true);
-  assert.equal(ok.peers, 0);
+  assert.deepEqual(Object.keys(ok).sort(), ["ok", "status"], "yes or no, and nothing else to probe with");
   assert.equal((await json(await req(api, api.ctx, "/api/share?code=000000"))).ok, false, "unknown");
   assert.equal((await json(await req(api, api.ctx, "/api/share?code=abc"))).ok, false, "not even six digits");
 });
@@ -57,15 +57,27 @@ test("the sender must be the account that minted the code", { skip }, async () =
   assert.equal(good.status, 200, "the owner gets the socket");
 });
 
-test("one receiver, and only one", { skip }, async () => {
+test("a receiver may come back while the code lives, and the code runs out after three joins", { skip }, async () => {
   const api = await load();
   const t = await signup(api, "a@student.sfit.ac.in");
   const { code } = await mint(api, t);
   assert.equal((await req(api, api.ctx, `/ws/s?code=${code}&role=r`)).status, 200, "a receiver with no account gets in");
-  assert.equal(api.db.prepare("SELECT used FROM shares WHERE code=?").get(code).used, 1, "the code is spent");
-  const second = await json(await req(api, api.ctx, `/ws/s?code=${code}&role=r`));
-  assert.equal(second.status, 400);
-  assert.match(second.error, /already/i);
+  assert.equal(api.db.prepare("SELECT used FROM shares WHERE code=?").get(code).used, 1);
+  // the link dropped: the same person must be able to rejoin instead of the code dying with the socket
+  assert.equal((await req(api, api.ctx, `/ws/s?code=${code}&role=r`)).status, 200, "a second attempt is allowed");
+  assert.equal((await req(api, api.ctx, `/ws/s?code=${code}&role=r`)).status, 200, "and a third");
+  const spent = await json(await req(api, api.ctx, `/ws/s?code=${code}&role=r`));
+  assert.equal(spent.status, 400);
+  assert.match(spent.error, /used up/i);
+  assert.equal((await json(await req(api, api.ctx, `/api/share?code=${code}`))).ok, false, "and the code stops answering yes");
+});
+
+test("a spent code cannot be reopened by anyone, and the sender's own socket never spends it", { skip }, async () => {
+  const api = await load();
+  const owner = await signup(api, "a@student.sfit.ac.in");
+  const { code } = await mint(api, owner);
+  for (let i = 0; i < 2; i++) assert.equal((await req(api, api.ctx, `/ws/s?code=${code}&role=s`, { token: owner })).status, 200, "the sender may reconnect as often as it likes");
+  assert.equal(api.db.prepare("SELECT used FROM shares WHERE code=?").get(code).used, 0, "and never counts as a receiver");
 });
 
 test("an expired code is refused, and an unknown role is not a door", { skip }, async () => {

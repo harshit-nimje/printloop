@@ -226,17 +226,20 @@ function actionV(j) {
     ? [h("span", { class: "status" }, "In your run"), h("button", { class: "act ghost", "data-act": "run" }, "Open run")]
     : [h("span", { class: "status" }, `${T(j)} copies \u00b7 ${j.pages * T(j)} pages`)];
   if (j.status === "printed") {
-    const p = j.pays?.[me.id];
+    const p = j.pays?.[me.id], carrying = j.runner === me.id && !mine;
+    // carrying it means you already handed the xerox the money for your own copies: no bill, no "Received"
+    if (carrying) {
+      const got = Object.values(j.pays || {}).reduce((s, x) => s + ((x && x.a) || 0), 0);
+      return [h("span", { class: "status" }, got ? `Collected Rs ${got} of ${cost(j)}` : `You carried this \u00b7 Rs ${cost(j)} to collect`)];
+    }
     if (mine || j.wants?.[me.id]) return p
       ? [h("span", { class: "status" }, `You paid Rs ${p.a} \u00b7 ${p.m === "cash" ? "cash" : "UPI"} \u2713`)]
       : [h("span", { class: "status" }, "Collect from ", h("b", null, nm(j.runner))), h("button", { class: "act green", "data-act": "pay", "data-id": id }, "\u2713 Received")];
-    return j.runner === me.id
-      ? [h("span", { class: "status" }, `Collected Rs ${Object.values(j.pays || {}).reduce((s, x) => s + x.a, 0)} of ${cost(j)}`)]
-      : [h("span", { class: "status" }, "Waiting for " + nm(j.owner))];
+    return [h("span", { class: "status" }, "Waiting for " + nm(j.owner))];
   }
   return [h("span", { class: "status" }, isOrder(j) ? "Rs " + cost(j) : `${j.pages * T(j)} pages`)];
 }
-const plusV = j => { const e = Object.entries(j.wants || {}); return e.length ? h("div", { class: "sub" }, "+1 copies \u00b7 " + e.map(([u, n]) => `${u === me.id ? "You" : nm(u)} \u00d7${n}`).join(", ")) : null };
+const plusV = j => { const e = Object.entries(j.wants || {}); return e.length ? h("div", { class: "sub" }, "+1 copies \u00b7 " + e.map(([u, n]) => `${u === me.id ? (j.runner === me.id ? "You (carrying, free)" : "You") : nm(u)} \u00d7${n}`).join(", ")) : null };
 const clearsIn = d => { const left = d + 864e5 - Date.now(); return "Clears in " + Math.max(1, Math.round(left / 36e5)) + "h" };
 // a claim has a clock, and showing it is what makes it real: "24m left" on the runner's own card
 const leaseChip = j => { const m = left(j); return m == null || j.status !== "taken" ? null : h("span", { class: "chip " + (m <= 5 ? "urgent" : "") }, m <= 0 ? "expiring" : m + "m left"); };
@@ -394,12 +397,14 @@ function addSheet() {
     // only a PDF can be counted here; anything else is priced on the pages its owner states
     d.file && !/pdf$/i.test(d.file) ? [h("div", { class: "lbl" }, "Pages"), stepperV(d.pages, "dp")] : null,
     h("div", { class: "lbl" }, "Copies"), stepperV(d.copies, "dc"),
-    h("div", { class: "lbl" }, "Note (optional)"),
-    h("input", { type: "text", id: "nt", maxlength: "120", placeholder: "Stapled, pages 3\u20135 only\u2026", value: d.note }),
+    // who sees it sits with the other print choices, above the free-text note: it changes the price the
+    // class pays, and a note typed after it reads like a caption for the decision above it
     me.batch ? [h("div", { class: "lbl" }, "Who sees it"),
       h("div", { class: "opts" },
         h("button", { class: "opt" + (d.batch == null ? " on" : ""), "data-act": "vis", "data-v": "" }, "Whole class"),
         h("button", { class: "opt" + (d.batch === me.batch ? " on" : ""), "data-act": "vis", "data-v": me.batch }, "Batch " + me.batch))] : null,
+    h("div", { class: "lbl" }, "Note (optional)"),
+    h("input", { type: "text", id: "nt", maxlength: "120", placeholder: "Stapled, pages 3\u20135 only\u2026", value: d.note }),
     // joining a run happens from the run card; announcing happens from the dock
     h("button", { class: "big", style: "margin-top:16px", "data-act": "send", disabled: !d.file || d.busy || d.counting }, d.busy ? "Uploading\u2026" : d.counting ? "Reading pages\u2026" : d.run ? "Send with " + nm((runs.find(x => x.id === d.run) || {}).runner) : "Send to group"),
   ]);
@@ -835,6 +840,8 @@ const UPI_APPS = IOS ? [["GPay", "gpay://upi/pay"], ["PhonePe", "phonepe://pay"]
 const upiUrl = (p, s) => `${s}?pa=${encodeURIComponent(p.upi)}&pn=${encodeURIComponent(p.who)}&am=${p.b.total}.00&cu=INR&tn=PrintLoop`;
 function openPay(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
+  // never open checkout on your own carried job: there is nobody to pay but the xerox, and you already did
+  if (j.runner === me.id && j.owner !== me.id) return toast("You carried this one \u00b7 your copies are paid at the xerox");
   pay = { id, step: "pick", mode: "", b: bill(j, me.id), file: j.file, pages: j.pages, who: nm(j.runner), upi: j.upi || "", left: false, busy: false, t: 0 };
   payEl.dataset.step = "pick";
   renderPay(); showPay();

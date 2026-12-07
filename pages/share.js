@@ -1,13 +1,20 @@
 // pages/share.js — one device to another, over WebRTC.
 //
 // This is not the shop flow. Nothing here is a print order, nothing is priced, and nothing is stored: the
-// server hands out a six-digit code and relays the handshake (offer, answer, ICE) through the same Durable
-// Object the shop pairing uses. The bytes themselves go straight between the two devices, so a 40 MB scan
-// never touches D1, KV or the worker, and it costs nothing to run.
+// server hands out a six-digit code and relays the handshake (offer, answer, ICE) through a Durable Object
+// of its own. The bytes go straight between the two devices, so a 40 MB scan never touches D1, KV or the
+// worker, and it costs nothing to run.
 //
 // Two roles, one room:
 //   sender   signs in, asks for a code, shows it as digits and a QR, then offers a data channel
 //   receiver types or scans the code, answers, and saves what arrives
+//
+// The engine is deliberately defensive, because the two ends are two phones on a college network:
+//   · 16 KB chunks — the size every browser accepts, whatever it advertises as maxMessageSize
+//   · the pump waits on bufferedAmountLow instead of flooding the channel and dropping the link
+//   · every file is framed (meta → bytes → end) so a dropped chunk is a failed file, not a corrupt one
+//   · the receiver enforces its own size caps: a sender cannot push more than the page can hold
+//   · Stop, Retry and per-file state, because "sending…" with no way out is not a state, it is a trap
 import { WSB, ice } from "./core.js";
 import { h, mountAll, fileIco } from "./ui.js";
 import qrcode from "./qr.js";
@@ -16,81 +23,137 @@ import qrcode from "./qr.js";
 const qrImg = text => { const q = qrcode(0, "M"); q.addData(text); q.make(); return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(q.createSvgTag({ cellSize: 6, margin: 2, scalable: true })) };
 const MAXFILE = 100 * 1024 * 1024; // one file. A phone that holds more than this in memory loses the tab
 const MAXALL = 200 * 1024 * 1024;
+const CH = 16 * 1024;              // chunk size on the wire: safe for every SCTP implementation
+const HIGH = 1 << 20;              // stop feeding the channel past 1 MB of buffered bytes
 const size = n => n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
-const BACK = h("svg", { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M15 5l-7 7 7 7" }));
-const TICK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.4, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M4.5 12.5l5 5 10-11" }));
+// a received name becomes a filename on someone's phone: no separators, no control characters, no dotfiles
+const safeName = n => { const s = String(n || "file").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").replace(/^\.+/, "_").slice(-120); return s || "file" };
+const pct = (a, b) => b ? Math.max(0, Math.min(100, Math.round(a / b * 100))) : 0;
+
+const I = {
+  send: h("svg", { width: 24, height: 24, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M12 19V5M6 11l6-6 6 6" })),
+  recv: h("svg", { width: 24, height: 24, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M12 5v14M6 13l6 6 6-6" })),
+  back: h("svg", { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M15 5l-7 7 7 7" })),
+  copy: h("svg", { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M9 9h10v10H9zM5 15V5h10" })),
+  lock: h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M6 11h12v9H6zM9 11V8a3 3 0 016 0v3" })),
+  tick: h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.6, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M4.5 12.5l5 5 10-11" })),
+};
 
 const CSS = `
-.share{display:flex;flex-direction:column;gap:14px}
+.share{display:flex;flex-direction:column;gap:14px;padding-bottom:24px}
+.shcard{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:12px}
+.shcard.flat{background:transparent;border:0;padding:0}
+.shlead{font-size:13.5px;line-height:1.45;color:var(--muted)}
+.shlead b{color:var(--ink);font-weight:600}
+.shsteps{display:flex;flex-direction:column;gap:10px;margin-top:2px}
+.shstep{display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.4;color:var(--muted)}
+.shstep i{flex:none;width:20px;height:20px;border-radius:99px;display:grid;place-items:center;font-size:11px;font-weight:700;font-style:normal;background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);margin-top:1px}
+.shstep b{color:var(--ink);font-weight:600}
 .shpick{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.shpick button{display:flex;flex-direction:column;align-items:center;gap:8px;padding:22px 12px;border-radius:18px;background:var(--surface);border:1px solid var(--line);font-weight:600;font-size:14px;color:var(--ink)}
-.shpick button:active{transform:scale(.98)}
-.shpick button small{font-weight:400;font-size:12px;color:var(--muted);text-align:center;line-height:1.35}
-.shcode{display:flex;justify-content:center;gap:6px;margin:6px 0 2px}
-.shcode span{width:42px;height:54px;border-radius:12px;background:var(--surface);border:1px solid var(--line);display:grid;place-items:center;font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
-.shqr{display:grid;place-items:center;padding:10px;border-radius:18px;background:#fff;width:max-content;margin:0 auto}
-.shqr svg{display:block;width:168px;height:168px}
-.shdrop{display:flex;flex-direction:column;align-items:center;gap:6px;padding:24px 16px;border-radius:18px;border:1.5px dashed var(--line);background:var(--surface);text-align:center}
-.shdrop b{font-size:14px}.shdrop small{font-size:12px;color:var(--muted)}
+.shpick button{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:16px;border-radius:16px;background:var(--surface);border:1px solid var(--line);text-align:left;transition:border-color .15s,transform .12s}
+.shpick button:active{transform:scale(.985)}
+.shpick .shico{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)}
+.shpick b{font-size:14px;font-weight:600}
+.shpick small{font-size:11.5px;line-height:1.35;color:var(--muted)}
+.shcode{display:flex;justify-content:center;gap:6px}
+.shcode span{width:42px;height:54px;border-radius:12px;background:var(--bg);border:1px solid var(--line);display:grid;place-items:center;font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
+.shqr{display:grid;place-items:center;padding:10px;border-radius:16px;background:#fff;width:max-content;margin:0 auto;border:1px solid var(--line)}
+.shqr img{display:block;width:160px;height:160px}
+.shrow{display:flex;align-items:center;gap:8px;justify-content:center;flex-wrap:wrap}
+.shmeta{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.shcopy{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:99px;background:var(--chip);color:var(--ink);font-size:12px;font-weight:600}
+.shcopy:active{transform:scale(.97)}
+.shdrop{display:flex;flex-direction:column;align-items:center;gap:6px;padding:22px 16px;border-radius:16px;border:1.5px dashed var(--line);background:var(--surface);text-align:center}
+.shdrop b{font-size:14px;font-weight:600}.shdrop small{font-size:12px;color:var(--muted);line-height:1.4}
 .shfiles{display:flex;flex-direction:column;gap:8px}
 .shfile{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;background:var(--surface);border:1px solid var(--line)}
-.shfile .grow{flex:1;min-width:0}
+.shfile .grow{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
 .shfile .fn{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.shfile .sub{font-size:11.5px;color:var(--muted)}
-.shfile a,.shfile button{font-size:12px;font-weight:600;color:var(--accent);background:none;border:0;padding:6px 8px;border-radius:10px}
+.shfile .sub{font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.shp{height:4px;min-height:4px;border-radius:99px;background:var(--line);overflow:hidden;flex:none}
+.shp i{display:block;height:4px;border-radius:99px;background:var(--accent);transition:width .15s linear}
+.shfile.done .shp i{background:var(--done)}
+.shfile.fail .shp i{background:var(--urgent)}
+.shfile a,.shfile button.sv{font-size:12px;font-weight:600;color:var(--accent);padding:6px 8px;border-radius:10px;white-space:nowrap}
+.shok{width:52px;height:52px;border-radius:99px;display:grid;place-items:center;background:color-mix(in srgb,var(--done) 14%,transparent);color:var(--done);margin:2px auto 4px}
+.shbar{height:6px;border-radius:99px;background:var(--line);overflow:hidden}
+.shbar i{display:block;height:100%;border-radius:99px;background:var(--accent);transition:width .15s linear}
 .shtyped{display:flex;gap:8px;align-items:center}
-.shtyped input{flex:1;height:52px;border-radius:14px;background:var(--surface);border:1px solid var(--line);text-align:center;font-size:22px;font-weight:600;letter-spacing:.32em;font-variant-numeric:tabular-nums;color:var(--ink)}
-.shbar{height:4px;border-radius:99px;background:var(--line);overflow:hidden}
-.shbar i{display:block;height:100%;background:var(--accent);border-radius:99px;transition:width .2s}
+.shtyped .big{width:auto;flex:none;padding:0 22px}
+.shtyped input{flex:1;min-width:0;height:54px;border-radius:14px;background:var(--bg);border:1px solid var(--line);text-align:center;font-size:22px;font-weight:600;letter-spacing:.3em;font-variant-numeric:tabular-nums;color:var(--ink);font-family:inherit}
+.shtyped input:focus{border-color:var(--accent);outline:none}
+.shstate{display:flex;align-items:center;gap:8px;justify-content:center;font-size:13px;color:var(--muted);text-align:center;min-height:20px}
+.shstate b{color:var(--ink);font-weight:600}
+.shdot{width:7px;height:7px;border-radius:99px;background:var(--accent);flex:none;animation:shpulse 1.4s ease-in-out infinite}
+.shdot.ok{background:var(--done);animation:none}
+.shdot.bad{background:var(--urgent);animation:none}
+@keyframes shpulse{0%,100%{opacity:.35}50%{opacity:1}}
+.shacts{display:flex;gap:8px}
+.shacts .big{flex:1}
+.shnothing{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.45;color:var(--muted)}
+.shnothing svg{flex:none;margin-top:1px}
+@media (prefers-reduced-motion:reduce){.shdot{animation:none}.shbar i,.shfile .bar i{transition:none}}
 `;
 
 export function mount(root, { api, toast, prefill }) {
   if (!document.getElementById("share-css")) { const s = document.createElement("style"); s.id = "share-css"; s.textContent = CSS; document.head.appendChild(s) }
 
   let mode = prefill ? "recv" : "pick";   // pick | send | recv
-  let code = "", typed = prefill || "", exp = 0;
-  let step = "idle";                      // idle | wait | live | done
-  let err = "", note = "";
-  let picked = [], got = [];
-  let pc = null, dc = null, ws = null, pumping = false, dead = false;
-  let queue = [], acked = new Set(), prog = { i: 0, n: 0, pct: 0 };
-  let tick = 0;
+  let phase = "idle";                     // idle | code | wait | live | done | error
+  let code = "", typed = prefill || "", exp = 0, copied = false;
+  let msg = "", err = "";
+  let out = [], got = [], total = 0;      // out: outgoing files, got: received files
+  let pc = null, dc = null, ws = null, pumping = false, dead = false, aborted = false, linking = false;
+  let cur = null;                         // the incoming file being assembled
+  let want = 0;                           // how many files the sender announced
+  let tick = 0, paintT = 0;
 
   const draw = () => { try { mountAll(root, view()) } catch (_) { } };
-  const say = t => { note = t; draw() };
+  // a transfer repaints on every chunk: cap it so a 40 MB file does not spend the tab on layout
+  const paint = (now = false) => { if (now) { clearTimeout(paintT); paintT = 0; return draw() } if (paintT) return; paintT = setTimeout(() => { paintT = 0; draw() }, 110) };
+  const say = (t, p) => { msg = t || ""; if (p) phase = p; paint(true) };
 
   function stop() {
-    dead = true; clearInterval(tick);
+    dead = true; aborted = true; clearInterval(tick); clearTimeout(paintT); paintT = 0;
     try { dc?.close() } catch (_) { } try { pc?.close() } catch (_) { } try { ws?.close() } catch (_) { }
-    dc = pc = ws = null;
+    dc = pc = ws = null; cur = null;
     for (const g of got) if (g.url) URL.revokeObjectURL(g.url);
   }
 
   const clock = ms => { const s = Math.max(0, Math.round((ms - Date.now()) / 1000)); return s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "expired" };
+  const sentBytes = () => out.reduce((a, f) => a + (f.state === "done" ? f.size : f.sent), 0);
+  const gotBytes = () => got.reduce((a, g) => a + g.size, 0) + (cur ? cur.got : 0);
+  const recvPct = () => !want ? 0 : Math.min(100, Math.round((got.length + (cur && cur.size ? cur.got / cur.size : 0)) / want * 100));
+  const outTotal = () => out.reduce((a, f) => a + f.size, 0);
 
   /* ---------- sender ---------- */
   async function roll() {
-    mode = "send"; step = "wait"; err = ""; picked = []; got = []; draw();
+    mode = "send"; phase = "code"; err = ""; msg = ""; code = ""; out = []; got = []; draw();
     try {
       const d = await api("/api/share", { method: "POST" });
       if (!d?.code) throw new Error(d?.error || "No code");
-      code = String(d.code); exp = d.exp; step = "idle"; note = "";
+      code = String(d.code); exp = d.exp; phase = "wait"; msg = "";
       draw(); room("s");
-      clearInterval(tick); tick = setInterval(() => { if (dead) return clearInterval(tick); if (Date.now() > exp) { clearInterval(tick); if (step !== "done") { say("That code expired. Start again."); step = "idle"; try { ws?.close() } catch (_) { } ws = null } } else draw() }, 1000);
-    } catch (e) { step = "idle"; err = e.message || "Couldn\u2019t get a code"; draw() }
+      clearInterval(tick); tick = setInterval(() => {
+        if (dead) return clearInterval(tick);
+        if (Date.now() > exp && phase !== "done" && phase !== "live") {
+          clearInterval(tick); phase = "error"; err = "That code expired. Start again."; try { ws?.close() } catch (_) { } ws = null; draw();
+        } else draw();
+      }, 1000);
+    } catch (e) { phase = "error"; err = e.message || "Couldn\u2019t get a code"; draw() }
   }
 
   async function room(role) {
     let tk = "";
-    if (role === "s") { try { tk = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { } if (!tk) { err = "Sign in again to share"; return draw() } }
+    if (role === "s") { try { tk = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { } if (!tk) { phase = "error"; err = "Sign in again to share"; return draw() } }
     const w = ws = new WebSocket(WSB + `/ws/s?code=${code}&role=${role}${tk ? "&t=" + encodeURIComponent(tk) : ""}`);
-    w.onopen = () => { if (role === "s" && step === "idle") { step = "wait"; note = picked.length ? "Waiting for the other device" : "Pick files, then wait for the other device"; draw() } };
+    w.onopen = () => { if (role === "s" && phase === "wait") { msg = out.length ? "Waiting for the other device" : "Add files, then wait for the other device"; draw() } };
     w.onerror = () => { };
     w.onclose = () => {
       if (dead || w !== ws) return;
       ws = null;
-      if (step === "live" || step === "done") return;
-      step = "idle"; say(role === "s" ? "Lost the server connection" : "Couldn\u2019t reach the other device");
+      if (phase === "live" || phase === "done") return; // the data channel is direct: the relay dropping out does not stop it
+      if (phase === "wait") { phase = "error"; err = role === "s" ? "Lost the server connection. Start again." : "Couldn\u2019t reach the sender. Check the code and try again."; draw() }
     };
     let chain = Promise.resolve();
     w.onmessage = e => { chain = chain.then(() => onSig(e, role)).catch(() => { }) }; // an ICE candidate must never overtake the offer it belongs to
@@ -98,173 +161,291 @@ export function mount(root, { api, toast, prefill }) {
 
   async function onSig(e, role) {
     let m; try { m = JSON.parse(e.data) } catch { return }
-    if (m.t === "peer") { if (role === "s") { say("Other device found \u00b7 connecting\u2026"); offer().catch(() => say("Couldn\u2019t open the link \u00b7 try again")) } else say("Sender found \u00b7 connecting\u2026") }
-    else if (m.t === "sdp" && role === "r") answer(m.d).catch(() => say("Couldn\u2019t open the link \u00b7 ask for a new code"));
+    if (m.t === "peer") {
+      // one offer at a time: a receiver retrying must not tear down a link that is already carrying a file
+      if (role === "s") {
+        if (linking || phase === "live" || pumping) return;
+        linking = true; say("Other device found \u00b7 connecting\u2026");
+        offer().catch(() => say("Couldn\u2019t open the link \u00b7 try again", "error")).finally(() => { linking = false });
+      } else say("Sender found \u00b7 connecting\u2026");
+    }
+    else if (m.t === "sdp" && role === "r" && phase !== "live") answer(m.d).catch(() => say("Couldn\u2019t open the link \u00b7 ask for a new code", "error"));
+    else if (m.t === "left" && role === "r" && phase !== "done") { phase = "wait"; say("The sender disconnected \u00b7 waiting for it to come back"); try { dc?.close() } catch (_) { } }
     else if (m.t === "ice" && pc) { try { await pc.addIceCandidate(m.c) } catch (_) { } }
-    else if (m.t === "left" && role === "s" && step !== "done") { step = "wait"; say("The other device left"); try { dc?.close() } catch (_) { } }
+    else if (m.t === "left" && role === "s" && phase !== "done") { phase = "wait"; say("The other device left \u00b7 waiting for it to come back"); try { dc?.close() } catch (_) { } }
   }
 
-  async function offer() {
+  const rtc = async () => {
     if (pc) { try { pc.close() } catch (_) { } }
     const p = pc = new RTCPeerConnection({ iceServers: await ice() });
     p.onicecandidate = ev => ev.candidate && ws?.readyState === 1 && ws.send(JSON.stringify({ t: "ice", c: ev.candidate }));
-    p.onconnectionstatechange = () => { if (p !== pc) return; if (p.connectionState === "failed") { step = "wait"; say("The direct link failed. Put both devices on the same network, or add a TURN key to the worker.") } };
-    dc = p.createDataChannel("f"); dc.binaryType = "arraybuffer";
-    dc.onopen = () => { step = "live"; if (!picked.length) { say("Connected \u00b7 add files to send"); return } queue = picked.map((_, i) => i); acked = new Set(); pump() };
-    dc.onmessage = x => { let m; try { m = JSON.parse(x.data) } catch { return } if (m.t === "ack") { acked.add(m.i); prog.pct = 100; draw() } };
+    p.onconnectionstatechange = () => {
+      if (p !== pc) return;
+      if (p.connectionState === "failed") { phase = "error"; err = "The direct link failed. Put both devices on the same network, or add a TURN key to the worker."; draw() }
+      if (p.connectionState === "disconnected" && phase === "live") say("The link dropped \u00b7 trying to recover");
+    };
+    return p;
+  };
+
+  async function offer() {
+    const p = await rtc();
+    dc = p.createDataChannel("f"); dc.binaryType = "arraybuffer"; dc.bufferedAmountLowThreshold = HIGH;
+    dc.onopen = () => { phase = "live"; if (!out.length) say("Connected \u00b7 add files to send"); else { for (const f of out) if (f.state !== "done") f.state = "wait"; pump() } };
+    // the receiver closing its tab must end the send, not leave the page saying "Sending" forever
+    dc.onclose = () => { if (phase !== "done") { phase = "error"; err = "The other device disconnected"; draw() } };
+    dc.onerror = () => { if (phase !== "done") { phase = "error"; err = "The link failed mid-transfer"; draw() } };
+    dc.onmessage = x => {
+      if (typeof x.data !== "string") return; // the sender never expects bytes back
+      let m; try { m = JSON.parse(x.data) } catch { return }
+      if (m.t === "ack") { const f = out[m.i]; if (f) f.state = "done"; paint() }
+      else if (m.t === "abort") { aborted = true; say("The other device stopped the transfer", "error") }
+    };
     await p.setLocalDescription(await p.createOffer());
     ws?.readyState === 1 && ws.send(JSON.stringify({ t: "sdp", d: p.localDescription }));
   }
 
+  // wait until the channel has drained enough to take another chunk
+  const low = () => new Promise(r => { dc.onbufferedamountlow = () => { dc.onbufferedamountlow = null; r() }; setTimeout(() => { try { dc.onbufferedamountlow = null } catch (_) { } r() }, 3000) });
+
   async function pump() {
-    if (pumping) return; pumping = true;
+    if (pumping || !dc || dc.readyState !== "open") return;
+    pumping = true; aborted = false;
     try {
-      while (queue.length && dc?.readyState === "open") {
-        const i = queue.shift(), f = picked[i], CH = Math.min(pc?.sctp?.maxMessageSize || 65536, 262144);
-        prog = { i, n: picked.length, pct: 0 }; draw();
-        dc.send(JSON.stringify({ t: "meta", i, n: picked.length, name: f.name, size: f.size, type: f.type || "" }));
-        dc.bufferedAmountLowThreshold = 1 << 20;
+      for (let i = 0; i < out.length; i++) {
+        const f = out[i];
+        if (dead || aborted || dc.readyState !== "open") break;
+        if (f.state === "done") continue;
+        f.state = "sending"; f.sent = 0; paint(true);
+        dc.send(JSON.stringify({ t: "meta", i, n: out.length, name: f.name, size: f.size, type: f.type || "" }));
         for (let o = 0; o < f.size; o += CH) {
-          if (dc.bufferedAmount > 4 << 20) await new Promise(r => dc.onbufferedamountlow = r);
-          dc.send(await f.slice(o, o + CH).arrayBuffer());
-          if (o % (CH * 16) === 0) { prog.pct = Math.round(o / f.size * 100); draw() }
+          if (dead || aborted || dc.readyState !== "open") break;
+          if (dc.bufferedAmount > HIGH) await low();
+          const end = Math.min(o + CH, f.size);
+          dc.send(await f.file.slice(o, end).arrayBuffer());
+          f.sent = end; paint();
         }
+        if (dead || aborted || dc.readyState !== "open") break;
         dc.send(JSON.stringify({ t: "end", i }));
+        f.state = "sent"; f.sent = f.size; paint(true); // the bytes are out; an ack turns it into "received"
       }
-      if (dc?.readyState === "open") dc.send(JSON.stringify({ t: "done" }));
-      step = "done"; prog.pct = 100; say(""); draw();
-    } catch (_) { say("Sending stopped \u00b7 try again") } finally { pumping = false }
+      if (!dead && !aborted && dc?.readyState === "open") { dc.send(JSON.stringify({ t: "done" })); phase = "done"; msg = "" }
+      else if (aborted) phase = "error", err = "Sending stopped";
+    } catch (_) { phase = "error"; err = "Sending stopped \u00b7 try again" }
+    finally { pumping = false; paint(true) }
   }
 
   /* ---------- receiver ---------- */
   async function join(c) {
     const clean = String(c || "").replace(/\D/g, "");
     if (clean.length !== 6) { err = "Enter the six digits"; return draw() }
-    mode = "recv"; step = "idle"; err = ""; note = "Looking for the sender\u2026"; got = []; draw();
+    mode = "recv"; phase = "wait"; err = ""; msg = "Looking for the sender\u2026"; got = []; cur = null; total = 0; want = 0; draw();
     try {
       const d = await api(`/api/share?code=${clean}`);
-      if (!d?.ok) { err = "That code is wrong or has expired"; note = ""; return draw() }
-      code = clean; exp = d.exp;
-    } catch (_) { err = "Couldn\u2019t reach the server"; note = ""; return draw() }
-    step = "wait"; draw(); room("r");
+      if (!d?.ok) { phase = "idle"; err = "That code is wrong or has expired"; msg = ""; return draw() }
+      code = clean;
+    } catch (_) { phase = "idle"; err = "Couldn\u2019t reach the server"; msg = ""; return draw() }
+    phase = "wait"; msg = "Waiting for the sender to connect\u2026"; draw(); room("r");
   }
 
   async function answer(d) {
-    if (pc) { try { pc.close() } catch (_) { } }
-    const p = pc = new RTCPeerConnection({ iceServers: await ice() });
-    p.onicecandidate = ev => ev.candidate && ws?.readyState === 1 && ws.send(JSON.stringify({ t: "ice", c: ev.candidate }));
-    p.onconnectionstatechange = () => { if (p !== pc) return; if (p.connectionState === "failed") { step = "wait"; say("The direct link failed. Put both devices on the same network.") } };
+    const p = await rtc();
     p.ondatachannel = ev => {
-      dc = ev.channel; dc.binaryType = "arraybuffer"; step = "live"; say("Receiving\u2026"); draw();
-      let cur = null, parts = [];
+      dc = ev.channel; dc.binaryType = "arraybuffer"; dc.bufferedAmountLowThreshold = HIGH;
+      phase = "live"; say("Receiving\u2026");
       dc.onmessage = x => {
-        if (typeof x.data !== "string") { if (cur) { parts.push(x.data); cur.bytes += x.data.byteLength; if (cur.bytes % (1 << 19) < x.data.byteLength) draw() } return }
+        if (typeof x.data !== "string") {
+          if (!cur || cur.skip) return;
+          cur.parts.push(x.data); cur.got += x.data.byteLength;
+          if (cur.got > cur.size || gotBytes() > MAXALL) { // a sender is not trusted with this phone's memory
+            cur.skip = true; cur.parts = []; aborted = true;
+            try { dc.send(JSON.stringify({ t: "abort" })) } catch (_) { }
+            say(`That is over ${size(MAXALL)} \u00b7 stopped`, "error");
+          } else paint();
+          return;
+        }
         let m; try { m = JSON.parse(x.data) } catch { return }
-        if (m.t === "meta") { cur = { i: m.i, n: m.n, name: String(m.name || "file"), type: m.type || "", size: m.size | 0, bytes: 0 }; parts = []; draw() }
-        else if (m.t === "end" && cur) {
-          const blob = new Blob(parts, { type: cur.type }), url = URL.createObjectURL(blob);
-          got.push({ name: cur.name, size: blob.size, url, blob }); cur = null; parts = [];
-          try { dc.send(JSON.stringify({ t: "ack", i: m.i })) } catch (_) { }
-          draw();
-        } else if (m.t === "done") { step = "done"; say(""); draw() }
+        if (m.t === "meta") {
+          const s = m.size | 0;
+          want = Math.max(want, m.n | 0, got.length + 1);
+          cur = { i: m.i, name: safeName(m.name), type: String(m.type || "").slice(0, 100), size: s, got: 0, parts: [], skip: s > MAXFILE || total + s > MAXALL };
+          if (cur.skip) { say(`Skipped ${cur.name} \u00b7 over the ${s > MAXFILE ? size(MAXFILE) + " per file" : size(MAXALL) + " per session"} limit`); }
+          paint(true);
+        } else if (m.t === "end" && cur) {
+          if (!cur.skip) {
+            const blob = new Blob(cur.parts, { type: cur.type }), url = URL.createObjectURL(blob);
+            got.push({ name: cur.name, size: blob.size, url, blob }); total += blob.size;
+            try { dc.send(JSON.stringify({ t: "ack", i: m.i })) } catch (_) { }
+          }
+          cur = null; paint(true);
+        } else if (m.t === "done") { phase = "done"; msg = ""; paint(true) }
       };
-      dc.onclose = () => { if (step !== "done") { step = "wait"; say("The sender disconnected") } };
+      dc.onclose = () => { if (phase !== "done") { phase = "error"; err = "The sender disconnected"; draw() } };
+      dc.onerror = () => { if (phase !== "done") { phase = "error"; err = "The link failed mid-transfer"; draw() } };
     };
     await p.setRemoteDescription(d); await p.setLocalDescription(await p.createAnswer());
     ws?.readyState === 1 && ws.send(JSON.stringify({ t: "sdp", d: p.localDescription }));
   }
 
-  const saveAll = () => { for (const g of got) { const a = document.createElement("a"); a.href = g.url; a.download = g.name; document.body.appendChild(a); a.click(); a.remove() } };
+  const saveOne = g => { const a = document.createElement("a"); a.href = g.url; a.download = g.name; document.body.appendChild(a); a.click(); a.remove() };
+  const saveAll = () => { for (const g of got) saveOne(g) };
   const canShare = () => typeof navigator.canShare === "function" && got.length > 0;
   const osShare = async () => { try { await navigator.share({ files: got.map(g => new File([g.blob], g.name, { type: g.blob.type || "application/octet-stream" })) }) } catch (_) { } };
+  const copyCode = async () => { try { await navigator.clipboard.writeText(code); copied = true; draw(); setTimeout(() => { copied = false; draw() }, 1600) } catch (_) { toast("Code: " + code) } };
 
   /* ---------- view ---------- */
-  function view() {
-    const head = h("header", { class: "top" },
-      h("button", { class: "ib", "data-act": "back", "aria-label": "Back" }, BACK),
-      h("div", null, h("h1", null, "Share"), h("p", null, "Send files to another device, device to device")));
+  const head = sub => h("header", { class: "top" },
+    h("button", { class: "ib", "data-act": "shback", "aria-label": "Back" }, I.back),
+    h("div", null, h("h1", null, "Share"), h("p", null, sub)));
 
-    if (mode === "pick") return [head, h("div", { class: "pgbody share" },
-      h("div", { class: "shpick" },
-        h("button", { "data-act": "send" }, h("div", null, "\u2197"), "Send", h("small", null, "Show a code and send files from this device")),
-        h("button", { "data-act": "recv" }, h("div", null, "\u2199"), "Receive", h("small", null, "Type or scan a code to get files"))),
-      h("div", { class: "sub", style: "text-align:center" }, "Nothing is uploaded. Files travel straight between the two devices and stop existing when you close this page."))];
+  const fileRow = (name, sub, p, cls, bar = true) => h("div", { class: "shfile " + (cls || "") },
+    fileIco(name), h("div", { class: "grow" }, h("div", { class: "fn" }, name), h("div", { class: "sub" }, sub),
+      bar ? h("div", { class: "shp" }, h("i", { style: `width:${p}%` })) : null));
 
-    if (mode === "send") return [head, h("div", { class: "pgbody share" },
-      !code
-        ? (err ? h("div", { class: "warn" }, err) : h("div", { class: "shdrop" }, h("div", { class: "spin" }), h("small", null, "Getting a code\u2026")))
-        : [
-          h("div", { class: "sub", style: "text-align:center" }, step === "done" ? "All files sent" : step === "live" ? `Sending ${prog.n ? prog.i + 1 : 1} of ${prog.n || 1}` : "Show this code to the other device"),
-          h("div", { class: "shcode" }, ...[...code].map(c => h("span", null, c))),
-          h("div", { class: "shqr" }, h("img", { src: qrImg(`${location.origin}${location.pathname}#share=${code}`), width: 168, height: 168, alt: "Code " + code })),
-          h("div", { class: "sub", style: "text-align:center" }, `Scan it with the other device\u2019s camera, or type the digits. ${exp ? "Expires in " + clock(exp) : ""}`),
-          step === "live" || step === "done"
-            ? h("div", { class: "shbar" }, h("i", { style: `width:${prog.pct || 0}%` }))
-            : h("div", { class: "shdrop" },
-              h("b", null, picked.length ? `${picked.length} file${picked.length === 1 ? "" : "s"} ready` : "Add files to send"),
-              h("small", null, picked.length ? picked.reduce((a, f) => a + f.size, 0) + " bytes" : "PDFs, photos, anything up to " + size(MAXFILE)),
-              h("label", { class: "big ghost", style: "margin-top:8px", for: "shin" }, picked.length ? "Change files" : "Choose files"),
-              h("input", { id: "shin", type: "file", multiple: true, hidden: true, "data-pick": "1" })),
-          picked.length && step !== "live" && step !== "done"
-            ? h("div", { class: "shfiles" }, ...picked.map(f => h("div", { class: "shfile" },
-              fileIco(f.name), h("div", { class: "grow" }, h("div", { class: "fn" }, f.name), h("div", { class: "sub" }, size(f.size))))))
-            : null,
-          step === "done" ? h("button", { class: "big", "data-act": "again" }, "Send something else") : null,
-        ],
-      note ? h("div", { class: "sub", style: "text-align:center" }, note) : null,
-      err ? h("div", { class: "warn" }, err) : null)];
+  const statusLine = () => {
+    const ok = phase === "done", bad = phase === "error";
+    const t = bad ? err : msg || (ok ? "" : "");
+    if (!t) return null;
+    return h("div", { class: "shstate" }, h("span", { class: "shdot" + (ok ? " ok" : bad ? " bad" : "") }), h("span", null, t));
+  };
 
-    // receive
-    const waiting = !code;
-    return [head, h("div", { class: "pgbody share" },
-      waiting ? [
-        h("div", { class: "sub" }, "Type the six digits the other device is showing"),
-        h("div", { class: "shtyped" },
-          h("input", { id: "shc", type: "text", inputmode: "numeric", autocomplete: "off", maxlength: "6", placeholder: "\u2022\u2022\u2022\u2022\u2022\u2022", value: typed, "data-typed": "1" }),
-          h("button", { class: "big", "data-act": "join", disabled: typed.replace(/\D/g, "").length !== 6 }, "Join")),
-        h("div", { class: "sub", style: "text-align:center" }, "Or scan the QR on the sending device with your camera \u2014 it opens this page with the code filled in."),
-      ] : [
-        h("div", { class: "sub", style: "text-align:center" }, step === "done" ? "Received" : step === "live" ? "Receiving\u2026" : "Waiting for the sender\u2026"),
-        step === "live" || step === "wait" ? h("div", { class: "shbar" }, h("i", { style: `width:${step === "live" ? 70 : 12}%` })) : null,
-      ],
-      got.length ? h("div", { class: "shfiles" }, ...got.map(g => h("div", { class: "shfile" },
-        fileIco(g.name), h("div", { class: "grow" }, h("div", { class: "fn" }, g.name), h("div", { class: "sub" }, size(g.size))),
-        h("a", { href: g.url, download: g.name }, "Save")))) : null,
-      got.length > 1 ? h("div", { class: "two" },
-        h("button", { class: "big", "data-act": "saveall" }, `Save all ${got.length}`),
-        canShare() ? h("button", { class: "big ghost", "data-act": "osshare" }, "Share\u2026") : null) : null,
-      step === "done" ? h("button", { class: "big ghost", "data-act": "again" }, "Receive something else") : null,
-      note ? h("div", { class: "sub", style: "text-align:center" }, note) : null,
-      err ? h("div", { class: "warn" }, err) : null)];
+  function pickView() {
+    return [head("Send a file to the phone next to you"),
+      h("div", { class: "pgbody share" },
+        h("div", { class: "shcard" },
+          h("div", { class: "shlead" }, "Two devices, one code. Nothing is uploaded \u2014 the file goes straight from one to the other."),
+          h("div", { class: "shsteps" },
+            h("div", { class: "shstep" }, h("i", null, "1"), h("span", null, h("b", null, "One device shows a code."), " Six digits, or a QR to scan.")),
+            h("div", { class: "shstep" }, h("i", null, "2"), h("span", null, h("b", null, "The other types it in."), " No account needed to receive.")),
+            h("div", { class: "shstep" }, h("i", null, "3"), h("span", null, h("b", null, "Pick files and watch them land."), " Save them one by one or all at once.")))),
+        h("div", { class: "shpick" },
+          h("button", { "data-act": "shsend" }, h("div", { class: "shico" }, I.send), h("b", null, "Send"), h("small", null, "Show a code from this device")),
+          h("button", { "data-act": "shrecv" }, h("div", { class: "shico" }, I.recv), h("b", null, "Receive"), h("small", null, "Type a code to get files"))),
+        h("div", { class: "shnothing" }, I.lock, h("span", null, "Peer to peer. Files exist only in this tab until you save them, and they stop existing when you close it. PrintLoop never sees them.")))];
   }
+
+  function sendView() {
+    if (!code) return [head("Sending from this device"),
+      h("div", { class: "pgbody share" },
+        h("div", { class: "shcard" }, err
+          ? h("div", { class: "warn" }, err)
+          : h("div", { class: "shdrop" }, h("div", { class: "shdot" }), h("b", null, "Getting a code\u2026"), h("small", null, "One moment."))),
+        h("div", { class: "shacts" }, h("button", { class: "big ghost", "data-act": "shback" }, "Back")))];
+
+    const live = phase === "live" || phase === "done";
+    const overall = live || phase === "error" ? pct(sentBytes(), outTotal() || 1) : 0;
+    return [head(phase === "done" ? "All files sent" : live ? "Sending" : "Waiting for the other device"),
+      h("div", { class: "pgbody share" },
+        // the code has done its job once the last byte is out: after that the card is a receipt, not a QR
+        phase === "done"
+          ? h("div", { class: "shcard", style: "text-align:center" },
+              h("div", { class: "shok" }, I.tick),
+              h("b", { style: "font-size:17px;font-weight:600" }, out.length === 1 ? "File sent" : `${out.length} files sent`),
+              h("div", { class: "shmeta", style: "justify-content:center" }, `${size(outTotal())} \u00b7 delivered straight to the other device`))
+          : h("div", { class: "shcard" },
+              h("div", { class: "shlead", style: "text-align:center" }, live ? "Keep both screens on until this finishes." : "On the other device: Share \u2192 Receive, then type this."),
+              h("div", { class: "shcode" }, ...[...code].map(c => h("span", null, c))),
+              h("div", { class: "shqr" }, h("img", { src: qrImg(`${location.origin}${location.pathname}#share=${code}`), width: 160, height: 160, alt: "Code " + code })),
+              h("div", { class: "shrow" },
+                h("button", { class: "shcopy", "data-act": "shcopy" }, I.copy, copied ? "Copied" : "Copy code"),
+                h("span", { class: "shmeta" }, Date.now() < exp ? `\u00b7 expires in ${clock(exp)}` : "\u00b7 expired")),
+              statusLine()),
+
+        out.length
+          ? h("div", { class: "shfiles" }, ...out.map((f, i) => fileRow(f.name,
+              f.state === "done" ? size(f.size) + " \u00b7 received" : f.state === "sent" ? size(f.size) + " \u00b7 sent" : f.state === "sending" ? `${size(f.sent)} of ${size(f.size)}` : size(f.size),
+              pct(f.state === "done" ? f.size : f.sent, f.size), f.state === "done" ? "done" : "", f.state !== "wait")))
+          : h("div", { class: "shdrop" },
+            h("b", null, "Add files to send"),
+            h("small", null, `PDFs, photos, anything up to ${size(MAXFILE)} each`),
+            h("label", { class: "big ghost", style: "margin-top:8px", for: "shin" }, "Choose files"),
+            h("input", { id: "shin", type: "file", multiple: true, hidden: true, "data-pick": "1" })),
+
+        phase === "live" && out.length ? h("div", { class: "shbar" }, h("i", { style: `width:${overall}%` })) : null,
+
+        h("div", { class: "shacts" },
+          phase === "done"
+            ? h("button", { class: "big", "data-act": "shagain" }, "Send something else")
+            : live
+              ? h("button", { class: "big ghost", "data-act": "shcancel" }, "Stop")
+              : out.length
+                ? [h("label", { class: "big ghost", for: "shin2" }, "Change files"),
+                   h("input", { id: "shin2", type: "file", multiple: true, hidden: true, "data-pick": "1" })]
+                : null),
+        phase === "error" ? h("div", { class: "shacts" }, h("button", { class: "big ghost", "data-act": "shagain" }, "Start again")) : null)];
+  }
+
+  function recvView() {
+    if (!code) return [head("Receiving on this device"),
+      h("div", { class: "pgbody share" },
+        h("div", { class: "shcard" },
+          h("div", { class: "shlead" }, "Type the six digits the other device is showing."),
+          h("div", { class: "shtyped" },
+            h("input", { id: "shc", type: "text", inputmode: "numeric", autocomplete: "off", maxlength: "6", placeholder: "\u2022\u2022\u2022\u2022\u2022\u2022", value: typed, "data-typed": "1", "aria-label": "Six-digit share code" }),
+            h("button", { class: "big", "data-act": "shjoin", disabled: typed.replace(/\D/g, "").length !== 6 }, "Join")),
+          h("div", { class: "shnothing" }, I.lock, h("span", null, "Or scan the QR on the sending device with your camera \u2014 it opens this page with the code already filled in.")),
+          err ? h("div", { class: "warn" }, err) : null),
+        h("div", { class: "shacts" }, h("button", { class: "big ghost", "data-act": "shagain" }, "Back")))];
+
+    const done = phase === "done";
+    return [head(done ? "Received" : "Receiving"),
+      h("div", { class: "pgbody share" },
+        h("div", { class: "shcard" },
+          done || phase === "live" ? h("div", { class: "shlead", style: "text-align:center" }, done ? "Save them before you close this page." : "Keep this screen on until it finishes.") : null,
+          statusLine(),
+          !done && phase !== "live" ? h("div", { class: "shmeta", style: "justify-content:center" }, "The code stops working 15 minutes after it was made.") : null,
+          got.length || cur ? h("div", { class: "shbar" }, h("i", { style: `width:${done ? 100 : recvPct()}%` })) : null,
+          h("div", { class: "shmeta", style: "justify-content:center" }, done ? `${got.length} file${got.length === 1 ? "" : "s"} \u00b7 ${size(gotBytes())}` : want ? `${Math.min(got.length + (cur ? 1 : 0), want)} of ${want} \u00b7 ${size(gotBytes())}` : "")),
+        got.length ? h("div", { class: "shfiles" }, ...got.map(g => h("div", { class: "shfile done" },
+          fileIco(g.name), h("div", { class: "grow" }, h("div", { class: "fn" }, g.name), h("div", { class: "sub" }, size(g.size) + " \u00b7 received")),
+          h("a", { href: g.url, download: g.name }, "Save")))) : null,
+        cur ? h("div", { class: "shfiles" }, fileRow(cur.name, `${size(cur.got)} of ${size(cur.size)}`, pct(cur.got, cur.size), "")) : null,
+        got.length ? h("div", { class: "shacts" },
+          h("button", { class: "big", "data-act": "shsaveall" }, got.length > 1 ? `Save all ${got.length}` : "Save"),
+          canShare() ? h("button", { class: "big ghost", "data-act": "shoss" }, "Share\u2026") : null) : null,
+        done ? h("div", { class: "shacts" }, h("button", { class: "big ghost", "data-act": "shagain" }, "Receive something else")) : null)];
+  }
+
+  function view() { return mode === "send" ? sendView() : mode === "recv" ? recvView() : pickView() }
 
   /* ---------- events ---------- */
   root.onclick = async e => {
     const b = e.target.closest("button,a,label"); if (!b) return;
     const act = b.dataset.act;
-    if (act === "back") { stop(); return }
-    if (act === "send") { stop(); dead = false; return roll() }
-    if (act === "recv") { stop(); dead = false; mode = "recv"; typed = ""; code = ""; step = "idle"; err = ""; note = ""; return draw() }
-    if (act === "join") return join(typed);
-    if (act === "again") { stop(); dead = false; mode = "pick"; code = ""; typed = ""; step = "idle"; picked = []; got = []; err = ""; note = ""; exp = 0; return draw() }
-    if (act === "saveall") return saveAll();
-    if (act === "osshare") return osShare();
+    // every action is namespaced: app.js listens on document for [data-act] and "send"/"cancel"/"back"
+    // already mean post-the-print, release-the-run and close-the-run there
+    if (act === "shback") {
+      if (mode === "pick") { try { history.back() } catch (_) { } return } // leave the page, as the dock expects
+      stop(); dead = false; aborted = false; mode = "pick"; code = ""; typed = ""; phase = "idle";
+      out = []; got = []; err = ""; msg = ""; exp = 0; want = 0; copied = false; return draw();
+    }
+    if (act === "shsend") { stop(); dead = false; aborted = false; return roll() }
+    if (act === "shrecv") { stop(); dead = false; mode = "recv"; typed = ""; code = ""; phase = "idle"; err = ""; msg = ""; return draw() }
+    if (act === "shjoin") return join(typed);
+    if (act === "shcopy") return copyCode();
+    if (act === "shcancel") { aborted = true; try { dc?.send(JSON.stringify({ t: "abort" })) } catch (_) { } try { dc?.close() } catch (_) { } phase = "error"; err = "Stopped"; return draw() }
+    if (act === "shagain") { stop(); dead = false; aborted = false; mode = "pick"; code = ""; typed = ""; phase = "idle"; out = []; got = []; err = ""; msg = ""; exp = 0; copied = false; want = 0; return draw() }
+    if (act === "shsaveall") return saveAll();
+    if (act === "shoss") return osShare();
   };
   root.onchange = e => {
     const i = e.target; if (!i.dataset.pick) return;
     const list = [...i.files]; i.value = ""; if (!list.length) return;
+    if (phase === "live" || pumping) return toast("Let the current transfer finish first");
     const big = list.find(f => f.size > MAXFILE);
     if (big) return toast(`${big.name} is over ${size(MAXFILE)}`);
     const all = list.reduce((a, f) => a + f.size, 0);
     if (all > MAXALL) return toast(`That is ${size(all)} \u00b7 keep it under ${size(MAXALL)}`);
-    picked = list;
-    if (step === "idle") { step = "wait"; note = "Waiting for the other device" }
-    if (dc?.readyState === "open") { queue = picked.map((_, k) => k); acked = new Set(); pump() }
+    out = list.map(f => ({ file: f, name: safeName(f.name), type: f.type || "", size: f.size, sent: 0, state: "wait" }));
+    if (phase === "wait") msg = ""; // the header line already says it
+    if (dc?.readyState === "open") { phase = "live"; pump() }
     draw();
   };
-  root.oninput = e => { if (e.target.dataset.typed) { typed = e.target.value.replace(/\D/g, "").slice(0, 6); draw() } };
+  root.oninput = e => {
+    if (!e.target.dataset.typed) return;
+    const v = e.target.value.replace(/\D/g, "").slice(0, 6);
+    if (v !== typed) { typed = v; draw() }
+  };
 
-  if (prefill) join(prefill);
-  draw();
+  if (prefill) join(prefill); else draw();
   return { stop, refresh: draw };
 }
