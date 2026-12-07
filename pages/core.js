@@ -51,7 +51,7 @@ export const parseRange = (s, n) => { const o = [], seen = new Set(); for (const
 // STUN servers, one entry each so ICE gathers a reflexive candidate from every provider: a network that
 // blocks or breaks one does not block all five. The last two listen on 443/3478 for networks that allow
 // nothing else. No TURN here — that is the server's job, and only when it has a key.
-const STUN = [
+export const STUN = [
   "stun:stun.cloudflare.com:3478",
   "stun:stun.l.google.com:19302",
   "stun:stun1.l.google.com:19302",
@@ -72,6 +72,5 @@ export const ice = async () => {
   try { sessionStorage.setItem("pl-ice", JSON.stringify({ iceServers, until: Date.now() + 5 * 60000 })) } catch (_) { }
   return iceServers;
 };
-export const stunOnly = () => STUN;
 // what to show in a preview: pdf gets an embed, images get an <img>, anything else gets a download card
 export const kind = n => /\.pdf$/i.test(String(n)) ? "pdf" : /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(n)) ? "img" : "other";

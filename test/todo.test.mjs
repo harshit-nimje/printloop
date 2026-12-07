@@ -56,7 +56,7 @@ test('files: upload, private raw read, exe refused, delete clears KV', async () 
 
 test('automation: fires once, posts a real job, skips when the task is already done', async () => {
   const e = env();
-  const [, f] = await go(e, A, 'POST', '/files?name=u3.pdf', new TextEncoder().encode('%PDF-1.4\n/Type /Page\n/Type /Page\n'), { 'content-type': 'application/pdf' });
+  const [, f] = await go(e, A, 'POST', '/files?name=u3.pdf', new TextEncoder().encode('%PDF-1.4\n/Type /Page\n/Type /Page\n%%EOF\n'), { 'content-type': 'application/pdf' });
   await go(e, A, 'POST', '/items', { id: 'rule00000001', kind: 'rule', title: 'x', due: Date.now() - 1000, meta: { trigger: 'at', fileId: f.id, copies: 3, colour: 1 } });
   assert.equal((await go(e, A, 'POST', '/rules/rule00000001/fire'))[1].state, 'sent');
   assert.equal((await go(e, A, 'POST', '/rules/rule00000001/fire'))[1].error, 'already-fired');
@@ -112,4 +112,46 @@ test('Drive files: a row per file, private, posted only after the browser stages
   assert.deepEqual(e.meta.get('f:' + ok.jobId), { type: 'application/pdf' });
   await go(e, A, 'DELETE', '/files/' + f.id);
   assert.equal(e.kv.has(`tf:uA:${f.id}`), false, 'deleting the row drops the staged copy');
+});
+
+/* ---- 5.5: an automation goes through the same creator as a normal post ---- */
+test('automation: the Rs 200 cap applies, and nothing is posted', async () => {
+  const e = env();
+  const [s, f] = await go(e, A, 'POST', '/files?name=notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
+  assert.equal(s, 200);
+  // 1 page in colour x 50 copies = Rs 403, over the Rs 200 a runner may front
+  await go(e, A, 'POST', '/items', { id: 'rule00000009', kind: 'rule', title: 'x', due: Date.now() - 1000, meta: { trigger: 'at', fileId: f.id, copies: 50, colour: 1 } });
+  const [, out] = await go(e, A, 'POST', '/rules/rule00000009/fire');
+  assert.equal(out.state, 'fail');
+  assert.equal(out.error, 'over-cap');
+  assert.equal(e.sqlite.prepare('SELECT COUNT(*) n FROM jobs').get().n, 0, 'no job row');
+  assert.equal([...e.kv.keys()].filter(k => k.startsWith('f:')).length, 0, 'and no job file copied into KV');
+});
+
+test('automation: ten active prints is the ceiling here too', async () => {
+  const e = env();
+  const [s, f] = await go(e, A, 'POST', '/files?name=notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
+  assert.equal(s, 200);
+  for (let i = 0; i < 10; i++) e.sqlite.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created) VALUES(?,?,?,'x',1,?,0,0,1,'','open',1,?)").run('job' + i, 'TE-EXTC-B', 'uA', Date.now() + 1e6, Date.now());
+  await go(e, A, 'POST', '/items', { id: 'rule00000010', kind: 'rule', title: 'x', due: Date.now() - 1000, meta: { trigger: 'at', fileId: f.id } });
+  const [, out] = await go(e, A, 'POST', '/rules/rule00000010/fire');
+  assert.equal(out.state, 'fail');
+  assert.equal(out.error, 'too-many');
+  assert.equal(e.sqlite.prepare('SELECT COUNT(*) n FROM jobs').get().n, 10, 'still ten, none added');
+});
+
+test('automation: a run killed mid-post is retried, not lost', async () => {
+  const e = env();
+  const [s, f] = await go(e, A, 'POST', '/files?name=notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
+  assert.equal(s, 200);
+  await go(e, A, 'POST', '/items', { id: 'rule00000011', kind: 'rule', title: 'x', due: Date.now() - 1000, meta: { trigger: 'at', fileId: f.id } });
+  // simulate a worker that claimed the rule and died: state 'firing', done still 0
+  e.sqlite.prepare("UPDATE todo_items SET meta=? WHERE id='rule00000011'").run(JSON.stringify({ trigger: 'at', fileId: f.id, on: 1, copies: 1, state: 'firing', firingAt: Date.now() }));
+  const [, busy] = await go(e, A, 'POST', '/rules/rule00000011/fire');
+  assert.equal(busy.error, 'in-flight', 'a second tick does not double-post');
+  // the lease is two minutes: after that the rule is picked up again
+  e.sqlite.prepare("UPDATE todo_items SET meta=? WHERE id='rule00000011'").run(JSON.stringify({ trigger: 'at', fileId: f.id, on: 1, copies: 1, state: 'firing', firingAt: Date.now() - 3 * 60000 }));
+  const [, again] = await go(e, A, 'POST', '/rules/rule00000011/fire');
+  assert.equal(again.state, 'sent', 'the print is not lost');
+  assert.equal(e.sqlite.prepare('SELECT COUNT(*) n FROM jobs').get().n, 1);
 });

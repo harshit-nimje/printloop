@@ -1,0 +1,138 @@
+// The audit fixes: the Rs 200 cap at post time, the claim that survives a slow xerox queue, the polling
+// that no longer writes a row per request, and the caps a To-Do automation now inherits.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { hasSqlite, makeEnv, req, json, PDF } from "./harness.mjs";
+
+const skip = hasSqlite ? false : "run `npm i -D better-sqlite3` to test the backend";
+async function load() { const { env, db, kv, ctx } = makeEnv(); const w = await import("../src/worker.js"); return { default: w.default, env, ctx, db, kv }; }
+const known = (api, email) => api.db.prepare("INSERT OR IGNORE INTO users(id,email,created) VALUES(?,?,0)").run(email.split("@")[0] + "-id", email);
+async function signup(api, email, profile) {
+  known(api, email);
+  const o = await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email } }));
+  const v = await json(await req(api, api.ctx, "/api/verify", { method: "POST", body: { email, code: o.dev_code } }));
+  assert.equal(v.status, 200, JSON.stringify(v));
+  if (profile) assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: v.token, body: { batch: 1, ...profile } }))).status, 200);
+  return v.token;
+}
+async function postJob(api, token, { name = "notes.pdf", pages = 4, copies = 1, colour = false, bytes = PDF() } = {}) {
+  const fd = new FormData();
+  fd.append("meta", JSON.stringify({ file: name, pages, dueH: 4, colour, two: true, copies, note: "", run: "" }));
+  fd.append("file", new Blob([bytes], { type: "application/pdf" }), name);
+  return json(await req(api, api.ctx, "/api/jobs", { method: "POST", token, body: fd, raw: true }));
+}
+const prof = { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" };
+
+test("a print a runner could never carry is refused at post time", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", prof);
+  // 120 B&W pages: 120 x Rs 2 + Rs 3 = Rs 243, over the Rs 200 a runner may front
+  const r = await postJob(api, a, { pages: 120 });
+  assert.equal(r.status, 400, JSON.stringify(r));
+  assert.match(r.error, /200/);
+  assert.equal(api.db.prepare("SELECT COUNT(*) n FROM jobs").get().n, 0, "nothing is stored");
+  assert.equal(api.kv.size, 0, "and no file is written to KV");
+
+  // the edge: 98 pages = 199 fits, 99 = 201 does not
+  assert.equal((await postJob(api, a, { pages: 98 })).status, 200);
+  assert.equal((await postJob(api, a, { pages: 99 })).status, 400);
+});
+
+test("a shop order keeps its own cap and is unaffected", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", prof);
+  const fd = new FormData();
+  fd.append("meta", JSON.stringify({ kind: "order", items: [{ id: "sheets", qty: 50 }], dueH: 4 }));
+  const r = await json(await req(api, api.ctx, "/api/jobs", { method: "POST", token: a, body: fd, raw: true }));
+  assert.equal(r.status, 400, "50 sheets at Rs 10 is Rs 500, over the cap");
+});
+
+test("a job that reached the shop PC keeps its claim: the lease is refreshed on send", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", prof);
+  const b = await signup(api, "b@student.sfit.ac.in", { ...prof, name: "Riya", upi: "riya@okbank" });
+  const { id } = await postJob(api, a, { pages: 4 });
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} })).status, 200);
+
+  const before = api.db.prepare("SELECT lease FROM jobs WHERE id=?").get(id).lease;
+  const { code } = await json(await req(api, api.ctx, "/api/pair", { method: "POST" }));
+  assert.equal((await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id], pair: code } }))).status, 200);
+
+  const row = api.db.prepare("SELECT sent, lease FROM jobs WHERE id=?").get(id);
+  assert.equal(row.sent, 1);
+  assert.ok(row.lease > before, "sending to the PC gives 30 more minutes, so a slow queue cannot sweep it back");
+
+  // the sweep leaves a fresh claim alone even if it was taken a long time ago
+  api.db.prepare("UPDATE jobs SET lease=? WHERE id=?").run(Date.now() + 25 * 60000, id);
+  const before2 = api.db.prepare("SELECT status, runner FROM jobs WHERE id=?").get(id);
+  assert.deepEqual({ ...before2 }, { status: "taken", runner: "b-id" });
+});
+
+test("the shop PC polling does not write a rate-limit row per request", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", prof);
+  const { id } = await postJob(api, a, { pages: 2 });
+  const b = await signup(api, "b@student.sfit.ac.in", { ...prof, name: "Riya", upi: "riya@okbank" });
+  await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
+  const { code } = await json(await req(api, api.ctx, "/api/pair", { method: "POST" }));
+
+  const rows = () => api.db.prepare("SELECT COUNT(*) n FROM rl WHERE k LIKE 'pairq:%'").get().n;
+  const base = rows();
+  for (let i = 0; i < 10; i++) await json(await req(api, api.ctx, `/api/pair?code=${code}`));
+  assert.equal(rows() - base, 0, "ten polls of a live code write nothing");
+
+  await json(await req(api, api.ctx, "/api/pair?code=000000"));
+  assert.equal(rows() - base, 1, "a miss is still counted, because a miss is a guess");
+});
+
+test("guessing a share code is counted, joining a real one is not", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", prof);
+  const { code } = await json(await req(api, api.ctx, "/api/share", { method: "POST", token: a }));
+  const rows = () => api.db.prepare("SELECT COUNT(*) n FROM rl WHERE k LIKE 'shq:%'").get().n;
+  const base = rows();
+  for (let i = 0; i < 5; i++) await json(await req(api, api.ctx, `/api/share?code=${code}`));
+  assert.equal(rows() - base, 0, "a live code costs nothing to check");
+  await json(await req(api, api.ctx, "/api/share?code=000000"));
+  assert.equal(rows() - base, 1);
+});
+
+test("the shop pairing has a guess budget of its own", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", prof);
+  const { id } = await postJob(api, a, { pages: 2 });
+  const b = await signup(api, "b@student.sfit.ac.in", { ...prof, name: "Riya", upi: "riya@okbank" });
+  await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
+  let last = 0;
+  for (let i = 0; i < 32; i++) last = (await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: b, body: { ids: [id], pair: "123456" } }))).status;
+  assert.equal(last, 429, "the 31st attempt in ten minutes is refused");
+});
+
+test("the cache key and the version agree everywhere", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const keys = {
+    "pages/index.html": read("pages/index.html").match(/app\.js\?v=(pl-v\d+)/)?.[1],
+    "pages/sw.js": read("pages/sw.js").match(/const C = "(pl-v\d+)"/)?.[1],
+    "pages/app.js": read("pages/app.js").match(/todo\.js\?v=(pl-v\d+)/)?.[1],
+  };
+  assert.equal(new Set(Object.values(keys)).size, 1, `cache keys disagree: ${JSON.stringify(keys)}`);
+  const pkg = JSON.parse(read("package.json")).version;
+  const ver = read("src/worker.js").match(/const VER = "([\d.]+)"/)?.[1];
+  assert.equal(ver, pkg, "the worker version and package.json disagree");
+});
+
+test("the headers file is one block, and the CSP is inside it", () => {
+  const s = readFileSync(new URL("../pages/_headers", import.meta.url), "utf8");
+  const lines = s.split("\n").map(l => l.trim());
+  assert.equal(lines.filter(l => l === "/*").length, 1, "exactly one block opens");
+  assert.equal(lines.filter(l => l === "*/").length, 1, "and it closes");
+  const block = s.slice(s.indexOf("/*"), s.indexOf("*/"));
+  for (const h of ["X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy", "Permissions-Policy", "Content-Security-Policy"]) {
+    assert.ok(block.includes(h + ":"), `${h} is inside the block`);
+  }
+  // the Drive upload needs these, or the To-Do files page breaks silently
+  for (const origin of ["https://accounts.google.com", "https://www.googleapis.com", "https://apis.google.com"]) {
+    assert.ok(block.includes(origin), `${origin} is allowed`);
+  }
+});

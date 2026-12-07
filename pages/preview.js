@@ -7,7 +7,6 @@
 // running with access to the session token in localStorage.
 const CDN = {
   docx: { src: "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js", sri: "sha384-/cXAMbzovUIKbBERjPmR3SnPTh8siWr5lsvFYj1Uq4XP0yaJUZJmsh0YXyGv5P0y" },
-  sheet: { src: "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js", sri: "sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw" },
 };
 const pending = {};
 
@@ -30,7 +29,10 @@ export function kindOf(name) {
   if (e === "pdf") return "pdf";
   if (["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"].includes(e)) return "img";
   if (e === "docx") return "docx";
-  if (["xlsx", "xls", "ods", "csv", "tsv"].includes(e)) return "sheet";
+  // csv and tsv are text: parsed here in a dozen lines. xlsx/xls/ods need a spreadsheet engine, and the one
+  // cdnjs still serves is 0.18.5 — published prototype-pollution and ReDoS flaws, no newer build. Those files
+  // get the download card instead of a preview.
+  if (e === "csv" || e === "tsv") return "sheet";
   if (["txt", "md", "log", "json", "xml", "html", "htm", "css", "js"].includes(e)) return "text";
   return "none"; // pptx, legacy .doc, .rtf — no honest way to draw these in a browser
 }
@@ -42,7 +44,9 @@ function clean(html) {
   t.innerHTML = String(html);
   const walk = n => {
     for (const c of [...n.children]) {
-      if (!ALLOWED.has(c.tagName)) { c.replaceWith(...c.childNodes); continue }
+      // clean the children *first*, then unwrap: otherwise <section><img onerror=…></section> moves the img
+      // into the parent with its handler still on it
+      if (!ALLOWED.has(c.tagName)) { walk(c); c.replaceWith(...c.childNodes); continue }
       for (const a of [...c.attributes]) {
         const keep = a.name === "colspan" || a.name === "rowspan" || a.name === "alt";
         if (!keep) c.removeAttribute(a.name);
@@ -64,14 +68,13 @@ async function word(blob) {
   return box;
 }
 
-/* ---- Excel / CSV: one table per sheet, cell values as text ---- */
-function grid(ws, XLSX) {
-  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, blankrows: false, defval: "", raw: false });
+/* ---- CSV / TSV: one table, parsed here. No library, no CDN, no CVE. ---- */
+function grid(rows) {
   const table = document.createElement("table");
   const body = document.createElement("tbody");
-  rows.forEach((row, i) => {
+  rows.slice(0, 2000).forEach((row, i) => {
     const tr = document.createElement("tr");
-    for (const v of row) {
+    for (const v of row.slice(0, 100)) {
       const cell = document.createElement(i === 0 ? "th" : "td");
       cell.textContent = String(v ?? "");
       tr.appendChild(cell);
@@ -82,36 +85,29 @@ function grid(ws, XLSX) {
   return table;
 }
 
-async function sheet(blob) {
-  await load("sheet", CDN.sheet, () => !!window.XLSX);
-  const XLSX = window.XLSX;
-  const wb = XLSX.read(await blob.arrayBuffer(), { type: "array" });
-  const names = wb.SheetNames.filter(n => wb.Sheets[n]);
-  if (!names.length) throw new Error("This spreadsheet has no readable sheets.");
+// RFC 4180, the short version: quotes hold separators, "" is a literal quote, CRLF ends a row
+function parseCsv(text, sep) {
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++ } else q = false } else cell += c }
+    else if (c === '"') q = true;
+    else if (c === sep) { row.push(cell); cell = "" }
+    else if (c === "\n") { row.push(cell); rows.push(row); row = []; cell = "" }
+    else if (c !== "\r") cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row) }
+  return rows;
+}
 
+async function sheet(blob, name) {
+  const text = (await blob.text()).slice(0, 400000);
   const wrap = document.createElement("div");
   wrap.className = "xl";
   const body = document.createElement("div");
   body.className = "xlbody";
-  const show = i => {
-    body.replaceChildren(grid(wb.Sheets[names[i]], XLSX));
-    tabs && [...tabs.children].forEach((b, n) => b.classList.toggle("on", n === i));
-  };
-
-  let tabs = null;
-  if (names.length > 1) {
-    tabs = document.createElement("div");
-    tabs.className = "xltabs";
-    names.forEach((n, i) => {
-      const b = document.createElement("button");
-      b.type = "button"; b.className = "opt"; b.textContent = n;
-      b.onclick = () => show(i);
-      tabs.appendChild(b);
-    });
-    wrap.appendChild(tabs);
-  }
+  body.appendChild(grid(parseCsv(text, /\.tsv$/i.test(name || "") ? "\t" : ",")));
   wrap.appendChild(body);
-  show(0);
   return wrap;
 }
 
@@ -126,7 +122,7 @@ async function text(blob) {
 export async function render({ blob, name, url }) {
   switch (kindOf(name)) {
     case "docx": return word(blob);
-    case "sheet": return sheet(blob);
+    case "sheet": return sheet(blob, name);
     case "text": return text(blob);
     case "pdf": {
       const f = document.createElement("iframe");

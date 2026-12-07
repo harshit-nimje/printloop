@@ -2,6 +2,9 @@
 // Wired into src/worker.js with a 4-line hook (see PR description). Nothing here touches other tables
 // except `jobs` (when an automation posts a file to the class group) and `users` (to find the group).
 import { looks } from './sniff.js';
+import { createJob } from './jobs.js';
+import { pushEvent } from './push.js';
+import { pdfPages } from './pdf.js';
 
 // ── HOST: the only names that depend on how worker.js is set up. Verify with the grep commands in the PR. ──
 export const HOST = {
@@ -44,10 +47,11 @@ function cleanMeta(kind, m = {}) {
 const outItem = (r) => ({ id: r.id, kind: r.kind, title: r.title || '', body: r.body || '', due: r.due, done: r.done, meta: parse(r.meta), created: r.created, updated: r.updated });
 const outFile = (r) => ({ id: r.id, name: r.name, mime: r.mime, size: r.size, src: r.src, ref: r.src === 'kv' ? null : r.ref, created: r.created });
 
-const countPdfPages = (bytes) => {
-  if (bytes.byteLength > 8 * 1024 * 1024) return 1;
-  const m = new TextDecoder('latin1').decode(bytes).match(/\/Type\s*\/Page[^s]/g);
-  return Math.max(1, m ? m.length : 1);
+// the same shape worker.js uses: write first, then count, so two calls cannot both slip under the limit
+const limit = async (env, k, max, win) => {
+  const t = now();
+  await env.DB.prepare('INSERT INTO rl(k,ts) VALUES(?,?)').bind(k, t).run();
+  return ((await env.DB.prepare('SELECT COUNT(*) n FROM rl WHERE k=? AND ts>?').bind(k, t - win).first())?.n || 0) > max;
 };
 
 // ── router ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -199,20 +203,31 @@ async function postToGroup(env, user, m) {
   if (!bytes) throw new Error(f.src === 'gdrive' ? 'not-staged' : 'file-missing');
   const type = looks(bytes, f.name); // same check as a normal post, so the runner only gets printable files
   if (!type) throw new Error('type-not-printable');
-  const id = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
-  await kv.put(HOST.jobFileKey(id), bytes, { expirationTtl: HOST.jobTtl, metadata: { type } });
-  const pages = type === 'application/pdf' ? countPdfPages(bytes) : 1;
-  await db.prepare('INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
-    .bind(id, user.gid, user.id, f.name, pages, now() + 86400000, m.colour ? 1 : 0, m.two ? 1 : 0, m.copies || 1, m.note || '', HOST.jobOpen, 1, now()).run();
-  // tell open feeds, like worker.js does for a normal post; the job is saved either way
-  try { await env.HUB.get(env.HUB.idFromName('g:' + user.gid)).fetch('https://h/ping', { method: 'POST', body: JSON.stringify({ k: 'new', id, owner: user.id, actor: user.id }) }); } catch {}
-  return { jobId: id };
+  const pages = type === 'application/pdf' ? Math.max(1, pdfPages(new Uint8Array(bytes))) : 1;
+  // the same creator the feed uses, so an automation inherits every cap: Rs 200, forty an hour, ten active
+  const made = await createJob(env, user, {
+    gid: user.gid, name: f.name, pages, copies: m.copies || 1, colour: !!m.colour, two: !!m.two,
+    due: now() + 86400000, note: m.note || '', batch: null, type, buf: bytes, ttl: HOST.jobTtl, now: now(),
+    limit: (k, max, win) => limit(env, k, max, win),
+    // broadcast to the group *and* push, which is what worker.js's ping() does for a normal post
+    ping: (gid, ev) => {
+      try { env.HUB.get(env.HUB.idFromName('g:' + gid)).fetch('https://h/ping', { method: 'POST', body: JSON.stringify(ev) }); } catch { }
+      try { pushEvent(env, ev); } catch { }
+    },
+  });
+  if (made.error) throw new Error({ cap: 'over-cap', rate: 'rate', active: 'too-many' }[made.why] || made.error);
+  return { jobId: made.id };
 }
 
 export async function fireRule(env, user, r) {
   const db = HOST.db(env);
   const m = parse(r.meta);
-  const claim = await db.prepare("UPDATE todo_items SET done=1,updated=? WHERE id=? AND uid=? AND kind='rule' AND done=0").bind(now(), r.id, user.id).run();
+  // claim the row *without* finishing it: if this run is killed mid-post the print is not lost, and a second
+  // tick cannot post the same rule twice. The lease is two minutes, so a dead run is retried rather than stuck.
+  if (m.state === 'firing' && now() - (m.firingAt || 0) < 120000) return { ok: false, state: 'firing', error: 'in-flight' };
+  // a stale 'firing' (a run that died) is claimable again; a live one is not
+  const claim = await db.prepare("UPDATE todo_items SET meta=?,updated=? WHERE id=? AND uid=? AND kind='rule' AND done=0 AND (COALESCE(json_extract(meta,'$.state'),'wait')<>'firing' OR COALESCE(json_extract(meta,'$.firingAt'),0)<?)")
+    .bind(JSON.stringify({ ...m, state: 'firing', firingAt: now() }), now(), r.id, user.id, now() - 120000).run();
   if (!claim.meta?.changes) return { ok: false, state: m.state || 'sent', error: 'already-fired' };
   let state = 'sent', error = null, jobId = null;
   try {
@@ -223,8 +238,10 @@ export async function fireRule(env, user, r) {
     }
     if (state === 'sent') jobId = (await postToGroup(env, user, m)).jobId;
   } catch (e) { state = 'fail'; error = String(e.message || e).slice(0, 80); }
+  // done only once the attempt has finished, either way: a failed post must not retry every minute forever
   Object.assign(m, { state, err: error, jobId });
-  await db.prepare('UPDATE todo_items SET meta=?,updated=? WHERE id=?').bind(JSON.stringify(m), now(), r.id).run();
+  delete m.firingAt;
+  await db.prepare('UPDATE todo_items SET done=1,meta=?,updated=? WHERE id=?').bind(JSON.stringify(m), now(), r.id).run();
   return { ok: state === 'sent', state, error, jobId };
 }
 

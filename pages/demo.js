@@ -1,7 +1,9 @@
 // Demo mode: fake API + WebSocket in the browser. No server needed. Data resets on reload.
 // On when config.js API is still the placeholder, or URL has ?demo
 import { API, WSB, ITEMS, cost, bill, payers } from "./core.js";
-window.__demo = 1; try { localStorage.setItem("pl-token", "demo") } catch (_) { }
+// Nothing is written to storage: this used to set pl-token, so opening a ?demo link overwrote a real session
+// and silently signed the user out. app.js hands the demo a token in memory instead.
+window.__demo = 1;
 const H = 36e5, now = () => Date.now(), real = window.fetch.bind(window), RealWS = window.WebSocket;
 const ME = { id: "u1", email: "aarav@student.sfit.ac.in", name: "Aarav Mehta", upi: "aarav@okbank", branch: "EXTC", yr: "TE", sec: "B", gid: "TE-EXTC-B", batch: 2 };
 const members = { u1: "Aarav Mehta", u2: "Riya Shah", u3: "Kabir Nair", u4: "Sneha Iyer" };

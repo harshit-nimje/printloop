@@ -322,7 +322,7 @@ const BACK = svg("M15 5l-7 7 7 7", 20, 2);
 const CSS = `
 .tcat{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin-top:8px}
 .tcat i{width:8px;height:8px;border-radius:99px;background:var(--c);flex:none}.tcat em{margin-left:auto;font-style:normal;font-weight:500;letter-spacing:0;text-transform:none;font-variant-numeric:tabular-nums}
-.tcat .tclr{margin-left:auto;padding:2px 8px;border-radius:99px;background:none;border:1px solid var(--line);color:var(--muted);font:inherit;font-size:11px;letter-spacing:.02em;text-transform:none}.tcat .tclr:active{background:var(--chip);color:var(--ink)}
+.tcat .tclr{margin-left:2px;padding:2px 8px;border-radius:99px;background:none;border:1px solid var(--line);color:var(--muted);font:inherit;font-size:11px;letter-spacing:.02em;text-transform:none}.tcat .tclr:active{background:var(--chip);color:var(--ink)}
 .tg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .tc{display:flex;align-items:center;gap:10px;text-align:left;padding:10px;border-radius:14px;background:var(--surface);border:1px solid var(--line);transition:background .15s,border-color .15s}
 .tc:hover{border-color:color-mix(in srgb,var(--c) 40%,var(--line))}.tc:active{background:var(--chip)}
@@ -390,8 +390,8 @@ export function mount(root, { onPrint, toast, preview, onBack }) {
           h("span", { class: "cv" }, svg("M9 5l7 7-7 7", 16, 2))),
         r.length ? h("section", { class: "tsec", style: "--c:var(--muted)" },
           h("div", { class: "tcat" }, h("i"), "Recently used",
-            h("button", { class: "tclr", "data-act": "rclear", "aria-label": "Clear recently used tools" }, "Clear"),
-            h("em", null, String(r.length))),
+            h("em", null, String(r.length)),
+            h("button", { class: "tclr", "data-act": "rclear", "aria-label": "Clear recently used tools" }, "Clear")),
           h("div", { class: "tg" }, ...r.map(t => card(t, 1)))) : null,
         ...Object.entries(CATS).map(([c, [label, color]]) => sec(label, color, inCat(c))),
         h("div", { class: "tpriv" }, svg("M7 11V8a5 5 0 0110 0v3M6 11h12v9H6z", 14), "Files stay on this device. Nothing is uploaded.")),

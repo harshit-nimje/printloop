@@ -1,9 +1,11 @@
 // PrintLoop API v5.0: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
-import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP } from "../pages/core.js";
+import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP, STUN } from "../pages/core.js";
 import { handleTodo, runDueRules } from "./todo.js";
+import { createJob } from "./jobs.js";
+import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "5.5.0";
+const VER = "5.6.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -96,22 +98,6 @@ const SEES = "(j.batch IS NULL OR j.batch=? OR j.owner=? OR j.runner=?)";
 const admins = env => String(env.ADMINS || "").toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
 
 
-// count "/Type /Page" (not "/Pages") without turning the file into a string: ~0.65 ms per MB
-// limit: a page object the file no longer uses (an incremental update, an editor's leftover) still counts,
-// so this can read a little high. It never reads low, and the count only ever wins when it is above the app's.
-const pdfPages = b => {
-  let c = 0;
-  for (let i = b.indexOf(80); i > 0 && i < b.length - 5; i = b.indexOf(80, i + 1)) { // 80 = "P"
-    if (b[i + 1] !== 97 || b[i + 2] !== 103 || b[i + 3] !== 101 || b[i - 1] !== 47) continue; // "/Page"
-    // skip the gap, then reject a word: "/Pages", or the words "/Page to add a page" in a text stream
-    let k = i + 4; while (b[k] === 32 || b[k] === 10 || b[k] === 13) k++;
-    if (b[k] >= 65 && b[k] <= 122) continue;
-    let j = i - 2; while (b[j] === 32 || b[j] === 10 || b[j] === 13) j--;
-    if (b[j] === 101 && b[j - 1] === 112 && b[j - 2] === 121 && b[j - 3] === 84 && b[j - 4] === 47) c++;
-  }
-  return c;
-};
-
 // where to send the browser back to: only an origin we actually serve
 function safeReturn(req, env, url) {
   const allow = (env.ALLOW_ORIGIN || "*").split(",").map(s => s.trim()).filter(Boolean);
@@ -167,7 +153,7 @@ export default {
         // money, so only that part is rate limited — and a limited request gets STUN back, never a 429.
         // (A 429 here used to reach the browser as an empty iceServers list, which silently killed STUN and
         // made every cross-network transfer fail with "add a TURN key".)
-        const stun = ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:global.stun.twilio.com:3478", "stun:stun.nextcloud.com:443"].map(urls => ({ urls }));
+        const stun = STUN; // one list, in pages/core.js, so the page and the worker cannot disagree
         if (!(env.TURN_KEY_ID && env.TURN_KEY_TOKEN)) return J({ iceServers: stun, turn: false });
         if (await limit("ice:" + ip, 300, 3600000)) return J({ iceServers: stun, turn: false, limited: true });
         let iceServers = stun;
@@ -326,10 +312,14 @@ export default {
         return J({ error: "Try again" }, 503);
       }
       if (p === "/api/pair" && req.method === "GET") {
-        if (await limit("pairq:" + ip, 3000, 3600000)) return J({ error: "Too many requests." }, 429);
         const code = url.searchParams.get("code") || "";
         const d = /^\d{6}$/.test(code) ? await env.DB.prepare("SELECT exp FROM drops WHERE code=? AND exp>?").bind(code, now).first() : null;
-        if (!d) return J({ peers: 0, exp: 0 }); // unknown and expired look the same: no way to probe which codes exist
+        // only a miss is counted. The shop PC polls this every four seconds while it is open; charging each
+        // poll a D1 write is what put a whole day's write budget on one idle tab. A hit means a real pair.
+        if (!d) {
+          if (await limit("pairq:" + ip, 3000, 3600000)) return J({ error: "Too many requests." }, 429);
+          return J({ peers: 0, exp: 0 }); // unknown and expired look the same: no way to probe which codes exist
+        }
         let peers = 0; try { peers = +(await (await hub("d:" + code).fetch("https://h/count")).text()) || 0 } catch { }
         return J({ peers, exp: d.exp });
       }
@@ -366,9 +356,10 @@ export default {
         return J({ error: "Try again" }, 503);
       }
       if (p === "/api/share" && req.method === "GET") {
-        if (await limit("shq:" + ip, 3000, 3600000)) return J({ error: "Too many requests." }, 429);
         const c0 = url.searchParams.get("code") || "";
         const d = /^\d{6}$/.test(c0) ? await env.DB.prepare("SELECT code FROM shares WHERE code=? AND exp>? AND used<?").bind(c0, now, SHARE_JOINS).first() : null;
+        // a miss is a guess, and guessing is what the budget is for; a hit is somebody joining a room
+        if (!d && await limit("shq:" + ip, 120, 3600000)) return J({ error: "Too many tries. Wait a few minutes." }, 429);
         // one bit back: live or not. No expiry, no peer count, no hint about which codes exist beyond that,
         // and an unknown code answers exactly like a spent one.
         return J({ ok: !!d });
@@ -510,9 +501,7 @@ export default {
         return J({ since, rows });
       }
       if (p === "/api/jobs" && req.method === "POST") {
-        if (await limit("up:" + me.id, 40, 3600000)) return J({ error: "Slow down a little." }, 429);
         const f = await req.formData(), m = JSON.parse(f.get("meta") || "{}"), file = f.get("file");
-        if ((await env.DB.prepare("SELECT COUNT(*) n FROM jobs WHERE owner=? AND status IN ('open','taken','printed')").bind(me.id).first()).n >= 10) return J({ error: "Too many active jobs" }, 429);
         const id = rnd(6), due = now + Math.min(72, Math.max(1, +m.dueH || 4)) * 36e5;
         // for the whole class (no batch) or for your own batch only
         const batch = m.batch == null || m.batch === "" ? null : batchOf(m.batch);
@@ -541,13 +530,18 @@ export default {
         // inside compressed object streams aren't seen; above that we keep the app's count. Upgrade: count in the app and sign it.
         const real = type === "application/pdf" && buf.byteLength <= 8 << 20 ? pdfPages(new Uint8Array(buf)) : 0;
         const pages = Math.min(500, Math.max(1, m.pages | 0, real)), copies = Math.min(50, Math.max(1, m.copies | 0));
-        await env.FILES.put("f:" + id, buf, { expirationTtl: ttl(due, now), metadata: { type } });
-        await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created,batch) VALUES(?,?,?,?,?,?,?,?,?,?,'open',1,?,?)").bind(id, gid, me.id, name, pages, due, m.colour ? 1 : 0, m.two ? 1 : 0, copies, String(m.note || "").slice(0, 120), now, batch).run();
+        // every cap a print has — the Rs 200 one, the hourly one, ten active — lives in createJob, so the
+        // To-Do automations get exactly the same rules instead of none
+        const made = await createJob(env, me, {
+          id, gid, name, pages, copies, colour: !!m.colour, two: !!m.two, due,
+          note: String(m.note || ""), batch, type, buf, ttl: ttl(due, now), now, limit, ping,
+        });
+        if (made.error) return J({ error: made.error }, made.status);
         await attachRun(env, gid, id, m, now, batch);
-        ping(gid, { k: "new", id, owner: me.id, actor: me.id, b: batch });
         return J({ id });
       }
       if (p === "/api/drops" && req.method === "POST") {
+        if (await limit("drops:" + me.id, 30, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
         const body = await req.json().catch(() => ({})), pair = body.pair ?? null, ids = (body.ids || []).slice(0, 25);
         if (!ids.length) return J({ error: "No jobs in your run" }, 400);
         const rs = (await env.DB.prepare(`SELECT id,owner,file,batch FROM jobs WHERE gid=? AND runner=? AND status='taken' AND id IN (${ids.map(() => "?").join(",")})`).bind(gid, me.id, ...ids).all()).results;
@@ -564,7 +558,10 @@ export default {
             return J({ error: "That PC code expired or belongs to another runner. Look at the PC screen for the current code." }, 409);
           code = String(pair);
         }
-        for (const r of rs) { await env.DB.prepare("UPDATE jobs SET sent=1 WHERE id=?").bind(r.id).run(); ping(gid, { k: "printing", id: r.id, owner: r.owner, file: r.file, actor: me.id, b: r.batch }) }
+        // the claim is a 30-minute loan, but the file is at the shop PC now: refresh it from this moment, or a
+        // slow xerox queue sweeps the job back into the feed while it is already printed
+        const lease = now + LEASE_TAKE;
+        for (const r of rs) { await env.DB.prepare("UPDATE jobs SET sent=1, lease=? WHERE id=?").bind(lease, r.id).run(); ping(gid, { k: "printing", id: r.id, owner: r.owner, file: r.file, actor: me.id, b: r.batch }) }
         return J({ code, exp });
       }
       // file bytes: owner, runner, or any classmate (so the file can be previewed before it is accepted)

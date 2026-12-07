@@ -1,11 +1,20 @@
-# Cloudflare Pages headers. These four cannot break anything; the CSP needs one browser check first.
+# Cloudflare Pages headers.
 # camera=(self): the phone scans the shop PC's QR. camera=() here silently blocked the prompt on every browser.
+#
+# Content-Security-Policy. The session token is in localStorage, so a CSP is the backstop against a script
+# injection reaching it. What it has to allow, and why:
+#   cdnjs                    mammoth (Word preview) and pdf-lib (tools), each pinned with an SRI hash
+#   accounts.google.com      the Drive connect popup (script + frame) and the token endpoint
+#   apis.google.com          the Drive picker's own loader
+#   docs.google.com          the picker's iframe
+#   www.googleapis.com       the Drive upload calls from pages/todo.js
+#   blob:                    PDF and image previews are blob URLs
+# If the site comes up blank after a change here, comment the Content-Security-Policy line out, load the site,
+# and read the console: a blocked origin is named there.
 /*
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(self), microphone=(), geolocation=()
-
-# Content-Security-Policy — enable after loading the site once and checking the console is empty.
-# It allows the two CDN hosts (mammoth, SheetJS, pdf-lib), Google Fonts, blob: previews, and the API.
-#   Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://printloop-api.harshitnimje08.workers.dev wss://printloop-api.harshitnimje08.workers.dev; frame-src blob:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://printloop-api.harshitnimje08.workers.dev wss://printloop-api.harshitnimje08.workers.dev https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com; frame-src blob: https://accounts.google.com https://content.googleapis.com https://docs.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'
+*/

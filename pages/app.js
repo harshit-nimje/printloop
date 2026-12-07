@@ -12,7 +12,8 @@ const OPEN = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none
 
 let token = "", me = null, group = null, members = {}, jobs = [], cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
 const pend = {};
-try { token = localStorage.getItem("pl-token") || "" } catch (_) { }
+// demo.js is imported above, so __demo is already set here: a demo session lives in memory, never in storage
+try { token = (window.__demo ? "demo" : localStorage.getItem("pl-token")) || "" } catch (_) { }
 
 const nm = id => members[id] || "Someone";
 const col = id => { let x = 0; for (const c of String(id)) x = (x * 31 + c.charCodeAt(0)) % 360; return `hsl(${x} 55% 45%)` };
@@ -84,7 +85,7 @@ const authProfile = () => authShow([
   h("h2", { style: "font-size:28px;font-weight:600" }, "About you"),
   h("div", { class: "sub" }, "This puts you in your class group."),
   h("input", { type: "text", id: "pn", placeholder: "Full name", maxlength: "40", value: pf.name || "" }),
-  h("input", { type: "text", id: "pu", placeholder: "UPI ID (name@bank)", autocapitalize: "off", value: pf.upi || "" }),
+  h("input", { type: "text", id: "pu", placeholder: "UPI ID (name@bank)", "aria-label": "UPI ID", autocapitalize: "off", value: pf.upi || "" }),
   h("div", { class: "lbl" }, "Branch"), chipRowV("branch", cfg.branches, pf.branch),
   h("div", { class: "lbl" }, "Year"), chipRowV("yr", cfg.years, pf.yr),
   h("div", { class: "lbl" }, "Division"), chipRowV("sec", cfg.divs, pf.sec),
@@ -469,8 +470,8 @@ function profileV(d) {
       h("div", { class: "pstat" }, h("b", null, String(st.pagesCarried)), h("span", null, "pages carried")),
       h("div", { class: "pstat" }, h("b", null, "Rs " + (st.spent || 0)), h("span", null, "spent")))) : null,
     h("div", { class: "pcard" }, h("h3", null, "Name and UPI"),
-      h("input", { type: "text", id: "pfn", value: me.name || "", maxlength: "40", placeholder: "Full name" }),
-      h("input", { type: "text", id: "pfu", value: me.upi || "", autocapitalize: "off", placeholder: "UPI ID (name@bank)" }),
+      h("input", { type: "text", id: "pfn", value: me.name || "", maxlength: "40", "aria-label": "Full name", placeholder: "Full name" }),
+      h("input", { type: "text", id: "pfu", value: me.upi || "", "aria-label": "UPI ID", autocapitalize: "off", placeholder: "UPI ID (name@bank)" }),
       h("button", { class: "big", style: "margin-top:2px", "data-act": "saveprofile" }, "Save")),
     h("button", { class: "big ghost", "data-act": "logout" }, "Sign out"),
     // the version the server is actually running, not one written into the page: they used to disagree
@@ -639,7 +640,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v59"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v62"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -981,9 +982,12 @@ document.addEventListener("click", async e => {
   if (a === "sendorder") return orderSheet();
   if (a === "sendorder2") {
     const m = shopMod; if (!m) return;
+    if (t.disabled) return;          // a slow network must not post the cart twice
+    t.disabled = true;
     const fd = new FormData();
     fd.append("meta", JSON.stringify({ kind: "order", items: m.getCart().map(i => ({ id: i.id, qty: i.qty })), dueH: 4 }));
     const d = await run(() => api("/api/jobs", { method: "POST", body: fd }));
+    t.disabled = false;              // still open on failure, so the tap can be repeated
     if (!d) return;
     m.clear(); close(); await refresh(); askPush(); return toast(`Sent to the group \u00b7 Rs ${d.amt}`);
   }
