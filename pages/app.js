@@ -10,7 +10,7 @@ const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none
 const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z" }), h("circle", { cx: 12, cy: 12, r: 3 }));
 const OPEN = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M14 4h6v6M20 4l-9 9M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4" }));
 
-let token = "", me = null, group = null, members = {}, jobs = [], cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
+let token = "", me = null, group = null, members = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
 const pend = {};
 // demo.js is imported above, so __demo is already set here: a demo session lives in memory, never in storage
 try { token = (window.__demo ? "demo" : localStorage.getItem("pl-token")) || "" } catch (_) { }
@@ -106,7 +106,7 @@ function logout() {
 async function boot() {
   cfg = cfg || await api("/api/config"); setLimits(cfg.limits); let d;
   try { d = await api("/api/state") } catch (e) { if (/profile/i.test(e.message)) { pf = {}; authProfile(); return true } throw e }
-  me = d.me; group = d.group; members = d.members; jobs = d.jobs; runs = d.runs || [];
+  me = d.me; group = d.group; members = d.members; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || [];
   authEl.classList.remove("on"); sync(); connect(); askPush(true);
   // a QR from another device: open Share with the code already typed, then drop it from the URL. The key rides
   // in the fragment too, so a scanned link is end to end — a fragment is never sent to the server.
@@ -144,7 +144,7 @@ async function refresh() {
   const s = ++seq; if (ctl) ctl.abort(); ctl = new AbortController();
   const d = await run(() => api("/api/state", { signal: ctl.signal }), 0, true);
   if (!d || s < applied) return;
-  applied = s; me = d.me; group = d.group; members = d.members; jobs = d.jobs; runs = d.runs || []; sync();
+  applied = s; me = d.me; group = d.group; members = d.members; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || []; sync();
 }
 const kick = () => { clearTimeout(rt); rt = setTimeout(refresh, 260) };
 async function connect() {
@@ -311,6 +311,7 @@ function syncFeed() {
   if (quiet.length) items.push({ k: "s:stale", v: h("details", { class: "cmp" },
     h("summary", null, h("span", null, "Overdue"), h("em", null, String(quiet.length))),
     h("div", { class: "cmpl" }, ...quiet.sort((a, b) => a.due - b.due).map(j => cardV(j)))) });
+  if (cut) items.push({ k: "s:cut", v: h("div", { class: "sep" }, "Showing the first 300 prints") });
   if (!items.length) items.push({ k: "s:empty", v: h("div", { class: "empty" }, h("div", null, "No prints queued."), h("div", null, "Add one.")) });
   list(feedEl, items);
 }

@@ -25,10 +25,13 @@ export const ITEMS = [
   { id: "index", name: "Index Page", price: 1, hue: "#0C8599", img: "" },
 ];
 
+// amt on a live row is a cart price; on a paid row it is the settled total, unless the row is a shop order
+const isShop = j => !!j.amt && (j.status !== "paid" || j.file === "Shop order");
 // what one person owes the runner: owner = print + extra copies + runner fee, +1 classmate = xerox copies only
 export const bill = (j, u) => {
-  // a shop order has one price for the whole cart, so it is one line — never pages × rate
-  if (j.amt) return { ls: [{ t: "Shop order", d: "", a: j.amt }], total: j.amt };
+  // a shop order has one price for the whole cart, so it is one line — never pages × rate.
+  // `amt` also holds the settled total of a paid print, which must not take this branch
+  if (isShop(j)) return { ls: [{ t: "Shop order", d: "", a: j.amt }], total: j.amt };
   // carrying the job means you hand the xerox the money for your own copies: nobody owes anybody here.
   // Same line covers carrying your own print — there is no one to pay.
   if (u === j.runner) return { ls: [], total: 0 };
@@ -38,7 +41,7 @@ export const bill = (j, u) => {
   if (o) ls.push({ t: "Runner fee", d: "", a: L.FEE });
   return { ls, total: ls.reduce((s, l) => s + l.a, 0) };
 };
-export const cost = j => j.amt ?? payers(j).reduce((s, u) => s + bill(j, u).total, 0);
+export const cost = j => isShop(j) ? j.amt : payers(j).reduce((s, u) => s + bill(j, u).total, 0);
 const M = 60000;
 export const due = (j, now = Date.now()) => { const d = j.due - now; if (d < 0) return ["Overdue", "urgent"]; if (d < 60 * M) return ["Due in " + Math.max(1, Math.round(d / M)) + "m", "urgent"]; if (d < 864e5) return ["Due in " + Math.round(d / 36e5) + "h", "due"]; if (d < 2 * 864e5) return ["Due tomorrow", "due"]; return ["Due in " + Math.round(d / 864e5) + "d", "due"] };
 // minutes left on a runner's claim, or null when the job is not on a clock

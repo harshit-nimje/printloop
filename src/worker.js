@@ -16,6 +16,9 @@ const ttl = (due, now) => Math.ceil((due + KEEP - now) / 1000) + 3600;
 // a claim is a loan, not a deed: the runner has this long to finish, and after that the job goes back
 // to the group instead of sitting locked forever
 const LEASE_TAKE = 30 * 60000;
+// once the file is at the shop PC the clock is the xerox queue, not the runner's reaction time: a job swept
+// while it is already on paper loses both the print and the money owed for it
+const LEASE_SEND = 60 * 60000;
 const OVER = `That would put the print over the Rs ${CAP} a runner can front`;
 const SESSION = 90 * 864e5; // one length for both sign-in doors
 // how many times a receiver may open the same share code: one link that drops is not the end of the code,
@@ -471,9 +474,11 @@ export default {
         if (maySweep(env)) try { await sweep(env, now, ctx) } catch (e) { console.error("sweep", e && e.message) }
         const g = await env.DB.prepare("SELECT * FROM groups WHERE id=?").bind(gid).first();
         const ms = await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all();
-        const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND (j.status!='paid' OR j.owner=? OR j.runner=?) AND ${SEES} ORDER BY j.due LIMIT 300`).bind(gid, now - 7 * 864e5, me.id, me.id, me.batch || 0, me.id, me.id).all();
+        const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND (j.status!='paid' OR j.owner=? OR j.runner=?) AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, me.id, me.id, me.batch || 0, me.id, me.id).all();
+        // one row over the cap says the feed was cut, without a second COUNT: a silent cut looks like prints never posted
+        const truncated = js.results.length > 300;
         // a finished run is only worth showing for a day; the row stays for the leaderboard
-        const live = js.results.map(r => pj(r, me.id)).filter(j => j.status !== "paid" || (j.done || j.created || 0) > now - 864e5);
+        const live = js.results.slice(0, 300).map(r => pj(r, me.id)).filter(j => j.status !== "paid" || (j.done || j.created || 0) > now - 864e5);
         // announced runs: anyone can attach a print until the runner taps Start
         let runs = [];
         try {
@@ -481,7 +486,7 @@ export default {
           const att = rs.length ? (await env.DB.prepare("SELECT * FROM jobs WHERE gid=? AND run_id IS NOT NULL AND status='open'").bind(gid).all()).results : [];
           runs = rs.map(r => { const mine = att.filter(j => j.run_id === r.id); return { id: r.id, runner: r.runner, starts: r.starts, note: r.note || "", n: mine.length, sum: mine.reduce((t, j) => t + cost(j), 0) } });
         } catch (e) { console.error("runs", e && e.message) } // database older than v2.5
-        return J({ ver: VER, me: meOut(me), needsBatch: !me.batch, group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), jobs: live, runs });
+        return J({ ver: VER, me: meOut(me), needsBatch: !me.batch, group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), jobs: live, runs, truncated });
       }
       // one row per classmate, over the last 30 days. Aggregated here because /api/state deliberately
       // hides other people's finished jobs — a leaderboard built from it would be wrong.
@@ -562,7 +567,7 @@ export default {
         }
         // the claim is a 30-minute loan, but the file is at the shop PC now: refresh it from this moment, or a
         // slow xerox queue sweeps the job back into the feed while it is already printed
-        const lease = now + LEASE_TAKE;
+        const lease = now + LEASE_SEND;
         for (const r of rs) { await env.DB.prepare("UPDATE jobs SET sent=1, lease=? WHERE id=?").bind(lease, r.id).run(); ping(gid, { k: "printing", id: r.id, owner: r.owner, file: r.file, actor: me.id, b: r.batch }) }
         return J({ code, exp });
       }
