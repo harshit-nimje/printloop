@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.3-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-97%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.4-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-98%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,22 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.4
+
+**The To-Do room, three tabs instead of five.** Tasks, Remind, and Files — Notes is retired (its rows stay in
+the database, nothing reads them, nothing was deleted) and Automations moved to the top of Files, where the
+files they post from already live. The merged page reads: automations, then the Drive card and drop zone, then
+the list. The Google Drive upload path from #35 is untouched.
+
+**And it looks like it belongs to the app now.** Hairlines instead of stacked shadows, one easing curve shared
+with Share, a section header with a live count, automation cards that state WHEN and THEN in two lines, and a
+quieter empty state. The sliding tab indicator is placed by `left`/`width` so it lands inside the bar at any
+width — `.wrap`'s `margin:0 auto` was outranking `.td-tabs` and stretching the bar full-bleed.
+
+**The progress ring had never rendered.** `document.createElement('svg')` returns an HTMLUnknownElement, not an
+SVG element: it lays out at 0×0 and draws nothing, so the ring beside "Your room" has been invisible since it
+was written. It is built with `createElementNS` now.
 
 ## What's new in 5.3
 
