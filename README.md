@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.6-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-113%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.7-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-114%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,21 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.7
+
+**Notifications can actually be turned on now.** The only non-silent prompt used to fire after sending a shop
+order, so a student who never ordered from the shop PC was never asked — the feature looked broken because
+nobody had said yes. Profile has a Notifications card with the real state (On / Off / Blocked / Add to Home
+Screen), posting a print asks once right after it lands, and the server still stays silent when no VAPID keys
+are set.
+
+**The iPhone case is explained instead of failing.** iOS delivers Web Push only to an app added to the Home
+Screen, so a Safari tab cannot be asked at all — asking there burns the one prompt the student would have seen.
+On iOS the card says "Add to Home Screen" with the two taps, and `askPush()` refuses to run from a Safari tab.
+
+**To-Do automations push like any other print.** They went through `createJob()` from 5.6, which calls the same
+`ping()` as a normal post — that path broadcasts to the group *and* sends the push.
 
 ## What's new in 5.6
 

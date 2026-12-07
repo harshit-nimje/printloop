@@ -1,5 +1,5 @@
 import { startScan } from "./scan.js";
-import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind, left, stale, goneAt } from "./core.js";
+import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind, left, stale, goneAt, pushState } from "./core.js";
 import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
 
@@ -176,21 +176,35 @@ let pushBusy = 0;
 // silent = a returning visit, so never prompt. A prompt only ever follows a tap the student just made,
 // because a prompt on page load is the fastest way to get a permanent block.
 async function askPush(silent) {
-  if (!cfg?.push || !("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return;
-  if (Notification.permission === "denied") return;
+  if (!cfg?.push || !("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return false;
+  // iOS only delivers push to an app on the Home Screen: asking from a Safari tab throws and burns the one
+  // prompt the student would have seen, so the profile row explains the install instead
+  if (isIOS() && !isStandalone()) return false;
+  if (Notification.permission === "denied") return false;
   if (Notification.permission === "default") {
     if (silent || pushBusy) return;
     pushBusy = 1;
     const p = await new Promise(r => { try { Notification.requestPermission().then(r, () => r("denied")) } catch (_) { r("denied") } });
     pushBusy = 0;
-    if (p !== "granted") return;
+    if (p !== "granted") return false;
   }
   try {
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64Bytes(cfg.push) });
     await api("/api/push/sub", { method: "POST", json: sub.toJSON() });
-  } catch (_) { } // a refused permission or an offline moment is not worth a toast
+    return true;
+  } catch (_) { return false } // a refused permission or an offline moment is not worth a toast
 }
+
+// iOS in a Safari tab cannot be asked at all, and "installed" is only true when launched from the icon
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isStandalone = () => window.matchMedia?.("(display-mode: standalone)")?.matches === true || navigator.standalone === true;
+const pushNow = () => pushState({
+  configured: !!cfg?.push,
+  supported: "serviceWorker" in navigator && "PushManager" in window && "Notification" in window,
+  ios: isIOS(), standalone: isStandalone(),
+  permission: typeof Notification === "undefined" ? "denied" : Notification.permission,
+});
 
 /* ---------- feed ---------- */
 function tlV(j) {
@@ -431,6 +445,24 @@ function runNewSheet() {
   ]);
 }
 /* ---------- profile: a page, opened from the avatar ---------- */
+// The one place notifications can always be turned on. Before this, the only non-silent ask happened after
+// sending a shop order, so a student who never ordered was never asked at all.
+const PUSH_ROW = {
+  on: ["On", "Prints, acceptances and payments arrive on this device."],
+  ask: ["Off", "Hear when someone accepts your print, when it is printed, and when you are paid."],
+  blocked: ["Blocked", "Notifications are blocked for this site. Allow them in your browser\u2019s site settings, then reload."],
+  "ios-install": ["Add to Home Screen", "iPhone only delivers notifications to an installed app. Tap Share, then Add to Home Screen, and open PrintLoop from that icon."],
+  unsupported: ["Not available", "This browser cannot receive notifications."],
+};
+function pushCard() {
+  const st = pushNow();
+  if (st === "off") return null;                 // no VAPID secrets on the server: the feature does not exist yet
+  const [label, text] = PUSH_ROW[st];
+  return h("div", { class: "pcard" }, h("h3", null, "Notifications"),
+    h("div", { class: "prow" }, h("span", null, "Status"), h("b", null, label)),
+    h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" }, text),
+    st === "ask" ? h("button", { class: "big", style: "margin-top:12px", "data-act": "pushon" }, "Turn on notifications") : null);
+}
 let profD = null, cf = {};
 const chipCf = (k, arr, cur) => h("div", { class: "opts" }, ...arr.map(v =>
   h("button", { class: "opt" + (cur === v ? " on" : ""), "data-act": "cf", "data-k": k, "data-v": v }, String(v))));
@@ -469,6 +501,7 @@ function profileV(d) {
       h("div", { class: "pstat" }, h("b", null, String(st.carried)), h("span", null, "runs carried")),
       h("div", { class: "pstat" }, h("b", null, String(st.pagesCarried)), h("span", null, "pages carried")),
       h("div", { class: "pstat" }, h("b", null, "Rs " + (st.spent || 0)), h("span", null, "spent")))) : null,
+    pushCard(),
     h("div", { class: "pcard" }, h("h3", null, "Name and UPI"),
       h("input", { type: "text", id: "pfn", value: me.name || "", maxlength: "40", "aria-label": "Full name", placeholder: "Full name" }),
       h("input", { type: "text", id: "pfu", value: me.upi || "", "aria-label": "UPI ID", autocapitalize: "off", placeholder: "UPI ID (name@bank)" }),
@@ -640,7 +673,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v62"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v63"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -974,6 +1007,12 @@ document.addEventListener("click", async e => {
     return d ? run(boot) : null;
   }
   if (a === "me") return setPage("profile");
+  if (a === "pushon") {
+    t.disabled = true;
+    const ok = await askPush();
+    profD = null; await renderProfile();          // re-read, so the row shows the new state
+    return toast(ok ? "Notifications on" : "Notifications were not allowed");
+  }
   if (a === "board") return openBoard();
   if (a === "saveupi") { const d = await run(() => api("/api/profile", { method: "PUT", json: { ...me, upi: $("#mu").value } })); if (d) { me = d.me; close(); toast("UPI ID saved") } return }
   if (a === "logout") return logout();
@@ -1059,7 +1098,10 @@ document.addEventListener("click", async e => {
     fd.append("file", draft.fileObj);
     const d = await run(() => api("/api/jobs", { method: "POST", body: fd }));
     if (!d) { draft.busy = false; return addSheet() }
-    close(); await refresh(); return toast("Posted to group");
+    close(); await refresh(); toast("Posted to group");
+    // the first thing they will want to hear about is this print being accepted: ask now, from a tap they made
+    if (pushNow() === "ask") askPush();
+    return;
   }
   if (a === "take") {
     const ids = [...picks]; close();
