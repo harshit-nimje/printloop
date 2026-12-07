@@ -112,3 +112,24 @@ export const fileIco = n => {
   return h("div", { class: "ico", style: `--c:${HUE[t]}` },
     h("svg", { width: 21, height: 21, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: ICON[t] })));
 };
+
+// pull a bottom sheet down to close it, like a native iOS sheet. Only from the top of its scroll and only
+// for a mostly vertical drag, so scrolling inside the sheet and swiping a chip row still work.
+export function swipeDown(el, close) {
+  let x0 = 0, y0 = null, t0 = 0, dy = 0, drag = false;
+  el.addEventListener("touchstart", e => { y0 = e.touches.length === 1 && el.scrollTop <= 0 ? e.touches[0].clientY : null; x0 = e.touches[0].clientX; t0 = e.timeStamp; dy = 0; drag = false }, { passive: true });
+  el.addEventListener("touchmove", e => {
+    if (y0 == null) return;
+    const t = e.touches[0]; dy = t.clientY - y0;
+    if (!drag && (dy <= 0 || Math.abs(t.clientX - x0) > dy)) { y0 = null; return } // an upward or sideways move is the sheet's own
+    drag = true; e.preventDefault();
+    el.style.transition = "none"; el.style.transform = `translateY(${Math.max(0, dy)}px)`;
+  }, { passive: false });
+  const end = e => {
+    y0 = null; if (!drag) return; drag = false;
+    el.style.transition = "transform .16s ease-out"; el.style.transform = ""; // .16s matches closeSheet; back up, or on down from where the finger let go
+    el.addEventListener("transitionend", () => { el.style.transition = "" }, { once: true });
+    if (e.type === "touchend" && (dy > 90 || dy / Math.max(1, e.timeStamp - t0) > 0.6)) close();
+  };
+  el.addEventListener("touchend", end); el.addEventListener("touchcancel", end);
+}

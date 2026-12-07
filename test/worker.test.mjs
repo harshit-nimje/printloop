@@ -465,17 +465,17 @@ test("a class is set once, and the roster overrules it", { skip }, async () => {
   assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: b, body: { name: "Riya", upi: "riya@okbank", branch: "EXTC", yr: "TE", sec: "B", batch: 2 } }))).status, 200);
 });
 
-test("an account that signs in with Google cannot be opened with an email code", { skip }, async () => {
+test("an account linked to Google also opens with an email code, and it is the same account", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
   api.db.prepare("UPDATE users SET google_sub='1234567890' WHERE email=?").run("a@student.sfit.ac.in");
   const o = await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email: "a@student.sfit.ac.in" } }));
-  assert.equal(o.status, 403, "no email is spent on an account that signs in with Google");
-  assert.match(o.error, /Google/);
-  // a code minted before the link still can't open it
-  api.db.prepare("INSERT INTO otps(email,hash,exp,created) VALUES(?,?,?,?)").run("a@student.sfit.ac.in", "x", Date.now() + 6e5, Date.now());
-  const v = await json(await req(api, api.ctx, "/api/verify", { method: "POST", body: { email: "a@student.sfit.ac.in", code: "123456" } }));
-  assert.equal(v.status, 400);
+  assert.equal(o.status, 200);
+  const v = await json(await req(api, api.ctx, "/api/verify", { method: "POST", body: { email: "a@student.sfit.ac.in", code: o.dev_code } }));
+  assert.equal(v.status, 200);
+  assert.equal(v.me.name, "Aarav");
+  assert.equal(api.db.prepare("SELECT COUNT(*) n FROM users").get().n, 1, "no second account");
+  assert.equal(api.db.prepare("SELECT google_sub FROM users").get().google_sub, "1234567890", "the Google link stays");
   assert.equal((await json(await req(api, api.ctx, "/api/state", { token: a }))).status, 200, "the session they already had still works");
 });
 

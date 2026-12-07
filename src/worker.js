@@ -154,7 +154,7 @@ export default {
       const wsTk = tk.startsWith("wt_");
       if (tk && (!wsTk || p.startsWith("/ws/"))) me = await env.DB.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.hash=? AND s.exp>?").bind(await sha(wsTk ? "ws:" + tk : tk), now).first();
 
-      if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", branches: BRANCHES, years: YEARS, divs: DIVS, batches: BATCHES, push: pushReady(env) ? env.VAPID_PUBLIC : null, limits: { RB, RC, XR, FEE, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
+      if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", google: env.GOOGLE_DRIVE_CLIENT_ID || env.GOOGLE_CLIENT_ID || null, branches: BRANCHES, years: YEARS, divs: DIVS, batches: BATCHES, push: pushReady(env) ? env.VAPID_PUBLIC : null, limits: { RB, RC, XR, FEE, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
       if (p === "/api/health") {
         const out = { ok: true, ver: VER, time: now };
         try { await env.DB.prepare("SELECT 1 x").first(); out.d1 = true } catch { out.d1 = false; out.ok = false }
@@ -255,8 +255,8 @@ export default {
         if (await limit("otp:" + ip, 300, 3600000)) return J({ error: "Too many codes from this network. Try later." }, 429, { "retry-after": "600" });
         // only addresses we already know get an email: made-up names on the college domain would
         // otherwise burn the senders' daily quota and the Gmail sender's reputation
-        let known = await env.DB.prepare("SELECT google_sub FROM users WHERE email=?").bind(e).first();
-        if (known?.google_sub) return J({ error: "This account signs in with Google. Use the college Google sign-in." }, 403);
+        // a Google-linked account can use a code too: the code proves the inbox, and that is one account, two doors
+        let known = await env.DB.prepare("SELECT 1 x FROM users WHERE email=?").bind(e).first();
         if (!known) try { known = await env.DB.prepare("SELECT 1 x FROM roster WHERE email=?").bind(e).first() } catch { } // database older than v2.4
         if (!known) return J({ error: "Email codes are for students already signed up. Use the college Google sign-in, or ask your class admin to add you." }, 403);
         const c = await env.DB.prepare("SELECT COUNT(*) n FROM otps WHERE email=? AND created>?").bind(e, now - 600000).first();
@@ -277,9 +277,6 @@ export default {
         await env.DB.prepare("DELETE FROM otps WHERE email=?").bind(e).run();
         await env.DB.prepare("INSERT OR IGNORE INTO users(id,email,created) VALUES(?,?,?)").bind(rnd(8), e, now).run();
         const u = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(e).first();
-        // the Google path refuses a recycled address that is already linked; this door has to agree,
-        // or the same takeover works by email code instead
-        if (u.google_sub) return J({ error: "This account signs in with Google. Use the college Google sign-in." }, 403);
         const t = rnd(32);
         await env.DB.prepare("INSERT INTO sessions(hash,uid,exp) VALUES(?,?,?)").bind(await sha(t), u.id, now + SESSION).run();
         return J({ token: t, me: meOut(u), needsProfile: !u.name || !u.gid, needsBatch: !u.batch });

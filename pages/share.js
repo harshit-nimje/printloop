@@ -336,7 +336,10 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
         offer().catch(() => { if (!startRelay()) say("Couldn\u2019t open the link \u00b7 try again", { tone: "warn" }) }).finally(() => { linking = false });
       } else { try { ws?.send(JSON.stringify({ t: "k", via: keySrc === "link" ? "link" : "none" })) } catch (_) { } say("Sender found \u00b7 linking\u2026") }
     }
-    else if (m.t === "sdp" && role === "r" && !relay && !pumping) answer(m.d).catch(() => say("Couldn\u2019t open the link \u00b7 ask for a new code", { tone: "warn" }));
+    // the sender's half: without the receiver's answer its connection can never come up, and every share fell to the relay
+    else if (m.t === "sdp" && role === "s") { if (pc && !relay && m.d?.type === "answer") try { await pc.setRemoteDescription(m.d) } catch (_) { } }
+    // awaited, so the sender's ICE candidates queued behind it find a connection that has the offer
+    else if (m.t === "sdp" && role === "r" && !relay && !pumping) await answer(m.d, m.r).catch(() => say("Couldn\u2019t open the link \u00b7 ask for a new code", { tone: "warn" }));
     else if (m.t === "ice" && pc) { try { await pc.addIceCandidate(m.c || null) } catch (_) { } }
     else if (m.t === "relay") {
       relay = true; clearTimeout(relayT); phase = "live";
@@ -379,7 +382,7 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
     const p = pc; if (!p) return;
     try {
       await p.setLocalDescription(await p.createOffer({ iceRestart: true }));
-      if (ws?.readyState === 1) ws.send(JSON.stringify({ t: "sdp", d: p.localDescription }));
+      if (ws?.readyState === 1) ws.send(JSON.stringify({ t: "sdp", d: p.localDescription, r: 1 }));
     } catch (_) { if (!startRelay()) say("Couldn\u2019t restart the link", { tone: "warn" }) }
   }
 
@@ -448,8 +451,9 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
     phase = "wait"; msg = "Waiting for the sender to connect\u2026"; draw(); room("r");
   }
 
-  async function answer(d) {
-    const p = await rtc();
+  async function answer(d, restart) {
+    // an ICE restart renegotiates the connection that exists; a fresh offer gets a fresh connection
+    const p = restart && pc && pc.signalingState !== "closed" ? pc : await rtc();
     p.ondatachannel = ev => {
       if (relay) { try { ev.channel.close() } catch (_) { } return }
       dc = ev.channel; dc.binaryType = "arraybuffer"; dc.bufferedAmountLowThreshold = HIGH;

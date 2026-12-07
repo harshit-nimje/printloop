@@ -1,6 +1,6 @@
 import { startScan } from "./scan.js";
 import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind, left, stale, goneAt } from "./core.js";
-import { h, mount, mountAll, list, fileIco } from "./ui.js";
+import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
 
 const $ = s => document.querySelector(s);
@@ -380,6 +380,7 @@ function close() {
 }
 sh.addEventListener("close", () => { stopScan(); clearInterval(timer); sh.classList.remove("closing"); popLayer("sheet") }); // covers Esc and a backdrop tap
 sh.addEventListener("click", e => { if (e.target === sh) close() });
+swipeDown(sh, close);
 
 function addSheet() {
   const d = draft;
@@ -638,7 +639,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v50"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v59"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;

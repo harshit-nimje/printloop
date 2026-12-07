@@ -1,6 +1,8 @@
 // To-Do room: tasks · reminders · files · notes · automations. Self-contained ES module, no build step.
 // The dock's To-Do tab is this page: app.js imports it on first tap and calls mount() once, show() each visit.
 
+import { swipeDown } from './ui.js';
+
 // ── HOST: the only things this file needs from the rest of the app. Verify with the grep commands in the PR. ──
 const HOST = {
   api: () => String(window.PL_API || window.API || window.CONFIG?.API || window.PL?.API || '').replace(/\/$/, ''),
@@ -107,6 +109,72 @@ const Remote = {
   async blob(f) { const r = await fetch(`${HOST.api()}/api/todo/files/${f.id}/raw`, { headers: { authorization: 'Bearer ' + HOST.token() } }); if (!r.ok) throw new Error('Couldn’t open that file'); return r.blob(); },
 };
 const BE = LOCAL ? Local : Remote;
+Remote.gdrive = (b) => call('POST', '/files/gdrive', b);
+Remote.stage = async (id, blob, until) => {
+  const r = await fetch(`${HOST.api()}/api/todo/files/${id}/stage?until=${until}`, { method: 'POST', headers: { authorization: 'Bearer ' + HOST.token() }, body: blob });
+  if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || r.status), { status: r.status });
+};
+
+// ── Google Drive: uploads go to the student's own Drive, not our storage ───────────────────────────────────────
+// The token lives only in this tab (drive.file: PrintLoop sees only the files it made). Nothing is stored on the server,
+// so connecting needs a tap, and again after the token's hour is up.
+const GDA = 'https://www.googleapis.com/drive/v3/files', GDU = 'https://www.googleapis.com/upload/drive/v3/files';
+const GD = {
+  tok: '', exp: 0, cid: undefined,
+  ready: () => !!GD.tok && Date.now() < GD.exp - 60000,
+  async client() {
+    if (GD.cid === undefined) GD.cid = HOST.google().clientId || (await fetch(HOST.api() + '/api/config').then((r) => r.json()).catch(() => ({}))).google || '';
+    return GD.cid;
+  },
+  async connect() { // call from a tap: it opens Google's window
+    const id = await GD.client();
+    if (!id) throw new Error('Google Drive isn’t set up on this server yet');
+    await loadScript('https://accounts.google.com/gsi/client');
+    const r = await new Promise((res, rej) => google.accounts.oauth2.initTokenClient({
+      client_id: id, scope: 'https://www.googleapis.com/auth/drive.file', callback: res,
+      error_callback: (e) => rej(new Error(e?.type === 'popup_failed_to_open' ? 'Allow pop-ups to connect Google Drive' : 'Google Drive wasn’t connected')),
+    }).requestAccessToken());
+    if (!r.access_token) throw new Error('Google Drive access was declined');
+    GD.tok = r.access_token; GD.exp = Date.now() + (r.expires_in || 3600) * 1000; render();
+  },
+  async call(url, o = {}) {
+    const r = await fetch(url, { ...o, headers: { ...o.headers, authorization: 'Bearer ' + GD.tok } });
+    if (r.status === 401) { GD.tok = ''; render(); throw new Error('Reconnect Google Drive and try again'); }
+    if (!r.ok && r.status !== 404) throw new Error(r.status === 403 ? 'Google Drive refused. Your college may block it' : 'Google Drive didn’t answer (' + r.status + ')');
+    return r;
+  },
+  async dir() { // one "PrintLoop" folder per account; drive.file only ever lists folders this app made
+    const k = 'pl_gd_dir:' + UID; let id = localStorage.getItem(k);
+    if (id) return id;
+    const q = encodeURIComponent("name='PrintLoop' and mimeType='application/vnd.google-apps.folder' and trashed=false");
+    id = (await (await GD.call(`${GDA}?q=${q}&fields=files(id)&pageSize=1`)).json()).files?.[0]?.id;
+    if (!id) id = (await (await GD.call(`${GDA}?fields=id`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'PrintLoop', mimeType: 'application/vnd.google-apps.folder' }) })).json()).id;
+    try { localStorage.setItem(k, id); } catch {}
+    return id;
+  },
+  async upload(file, on) { // resumable: one request opens the session, the bytes go up with progress
+    const init = await GD.call(`${GDU}?uploadType=resumable&fields=id`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-upload-content-type': file.type || 'application/octet-stream' }, body: JSON.stringify({ name: file.name, parents: [await GD.dir()] }) });
+    const loc = init.headers.get('location'); if (!loc) throw new Error('Google Drive didn’t start the upload');
+    return new Promise((res, rej) => {
+      const x = new XMLHttpRequest(); x.open('PUT', loc);
+      x.upload.onprogress = (e) => e.lengthComputable && on(e.loaded / e.total);
+      x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch {} x.status < 300 && j.id ? res(j.id) : rej(new Error('The upload to Google Drive failed')); };
+      x.onerror = () => rej(new Error('network')); x.send(file);
+    });
+  },
+  get: async (id) => { const r = await GD.call(`${GDA}/${id}?alt=media`); if (r.status === 404) throw new Error('That file is gone from your Google Drive'); return r.blob(); },
+  del: (id) => GD.call(`${GDA}/${id}`, { method: 'DELETE' }),
+};
+const inDrive = (f) => f.src === 'gdrive';
+const postable = (f) => f.src === 'kv' || inDrive(f);
+// a Drive file headed for the group: leave a copy with the server, which can't reach Drive when the post goes out
+async function stage(f, until) {
+  if (!inDrive(f) || LOCAL) return;
+  if (!GD.ready()) await GD.connect();
+  const blob = await GD.get(f.ref);
+  if (blob.size > S.lim.file) throw new Error(`Only files up to ${bytes(S.lim.file)} can be posted`);
+  await BE.stage(f.id, blob, until);
+}
 
 // ── state ────────────────────────────────────────────────────────────────────────────────────────────────────
 const S = { tab: 'tasks', items: [], files: [], up: [], lim: { file: 10 << 20, files: 30, total: 25 << 20 }, group: true, ready: false, showDone: false, showPast: false, draft: '' };
@@ -136,7 +204,7 @@ function sheet(title, ...body) {
   const sh = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('div', { class: 'grab' }),
     h('div', { class: 'sh-h' }, h('h2', {}, title), h('span', { class: 'saved', 'data-saved': '' }), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: () => sh.close() }, ic('x', 18))), ...body);
   sh.close = () => { const i = sheets.indexOf(sh); if (i < 0) return; sheets.splice(i, 1); scrim.classList.remove('on'); sh.classList.remove('on'); sh.onclose?.(); setTimeout(() => { scrim.remove(); sh.remove(); }, 350); };
-  scrim.onclick = () => sh.close();
+  scrim.onclick = () => sh.close(); swipeDown(sh, () => sh.close());
   root.append(scrim, sh); sheets.push(sh);
   requestAnimationFrame(() => { scrim.classList.add('on'); sh.classList.add('on'); sh.querySelector('input,textarea')?.focus({ preventScroll: true }); });
   return sh;
@@ -236,13 +304,14 @@ function remSheet() {
   let due = Date.now() + 36e5, fileId = null, auto = false;
   const title = inp({ placeholder: 'Remind me to…', maxlength: 200 });
   const dt = inp({ type: 'datetime-local', value: local(due) }); dt.oninput = () => (due = +new Date(dt.value));
-  const files = S.files.filter((f) => f.src === 'kv');
+  const files = S.files.filter(postable);
   const chips = h('div', { class: 'quick' });
-  const drawChips = () => chips.replaceChildren(...S.files.map((f) => h('button', { type: 'button', style: f.id === fileId ? 'background:var(--acc);color:var(--acc-ink)' : '', onclick: () => { fileId = fileId === f.id ? null : f.id; drawChips(); autoRow.hidden = !(fileId && fileOf(fileId)?.src === 'kv' && S.group); } }, f.name.length > 22 ? f.name.slice(0, 20) + '…' : f.name)));
+  const drawChips = () => chips.replaceChildren(...S.files.map((f) => h('button', { type: 'button', style: f.id === fileId ? 'background:var(--acc);color:var(--acc-ink)' : '', onclick: () => { fileId = fileId === f.id ? null : f.id; drawChips(); autoRow.hidden = !(fileId && postable(fileOf(fileId) || {}) && S.group); } }, f.name.length > 22 ? f.name.slice(0, 20) + '…' : f.name)));
   drawChips();
   const autoRow = h('div', { class: 'opt', hidden: true }, h('span', {}, 'Also post it to my class group', h('small', {}, 'Sent as a print job when the reminder fires')), sw(false, (v) => (auto = v)));
-  const go = h('button', { class: 'btn', onclick: () => {
+  const go = h('button', { class: 'btn', onclick: async () => {
     if (!title.value.trim() || !(due > 0)) return title.focus();
+    if (auto && fileId) try { await stage(fileOf(fileId), due); } catch (e) { return toast(e.message); }
     const r = mk('reminder', { title: title.value.trim(), due, meta: { fired: 0, fileId } }); S.items.unshift(r); put(r);
     if (auto && fileId) { const rule = ruleItem({ trigger: 'at', fileId, due, title: r.title }); S.items.unshift(rule); put(rule); }
     Notify.ask(); sh.close();
@@ -292,17 +361,18 @@ function tick() {
 
 // ── files ────────────────────────────────────────────────────────────────────────────────────────────────────
 async function addFiles(list) {
+  if (!LOCAL && !GD.ready()) return toast('Connect Google Drive first');
   for (const f of [...list]) {
-    if (f.size > S.lim.file) { toast(`${f.name} is over ${bytes(S.lim.file)}`); continue; }
-    if (S.files.length >= S.lim.files) { toast('File limit reached. Delete one first'); break; }
+    if (LOCAL && f.size > S.lim.file) { toast(`${f.name} is over ${bytes(S.lim.file)}`); continue; }
     const u = { id: uid(), name: f.name, p: 0 }; S.up.push(u); render();
-    try { const row = await BE.upload(f, (p) => { u.p = p; const b = els.fileList.querySelector(`[data-k="up:${u.id}"] i`); if (b) b.style.width = p * 100 + '%'; }); S.files.unshift(row); }
+    const on = (p) => { u.p = p; const b = els.fileList.querySelector(`[data-k="up:${u.id}"] i`); if (b) b.style.width = p * 100 + '%'; };
+    try { const row = LOCAL ? await BE.upload(f, on) : await BE.gdrive({ id: await GD.upload(f, on), name: f.name, mime: f.type, size: f.size }); S.files.unshift(row); }
     catch (e) { fail(e); } finally { S.up = S.up.filter((x) => x !== u); cache(); render(); }
   }
 }
 async function openFile(f) {
   if (f.src === 'drive') return window.open(f.ref, '_blank', 'noopener');
-  let blob; try { blob = await BE.blob(f); } catch (e) { return toast(e.message); }
+  let blob; try { if (inDrive(f) && !LOCAL) { if (!GD.ready()) await GD.connect(); blob = await GD.get(f.ref); } else blob = await BE.blob(f); } catch (e) { return toast(e.message); }
   const url = URL.createObjectURL(blob), isImg = /^image\//.test(blob.type || f.mime), isPdf = /pdf/.test(blob.type || f.mime) || /\.pdf$/i.test(f.name);
   const v = h('div', { class: 'viewer' }, h('header', {}, h('b', {}, f.name),
     h('a', { class: 'ibtn', href: url, download: f.name, 'aria-label': 'Download' }, ic('dl')), h('button', { class: 'ibtn', 'aria-label': 'Close', onclick: () => { v.classList.remove('on'); setTimeout(() => { v.remove(); URL.revokeObjectURL(url); }, 250); } }, ic('x'))),
@@ -313,7 +383,7 @@ function postSheet(f) {
   const o = { copies: 1, colour: 0, two: 0, note: '' }, cp = h('b', {}, '1');
   const stepper = h('div', { class: 'step' }, h('button', { onclick: () => { o.copies = Math.max(1, o.copies - 1); cp.textContent = o.copies; } }, '−'), cp, h('button', { onclick: () => { o.copies = Math.min(50, o.copies + 1); cp.textContent = o.copies; } }, '+'));
   const note = inp({ placeholder: 'Optional note for the runner', maxlength: 200 });
-  const go = h('button', { class: 'btn', onclick: async () => { go.disabled = true; o.note = note.value; const rule = ruleItem({ trigger: 'at', fileId: f.id, due: Date.now(), ...o, title: 'Post ' + f.name }); S.items.unshift(rule); await q; try { await BE.put(rule); const r = await BE.fire(rule.id); rule.done = 1; rule.meta.state = r.state; rule.meta.err = r.error; cache(); render(); toast(r.state === 'sent' ? 'Posted to your group' : 'Couldn’t post: ' + (r.error || r.state)); } catch (e) { fail(e); } sh.close(); } }, 'Post to group');
+  const go = h('button', { class: 'btn', onclick: async () => { go.disabled = true; o.note = note.value; const rule = ruleItem({ trigger: 'at', fileId: f.id, due: Date.now(), ...o, title: 'Post ' + f.name }); try { await stage(f, Date.now()); } catch (e) { go.disabled = false; return toast(e.message); } S.items.unshift(rule); await q; try { await BE.put(rule); const r = await BE.fire(rule.id); rule.done = 1; rule.meta.state = r.state; rule.meta.err = r.error; cache(); render(); toast(r.state === 'sent' ? 'Posted to your group' : 'Couldn’t post: ' + (r.error || r.state)); } catch (e) { fail(e); } sh.close(); } }, 'Post to group');
   const sh = sheet('Post to group', h('div', { class: 'row', style: 'box-shadow:none;background:var(--bg)' }, h('div', { class: 'fi', style: `--h:${hue(ext(f.name))}` }, ext(f.name).slice(0, 4)), h('div', { class: 'main', style: 'cursor:default' }, h('div', { class: 't' }, f.name), h('div', { class: 'm' }, h('span', { class: 'chip' }, bytes(f.size))))),
     h('div', { class: 'opt' }, 'Copies', stepper), h('div', { class: 'opt' }, 'Colour', sw(0, (v) => (o.colour = v ? 1 : 0))), h('div', { class: 'opt' }, 'Two-sided', sw(0, (v) => (o.two = v ? 1 : 0))), fld('Note', note), go);
 }
@@ -323,12 +393,16 @@ function drawFiles() {
     if (e.u) { el.replaceChildren(h('div', { class: 'fi', style: `--h:${hue(ext(e.u.name))}` }, ext(e.u.name).slice(0, 4)), h('div', { class: 'main', style: 'cursor:default' }, h('div', { class: 't' }, e.u.name), h('div', { class: 'fbar' }, h('i', { style: `width:${e.u.p * 100}%` })))); return; }
     const f = e.f, E = ext(f.name);
     el.replaceChildren(h('div', { class: 'fi', style: `--h:${f.src === 'drive' ? 145 : hue(E)}` }, f.src === 'drive' ? ic('drive', 20) : E.slice(0, 4)),
-      h('div', { class: 'main', onclick: () => openFile(f) }, h('div', { class: 't' }, f.name), h('div', { class: 'm' }, h('span', { class: 'chip' }, f.src === 'drive' ? 'Google Drive' : bytes(f.size)), h('span', { class: 'chip' }, dayName(f.created)))),
-      f.src === 'kv' && S.group && h('button', { class: 'ibtn', 'aria-label': 'Post to group', onclick: () => postSheet(f) }, ic('send', 18)),
-      h('button', { class: 'ibtn del', 'aria-label': 'Delete file', onclick: async () => { S.files = S.files.filter((x) => x.id !== f.id); cache(); render(); try { await BE.rmFile(f.id); } catch (er) { fail(er); } } }, ic('trash', 18)));
+      h('div', { class: 'main', onclick: () => openFile(f) }, h('div', { class: 't' }, f.name), h('div', { class: 'm' }, h('span', { class: 'chip' }, f.src === 'drive' ? 'Google Drive link' : inDrive(f) ? 'In your Drive · ' + bytes(f.size) : bytes(f.size)), h('span', { class: 'chip' }, dayName(f.created)))),
+      postable(f) && S.group && h('button', { class: 'ibtn', 'aria-label': 'Post to group', onclick: () => postSheet(f) }, ic('send', 18)),
+      h('button', { class: 'ibtn del', 'aria-label': 'Delete file', onclick: async () => {
+        // a Drive file goes to the Drive bin too when Drive is connected; otherwise it only leaves this list
+        if (inDrive(f) && GD.ready()) try { await GD.del(f.ref); } catch (er) { return toast(er.message); }
+        S.files = S.files.filter((x) => x.id !== f.id); cache(); render(); try { await BE.rmFile(f.id); } catch (er) { fail(er); } } }, ic('trash', 18)));
   });
-  const used = S.files.filter((f) => f.src === 'kv').reduce((a, f) => a + f.size, 0);
-  els.quota.textContent = `${S.files.length} of ${S.lim.files} files · ${bytes(used)} of ${bytes(S.lim.total)} used · up to ${bytes(S.lim.file)} each`;
+  els.quota.textContent = LOCAL ? 'Demo · files last until you reload' : 'Files are saved in a PrintLoop folder in your own Google Drive.';
+  const on = LOCAL || GD.ready();
+  els.connect.hidden = on; els.drop.hidden = !on;
 }
 function loadScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = h('script', { src, async: true, onload: res, onerror: () => rej(new Error('Couldn’t reach Google')) }); document.head.append(s); }); }
 async function pickDrive() {
@@ -376,7 +450,7 @@ const ruleItem = ({ trigger, taskId = null, fileId, due, copies = 1, colour = 0,
   mk('rule', { title, due, meta: { trigger, taskId, fileId, copies, colour, two, note, on: 1, state: 'wait', err: null, jobId: null } });
 function ruleSheet() {
   if (!S.group) return toast('Join a class group to use automations');
-  const files = S.files.filter((f) => f.src === 'kv');
+  const files = S.files.filter(postable);
   if (!files.length) { toast('Add a file first. Automations post files from your room'); S.tab = 'files'; return render(); }
   const tasks = of('task').filter((t) => !t.done && t.due && t.due > Date.now() + 6e4);
   const o = { trigger: 'at', fileId: files[0].id, taskId: tasks[0]?.id || null, due: Date.now() + 36e5, copies: 1, colour: 0, two: 0, note: '' };
@@ -387,9 +461,11 @@ function ruleSheet() {
   const fsel = h('select', { class: 'inp' }, files.map((f) => h('option', { value: f.id }, f.name))); fsel.onchange = () => (o.fileId = fsel.value);
   const cp = h('b', {}, '1'), step = h('div', { class: 'step' }, h('button', { onclick: () => { o.copies = Math.max(1, o.copies - 1); cp.textContent = o.copies; } }, '−'), cp, h('button', { onclick: () => { o.copies = Math.min(50, o.copies + 1); cp.textContent = o.copies; } }, '+'));
   const note = inp({ placeholder: 'Optional note for the runner', maxlength: 200 });
-  const go = h('button', { class: 'btn', onclick: () => {
+  const go = h('button', { class: 'btn', onclick: async () => {
     if (o.trigger === 'task') { const t = byId(o.taskId); if (!t) return toast('Pick a task with a due date'); o.due = t.due; }
     if (!(o.due > Date.now() + 3e4)) return toast('Pick a time in the future');
+    // shortcut: the copy is kept until a day after this time; a task moved later than that fails with not-staged. Upgrade: re-stage when the task's due changes.
+    try { go.disabled = true; await stage(fileOf(o.fileId), o.due); } catch (e) { go.disabled = false; return toast(e.message); }
     const r = ruleItem({ ...o, note: note.value, title: 'Post ' + fileOf(o.fileId).name }); S.items.unshift(r); put(r); Notify.ask(); sh.close();
   } }, 'Create automation');
   const sh = sheet('New automation', h('p', { style: 'margin:0 0 14px;color:var(--mut)' }, 'Post a file to your class group as a print job, automatically.'),
@@ -442,7 +518,10 @@ function build(host) {
   els.remBanner = h('div', { class: 'banner', hidden: true }, h('span', {}, 'Turn on notifications so reminders reach you while PrintLoop is open in the background.'), h('button', { class: 'pill acc', onclick: () => Notify.ask() }, 'Enable'));
   els.fileList = h('div'); els.quota = h('div', { class: 'quota' });
   const pickr = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { addFiles(pickr.files); pickr.value = ''; } });
-  els.drop = h('div', { class: 'drop', tabindex: 0, role: 'button', onclick: () => pickr.click(), onkeydown: (e) => e.key === 'Enter' && pickr.click() }, ic('up', 22), h('b', {}, 'Drop files or tap to upload'), h('span', {}, 'Notes, PDFs, slides. Private to you.'));
+  els.drop = h('div', { class: 'drop', tabindex: 0, role: 'button', onclick: () => pickr.click(), onkeydown: (e) => e.key === 'Enter' && pickr.click() }, ic('up', 22), h('b', {}, 'Drop files or tap to upload'), h('span', {}, 'Saved to your Google Drive. Private to you.'));
+  // a separate tap: Google's window needs one, and the file picker needs another
+  els.connect = h('div', { class: 'drop', tabindex: 0, role: 'button', hidden: true, onclick: () => GD.connect().then(() => toast('Google Drive connected')).catch((e) => toast(e.message)), onkeydown: (e) => e.key === 'Enter' && e.currentTarget.click() },
+    ic('drive', 22), h('b', {}, 'Connect Google Drive'), h('span', {}, 'Your files go in a PrintLoop folder in your own Drive. PrintLoop can only see files it put there.'));
   ['dragenter', 'dragover'].forEach((ev) => els.drop.addEventListener(ev, (e) => { e.preventDefault(); els.drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach((ev) => els.drop.addEventListener(ev, (e) => { e.preventDefault(); els.drop.classList.remove('over'); }));
   els.drop.addEventListener('drop', (e) => addFiles(e.dataTransfer.files));
@@ -450,13 +529,13 @@ function build(host) {
   els.ruleList = h('div'); els.autoEmpty = empty('bolt', 'Put printing on autopilot', 'Pick a file and a time (or a task’s due date) and it posts to your group for you.');
   els.dockIn = h('input', { placeholder: 'Add a task…', enterkeyhint: 'done', 'aria-label': 'New task', maxlength: 240, oninput: render, onkeydown: (e) => e.key === 'Enter' && addQuick() });
   panel('tasks', els.taskList, els.taskEmpty); panel('rem', els.remBanner, els.remList, els.remEmpty);
-  panel('files', els.drop, h('div', { class: 'btnrow' }, h('button', { class: 'pill', onclick: pickDrive }, ic('drive', 18), 'From Google Drive'), pickr), els.fileList, els.quota);
+  panel('files', els.connect, els.drop, h('div', { class: 'btnrow' }, h('button', { class: 'pill', onclick: pickDrive }, ic('drive', 18), 'From Google Drive'), pickr), els.fileList, els.quota);
   panel('notes', els.noteList, els.noteEmpty); panel('auto', els.ruleList, els.autoEmpty);
   els.body.append(...Object.values(els.panels)); root.append(els.tabs, els.body);
   els.addBtn = h('button', { class: 'round', 'aria-label': 'Add task', onclick: addQuick }, ic('up', 20));
   els.prev = h('div', { class: 'prev' });
   els.dock = h('div', { class: 'dock' }, h('div', { class: 'dock-in' }, h('div', { class: 'dock-row' }, els.dockIn, h('button', { class: 'round soft', 'aria-label': 'More options', onclick: () => taskSheet() }, ic('plus', 20)), els.addBtn), els.prev));
-  els.fab = h('button', { class: 'fab', hidden: true, onclick: () => ({ rem: remSheet, files: () => els.drop.click(), notes: () => noteSheet(), auto: ruleSheet }[S.tab]?.()) }, ic('plus', 26));
+  els.fab = h('button', { class: 'fab', hidden: true, onclick: () => ({ rem: remSheet, files: () => (els.drop.hidden ? els.connect : els.drop).click(), notes: () => noteSheet(), auto: ruleSheet }[S.tab]?.()) }, ic('plus', 26));
   root.append(els.dock, els.fab);
   els.body.addEventListener('dragover', (e) => e.preventDefault()); els.body.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files.length) { S.tab = 'files'; render(); addFiles(e.dataTransfer.files); } });
   host.append(root);
