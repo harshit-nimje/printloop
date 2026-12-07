@@ -430,16 +430,20 @@ function addSheet() {
 const pad2 = n => String(n).padStart(2, "0");
 const dval = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 const tval = d => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+// the server takes a start between 5 minutes and 12 hours out (src/worker.js); the picker used to offer
+// the whole of tomorrow, so the first the student heard about the ceiling was a 400 after tapping Announce
+const RUN_MIN = 5 * 60000, RUN_MAX = 12 * 36e5;
 function runNewSheet() {
-  const at = new Date(Date.now() + 30 * 60000), today = dval(new Date()), tomorrow = dval(new Date(Date.now() + 864e5));
+  const at = new Date(Date.now() + 30 * 60000), today = dval(new Date()), last = dval(new Date(Date.now() + RUN_MAX));
   open([
     h("h2", null, "Announce a run"),
     h("div", { class: "sub" }, "Classmates attach their prints until you start. Then one tap takes them all \u2014 same Rs " + L.CAP + " cap as any run."),
     h("div", { class: "lbl" }, "You leave at"),
     h("div", { class: "two" },
-      h("input", { type: "date", id: "rd", value: today, min: today, max: tomorrow, style: "min-height:46px;padding:11px 14px;font:inherit;font-size:16px;color:inherit;background:var(--bg);border:1.5px solid transparent;border-radius:14px" }),
-      h("input", { type: "time", id: "rt", value: tval(at), step: "60", style: "min-height:46px;padding:11px 14px;font:inherit;font-size:16px;color:inherit;background:var(--bg);border:1.5px solid transparent;border-radius:14px" })),
+      h("input", { type: "date", class: "field", id: "rd", value: today, min: today, max: last }),
+      h("input", { type: "time", class: "field", id: "rt", value: tval(at), step: "60" })),
     h("div", { class: "sub" }, "Between 5 minutes and 12 hours from now."),
+    h("div", { class: "err", id: "rerr", hidden: true }),
     h("div", { class: "lbl" }, "Note (optional)"),
     h("input", { type: "text", id: "rn", maxlength: "80", placeholder: "Main gate \u00b7 back by 5" }),
     h("button", { class: "big", style: "margin-top:16px", "data-act": "runpost" }, "Announce"),
@@ -686,7 +690,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v66"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v67"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1082,7 +1086,13 @@ document.addEventListener("click", async e => {
     const note = ($("#rn")?.value || "").trim();
     const dv = $("#rd")?.value, tv = $("#rt")?.value;
     const starts = dv && tv ? +new Date(dv + "T" + tv) : 0;
-    if (!(starts > Date.now() + 3e5)) return toast("Pick a time at least 5 minutes from now");
+    // say it under the picker, in the picker's own words, before the server has to
+    const bad = !(starts > Date.now() + RUN_MIN) ? "That is less than 5 minutes away."
+      : !(starts < Date.now() + RUN_MAX) ? "That is more than 12 hours away. A run leaves within 12 hours."
+        : "";
+    const err = $("#rerr");
+    if (err) { err.textContent = bad; err.hidden = !bad }
+    if (bad) return;
     const d = await run(() => api("/api/runs", { method: "POST", json: { starts, note } }));
     if (!d) return;
     pinId = d.id; close(); await refresh(); return toast("Run announced \u00b7 others can join until you start");

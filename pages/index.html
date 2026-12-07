@@ -171,7 +171,13 @@ a.big{display:flex;align-items:center;justify-content:center;text-decoration:non
 .big{width:100%;height:52px;flex-shrink:0;border-radius:99px;background:var(--accent);color:var(--on);font-weight:600;font-size:16px;display:flex;align-items:center;justify-content:center;gap:8px;font-variant-numeric:tabular-nums}
 .big:disabled{opacity:.4}.big.green{background:var(--done);color:#fff}.big.ghost{background:var(--chip);color:var(--ink)}
 a.big{color:var(--on)}a.big.green{color:#fff}
-.two{display:flex;gap:8px}.two .big{flex:1}
+.two{display:flex;gap:8px}
+.two>*{flex:1;min-width:0}
+/* one field style, so the date and the time cannot drift apart: this block used to be typed twice, inline */
+.field{min-height:46px;padding:11px 14px;font:inherit;font-size:16px;color:inherit;background:var(--bg);border:1.5px solid transparent;border-radius:14px;width:100%}
+.field:focus-visible{outline:2px solid var(--accent);outline-offset:0}
+.err{font-size:13px;line-height:1.4;color:var(--urgent);background:var(--ubg);border-radius:12px;padding:8px 12px;margin-top:8px}
+.err[hidden]{display:none}.two .big{flex:1}
 #sheet{outline:none;position:fixed;inset:auto 0 0 0;margin:0 auto;width:100%;max-width:520px;max-height:90dvh;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-bottom:0;border-radius:20px 20px 0 0;padding:8px 16px calc(16px + env(safe-area-inset-bottom,0px));overflow-y:auto;overscroll-behavior:contain}
 #sheet[open]{animation:up .24s var(--ease)}
 #sheet.closing{animation:none;transform:translateY(100%);transition:transform .16s ease-in}
@@ -484,5 +490,5 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 <dialog id="pv" aria-label="Document preview"></dialog>
 <div id="toast" popover="manual" role="status"></div>
 <script src="config.js"></script>
-<script type="module" src="app.js?v=pl-v66"></script>
+<script type="module" src="app.js?v=pl-v67"></script>
 </body></html>
