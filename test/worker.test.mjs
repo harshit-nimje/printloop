@@ -56,6 +56,25 @@ test("health, config and CORS", { skip }, async () => {
   assert.equal(pre.headers.get("access-control-allow-origin"), "https://printloop.pages.dev");
 });
 
+test("ice: STUN always comes back, even past the rate limit", { skip }, async () => {
+  const api = await load();
+  const a = await json(await req(api, api.ctx, "/api/ice"));
+  assert.equal(a.status, 200);
+  assert.ok(Array.isArray(a.iceServers) && a.iceServers.length >= 3, "several STUN servers, one per provider");
+  assert.ok(a.iceServers.every(s => /^stun:/.test(String(s.urls))), "and no TURN without a key");
+  assert.equal(a.turn, false);
+
+  // the 301st request in an hour must still get STUN: a 429 here used to read as "no ice servers" in the
+  // browser, which killed every cross-network transfer with "add a TURN key"
+  api.env.TURN_KEY_ID = "key"; api.env.TURN_KEY_TOKEN = "token";
+  const ins = api.db.prepare("INSERT INTO rl(k,ts) VALUES(?,?)");
+  for (let i = 0; i < 301; i++) ins.run("ice:0", Date.now());
+  const b = await json(await req(api, api.ctx, "/api/ice"));
+  assert.equal(b.status, 200, "not a 429");
+  assert.ok(b.iceServers.length >= 3, "and still STUN");
+  assert.equal(b.limited, true, "the caller can tell TURN was withheld");
+});
+
 test("signup, profile, and a second classmate in the same group", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "aarav@student.sfit.ac.in", { name: "Aarav Mehta", upi: "aarav@okbank", branch: "EXTC", yr: "TE", sec: "B" });

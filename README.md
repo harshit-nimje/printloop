@@ -31,6 +31,13 @@ you to pay yourself. The runner is no longer a payer on a job they carry: their 
 the xerox, so they come out of the bill, out of `cost()`, and out of the Rs 200 cap. A row that was already
 stranded settles the moment the carrier opens it, instead of charging them.
 
+**Share works on any network, without TURN.** STUN was being handed out only 300 times an hour per IP, and a
+campus NAT is one IP for the whole college; past the limit `/api/ice` answered 429, the browser read that as an
+empty `iceServers` list, and every cross-network transfer failed with "add a TURN key". STUN now always comes
+back, five providers deep, and the client validates the response and falls back on its own. When two devices
+really are stuck behind symmetric NAT — where no STUN can help — the page relays through the worker's own
+socket instead of failing: same framing, same acks, a **Relayed · slower** chip, and no TURN bill.
+
 **Share, rebuilt.** The page had a fake progress bar (12% while waiting, a flat 70% while receiving). It now
 has one honest line per phase, a row per file with real bytes, Stop mid-transfer, and a receipt instead of a
 dead QR once everything has landed. The engine underneath got the same treatment: 16 KB chunks, backpressure

@@ -23,7 +23,9 @@ import qrcode from "./qr.js";
 const qrImg = text => { const q = qrcode(0, "M"); q.addData(text); q.make(); return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(q.createSvgTag({ cellSize: 6, margin: 2, scalable: true })) };
 const MAXFILE = 100 * 1024 * 1024; // one file. A phone that holds more than this in memory loses the tab
 const MAXALL = 200 * 1024 * 1024;
-const CH = 16 * 1024;              // chunk size on the wire: safe for every SCTP implementation
+const CH = 16 * 1024;              // chunk size on the data channel: safe for every SCTP implementation
+const CHR = 64 * 1024;             // chunk size over the relay socket: fewer round trips, well under the 1 MB limit
+const RELAY_WAIT = 9000;           // how long to wait for a direct link before falling back to the relay
 const HIGH = 1 << 20;              // stop feeding the channel past 1 MB of buffered bytes
 const size = n => n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
 // a received name becomes a filename on someone's phone: no separators, no control characters, no dotfiles
@@ -104,6 +106,7 @@ export function mount(root, { api, toast, prefill }) {
   let msg = "", err = "";
   let out = [], got = [], total = 0;      // out: outgoing files, got: received files
   let pc = null, dc = null, ws = null, pumping = false, dead = false, aborted = false, linking = false;
+  let relay = false, relayT = 0, srflx = 0, restarted = false; // relay: the worker carries the bytes when P2P cannot
   let cur = null;                         // the incoming file being assembled
   let want = 0;                           // how many files the sender announced
   let tick = 0, paintT = 0;
@@ -114,7 +117,7 @@ export function mount(root, { api, toast, prefill }) {
   const say = (t, p) => { msg = t || ""; if (p) phase = p; paint(true) };
 
   function stop() {
-    dead = true; aborted = true; clearInterval(tick); clearTimeout(paintT); paintT = 0;
+    dead = true; aborted = true; clearInterval(tick); clearTimeout(paintT); clearTimeout(relayT); paintT = 0; relayT = 0;
     try { dc?.close() } catch (_) { } try { pc?.close() } catch (_) { } try { ws?.close() } catch (_) { }
     dc = pc = ws = null; cur = null;
     for (const g of got) if (g.url) URL.revokeObjectURL(g.url);
@@ -126,9 +129,71 @@ export function mount(root, { api, toast, prefill }) {
   const recvPct = () => !want ? 0 : Math.min(100, Math.round((got.length + (cur && cur.size ? cur.got / cur.size : 0)) / want * 100));
   const outTotal = () => out.reduce((a, f) => a + f.size, 0);
 
+  /* ---------- transport: a data channel when ICE gets through, the worker's socket when it cannot ----------
+     Both carry the same framing (meta -> bytes -> end), so the pump and the receiver never care which is live.
+     The relay costs nothing extra: the Durable Object room already forwards every message to the other socket,
+     so a failed direct link degrades to "slower" instead of "add a TURN key". */
+  let myRole = "";
+  const open = () => relay ? (ws && ws.readyState === 1 ? ws : null) : (dc && dc.readyState === "open" ? dc : null);
+  const push = d => { const c = open(); if (!c) throw new Error("no link"); c.send(d) };
+  const backlog = () => relay ? (ws?.bufferedAmount || 0) : (dc?.bufferedAmount || 0);
+  const CHUNK = () => relay ? CHR : CH;
+
+  // wait until the pipe has drained enough to take another chunk
+  const drain = async () => {
+    if (relay) { while ((ws?.bufferedAmount || 0) > HIGH) { if (dead || aborted || !ws || ws.readyState !== 1) return; await new Promise(r => setTimeout(r, 15)) } return }
+    if (!dc || dc.bufferedAmount <= HIGH) return;
+    await new Promise(r => { dc.onbufferedamountlow = () => { dc.onbufferedamountlow = null; r() }; setTimeout(() => { try { dc.onbufferedamountlow = null } catch (_) { } r() }, 3000) });
+  };
+
+  function startRelay(why) {
+    if (relay || dead || !ws || ws.readyState !== 1) return false;
+    relay = true; clearTimeout(relayT); relayT = 0;
+    try { dc?.close() } catch (_) { } dc = null;
+    try { ws.send(JSON.stringify({ t: "relay" })) } catch (_) { return false }
+    phase = "live";
+    // srflx === 0 means no STUN server answered: the network blocks it, so a direct path was never possible
+    say(why || (srflx ? "Relaying through PrintLoop \u00b7 slower, but it works on any network"
+                      : "Relaying through PrintLoop \u00b7 this network blocks STUN, so there is no direct path"));
+    for (const f of out) if (f.state !== "done" && f.state !== "sent") f.state = "wait";
+    setTimeout(() => { if (!dead && out.length) pump() }, 30);
+    return true;
+  }
+
+  // one handler for both pipes and both roles: bytes in, control out
+  function onFrame(x) {
+    if (typeof x.data !== "string") {
+      if (myRole === "s" || !cur || cur.skip) return;
+      cur.parts.push(x.data); cur.got += x.data.byteLength;
+      if (cur.got > cur.size || gotBytes() > MAXALL) {
+        cur.skip = true; cur.parts = []; aborted = true;
+        try { push(JSON.stringify({ t: "abort" })) } catch (_) { }
+        say(`That is over ${size(MAXALL)} \u00b7 stopped`, "error");
+      } else paint();
+      return;
+    }
+    let m; try { m = JSON.parse(x.data) } catch { return }
+    if (m.t === "ack") { const f = out[m.i]; if (f) { f.state = "done"; paint() } return }
+    if (m.t === "abort") { aborted = true; say("The other device stopped the transfer", "error"); return }
+    if (m.t === "meta") {
+      const s = m.size | 0;
+      want = Math.max(want, m.n | 0, got.length + 1);
+      cur = { i: m.i, name: safeName(m.name), type: String(m.type || "").slice(0, 100), size: s, got: 0, parts: [], skip: s > MAXFILE || total + s > MAXALL };
+      if (cur.skip) say(`Skipped ${cur.name} \u00b7 over the ${s > MAXFILE ? size(MAXFILE) + " per file" : size(MAXALL) + " per session"} limit`);
+      paint(true);
+    } else if (m.t === "end" && cur) {
+      if (!cur.skip) {
+        const blob = new Blob(cur.parts, { type: cur.type }), url = URL.createObjectURL(blob);
+        got.push({ name: cur.name, size: blob.size, url, blob }); total += blob.size;
+        try { push(JSON.stringify({ t: "ack", i: m.i })) } catch (_) { }
+      }
+      cur = null; paint(true);
+    } else if (m.t === "done") { phase = "done"; msg = ""; paint(true) }
+  }
+
   /* ---------- sender ---------- */
   async function roll() {
-    mode = "send"; phase = "code"; err = ""; msg = ""; code = ""; out = []; got = []; draw();
+    mode = "send"; phase = "code"; err = ""; msg = ""; code = ""; out = []; got = []; relay = false; myRole = "s"; draw();
     try {
       const d = await api("/api/share", { method: "POST" });
       if (!d?.code) throw new Error(d?.error || "No code");
@@ -144,19 +209,28 @@ export function mount(root, { api, toast, prefill }) {
   }
 
   async function room(role) {
+    myRole = role;
     let tk = "";
     if (role === "s") { try { tk = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { } if (!tk) { phase = "error"; err = "Sign in again to share"; return draw() } }
     const w = ws = new WebSocket(WSB + `/ws/s?code=${code}&role=${role}${tk ? "&t=" + encodeURIComponent(tk) : ""}`);
+    w.binaryType = "arraybuffer"; // relayed chunks arrive as ArrayBuffer, not Blob
     w.onopen = () => { if (role === "s" && phase === "wait") { msg = out.length ? "Waiting for the other device" : "Add files, then wait for the other device"; draw() } };
     w.onerror = () => { };
     w.onclose = () => {
       if (dead || w !== ws) return;
       ws = null;
-      if (phase === "live" || phase === "done") return; // the data channel is direct: the relay dropping out does not stop it
+      if (phase === "done") return;
+      if (relay) { phase = "error"; err = "The relay connection dropped. Start again."; return draw() }
+      if (phase === "live") return; // a direct link does not need the relay socket
       if (phase === "wait") { phase = "error"; err = role === "s" ? "Lost the server connection. Start again." : "Couldn\u2019t reach the sender. Check the code and try again."; draw() }
     };
     let chain = Promise.resolve();
-    w.onmessage = e => { chain = chain.then(() => onSig(e, role)).catch(() => { }) }; // an ICE candidate must never overtake the offer it belongs to
+    w.onmessage = e => {
+      if (typeof e.data !== "string") { if (relay) onFrame(e); return } // a relayed chunk must not queue behind signalling
+      let m = null; try { m = JSON.parse(e.data) } catch { return }
+      if (m && (m.t === "meta" || m.t === "end" || m.t === "done" || m.t === "ack" || m.t === "abort")) { onFrame(e); return }
+      chain = chain.then(() => onSig(e, role)).catch(() => { }); // an ICE candidate must never overtake the offer it belongs to
+    };
   }
 
   async function onSig(e, role) {
@@ -164,72 +238,105 @@ export function mount(root, { api, toast, prefill }) {
     if (m.t === "peer") {
       // one offer at a time: a receiver retrying must not tear down a link that is already carrying a file
       if (role === "s") {
-        if (linking || phase === "live" || pumping) return;
-        linking = true; say("Other device found \u00b7 connecting\u2026");
-        offer().catch(() => say("Couldn\u2019t open the link \u00b7 try again", "error")).finally(() => { linking = false });
+        if (linking || phase === "live" || pumping || relay) return;
+        linking = true; say("Other device found \u00b7 connecting directly\u2026");
+        offer().catch(() => { if (!startRelay()) say("Couldn\u2019t open the link \u00b7 try again", "error") }).finally(() => { linking = false });
       } else say("Sender found \u00b7 connecting\u2026");
     }
-    else if (m.t === "sdp" && role === "r" && phase !== "live") answer(m.d).catch(() => say("Couldn\u2019t open the link \u00b7 ask for a new code", "error"));
+    else if (m.t === "sdp" && role === "r" && !pumping) answer(m.d).catch(() => say("Couldn\u2019t open the link \u00b7 ask for a new code", "error"));
+    else if (m.t === "ice" && pc) { try { await pc.addIceCandidate(m.c || null) } catch (_) { } } // c:null = gathering finished
+    else if (m.t === "relay") { // the sender gave up on the direct link and switched both of us to the relay
+      relay = true; clearTimeout(relayT); phase = "live";
+      try { dc?.close() } catch (_) { } dc = null;
+      say("Relaying through PrintLoop \u00b7 slower, but it works on any network");
+    }
     else if (m.t === "left" && role === "r" && phase !== "done") { phase = "wait"; say("The sender disconnected \u00b7 waiting for it to come back"); try { dc?.close() } catch (_) { } }
-    else if (m.t === "ice" && pc) { try { await pc.addIceCandidate(m.c) } catch (_) { } }
     else if (m.t === "left" && role === "s" && phase !== "done") { phase = "wait"; say("The other device left \u00b7 waiting for it to come back"); try { dc?.close() } catch (_) { } }
   }
 
   const rtc = async () => {
     if (pc) { try { pc.close() } catch (_) { } }
-    const p = pc = new RTCPeerConnection({ iceServers: await ice() });
-    p.onicecandidate = ev => ev.candidate && ws?.readyState === 1 && ws.send(JSON.stringify({ t: "ice", c: ev.candidate }));
+    const p = pc = new RTCPeerConnection({
+      iceServers: await ice(),
+      iceCandidatePoolSize: 4,     // start gathering before the offer exists, so connecting is a round trip shorter
+      bundlePolicy: "max-bundle",  // one transport: one set of ports to get through, not three
+      rtcpMuxPolicy: "require",
+    });
+    srflx = 0; restarted = false; // one ICE restart per peer connection
+    p.onicecandidate = ev => {
+      if (ws?.readyState !== 1) return;
+      if (ev.candidate) {
+        const t = String(ev.candidate.type || "");
+        if (t === "srflx" || t === "relay") srflx++; // a public address came back: STUN itself is working
+        ws.send(JSON.stringify({ t: "ice", c: ev.candidate }));
+      } else ws.send(JSON.stringify({ t: "ice", c: null })); // gathering done, stop waiting on it
+    };
     p.onconnectionstatechange = () => {
       if (p !== pc) return;
-      if (p.connectionState === "failed") { phase = "error"; err = "The direct link failed. Put both devices on the same network, or add a TURN key to the worker."; draw() }
-      if (p.connectionState === "disconnected" && phase === "live") say("The link dropped \u00b7 trying to recover");
+      const st = p.connectionState;
+      if (st === "failed") {
+        // one ICE restart before falling back: a NAT rebinding or a wifi blip usually recovers on the second try
+        if (!restarted) { restarted = true; say("The direct link failed \u00b7 retrying\u2026"); renegotiate(); return }
+        if (!startRelay()) { phase = "error"; err = "The direct link failed and the relay is unreachable. Check your connection and start again."; draw() }
+      }
+      if (st === "disconnected" && phase === "live") say("The link dropped \u00b7 trying to recover");
     };
     return p;
   };
 
+  async function renegotiate() {
+    const p = pc; if (!p) return;
+    try {
+      await p.setLocalDescription(await p.createOffer({ iceRestart: true }));
+      if (ws?.readyState === 1) ws.send(JSON.stringify({ t: "sdp", d: p.localDescription }));
+    } catch (_) { if (!startRelay()) { phase = "error"; err = "Couldn\u2019t restart the link"; draw() } }
+  }
+
   async function offer() {
     const p = await rtc();
     dc = p.createDataChannel("f"); dc.binaryType = "arraybuffer"; dc.bufferedAmountLowThreshold = HIGH;
-    dc.onopen = () => { phase = "live"; if (!out.length) say("Connected \u00b7 add files to send"); else { for (const f of out) if (f.state !== "done") f.state = "wait"; pump() } };
-    // the receiver closing its tab must end the send, not leave the page saying "Sending" forever
-    dc.onclose = () => { if (phase !== "done") { phase = "error"; err = "The other device disconnected"; draw() } };
-    dc.onerror = () => { if (phase !== "done") { phase = "error"; err = "The link failed mid-transfer"; draw() } };
-    dc.onmessage = x => {
-      if (typeof x.data !== "string") return; // the sender never expects bytes back
-      let m; try { m = JSON.parse(x.data) } catch { return }
-      if (m.t === "ack") { const f = out[m.i]; if (f) f.state = "done"; paint() }
-      else if (m.t === "abort") { aborted = true; say("The other device stopped the transfer", "error") }
+    dc.onopen = () => {
+      if (relay) return; // already relayed: a late channel is not worth tearing the transfer down for
+      clearTimeout(relayT); relayT = 0;
+      phase = "live"; restarted = false;
+      if (!out.length) say("Connected \u00b7 add files to send"); else { for (const f of out) if (f.state !== "done") f.state = "wait"; pump() }
     };
+    // the receiver closing its tab must end the send, not leave the page saying "Sending" forever
+    dc.onclose = () => { if (!relay && phase !== "done") { if (!startRelay("The other device dropped the direct link \u00b7 relaying")) { phase = "error"; err = "The other device disconnected"; draw() } } };
+    dc.onerror = () => { };
+    dc.onmessage = onFrame;
     await p.setLocalDescription(await p.createOffer());
     ws?.readyState === 1 && ws.send(JSON.stringify({ t: "sdp", d: p.localDescription }));
+    // no channel after this long means ICE is not getting through: relay rather than fail
+    clearTimeout(relayT);
+    relayT = setTimeout(() => { if (!dead && !relay && (!dc || dc.readyState !== "open")) startRelay() }, RELAY_WAIT);
   }
 
-  // wait until the channel has drained enough to take another chunk
-  const low = () => new Promise(r => { dc.onbufferedamountlow = () => { dc.onbufferedamountlow = null; r() }; setTimeout(() => { try { dc.onbufferedamountlow = null } catch (_) { } r() }, 3000) });
-
   async function pump() {
-    if (pumping || !dc || dc.readyState !== "open") return;
+    if (pumping || !open()) return;
     pumping = true; aborted = false;
     try {
       for (let i = 0; i < out.length; i++) {
         const f = out[i];
-        if (dead || aborted || dc.readyState !== "open") break;
+        if (dead || aborted || !open()) break;
         if (f.state === "done") continue;
         f.state = "sending"; f.sent = 0; paint(true);
-        dc.send(JSON.stringify({ t: "meta", i, n: out.length, name: f.name, size: f.size, type: f.type || "" }));
-        for (let o = 0; o < f.size; o += CH) {
-          if (dead || aborted || dc.readyState !== "open") break;
-          if (dc.bufferedAmount > HIGH) await low();
-          const end = Math.min(o + CH, f.size);
-          dc.send(await f.file.slice(o, end).arrayBuffer());
+        push(JSON.stringify({ t: "meta", i, n: out.length, name: f.name, size: f.size, type: f.type || "" }));
+        const step = CHUNK();
+        for (let o = 0; o < f.size; o += step) {
+          if (dead || aborted || !open()) break;
+          if (backlog() > HIGH) await drain();
+          const end = Math.min(o + step, f.size);
+          push(await f.file.slice(o, end).arrayBuffer());
           f.sent = end; paint();
         }
-        if (dead || aborted || dc.readyState !== "open") break;
-        dc.send(JSON.stringify({ t: "end", i }));
+        if (dead || aborted || !open()) break;
+        push(JSON.stringify({ t: "end", i }));
         f.state = "sent"; f.sent = f.size; paint(true); // the bytes are out; an ack turns it into "received"
       }
-      if (!dead && !aborted && dc?.readyState === "open") { dc.send(JSON.stringify({ t: "done" })); phase = "done"; msg = "" }
-      else if (aborted) phase = "error", err = "Sending stopped";
+      if (!dead && !aborted && open()) { push(JSON.stringify({ t: "done" })); phase = "done"; msg = "" }
+      else if (aborted) { phase = "error"; err = "Sending stopped" }
+      else if (!open() && !dead) { if (!startRelay("The link dropped \u00b7 relaying through PrintLoop")) { phase = "error"; err = "The link dropped \u00b7 try again" } }
     } catch (_) { phase = "error"; err = "Sending stopped \u00b7 try again" }
     finally { pumping = false; paint(true) }
   }
@@ -238,7 +345,7 @@ export function mount(root, { api, toast, prefill }) {
   async function join(c) {
     const clean = String(c || "").replace(/\D/g, "");
     if (clean.length !== 6) { err = "Enter the six digits"; return draw() }
-    mode = "recv"; phase = "wait"; err = ""; msg = "Looking for the sender\u2026"; got = []; cur = null; total = 0; want = 0; draw();
+    mode = "recv"; phase = "wait"; err = ""; msg = "Looking for the sender\u2026"; got = []; cur = null; total = 0; want = 0; relay = false; myRole = "r"; draw();
     try {
       const d = await api(`/api/share?code=${clean}`);
       if (!d?.ok) { phase = "idle"; err = "That code is wrong or has expired"; msg = ""; return draw() }
@@ -250,42 +357,16 @@ export function mount(root, { api, toast, prefill }) {
   async function answer(d) {
     const p = await rtc();
     p.ondatachannel = ev => {
+      if (relay) { try { ev.channel.close() } catch (_) { } return } // the relay is already carrying it
       dc = ev.channel; dc.binaryType = "arraybuffer"; dc.bufferedAmountLowThreshold = HIGH;
       phase = "live"; say("Receiving\u2026");
-      dc.onmessage = x => {
-        if (typeof x.data !== "string") {
-          if (!cur || cur.skip) return;
-          cur.parts.push(x.data); cur.got += x.data.byteLength;
-          if (cur.got > cur.size || gotBytes() > MAXALL) { // a sender is not trusted with this phone's memory
-            cur.skip = true; cur.parts = []; aborted = true;
-            try { dc.send(JSON.stringify({ t: "abort" })) } catch (_) { }
-            say(`That is over ${size(MAXALL)} \u00b7 stopped`, "error");
-          } else paint();
-          return;
-        }
-        let m; try { m = JSON.parse(x.data) } catch { return }
-        if (m.t === "meta") {
-          const s = m.size | 0;
-          want = Math.max(want, m.n | 0, got.length + 1);
-          cur = { i: m.i, name: safeName(m.name), type: String(m.type || "").slice(0, 100), size: s, got: 0, parts: [], skip: s > MAXFILE || total + s > MAXALL };
-          if (cur.skip) { say(`Skipped ${cur.name} \u00b7 over the ${s > MAXFILE ? size(MAXFILE) + " per file" : size(MAXALL) + " per session"} limit`); }
-          paint(true);
-        } else if (m.t === "end" && cur) {
-          if (!cur.skip) {
-            const blob = new Blob(cur.parts, { type: cur.type }), url = URL.createObjectURL(blob);
-            got.push({ name: cur.name, size: blob.size, url, blob }); total += blob.size;
-            try { dc.send(JSON.stringify({ t: "ack", i: m.i })) } catch (_) { }
-          }
-          cur = null; paint(true);
-        } else if (m.t === "done") { phase = "done"; msg = ""; paint(true) }
-      };
-      dc.onclose = () => { if (phase !== "done") { phase = "error"; err = "The sender disconnected"; draw() } };
-      dc.onerror = () => { if (phase !== "done") { phase = "error"; err = "The link failed mid-transfer"; draw() } };
+      dc.onmessage = onFrame;
+      dc.onclose = () => { if (!relay && phase !== "done") { phase = "error"; err = "The sender disconnected"; draw() } };
+      dc.onerror = () => { if (!relay && phase !== "done") { phase = "error"; err = "The link failed mid-transfer"; draw() } };
     };
     await p.setRemoteDescription(d); await p.setLocalDescription(await p.createAnswer());
     ws?.readyState === 1 && ws.send(JSON.stringify({ t: "sdp", d: p.localDescription }));
   }
-
   const saveOne = g => { const a = document.createElement("a"); a.href = g.url; a.download = g.name; document.body.appendChild(a); a.click(); a.remove() };
   const saveAll = () => { for (const g of got) saveOne(g) };
   const canShare = () => typeof navigator.canShare === "function" && got.length > 0;
@@ -301,6 +382,8 @@ export function mount(root, { api, toast, prefill }) {
     fileIco(name), h("div", { class: "grow" }, h("div", { class: "fn" }, name), h("div", { class: "sub" }, sub),
       bar ? h("div", { class: "shp" }, h("i", { style: `width:${p}%` })) : null));
 
+  // which pipe is carrying the bytes. Worth showing: relayed means slower, and it explains itself.
+  const transportChip = () => relay ? h("span", { class: "chip" }, "Relayed \u00b7 slower") : null;
   const statusLine = () => {
     const ok = phase === "done", bad = phase === "error";
     const t = bad ? err : msg || (ok ? "" : "");
@@ -320,7 +403,7 @@ export function mount(root, { api, toast, prefill }) {
         h("div", { class: "shpick" },
           h("button", { "data-act": "shsend" }, h("div", { class: "shico" }, I.send), h("b", null, "Send"), h("small", null, "Show a code from this device")),
           h("button", { "data-act": "shrecv" }, h("div", { class: "shico" }, I.recv), h("b", null, "Receive"), h("small", null, "Type a code to get files"))),
-        h("div", { class: "shnothing" }, I.lock, h("span", null, "Peer to peer. Files exist only in this tab until you save them, and they stop existing when you close it. PrintLoop never sees them.")))];
+        h("div", { class: "shnothing" }, I.lock, h("span", null, "Direct between the two devices when your networks allow it, relayed through PrintLoop when they do not. Either way nothing is stored: the bytes exist in this tab until you save them, and stop existing when you close it.")))];
   }
 
   function sendView() {
@@ -340,7 +423,8 @@ export function mount(root, { api, toast, prefill }) {
           ? h("div", { class: "shcard", style: "text-align:center" },
               h("div", { class: "shok" }, I.tick),
               h("b", { style: "font-size:17px;font-weight:600" }, out.length === 1 ? "File sent" : `${out.length} files sent`),
-              h("div", { class: "shmeta", style: "justify-content:center" }, `${size(outTotal())} \u00b7 delivered straight to the other device`))
+              h("div", { class: "shmeta", style: "justify-content:center" }, `${size(outTotal())} \u00b7 ${relay ? "delivered through PrintLoop\u2019s relay" : "delivered straight to the other device"}`),
+              relay ? h("div", { class: "shrow" }, transportChip()) : null)
           : h("div", { class: "shcard" },
               h("div", { class: "shlead", style: "text-align:center" }, live ? "Keep both screens on until this finishes." : "On the other device: Share \u2192 Receive, then type this."),
               h("div", { class: "shcode" }, ...[...code].map(c => h("span", null, c))),
@@ -348,7 +432,8 @@ export function mount(root, { api, toast, prefill }) {
               h("div", { class: "shrow" },
                 h("button", { class: "shcopy", "data-act": "shcopy" }, I.copy, copied ? "Copied" : "Copy code"),
                 h("span", { class: "shmeta" }, Date.now() < exp ? `\u00b7 expires in ${clock(exp)}` : "\u00b7 expired")),
-              statusLine()),
+              statusLine(),
+              transportChip() ? h("div", { class: "shrow" }, transportChip()) : null),
 
         out.length
           ? h("div", { class: "shfiles" }, ...out.map((f, i) => fileRow(f.name,
@@ -392,6 +477,7 @@ export function mount(root, { api, toast, prefill }) {
         h("div", { class: "shcard" },
           done || phase === "live" ? h("div", { class: "shlead", style: "text-align:center" }, done ? "Save them before you close this page." : "Keep this screen on until it finishes.") : null,
           statusLine(),
+          transportChip() ? h("div", { class: "shrow" }, transportChip()) : null,
           !done && phase !== "live" ? h("div", { class: "shmeta", style: "justify-content:center" }, "The code stops working 15 minutes after it was made.") : null,
           got.length || cur ? h("div", { class: "shbar" }, h("i", { style: `width:${done ? 100 : recvPct()}%` })) : null,
           h("div", { class: "shmeta", style: "justify-content:center" }, done ? `${got.length} file${got.length === 1 ? "" : "s"} \u00b7 ${size(gotBytes())}` : want ? `${Math.min(got.length + (cur ? 1 : 0), want)} of ${want} \u00b7 ${size(gotBytes())}` : "")),
@@ -423,7 +509,7 @@ export function mount(root, { api, toast, prefill }) {
     if (act === "shjoin") return join(typed);
     if (act === "shcopy") return copyCode();
     if (act === "shcancel") { aborted = true; try { dc?.send(JSON.stringify({ t: "abort" })) } catch (_) { } try { dc?.close() } catch (_) { } phase = "error"; err = "Stopped"; return draw() }
-    if (act === "shagain") { stop(); dead = false; aborted = false; mode = "pick"; code = ""; typed = ""; phase = "idle"; out = []; got = []; err = ""; msg = ""; exp = 0; copied = false; want = 0; return draw() }
+    if (act === "shagain") { stop(); dead = false; aborted = false; mode = "pick"; code = ""; typed = ""; phase = "idle"; out = []; got = []; err = ""; msg = ""; exp = 0; copied = false; want = 0; relay = false; restarted = false; return draw() }
     if (act === "shsaveall") return saveAll();
     if (act === "shoss") return osShare();
   };
