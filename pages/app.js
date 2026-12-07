@@ -107,9 +107,10 @@ async function boot() {
   try { d = await api("/api/state") } catch (e) { if (/profile/i.test(e.message)) { pf = {}; authProfile(); return true } throw e }
   me = d.me; group = d.group; members = d.members; jobs = d.jobs; runs = d.runs || [];
   authEl.classList.remove("on"); sync(); connect(); askPush(true);
-  // a QR from another device: open Share with the code already typed, then drop it from the URL
-  const sm = /^#share=(\d{6})$/.exec(location.hash);
-  if (sm) { sharePrefill = sm[1]; try { history.replaceState(null, "", location.pathname + location.search) } catch (_) { } setPage("share") }
+  // a QR from another device: open Share with the code already typed, then drop it from the URL. The key rides
+  // in the fragment too, so a scanned link is end to end — a fragment is never sent to the server.
+  const sm = /^#share=(\d{6})(?:&k=([\w-]+))?$/.exec(location.hash);
+  if (sm) { sharePrefill = sm[1]; sharePrefillKey = sm[2] || ""; try { history.replaceState(null, "", location.pathname + location.search) } catch (_) { } setPage("share") }
   if (window.__demo) toast("Demo mode \u00b7 fake data, resets on reload"); return true;
 }
 async function start() {
@@ -599,7 +600,7 @@ const showRun = () => { runEl.classList.add("on"); pushLayer("run", () => runEl.
 const hideRun = () => { if (!popLayer("run")) runEl.classList.remove("on") };
 /* bottom-nav pages: chat | shop | tools. Overlays (run, pay, sheet, preview) still sit on top of whichever page is open. */
 let toolsReady = false, shopMod = null, shopLoading = false, cartReady = false;
-let shareMod = null, shareReady = false, sharePrefill = ""; // a scanned QR arrives as #share=123456
+let shareMod = null, shareReady = false, sharePrefill = "", sharePrefillKey = ""; // a scanned QR arrives as #share=123456&k=…
 let todoReady = false, todoMod = null;
 const PORDER = { chat: 0, shop: 1, tools: 2, share: 3, todo: 4, profile: 5 };
 let curPage = "chat";
@@ -628,7 +629,7 @@ async function setPage(p) {
   if (curPage === "share" && p !== "share") { try { shareMod?.stop?.() } catch (_) { } shareMod = null; shareReady = false; const g = $("#pgshare"); if (g) g.innerHTML = "" }
   if (p === "share" && !shareReady) {
     const m = await run(() => import("./share.js"), "Couldn\u2019t load Share"); if (!m) return;
-    shareMod = m.mount($("#pgshare"), { api, toast, prefill: sharePrefill }); sharePrefill = ""; shareReady = true;
+    shareMod = m.mount($("#pgshare"), { api, toast, prefill: sharePrefill, prefillKey: sharePrefillKey }); sharePrefill = ""; sharePrefillKey = ""; shareReady = true;
   }
   if (p === "tools" && !toolsReady) {
     const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (!m) return;
