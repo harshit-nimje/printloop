@@ -1,6 +1,8 @@
 // To-Do room: tasks · reminders · files · notes · automations. Self-contained ES module, no build step.
 // The dock's To-Do tab is this page: app.js imports it on first tap and calls mount() once, show() each visit.
 
+import { swipeDown } from './ui.js';
+
 // ── HOST: the only things this file needs from the rest of the app. Verify with the grep commands in the PR. ──
 const HOST = {
   api: () => String(window.PL_API || window.API || window.CONFIG?.API || window.PL?.API || '').replace(/\/$/, ''),
@@ -136,7 +138,7 @@ function sheet(title, ...body) {
   const sh = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('div', { class: 'grab' }),
     h('div', { class: 'sh-h' }, h('h2', {}, title), h('span', { class: 'saved', 'data-saved': '' }), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: () => sh.close() }, ic('x', 18))), ...body);
   sh.close = () => { const i = sheets.indexOf(sh); if (i < 0) return; sheets.splice(i, 1); scrim.classList.remove('on'); sh.classList.remove('on'); sh.onclose?.(); setTimeout(() => { scrim.remove(); sh.remove(); }, 350); };
-  scrim.onclick = () => sh.close();
+  scrim.onclick = () => sh.close(); swipeDown(sh, () => sh.close());
   root.append(scrim, sh); sheets.push(sh);
   requestAnimationFrame(() => { scrim.classList.add('on'); sh.classList.add('on'); sh.querySelector('input,textarea')?.focus({ preventScroll: true }); });
   return sh;
