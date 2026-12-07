@@ -95,11 +95,11 @@ const authProfile = () => authShow([
 
 function logout() {
   if (token) fetch(API + "/api/logout", { method: "POST", headers: { Authorization: "Bearer " + token } }).catch(() => { }); // end the session on the server too
-  try { localStorage.removeItem("pl-token"); Object.keys(localStorage).filter(k => k.startsWith("pl_todo_cache")).forEach(k => localStorage.removeItem(k)) } catch (_) { } // a shared phone keeps no one's To-Do
+  try { localStorage.removeItem("pl-token"); Object.keys(localStorage).filter(k => k.startsWith("pl_todo_cache") || k.startsWith("pl_gd")).forEach(k => localStorage.removeItem(k)) } catch (_) { } // a shared phone keeps no one's To-Do, and no one's Drive grant
   token = ""; me = null; online = true; pairC = null; stopScan();
   if (ws) { ws.onclose = null; ws.close(); ws = null }
   layers.splice(0).forEach(l => l.close()); // drop every open overlay without fighting history
-  runEl.classList.remove("on"); payEl.classList.remove("on"); pay = null; close(); toolsReady = false; toolsEl.innerHTML = ""; shopMod?.clear(); $("#app").dataset.page = "chat"; markNav("chat");
+  runEl.classList.remove("on"); payEl.classList.remove("on"); pay = null; close(); toolsReady = false; toolsMod = null; toolsEl.innerHTML = ""; shopMod?.clear(); $("#app").dataset.page = "chat"; markNav("chat");
   if (pvEl.open) pvEl.close();
   cfg?.auth === "google" ? authStart() : authEmail();
 }
@@ -257,7 +257,7 @@ function actionV(j) {
     }
     if (mine || j.wants?.[me.id]) return p
       ? [h("span", { class: "status" }, `You paid Rs ${p.a} \u00b7 ${p.m === "cash" ? "cash" : "UPI"} \u2713`)]
-      : [h("span", { class: "status" }, "Collect from ", h("b", null, nm(j.runner))), h("button", { class: "act green", "data-act": "pay", "data-id": id }, `I\u2019ve paid Rs ${bill(j, me.id).total}`)];
+      : [h("span", { class: "status" }, "Collect from ", h("b", null, nm(j.runner))), h("button", { class: "act green", "data-act": "pay", "data-id": id }, "\u2713 Received")];
     return [h("span", { class: "status" }, "Waiting for " + nm(j.owner))];
   }
   return [h("span", { class: "status" }, isOrder(j) ? "Rs " + cost(j) : `${pl(j.pages * T(j), "page")}`)];
@@ -668,7 +668,7 @@ const meSheet = () => open([
 const showRun = () => { runEl.classList.add("on"); pushLayer("run", () => runEl.classList.remove("on")); syncRun() };
 const hideRun = () => { if (!popLayer("run")) runEl.classList.remove("on") };
 /* bottom-nav pages: chat | shop | tools. Overlays (run, pay, sheet, preview) still sit on top of whichever page is open. */
-let toolsReady = false, shopMod = null, shopLoading = false, cartReady = false;
+let toolsReady = false, toolsMod = null, shopMod = null, shopLoading = false, cartReady = false;
 let shareMod = null, shareReady = false, sharePrefill = "", sharePrefillKey = ""; // a scanned QR arrives as #share=123456&k=…
 let todoReady = false, todoMod = null;
 const PORDER = { chat: 0, shop: 1, tools: 2, share: 3, todo: 4, profile: 5 };
@@ -695,6 +695,9 @@ const markNav = p => document.querySelectorAll(".nb").forEach(b => b.dataset.p =
 async function setPage(p) {
   const app = $("#app");
   // leaving Share hangs up: an open socket and an open data channel to a stranger is not something to leave running
+  // a tool left open would keep its history entry after the page changes, so back would close a tool nobody is
+  // looking at. Close it the same way the gesture would.
+  if (curPage === "tools" && p !== "tools") { try { toolsMod?.back?.() } catch (_) { } }
   if (curPage === "share" && p !== "share") { try { shareMod?.stop?.() } catch (_) { } shareMod = null; shareReady = false; const g = $("#pgshare"); if (g) g.innerHTML = "" }
   if (p === "share" && !shareReady) {
     const m = await run(() => import("./share.js"), "Couldn\u2019t load Share"); if (!m) return;
@@ -702,12 +705,13 @@ async function setPage(p) {
   }
   if (p === "tools" && !toolsReady) {
     const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (!m) return;
-    m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat") }); toolsReady = true;
+    toolsMod = m;
+    m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat"), pushLayer, popLayer }); toolsReady = true;
   }
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v71"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v72"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;

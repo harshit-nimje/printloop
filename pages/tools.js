@@ -353,7 +353,7 @@ const CSS = `
 @media (min-width:720px){.tg{grid-template-columns:repeat(3,minmax(0,1fr))}}
 `;
 
-export function mount(root, { onPrint, toast, preview, onBack }) {
+export function mount(root, { onPrint, toast, preview, onBack, pushLayer, popLayer }) {
   if (!document.getElementById("tools-css")) { const s = document.createElement("style"); s.id = "tools-css"; s.textContent = CSS; document.head.appendChild(s) }
   let tool = null, files = [], o = {}, busy = false, err = "", out = null, outUrl = "", hubY = 0, drawing = false;
   const $ = s => root.querySelector(s), col = t => CATS[t.cat][1];
@@ -363,9 +363,12 @@ export function mount(root, { onPrint, toast, preview, onBack }) {
     hubY = $("#runbody")?.scrollTop || 0; tool = id; files = []; o = defaults(BY[id]); out = null; err = "";
     ord = []; ordImg = []; ordSel = -1; ordBusy = false; ordDead = false; bx = []; bPage = 0; bxImg = null; bxPage = -1; bxDrag = null; bxBusy = false; bxDead = false;
     try { const k = JSON.parse(localStorage.getItem("pl-tools") || "[]").filter(x => x !== id); k.unshift(id); localStorage.setItem("pl-tools", JSON.stringify(k.slice(0, 3))) } catch (_) { }
-    draw(); $("#runbody").scrollTop = 0;
+    draw(); const rb = $("#runbody"); if (rb) rb.scrollTop = 0;
+    if (pushLayer) pushLayer("tool", home); // the gesture and the header button then do the same thing
   };
-  const home = () => { tool = null; files = []; out = null; err = ""; ordImg = []; ordDead = false; bxImg = null; bxPage = -1; bx = []; bxDead = false; draw(); $("#runbody").scrollTop = hubY };
+  const home = () => { tool = null; files = []; out = null; err = ""; ordImg = []; ordDead = false; bxImg = null; bxPage = -1; bx = []; bxDead = false; draw(); const rb = $("#runbody"); if (rb) rb.scrollTop = hubY };
+  // leave a tool: pop its history entry, which runs home(); if there is none, just go home
+  const back = () => { if (!popLayer || !popLayer("tool")) home(); };
   const reset = () => { out = null; err = "" };
 
   // deliberate order: what people reach for first, first
@@ -498,7 +501,7 @@ export function mount(root, { onPrint, toast, preview, onBack }) {
     const d = b.dataset;
     if (d.act === "rclear") { try { localStorage.removeItem("pl-tools") } catch (_) { } return home(); } // back to a clean hub
     if (d.open) return open(d.open);
-    if (b.id === "hb") return home();
+    if (b.id === "hb") return back();
     if (d.pk) { const f = BY[tool].f.find(x => x.k === d.pk); o[d.pk] = f.c[+d.pi][1]; reset(); return draw() }
     if (d.up) return mv(+d.up, +d.up - 1);
     if (d.dn) return mv(+d.dn, +d.dn + 1);
@@ -565,4 +568,5 @@ export function mount(root, { onPrint, toast, preview, onBack }) {
     drawBk();
   };
   draw();
+  return { back, home, isOpen: () => !!tool };
 }

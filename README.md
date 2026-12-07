@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.8.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.8.1-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-114%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,20 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.8.1
+
+**Back inside Tools goes back to Tools.** Opening a tool never touched history, so the phone's back gesture left
+the page for the chat window and the tool stayed open behind you. A tool now pushes its own history entry and
+closes with the same `home()` the header arrow calls; leaving the page with a tool open closes it first, so no
+stale entry is left to swallow a later back.
+
+**Google Drive stays connected.** The Drive token lived only in memory, so every visit to To-Do → Files started
+at "Connect Google Drive" again. The grant is kept per student in `localStorage` and re-minted silently from the
+browser's own Google session before asking for a tap; the drop zone shows for a returning student instead of the
+Connect wall. Logging out clears it, so a shared phone keeps nobody's Drive access.
+
+**"✓ Received" is back.** The payer's button had been relabelled "I've paid Rs N"; it says Received again.
 
 ## What's new in 5.8.0
 

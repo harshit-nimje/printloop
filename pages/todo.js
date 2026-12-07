@@ -136,9 +136,42 @@ Remote.stage = async (id, blob, until) => {
 // The token lives only in this tab (drive.file: PrintLoop sees only the files it made). Nothing is stored on the server,
 // so connecting needs a tap, and again after the token's hour is up.
 const GDA = 'https://www.googleapis.com/drive/v3/files', GDU = 'https://www.googleapis.com/upload/drive/v3/files';
+// The access token used to live only in memory, so every visit to this page started at "Connect Google Drive"
+// again. The grant outlives the token: keep both, scoped to the student, and re-mint silently from the browser's
+// own Google session before asking for a tap.
+const GDK = () => 'pl_gd:' + UID;
 const GD = {
-  tok: '', exp: 0, cid: undefined,
+  tok: '', exp: 0, cid: undefined, linked: false,
   ready: () => !!GD.tok && Date.now() < GD.exp - 60000,
+  save() { try { localStorage.setItem(GDK(), JSON.stringify({ tok: GD.tok, exp: GD.exp })) } catch (_) { } },
+  load() {
+    GD.tok = ''; GD.exp = 0; GD.linked = false;
+    try {
+      const v = JSON.parse(localStorage.getItem(GDK()) || 'null');
+      if (!v) return;
+      GD.linked = true;
+      if (v.exp > Date.now() + 60000) { GD.tok = v.tok; GD.exp = v.exp }
+    } catch (_) { }
+  },
+  drop() { try { localStorage.removeItem(GDK()) } catch (_) { } GD.tok = ''; GD.exp = 0 },
+  // no popup: Google re-issues from the session the browser already has, and only if the scope is still granted
+  async silent() {
+    const id = await GD.client();
+    if (!id) throw new Error('Google Drive isn’t set up on this server yet');
+    await loadScript('https://accounts.google.com/gsi/client');
+    const r = await new Promise((res, rej) => google.accounts.oauth2.initTokenClient({
+      client_id: id, scope: 'https://www.googleapis.com/auth/drive.file', callback: res,
+      error_callback: () => rej(new Error('Google Drive needs reconnecting')),
+    }).requestAccessToken({ prompt: '' }));
+    if (!r.access_token) throw new Error('Google Drive needs reconnecting');
+    GD.tok = r.access_token; GD.exp = Date.now() + (r.expires_in || 3600) * 1000; GD.linked = true; GD.save();
+  },
+  // the one call the rest of the page makes: token if we have it, silent refresh if we had a grant, tap if not
+  async ensure() {
+    if (GD.ready()) return;
+    if (GD.linked) { try { return await GD.silent() } catch (_) { } }
+    return GD.connect();
+  },
   async client() {
     if (GD.cid === undefined) GD.cid = HOST.google().clientId || (await fetch(HOST.api() + '/api/config').then((r) => r.json()).catch(() => ({}))).google || '';
     return GD.cid;
@@ -152,11 +185,12 @@ const GD = {
       error_callback: (e) => rej(new Error(e?.type === 'popup_failed_to_open' ? 'Allow pop-ups to connect Google Drive' : 'Google Drive wasn’t connected')),
     }).requestAccessToken());
     if (!r.access_token) throw new Error('Google Drive access was declined');
-    GD.tok = r.access_token; GD.exp = Date.now() + (r.expires_in || 3600) * 1000; render();
+    GD.tok = r.access_token; GD.exp = Date.now() + (r.expires_in || 3600) * 1000; GD.linked = true; GD.save(); render();
   },
   async call(url, o = {}) {
     const r = await fetch(url, { ...o, headers: { ...o.headers, authorization: 'Bearer ' + GD.tok } });
-    if (r.status === 401) { GD.tok = ''; render(); throw new Error('Reconnect Google Drive and try again'); }
+    // a dead token is not a dead grant: forget the token, keep the link, and let ensure() mint a new one
+    if (r.status === 401) { GD.drop(); render(); throw new Error('Reconnect Google Drive and try again'); }
     if (!r.ok && r.status !== 404) throw new Error(r.status === 403 ? 'Google Drive refused. Your college may block it' : 'Google Drive didn’t answer (' + r.status + ')');
     return r;
   },
@@ -380,7 +414,7 @@ function tick() {
 
 // ── files ────────────────────────────────────────────────────────────────────────────────────────────────────
 async function addFiles(list) {
-  if (!LOCAL && !GD.ready()) return toast('Connect Google Drive first');
+  if (!LOCAL) { try { await GD.ensure() } catch (e) { return toast(e.message) } }
   for (const f of [...list]) {
     if (LOCAL && f.size > S.lim.file) { toast(`${f.name} is over ${bytes(S.lim.file)}`); continue; }
     const u = { id: uid(), name: f.name, p: 0 }; S.up.push(u); render();
@@ -391,7 +425,7 @@ async function addFiles(list) {
 }
 async function openFile(f) {
   if (f.src === 'drive') return window.open(f.ref, '_blank', 'noopener');
-  let blob; try { if (inDrive(f) && !LOCAL) { if (!GD.ready()) await GD.connect(); blob = await GD.get(f.ref); } else blob = await BE.blob(f); } catch (e) { return toast(e.message); }
+  let blob; try { if (inDrive(f) && !LOCAL) { await GD.ensure(); blob = await GD.get(f.ref); } else blob = await BE.blob(f); } catch (e) { return toast(e.message); }
   const url = URL.createObjectURL(blob), isImg = /^image\//.test(blob.type || f.mime), isPdf = /pdf/.test(blob.type || f.mime) || /\.pdf$/i.test(f.name);
   const v = h('div', { class: 'viewer' }, h('header', {}, h('b', {}, f.name),
     h('a', { class: 'ibtn', href: url, download: f.name, 'aria-label': 'Download' }, ic('dl')), h('button', { class: 'ibtn', 'aria-label': 'Close', onclick: () => { v.classList.remove('on'); setTimeout(() => { v.remove(); URL.revokeObjectURL(url); }, 250); } }, ic('x'))),
@@ -404,7 +438,7 @@ async function saveFile(f) {
   if (f.src === 'drive') return window.open(f.ref, '_blank', 'noopener'); // a link is only a pointer: Drive hands it over
   let blob;
   try {
-    if (inDrive(f) && !LOCAL) { if (!GD.ready()) await GD.connect(); blob = await GD.get(f.ref); }
+    if (inDrive(f) && !LOCAL) { await GD.ensure(); blob = await GD.get(f.ref); }
     else blob = await BE.blob(f);
   } catch (e) { return toast(e.message); }
   const url = URL.createObjectURL(blob), a = h('a', { href: url, download: f.name, style: 'display:none' });
@@ -455,7 +489,7 @@ function drawFiles() {
         S.files = S.files.filter((x) => x.id !== f.id); cache(); render(); try { await BE.rmFile(f.id); } catch (er) { fail(er); } } }, ic('trash', 18)));
   });
   els.quota.textContent = LOCAL ? 'Demo · files last until you reload' : 'Files are saved in a PrintLoop folder in your own Google Drive.';
-  const on = LOCAL || GD.ready();
+  const on = LOCAL || GD.ready() || GD.linked; // a previous grant is enough to show the drop zone
   els.connect.hidden = on; els.drop.hidden = !on;
 }
 function loadScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = h('script', { src, async: true, onload: res, onerror: () => rej(new Error('Couldn’t reach Google')) }); document.head.append(s); }); }
@@ -594,7 +628,7 @@ export function mount(host) {
 export async function show(tab, who = '') {
   if (!booted) return;
   if (who !== UID) { // another account (or none): drop the last one's room before drawing anything
-    UID = who; S.items = []; S.files = []; S.ready = false;
+    UID = who; S.items = []; S.files = []; S.ready = false; GD.load();
     try { const c = who && JSON.parse(localStorage.getItem('pl_todo_cache:' + who) || '{}'); if (c) { S.items = c.items || []; S.files = c.files || []; } } catch {}
   }
   if (tab) S.tab = tab;
