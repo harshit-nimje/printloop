@@ -1,5 +1,5 @@
 import test from "node:test"; import assert from "node:assert/strict";
-import { cost, bill, payers, T, due, bucket, parseRange, setLimits, L } from "../pages/core.js";
+import { cost, bill, payers, T, due, bucket, parseRange, setLimits, L, pushState } from "../pages/core.js";
 const j = (o = {}) => ({ owner: "o", pages: 10, copies: 1, wants: {}, colour: false, due: 0, ...o });
 test("cost: B&W 10p x2 copies = 43", () => assert.equal(cost(j({ copies: 2 })), 10 * 2 * 2 + 3));
 test("cost: colour + wants counted", () => assert.equal(cost(j({ colour: true, wants: { a: 2 } })), 10 * 3 * 8 + 3));
@@ -33,4 +33,17 @@ test("overdue: stale 12h past due, deleted 3 days past due, only while open", as
   assert.equal(stale({ status: "taken", due: n - 50 * h }, n), false, "a job in someone's run is never stale");
   assert.equal(goneAt({ due: n }), n + KEEP);
   assert.equal(KEEP, 3 * 24 * h);
+});
+
+test("pushState: what the Notifications row says, in every case", () => {
+  const base = { configured: true, supported: true, ios: false, standalone: false, permission: "default" };
+  assert.equal(pushState({ ...base, configured: false }), "off", "no VAPID secrets: the feature does not exist");
+  assert.equal(pushState({ ...base, supported: false }), "unsupported");
+  assert.equal(pushState({ ...base, ios: true }), "ios-install", "an iPhone in a Safari tab cannot be asked at all");
+  assert.equal(pushState({ ...base, ios: true, standalone: true }), "ask", "installed on iOS is a normal ask");
+  assert.equal(pushState({ ...base, permission: "denied" }), "blocked");
+  assert.equal(pushState({ ...base, permission: "granted" }), "on");
+  assert.equal(pushState(base), "ask");
+  // configured:false wins over everything, so a dormant deploy shows no row even on a blocked browser
+  assert.equal(pushState({ ...base, configured: false, permission: "denied", ios: true }), "off");
 });

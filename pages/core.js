@@ -74,3 +74,15 @@ export const ice = async () => {
 };
 // what to show in a preview: pdf gets an embed, images get an <img>, anything else gets a download card
 export const kind = n => /\.pdf$/i.test(String(n)) ? "pdf" : /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(n)) ? "img" : "other";
+
+// What the Notifications row should say, in one place so it can be tested without a browser.
+// Order matters: an unconfigured server says nothing at all, iOS in a Safari tab cannot be asked (only an
+// installed web app can), and only then does the permission itself decide.
+export const pushState = ({ configured, supported, ios, standalone, permission }) => {
+  if (!configured) return "off";            // no VAPID secrets: the feature does not exist yet, say nothing
+  if (!supported) return "unsupported";
+  if (ios && !standalone) return "ios-install"; // iOS 16.4+ delivers push only to a Home Screen app
+  if (permission === "denied") return "blocked";
+  if (permission === "granted") return "on";
+  return "ask";
+};

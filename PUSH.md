@@ -53,6 +53,24 @@ npx wrangler d1 execute printloop --remote --file=./migrate-v3.7.sql
 
 **4. Deploy** (`git push` to `main` runs `deploy.yml`, as usual).
 
+## Where the prompt appears
+
+A notification prompt on page load is the fastest way to get a permanent Block, so it only ever follows a tap:
+
+| Where | When | Silent? |
+|---|---|---|
+| After signing in | every visit | **silent** — subscribes only if permission is already granted |
+| After posting a print | the moment the post lands | asks, if permission is still default |
+| After sending a shop order | the moment it lands | asks |
+| Profile → Notifications → Turn on | whenever the student taps it | asks |
+
+The Profile card is the important one: it is the only place that always exists, and it shows the real state —
+On, Off, Blocked, or **Add to Home Screen** on iOS. With no VAPID secrets set the card is not rendered at all,
+so a dormant deployment shows nothing rather than a dead button.
+
+**iOS:** Safari in a tab cannot receive Web Push and cannot be asked for it. Only an app added to the Home
+Screen (iOS 16.4+) can, so `askPush()` returns early there and the card explains the two taps instead.
+
 ## Checking it works
 
 - Android Chrome or desktop: open the site, post a print, accept the prompt. Close the tab. From a second
@@ -65,6 +83,8 @@ npx wrangler d1 execute printloop --remote --file=./migrate-v3.7.sql
 ## What this does not do
 
 - **No reminder pushes yet.** The every-minute cron (`runDueRules`) is the right hook, but that is prototype 2.
+  A print *posted by an automation* does push: it goes through `createJob()` in `src/jobs.js`, which calls the
+  same `ping()` as a manual post.
 - **No email fallback.** A student with no `push_sub` row simply gets nothing; `SENDERS` already exists if you
   want to mail them instead.
 - **Best effort.** Push is not guaranteed delivery. A student who taps Block is unreachable until they clear it
