@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.1-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-96%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.3-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-97%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -22,6 +22,20 @@ or cash. No money passes through PrintLoop.
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
 
+## What's new in 5.3
+
+**Share, quiet and encrypted.** The page was rebuilt in the app's own language instead of borrowing one: one
+primary action per state, one hairline, a 10 px rise on an ease-out curve, and nothing that moves while a file
+is crossing. Every chunk is AES-256-GCM sealed in the page on both paths — the data channel and the relay — with
+a random 256-bit key that rides in the QR fragment, so a scanned link is end to end and a typed code is
+encrypted in transit. Both screens say which one you got.
+
+**A dropped socket no longer costs the transfer.** The relay reconnects three times with backoff, and the sender
+asks the receiver where to resume: the receiver answers with the file index and the bytes it actually holds.
+The first version resumed from bytes *pushed* rather than bytes *received* — the two-tab test caught a 3.0 MB
+file arriving as 1.8 MB. A metered connection gets a longer attempt at the direct link, because a direct
+transfer is half the bytes of a relay.
+
 ## What's new in 5.1
 
 **Nobody pays themselves.** A job you carry is not a job you owe on. Ask for a `+1` copy, then take the job to
@@ -30,6 +44,12 @@ opened checkout against your own UPI, and a print that could never reach Complet
 you to pay yourself. The runner is no longer a payer on a job they carry: their copies are money they hand
 the xerox, so they come out of the bill, out of `cost()`, and out of the Rs 200 cap. A row that was already
 stranded settles the moment the carrier opens it, instead of charging them.
+
+**Share, encrypted and calm.** Every chunk is AES-256-GCM sealed in the page on both paths; the key is random
+per session and rides in the QR fragment, which no server ever sees, so a scanned link is end to end and a typed
+code is encrypted in transit. A dropped socket no longer costs the transfer: it reconnects and resumes at the
+byte the receiver actually holds. The page was rebuilt quiet — one primary action per state, one hairline, a
+10 px rise on an ease-out curve — and it says which rung of the ladder you are on instead of failing.
 
 **Share works on any network, without TURN.** STUN was being handed out only 300 times an hour per IP, and a
 campus NAT is one IP for the whole college; past the limit `/api/ice` answered 429, the browser read that as an
