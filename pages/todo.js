@@ -370,7 +370,7 @@ function remSheet() {
     Notify.ask(); sh.close();
   } }, 'Set reminder');
   const sh = sheet('New reminder', fld('What', title), fld('When', dt), quickTimes((t) => { due = t; dt.value = local(t); }),
-    files.length || S.files.length ? h('div', { style: 'margin-top:16px' }, fld('Attach a file (optional)', chips), autoRow) : null, h('p', { style: 'margin:10px 0 6px;font-size:13px;color:var(--muted)' }, 'Rings while PrintLoop is open. Posting a file to the group happens on time even when it\u2019s closed.'), go);
+    files.length || S.files.length ? h('div', { style: 'margin-top:16px' }, fld('Attach a file (optional)', chips), autoRow) : null, h('p', { style: 'margin:10px 0 6px;font-size:13px;color:var(--muted)' }, 'Rings even when PrintLoop is closed, if notifications are on. Posting a file to the group happens on time even when it\u2019s closed.'), go);
   title.addEventListener('keydown', (e) => e.key === 'Enter' && go.click());
 }
 const Notify = {
@@ -584,8 +584,8 @@ function build(host) {
   els.panels = {};
   const panel = (k, ...c) => (els.panels[k] = h('section', { class: 'wrap td-panel', hidden: true }, ...c));
   els.taskList = h('div'); els.taskEmpty = empty('list', 'Nothing here yet', 'Type below. Try “read ch3 tomorrow 5pm #physics !”');
-  els.remList = h('div'); els.remEmpty = empty('bell', 'No reminders', 'Tap + to set one. Reminders ring while PrintLoop is open.');
-  els.remBanner = h('div', { class: 'banner', hidden: true }, h('span', {}, 'Turn on notifications so reminders reach you while PrintLoop is open in the background.'), h('button', { class: 'pill acc', onclick: () => Notify.ask() }, 'Enable'));
+  els.remList = h('div'); els.remEmpty = empty('bell', 'No reminders', 'Tap + to set one. Reminders ring on time, even with PrintLoop closed.');
+  els.remBanner = h('div', { class: 'banner', hidden: true }, h('span', {}, 'Turn on notifications so a reminder reaches you even with PrintLoop closed.'), h('button', { class: 'pill acc', onclick: () => Notify.ask() }, 'Enable'));
   els.fileList = h('div'); els.quota = h('div', { class: 'quota' });
   const pickr = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { addFiles(pickr.files); pickr.value = ''; } });
   els.drop = h('div', { class: 'drop', tabindex: 0, role: 'button', onclick: () => pickr.click(), onkeydown: (e) => e.key === 'Enter' && pickr.click() }, ic('up', 22), h('b', {}, 'Drop files or tap to upload'), h('span', {}, 'Saved to your Google Drive. Private to you.'));
