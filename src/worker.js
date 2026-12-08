@@ -1,6 +1,6 @@
 // PrintLoop API v5.0: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
 import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP, STUN } from "../pages/core.js";
-import { handleTodo, runDueRules } from "./todo.js";
+import { handleTodo, runDueRules, runDueReminders } from "./todo.js";
 import { createJob } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
@@ -656,6 +656,9 @@ export default {
     // two crons share this handler: the hourly one sweeps the whole database, the every-minute one
     // only fires due To-Do rules, so sweep/tidy keep running at their old rate
     ctx.waitUntil(runDueRules(env).catch(() => 0));
+    // reminders are pushed from here, not rung by the page: the every-minute cron is the only thing that
+    // knows a reminder is due while the phone is in a pocket
+    ctx.waitUntil(runDueReminders(env).catch(() => 0));
     if (ev.cron && ev.cron !== "17 * * * *") return;
     const now = Date.now();
     ctx.waitUntil(sweep(env, now, ctx).catch(() => 0));

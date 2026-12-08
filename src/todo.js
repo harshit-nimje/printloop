@@ -3,7 +3,7 @@
 // except `jobs` (when an automation posts a file to the class group) and `users` (to find the group).
 import { looks } from './sniff.js';
 import { createJob } from './jobs.js';
-import { pushEvent } from './push.js';
+import { pushEvent, pushReady, pushTo } from './push.js';
 import { pdfPages } from './pdf.js';
 
 // ── HOST: the only names that depend on how worker.js is set up. Verify with the grep commands in the PR. ──
@@ -243,6 +243,47 @@ export async function fireRule(env, user, r) {
   delete m.firingAt;
   await db.prepare('UPDATE todo_items SET done=1,meta=?,updated=? WHERE id=?').bind(JSON.stringify(m), now(), r.id).run();
   return { ok: state === 'sent', state, error, jobId };
+}
+
+// How far back a reminder is still worth waking a phone for. The app's own tick() rings anything older the
+// next time it is opened, so this is only the window where a push beats the app.
+const REMIND_GRACE = 12 * 3600e3;
+
+// Cron: reminders, pushed from the server instead of rung by the page. The page used to be the only thing that
+// could ring one, so a reminder only reached a student who happened to have PrintLoop open.
+//
+// Two rules keep this from making things worse than before:
+//  - no VAPID secrets, or no push_sub row for that student → the row is left alone, `fired` stays 0, and the
+//    in-app tick still rings it. Claiming it here would silently swallow the reminder on a push-less deploy.
+//  - the claim comes before the send and is rolled back only when nothing was delivered, so two overlapping
+//    cron runs cannot double-send and a dead subscription does not ring forever.
+export async function runDueReminders(env, limit = 100) {
+  if (!pushReady(env)) return 0;
+  const t = now();
+  let rows = [];
+  try {
+    rows = (await HOST.db(env).prepare(
+      `SELECT r.id, r.uid, r.title FROM todo_items r
+       WHERE r.kind='reminder' AND r.done=0 AND r.due<=? AND r.due>?
+         AND COALESCE(json_extract(r.meta,'$.fired'),0)<>1
+         AND EXISTS (SELECT 1 FROM push_sub p WHERE p.uid=r.uid)
+       ORDER BY r.due LIMIT ?`).bind(t, t - REMIND_GRACE, limit).all()).results || [];
+  } catch { return 0 } // push_sub not migrated: no notifications, and nothing to claim
+  let n = 0;
+  for (const r of rows) {
+    const c = await HOST.db(env).prepare(
+      `UPDATE todo_items SET meta=json_set(meta,'$.fired',1), updated=?
+       WHERE id=? AND uid=? AND kind='reminder' AND done=0 AND COALESCE(json_extract(meta,'$.fired'),0)<>1`)
+      .bind(t, r.id, r.uid).run();
+    if (c.meta?.changes !== 1) continue; // another run claimed it, or the student finished it meanwhile
+    const title = String(r.title || 'Reminder');
+    const sent = await pushTo(env, [r.uid], { k: 'reminder', id: r.id, title, body: 'Reminder', tag: 'pl-' + title, urgent: true, url: './' });
+    // nothing reached a device (the endpoint is gone, or the push service refused): un-claim, so the app can
+    // still ring it. pushTo has already deleted a dead row, so the EXISTS filter above stops this from looping.
+    if (sent) n++;
+    else await HOST.db(env).prepare("UPDATE todo_items SET meta=json_set(meta,'$.fired',0) WHERE id=? AND uid=? AND kind='reminder'").bind(r.id, r.uid).run();
+  }
+  return n;
 }
 
 // Cron: call from `scheduled(event, env, ctx)` so automations still fire when nobody has the app open.
