@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.9.3-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.9.5-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-116%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,18 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.9.5
+
+**Tasks can be picked several at a time.** Select above the list turns each row's complete button into a tick,
+and one bar marks everything picked done or deletes it. Same bar as the Files tab, same shape, different verbs.
+
+**No more blue flash on tap.** The tap highlight is off for every element, not just buttons and links, and a
+pointer tap no longer draws a focus ring; keyboard focus keeps its own.
+
+**The version was drifting.** 5.9.4 shipped in the merge but `package.json`, the worker's `VER` and this badge
+were left at 5.9.3, so the app reported a version it was not running. All three say 5.9.5 now, and the cache key
+moves to `pl-v78`.
 
 ## What's new in 5.9.3
 
