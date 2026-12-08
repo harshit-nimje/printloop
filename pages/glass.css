@@ -2,7 +2,6 @@
    Everything below is scoped to html.lg, so taking the class off gives back the existing design untouched.
    glass.js paints the glass itself into canvas.lgc; these rules clear the old fills, float the dock and tab
    pill over the content so there is something to refract, and make the glyphs white. */
-.lgt[aria-pressed=false]{opacity:.45}
 .lgc{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none}
 .lgc[hidden]{display:none}
 

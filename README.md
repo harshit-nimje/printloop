@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.9.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.9.2-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-116%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,19 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.9.2
+
+**Liquid Glass is a preview now, and it is off.** It shipped in 5.9.1 on by default on every phone with WebGL2,
+which is the wrong way round: nobody's app should change shape because they opened it on a newer handset. The
+dock, the tab pill and its lens, the run pair, **Add a print** and the cart bar are still one WebGL2 pass each,
+but they now sit behind a switch in **Profile → Experimental**. Until someone flips it, the head script only
+marks the device capable (`html.lgok`) and loads nothing — no canvas, no stylesheet, no module.
+
+**The droplet in the header is gone.** One place to turn a preview on, and it is where the other settings live.
+The switch remembers the choice per device, and when the frame-time governor gives up on a phone it flips itself
+back and says why, instead of leaving you to work out that the glass had stopped. `?lg=1` and `?lg=0` still force
+it either way for a device whose switch you cannot reach.
 
 ## What's new in 5.9.1
 

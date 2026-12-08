@@ -1,4 +1,5 @@
-// PrintLoop Liquid Glass. iPhone and Android: the head script in index.html adds html.lgok there and imports this file.
+// PrintLoop Liquid Glass, an opt-in preview. index.html marks html.lgok on iPhone and Android when WebGL2 is
+// there; this file is imported only once someone turns it on in Profile > Experimental.
 // Real refraction (the rim bends the backdrop and splits colour) in one small WebGL2 pass per glass shape.
 // Idle cost is zero: frames run only while a spring settles, a finger is down, or the list scrolls.
 (() => {
@@ -9,7 +10,7 @@
   // quality steps the frame-time governor walks down when a phone struggles: render scale, then colour split, then off
   const TIERS = [{ dpr: 2, disp: .16 }, { dpr: 1.5, disp: .16 }, { dpr: 1, disp: 0 }];
   const q = s => document.querySelector(s);
-  let on = R.classList.contains("lg"), wired = false, gl, cv, prog, tex, bgc, bx, btn;
+  let on = R.classList.contains("lg"), wired = false, gl, cv, prog, tex, bgc, bx;
   let W = 0, H = 0, tier = 0, raf = 0, last = 0, ema = 16, fr = 0, sc = null, cands = [], off0 = 0, bgDirty = true;
   let cssBg = "#F5F6F8", dark = false, acc = [.14, .28, .96];
   const U = {};
@@ -137,16 +138,18 @@
     if (anim && !raf) raf = requestAnimationFrame(tick); else if (!anim && !raf) last = 0;
   }
   function down() { ema = 16; fr = 0; if (tier >= 2) return stop("auto"); tier++; size(); need() }
+  // report what happened, so the switch in Profile can show it: "auto" means the governor gave up on this phone
+  const say = (o, why) => document.dispatchEvent(new CustomEvent("pl-glass", { detail: { on: o, why: why || null } }));
   function stop(why) {
     on = false; R.classList.remove("lg"); cancelAnimationFrame(raf); raf = 0; last = 0; if (cv) cv.hidden = true;
-    if (btn) { btn.setAttribute("aria-pressed", "false"); btn.title = why === "auto" ? "Liquid Glass paused because this phone is struggling. Tap to try again" : why === "fail" ? "Liquid Glass is not available on this device" : "Liquid Glass off" }
+    say(false, why);
   }
   function set(v, save) {
     if (save) try { localStorage.setItem(KEY, v ? "1" : "0") } catch (_) { }
     if (!v) return stop();
     if (!gl && !init()) return stop("fail");
     on = true; tier = 0; ema = 16; R.classList.add("lg"); cv.hidden = false;
-    btn.setAttribute("aria-pressed", "true"); btn.title = "Liquid Glass on";
+    say(true);
     theme(); sync(); collect();
   }
 
@@ -195,12 +198,9 @@
     document.addEventListener("visibilitychange", () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; last = 0 } else { bgDirty = true; need() } });
   }
 
-  // header toggle, iPhone and Android: Liquid Glass <-> the normal design
-  const top = q("#app>.top"), th = top && top.querySelector('[data-act="theme"]');
-  btn = document.createElement("button"); btn.className = "ib lgt"; btn.setAttribute("aria-label", "Liquid Glass");
-  btn.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2c3.4 4 6 6.9 6 10.2a6 6 0 0 1-12 0c0-3.3 2.6-6.2 6-10.2z"/></svg>';
-  btn.setAttribute("aria-pressed", "false"); btn.onclick = () => set(!on, true);
-  top && top.insertBefore(btn, th || null);
+  // Profile > Experimental owns the switch. This module is imported only when someone turns the preview on,
+  // and it answers over the pl-glass event so the switch can show what the frame-time governor decided.
+  window.plGlass = { set: v => set(!!v), on: () => on };
   { const i = PAGES.indexOf(app.dataset.page); if (i >= 0) ix.x = ix.t = i; ia.x = ia.t = i < 0 ? 0 : 1 }
   if (on) { on = false; set(true) } else stop();
 })();
