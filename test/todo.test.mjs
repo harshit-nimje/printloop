@@ -2,7 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { handleTodo, runDueRules } from '../src/todo.js';
+import { handleTodo, runDueRules, runDueReminders } from '../src/todo.js';
+import { device, open, vapidKeys } from './pushdec.mjs';
 
 let Db;
 try { const M = (await import('better-sqlite3')).default; new M(':memory:'); Db = M; }
@@ -157,4 +158,58 @@ test('automation: a run killed mid-post is retried, not lost', { skip }, async (
   const [, again] = await go(e, A, 'POST', '/rules/rule00000011/fire');
   assert.equal(again.state, 'sent', 'the print is not lost');
   assert.equal(e.sqlite.prepare('SELECT COUNT(*) n FROM jobs').get().n, 1);
+});
+
+test('reminders: the cron pushes a due reminder once, and only to a phone that is subscribed', { skip }, async () => {
+  const e = env();
+  const { env: vap } = await vapidKeys();
+  Object.assign(e, vap); // VAPID_PUBLIC / VAPID_PRIVATE / VAPID_SUB, as `wrangler secret put` would
+  const d = await device();
+  e.sqlite.prepare('INSERT INTO push_sub(uid,endpoint,p256dh,auth,created,fails) VALUES(?,?,?,?,?,0)')
+    .run('uA', 'https://fcm.googleapis.com/wp/abc123', d.p256dh, d.auth, Date.now());
+
+  const t = Date.now();
+  const mk = (id, uid, due, done = 0) => e.sqlite.prepare('INSERT INTO todo_items(id,uid,kind,title,body,due,done,meta,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?)')
+    .run(id, uid, 'reminder', 'Submit DBMS assignment', '', due, done, JSON.stringify({ fired: 0, fileId: null }), t, t);
+  mk('rem0000000001', 'uA', t - 60000);           // due a minute ago, phone subscribed
+  mk('rem0000000002', 'uB', t - 60000);           // due, but uB never turned notifications on
+  mk('rem0000000003', 'uA', t - 13 * 3600e3);     // overdue past the 12 h grace
+  mk('rem0000000004', 'uA', t + 60000);           // not due yet
+  mk('rem0000000005', 'uA', t - 60000, 1);        // already finished
+
+  const fired = (id) => JSON.parse(e.sqlite.prepare('SELECT meta FROM todo_items WHERE id=?').get(id).meta).fired;
+  const sent = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, o) => { sent.push([url, o]); return new Response('', { status: 201 }) };
+  try {
+    assert.equal(await runDueReminders(e), 1, 'exactly one reminder is due for a subscribed phone');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0][0], 'https://fcm.googleapis.com/wp/abc123');
+    assert.equal(sent[0][1].headers.urgency, 'high', 'a reminder is urgent, not a print update');
+    const got = await open(new Uint8Array(sent[0][1].body), d);
+    assert.equal(got.json().title, 'Submit DBMS assignment');
+    assert.equal(got.json().tag, 'pl-Submit DBMS assignment', 'same tag the page uses, so the two replace each other');
+    assert.equal(got.json().url, './');
+    assert.equal(fired('rem0000000001'), 1, 'claimed');
+    assert.equal(fired('rem0000000002'), 0, 'no subscription, so the app still rings it');
+    assert.equal(fired('rem0000000003'), 0, 'too old to push');
+    assert.equal(fired('rem0000000005'), 0, 'finished reminders are not claimed');
+    // the next minute must not send it again
+    assert.equal(await runDueReminders(e), 0);
+    assert.equal(sent.length, 1);
+    // a dead subscription must not swallow the reminder: nothing delivered, so the claim is rolled back and the
+    // app rings it the next time it is opened. pushTo deletes the row on a 410, so the next run does not loop.
+    e.sqlite.prepare("UPDATE todo_items SET meta=json_set(meta,'$.fired',0) WHERE id='rem0000000001'").run();
+    globalThis.fetch = async () => new Response('gone', { status: 410 });
+    assert.equal(await runDueReminders(e), 0, 'delivered to nobody');
+    assert.equal(fired('rem0000000001'), 0, 'un-claimed');
+    assert.equal(e.sqlite.prepare("SELECT COUNT(*) n FROM push_sub").get().n, 0, 'the dead endpoint is gone');
+    assert.equal(await runDueReminders(e), 0, 'and it does not retry forever');
+    globalThis.fetch = async (url, o) => { sent.push([url, o]); return new Response('', { status: 201 }) };
+    // a deployment with no VAPID secrets claims nothing at all: the in-app tick has to keep working there
+    e.sqlite.prepare("UPDATE todo_items SET meta=json_set(meta,'$.fired',0) WHERE id='rem0000000001'").run();
+    delete e.VAPID_PRIVATE;
+    assert.equal(await runDueReminders(e), 0);
+    assert.equal(fired('rem0000000001'), 0);
+  } finally { globalThis.fetch = realFetch }
 });
