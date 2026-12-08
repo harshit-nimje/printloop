@@ -192,7 +192,7 @@ export default {
         const { ret, v, drive } = JSON.parse(raw);
         if (url.searchParams.get("error")) return drive ? back(env, ret, "", "", "denied") : back(env, ret, "denied");
         const code = url.searchParams.get("code") || "";
-        if (!code || !env.GOOGLE_CLIENT_SECRET) return back(env, ret, "nogoogle");
+        if (!code || !env.GOOGLE_CLIENT_SECRET) return drive ? back(env, ret, "", "", "failed") : back(env, ret, "nogoogle");
         const tr = await fetch(GOOGLE_TOKEN, {
           method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: url.origin + "/api/auth/google/callback", grant_type: "authorization_code", code_verifier: v }),
@@ -202,6 +202,11 @@ export default {
         // the Drive trip (started by /api/drive/connect for a signed-in student): keep the refresh token, so every
         // device of this account gets Drive access from /api/drive/token without Google asking again
         if (drive) {
+          // only the student's own Google account may be linked: a connect link made by one session and opened by a
+          // classmate would otherwise file the classmate's Drive under the wrong PrintLoop account
+          let c = {}; try { c = JSON.parse(unb64u(tj.id_token.split(".")[1])) } catch { }
+          const owner = await env.DB.prepare("SELECT email FROM users WHERE id=?").bind(drive).first();
+          if (!owner || !GOOGLE_ISS.includes(c.iss) || c.aud !== env.GOOGLE_CLIENT_ID || String(c.email || "").toLowerCase() !== String(owner.email || "").toLowerCase()) return back(env, ret, "", "", "wrongaccount");
           if (!tj.refresh_token) return back(env, ret, "", "", "failed");
           await env.FILES.put("dt:" + drive, tj.refresh_token);
           return back(env, ret, "", "", "ok");
@@ -242,7 +247,7 @@ export default {
         await env.FILES.put("gs:" + state, JSON.stringify({ ret, v: verifier, drive: me.id }), { expirationTtl: 600 });
         const q = new URLSearchParams({
           client_id: env.GOOGLE_CLIENT_ID, redirect_uri: url.origin + "/api/auth/google/callback",
-          response_type: "code", scope: "https://www.googleapis.com/auth/drive.file", state, code_challenge: challenge,
+          response_type: "code", scope: "openid email https://www.googleapis.com/auth/drive.file", state, code_challenge: challenge,
           code_challenge_method: "S256", access_type: "offline", prompt: "consent", login_hint: me.email || "",
         });
         return J({ url: GOOGLE_AUTH + "?" + q });

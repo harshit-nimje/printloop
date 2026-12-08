@@ -509,7 +509,7 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // ---------- Liquid Glass: on by default on iOS, a switch on Android ----------
 // Desktop keeps the design in app.css. Android starts flat and can switch glass on; iPhones start with glass and can switch it off in
 // Profile > Look (pl-lg=0, also set when the frame-time governor gives up), and all it changes is html.lg plus one canvas the shader draws into.
-const GLASS_CSS = "glass.css?v=pl-v83", GLASS_JS = "./glass.js?v=pl-v83";
+const GLASS_CSS = "glass.css?v=pl-v84", GLASS_JS = "./glass.js?v=pl-v84";
 const glassable = () => document.documentElement.classList.contains("lgok");
 const glassOn = () => document.documentElement.classList.contains("lg");
 const glassText = on => on
@@ -752,7 +752,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v83"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v84"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1355,7 +1355,7 @@ try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js"
   if (dr) history.replaceState(null, "", location.pathname + location.search);
   await start();
   if (dr && me) {
-    toast(dr === "ok" ? "Google Drive connected. No device will ask again." : dr === "denied" ? "Google Drive wasn\u2019t connected" : "Couldn\u2019t connect Google Drive. Try again.");
+    toast(dr === "ok" ? "Google Drive connected. No device will ask again." : dr === "denied" ? "Google Drive wasn\u2019t connected" : dr === "wrongaccount" ? "Use the Google account you sign in to PrintLoop with" : "Couldn\u2019t connect Google Drive. Try again.");
     let tab = ""; try { tab = sessionStorage.getItem("pl-drive-back") || ""; sessionStorage.removeItem("pl-drive-back") } catch (_) { }
     await setPage("todo"); if (tab) todoMod?.show(tab, me.id);
   }

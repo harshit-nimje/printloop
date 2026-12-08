@@ -221,20 +221,27 @@ test("Drive: connect once, the worker keeps the grant, any device gets a token, 
 
   const c = await json(await req(api, api.ctx, "/api/drive/connect?return=" + encodeURIComponent("https://printloop.pages.dev/"), { method: "POST", token }));
   const g = new URL(c.url);
-  assert.equal(g.searchParams.get("scope"), "https://www.googleapis.com/auth/drive.file");
+  assert.match(g.searchParams.get("scope"), /^openid email https:\/\/www\.googleapis\.com\/auth\/drive\.file$/);
   assert.equal(g.searchParams.get("access_type"), "offline", "a refresh token, so no device asks again");
   assert.equal(g.searchParams.get("redirect_uri"), "https://api.test/api/auth/google/callback", "the sign-in callback: nothing new to register with Google");
 
-  const real = globalThis.fetch; let grant = "ok";
+  const real = globalThis.fetch; let grant = "ok", who = "aarav@student.sfit.ac.in";
   globalThis.fetch = async (u, o) => {
     if (!String(u).includes("oauth2.googleapis.com")) return real(u, o);
     const b = new URLSearchParams(String(o.body));
-    if (b.get("grant_type") === "authorization_code") return Response.json({ access_token: "a0", refresh_token: "rt-1", expires_in: 3599 });
+    if (b.get("grant_type") === "authorization_code") return Response.json({ access_token: "a0", refresh_token: "rt-1", expires_in: 3599, id_token: jwt({ ...CLAIMS, email: who }) });
     assert.equal(b.get("refresh_token"), "rt-1");
     return grant === "ok" ? Response.json({ access_token: "a1", expires_in: 3599 }) : Response.json({ error: "invalid_grant" }, { status: 400 });
   };
   try {
-    const cb = await req(api, api.ctx, `/api/auth/google/callback?state=${g.searchParams.get("state")}&code=dc`);
+    // a classmate opening this student's connect link with their own Google account links nothing
+    who = "riya@student.sfit.ac.in";
+    const bad = await req(api, api.ctx, `/api/auth/google/callback?state=${g.searchParams.get("state")}&code=dc`);
+    assert.equal(bad.headers.get("location"), "https://printloop.pages.dev/#drive=wrongaccount");
+    assert.equal(api.kv.get("dt:ud"), undefined);
+    who = "aarav@student.sfit.ac.in";
+    const c2 = new URL((await json(await req(api, api.ctx, "/api/drive/connect?return=" + encodeURIComponent("https://printloop.pages.dev/"), { method: "POST", token }))).url);
+    const cb = await req(api, api.ctx, `/api/auth/google/callback?state=${c2.searchParams.get("state")}&code=dc`);
     assert.equal(cb.headers.get("location"), "https://printloop.pages.dev/#drive=ok");
     assert.equal(api.kv.get("dt:ud").v, "rt-1");
     const t = await json(await req(api, api.ctx, "/api/drive/token", { method: "POST", token }));
