@@ -53,6 +53,5 @@ html.lg #sheet{background:rgba(255,255,255,.55);color:var(--ink);border-color:rg
 html.lg #sheet[open]{animation:lgdrop .62s cubic-bezier(.2,1.12,.3,1)}
 html.lg #sheet.closing{animation:none;transform:none;clip-path:circle(0px at var(--ovx,50%) var(--ovy,100%));transition:clip-path .32s cubic-bezier(.5,0,.2,1)}
 html.lg #sheet::backdrop{background:rgba(0,0,0,.28);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
-html.lg .sheetx{background:rgba(255,255,255,.35);color:var(--ink)}
 @keyframes lgdrop{from{clip-path:circle(0px at var(--ovx,50%) var(--ovy,100%));transform:scale(.97)}to{clip-path:circle(180% at var(--ovx,50%) var(--ovy,100%));transform:none}}
 @media (prefers-reduced-motion:reduce){html.lg .panel:not(#tools),html.lg #sheet[open]{transition:none;animation:none}}

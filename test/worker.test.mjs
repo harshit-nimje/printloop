@@ -1018,3 +1018,27 @@ test("cron: finished To-Do items and old reminders go after 30 days, open tasks 
   await new Promise(r => setTimeout(r, 20));
   assert.deepEqual(api.db.prepare("SELECT id FROM todo_items ORDER BY id").all().map(r => r.id), ["newdone", "oldopen"]);
 });
+
+test("seen: a classmate's screen marks the print, only the owner gets the list, a stranger's report records nothing", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "sa@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "EXTC", yr: "TE", sec: "B" });
+  const b = await signup(api, "sb@student.sfit.ac.in", { name: "Riya", upi: "riya@okhdfc", branch: "EXTC", yr: "TE", sec: "B" });
+  const c = await signup(api, "sc@student.sfit.ac.in", { name: "Kabir", upi: "kabir@okaxis", branch: "COMP", yr: "SE", sec: "A" }); // another class
+  const j = await postJob(api, a);
+  assert.equal(j.status, 200, JSON.stringify(j));
+  const id = j.job?.id || j.id;
+  const mine = async () => (await json(await req(api, api.ctx, "/api/state", { token: a }))).jobs.find(x => x.id === id);
+  assert.deepEqual((await mine()).seen, []);
+  // the owner's own screen and a student of another class do not count
+  for (const t of [a, c]) await req(api, api.ctx, "/api/seen", { method: "POST", token: t, body: { ids: [id] } });
+  assert.deepEqual((await mine()).seen, []);
+  await req(api, api.ctx, "/api/seen", { method: "POST", token: b, body: { ids: [id, id, "nope"] } });
+  await req(api, api.ctx, "/api/seen", { method: "POST", token: b, body: { ids: [id] } }); // twice is still once
+  assert.equal((await mine()).seen.length, 1);
+  const l = await json(await req(api, api.ctx, `/api/jobs/${id}/seen`, { token: a }));
+  assert.deepEqual(l.seen.map(r => r.name), ["Riya"]);
+  assert.deepEqual(l.not, []);
+  // nobody else learns who looked, and a classmate's state carries no list
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/seen`, { token: b })).status, 404);
+  assert.equal((await json(await req(api, api.ctx, "/api/state", { token: b }))).jobs.find(x => x.id === id).seen, undefined);
+});
