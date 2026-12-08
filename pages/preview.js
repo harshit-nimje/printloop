@@ -118,17 +118,34 @@ async function text(blob) {
   return pre;
 }
 
+// A PDF in an iframe shows one frozen page on iOS, and on Android Chrome only a button that leaves the app.
+// So pdf.js (already used by Tools) draws each page here, one after another, as a picture you scroll through.
+async function pdf(blob) {
+  const doc = await (await import("./tools.js")).openPdf(blob), box = document.createElement("div"), N = doc.numPages;
+  box.className = "pdfp";
+  const px = Math.min(devicePixelRatio || 1, 2) * Math.min(innerWidth, 820);   // sharp at full width, capped for phone memory
+  (async () => {
+    for (let n = 1; n <= N; n++) {
+      await new Promise(requestAnimationFrame);
+      if (n > 1 && !box.isConnected) break;   // the preview was closed: stop drawing
+      const pg = await doc.getPage(n), vp = pg.getViewport({ scale: px / pg.getViewport({ scale: 1 }).width }), c = document.createElement("canvas");
+      c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      await pg.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+      // a canvas per page would hold every page in memory at once; a JPEG the browser can drop and decode again does not
+      const u = URL.createObjectURL(await new Promise(r => c.toBlob(r, "image/jpeg", .88))); c.width = c.height = 0;
+      const im = new Image(); im.onload = () => URL.revokeObjectURL(u); im.src = u; im.alt = `Page ${n} of ${N}`; box.append(im);
+    }
+  })().catch(() => box.append(Object.assign(document.createElement("p"), { textContent: "Couldn\u2019t draw the rest of this PDF." }))).finally(() => doc.destroy());
+  return box;
+}
+
 // returns a DOM node, or null when we have no honest way to draw it
 export async function render({ blob, name, url }) {
   switch (kindOf(name)) {
     case "docx": return word(blob);
     case "sheet": return sheet(blob, name);
     case "text": return text(blob);
-    case "pdf": {
-      const f = document.createElement("iframe");
-      f.src = url + "#view=FitH&toolbar=0"; f.title = name;
-      return f;
-    }
+    case "pdf": return pdf(blob);
     case "img": {
       const i = document.createElement("img");
       i.src = url; i.alt = name;

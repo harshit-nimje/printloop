@@ -192,7 +192,12 @@
 #pgtodo .viewer header .ibtn{color:#fff;background:rgba(255,255,255,.12)}
 #pgtodo .viewer .stage{flex:1;display:grid;place-items:center;overflow:auto;padding:0 12px calc(16px + env(safe-area-inset-bottom))}
 #pgtodo .viewer img{max-width:100%;max-height:100%;border-radius:10px}
-#pgtodo .viewer iframe{width:100%;height:100%;border:0;border-radius:10px;background:#fff}
+/* PDF pages, Word, sheets and text scroll from the top instead of being centred (a centred tall grid item loses its top) */
+#pgtodo .viewer .stage.doc{display:block}
+#pgtodo .viewer .pdfp{display:flex;flex-direction:column;gap:10px;max-width:820px;margin:0 auto}
+#pgtodo .viewer .pdfp img{width:100%;max-height:none;border-radius:4px;background:#fff}
+#pgtodo .viewer .pdfp p{color:#fff;text-align:center}
+#pgtodo .viewer .stage.doc>:not(.pdfp){background:#fff;color:#14171C;border-radius:10px;padding:16px}
 #pgtodo .toast{position:absolute;z-index:12;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translate(-50%,-20px);max-width:90%;padding:11px 16px;border-radius:14px;background:var(--ink);color:var(--bg);font-weight:600;font-size:14px;opacity:0;transition:.35s var(--ease);pointer-events:none;text-align:center}
 #pgtodo .toast.on{opacity:1;transform:translate(-50%,0)}
 @media(prefers-reduced-motion:reduce){#pgtodo .td,#pgtodo .td *{animation-duration:.01ms!important;transition-duration:.01ms!important}

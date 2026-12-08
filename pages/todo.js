@@ -428,10 +428,12 @@ async function addFiles(list) {
 async function openFile(f) {
   if (f.src === 'drive') return window.open(f.ref, '_blank', 'noopener');
   let blob; try { if (inDrive(f) && !LOCAL) { await GD.ensure(); blob = await GD.get(f.ref); } else blob = await BE.blob(f); } catch (e) { return toast(e.message); }
-  const url = URL.createObjectURL(blob), isImg = /^image\//.test(blob.type || f.mime), isPdf = /pdf/.test(blob.type || f.mime) || /\.pdf$/i.test(f.name);
+  const url = URL.createObjectURL(blob);
+  // the app's own reader (PDF pages, Word, Excel, text, images), so a file opens here instead of in another app
+  let node = null; try { node = await (await import('./preview.js')).render({ blob, name: f.name, url }); } catch (_) { }
   const v = h('div', { class: 'viewer' }, h('header', {}, h('b', {}, f.name),
     h('a', { class: 'ibtn', href: url, download: f.name, 'aria-label': 'Download' }, ic('dl')), h('button', { class: 'ibtn', 'aria-label': 'Close', onclick: () => { v.classList.remove('on'); setTimeout(() => { v.remove(); URL.revokeObjectURL(url); }, 250); } }, ic('x'))),
-    h('div', { class: 'stage' }, isImg ? h('img', { src: url, alt: f.name }) : isPdf ? h('iframe', { src: url, title: f.name }) : h('div', { style: 'color:#fff;text-align:center' }, 'No preview for this type. Use the download button.')));
+    h('div', { class: 'stage' + (node && node.tagName !== 'IMG' ? ' doc' : '') }, node || h('div', { style: 'color:#fff;text-align:center' }, 'No preview for this type. Use the download button.')));
   root.append(v); requestAnimationFrame(() => v.classList.add('on'));
 }
 // Save a saved file back to the phone. Until now the only way was to open the preview and find the button in

@@ -8,7 +8,7 @@ let pcMod = null, pcNew = 0; // the shop PC layer, once this tab has opened it
 const sh = $("#sheet"), pvEl = $("#pv"), feedEl = $("#feed"), runEl = $("#run"), toolsEl = $("#tools"), cartEl = $("#cart"), payEl = $("#pay"), authEl = $("#auth"), runPill = $("#runpill");
 const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M15 5l-7 7 7 7" }));
 const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z" }), h("circle", { cx: 12, cy: 12, r: 3 }));
-const OPEN = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M14 4h6v6M20 4l-9 9M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4" }));
+const DL = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }, h("path", { d: "M12 4v11M7 10l5 5 5-5M5 20h14" }));
 
 let token = "", me = null, group = null, members = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
 const pend = {};
@@ -509,7 +509,7 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // ---------- Liquid Glass: on by default on iOS only ----------
 // Android and desktop keep the design in app.css. iPhones start with glass and can switch it off in
 // Profile > Look (pl-lg=0, also set when the frame-time governor gives up), and all it changes is html.lg plus one canvas the shader draws into.
-const GLASS_CSS = "glass.css?v=pl-v80", GLASS_JS = "./glass.js?v=pl-v80";
+const GLASS_CSS = "glass.css?v=pl-v81", GLASS_JS = "./glass.js?v=pl-v81";
 const glassable = () => document.documentElement.classList.contains("lgok");
 const glassOn = () => document.documentElement.classList.contains("lg");
 const glassText = on => on
@@ -752,7 +752,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v80"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v81"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -900,7 +900,8 @@ function pvShell(v) {
     h("header", { class: "top" },
       h("button", { class: "ib", "data-act": "pvclose", "aria-label": "Close preview" }, BACK),
       h("div", { class: "grow" }, h("h1", null, v.name || "Preview"), h("p", null, v.pages ? `${v.pages} page${v.pages === 1 ? "" : "s"} to print` : "")),
-      v.url ? h("a", { class: "ib", href: v.url, target: "_blank", rel: "noopener", "aria-label": "Open in a new tab", title: "Open in a new tab" }, OPEN) : null),
+      // a download, not a new tab: the preview never sends you out of the app
+      v.url ? h("a", { class: "ib", href: v.url, download: v.name || "file", "aria-label": "Download", title: "Download" }, DL) : null),
     h("div", { class: "pvbody" + (pvDoc(v.node) ? " doc" : ""), id: "pvb" },
       v.loading ? h("div", { class: "spin" }) : null,
       v.error ? h("div", { class: "warn" }, v.error) : null),
@@ -911,16 +912,11 @@ function pvShell(v) {
 async function pvPaint(seq, v) {
   if (seq !== pvSeq) return;
   const k = kind(v.name);
-  if (k === "pdf" || k === "img") { // nothing to load: the browser draws these itself
-    const node = document.createElement(k === "pdf" ? "iframe" : "img");
-    if (k === "pdf") { node.src = v.url + "#view=FitH&toolbar=0"; node.title = v.name }
-    else { node.src = v.url; node.alt = v.name }
-    return pvShell({ ...v, node });
-  }
+  if (k === "img") { const node = document.createElement("img"); node.src = v.url; node.alt = v.name; return pvShell({ ...v, node }) }
   pvShell({ ...v, loading: true });
   let node = null, note = null;
   try {
-    const mod = await import("./preview.js"); // Word/Excel readers live here, and only load when needed
+    const mod = await import("./preview.js"); // PDF, Word and Excel readers live here, and only load when needed
     if (seq !== pvSeq) return;
     node = await mod.render(v);
   } catch (e) { note = e.message || "Couldn\u2019t read this file." }
