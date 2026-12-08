@@ -508,7 +508,7 @@ themeName();
 tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tint);
 // ---------- Liquid Glass: an opt-in look, off by default ----------
 // All it changes is html.lg plus glass.css (pure CSS, the browser's own blur), so switching is instant and free.
-const GLASS_CSS = "glass.css?v=pl-v86";
+const GLASS_CSS = "glass.css?v=pl-v87";
 const glassOn = () => document.documentElement.classList.contains("lg");
 function glassSet(v) {
   try { localStorage.setItem("pl-lg", v ? "1" : "0") } catch (_) { }
@@ -732,7 +732,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v86"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v87"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
