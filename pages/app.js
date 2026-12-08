@@ -278,9 +278,38 @@ function chipsV(j) {
     j.run && runs.some(x => x.id === j.run) ? h("span", { class: "chip" }, "In " + nm((runs.find(x => x.id === j.run) || {}).runner) + "\u2019s run") : null,
     h("span", { class: "spec" }, `${j.colour ? "Colour" : "B&W"} \u00b7 ${j.two ? "2-sided" : "1-sided"} \u00b7 ${pl(T(j), "copy")}`));
 }
+// your own print says who has had it on screen; tap for the names and times
+function seenV(j) {
+  if (j.owner !== me.id || !j.seen || j.status === "paid") return null;
+  const n = j.seen.length, others = Object.keys(members).length - 1;
+  const t = !n ? "Not seen yet" : !j.batch && n >= others ? "Seen by everyone"
+    : "Seen by " + j.seen.slice(0, 2).map(u => nm(u).split(/[ _]/)[0]).join(", ") + (n > 2 ? ` +${n - 2}` : "");
+  return h("button", { class: "seenby", "data-act": "seen", "data-id": j.id }, EYE, h("span", null, t));
+}
+async function seenSheet(id) {
+  const d = await run(() => api(`/api/jobs/${id}/seen`)); if (!d) return;
+  const row = (u, name, sub) => h("div", { class: "lb", style: "display:flex;align-items:center;gap:12px;padding:10px 0" },
+    h("span", { class: "av sm", style: `--c:${col(u)}` }, (name || "?")[0]),
+    h("span", { class: "lbnm grow" }, name || "Someone"), sub ? h("small", { class: "sub" }, sub) : null);
+  open([
+    h("h2", null, "Seen by"),
+    h("div", { class: "sub" }, d.seen.length ? `${pl(d.seen.length, "classmate")} so far` : "No one has opened the feed since you posted it"),
+    h("div", { style: "margin-top:8px" }, ...d.seen.map(r => row(r.uid, r.name, ago(r.ts)))),
+    d.not.length ? h("div", { class: "sub", style: "margin-top:14px" }, "Not seen yet") : null,
+    d.not.length ? h("div", null, ...d.not.map(r => row(r.uid, r.name))) : null,
+  ]);
+}
+const ago = ts => { const m = Math.round((Date.now() - ts) / 6e4); return m < 1 ? "just now" : m < 60 ? m + "m ago" : m < 1440 ? Math.round(m / 60) + "h ago" : clock(ts) };
+// a classmate's print counts as seen once most of its card has been on screen; reported in small batches
+const seenSent = new Set(), seenQ = new Set(); let seenT = 0;
+const seenObs = "IntersectionObserver" in window ? new IntersectionObserver(es => {
+  if (document.visibilityState !== "visible" || curPage !== "chat") return;
+  for (const e of es) { const id = e.target.dataset.jid; if (e.isIntersecting && id && !seenSent.has(id)) { seenSent.add(id); seenQ.add(id) } }
+  if (seenQ.size && !seenT) seenT = setTimeout(() => { seenT = 0; const ids = [...seenQ]; seenQ.clear(); api("/api/seen", { method: "POST", json: { ids } }).catch(() => ids.forEach(i => seenSent.delete(i))) }, 1500);
+}, { threshold: .6 }) : null;
 function cardV(j) {
   const mine = j.owner === me.id;
-  return h("div", { class: "line1" + (mine ? " me" : "") },
+  return h("div", { class: "line1" + (mine ? " me" : ""), "data-jid": mine ? null : j.id },
     mine ? null : avV(j.owner, "sm"),
     h("div", { class: "col" },
       mine ? null : h("div", { class: "who" }, nm(j.owner)),
@@ -289,7 +318,7 @@ function cardV(j) {
           fileIco(isOrder(j) ? "Shop order" : j.file),
           h("div", { class: "grow" }, h("div", { class: "fn", title: j.file }, j.file), h("div", { class: "sub" }, isOrder(j) ? "Rs " + cost(j) + (j.status === "paid" ? " \u00b7 paid" : " \u00b7 to buy") : j.pages + " pages")),
           j.hasfile ? h("button", { class: "ib", "data-act": "pv", "data-id": j.id, "aria-label": "Preview " + j.file, title: "Preview" }, EYE) : null),
-        chipsV(j), plusV(j),
+        chipsV(j), plusV(j), seenV(j),
         j.note ? h("div", { class: "note" }, j.note) : null,
         tlV(j),
         h("div", { class: "row" }, ...actionV(j)))));
@@ -314,6 +343,7 @@ function syncFeed() {
   if (cut) items.push({ k: "s:cut", v: h("div", { class: "sep" }, "Showing the first 300 prints") });
   if (!items.length) items.push({ k: "s:empty", v: h("div", { class: "empty" }, h("div", null, "No prints queued."), h("div", null, "Add one.")) });
   list(feedEl, items);
+  if (seenObs) for (const c of feedEl.querySelectorAll(".line1[data-jid]")) if (!seenSent.has(c.dataset.jid)) seenObs.observe(c);
 }
 function syncHead() {
   if (!me) return;
@@ -384,10 +414,7 @@ const stopScan = () => { scanCtl?.stop(); scanCtl = null }; // the camera light 
 function open(v) {
   stopScan(); clearTimeout(closeT); sh.classList.remove("closing");
   const was = sh.open, k = was ? sh.scrollTop : 0, f = was ? document.activeElement?.dataset : null;
-  mount(sh, h("div", { class: "sheetin" }, h("div", { class: "grab" }),
-    h("button", { class: "sheetx", "data-act": "close", "aria-label": "Close" },
-      h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "aria-hidden": "true" }, h("path", { d: "M6 6l12 12M18 6L6 18" }))),
-    ...(Array.isArray(v) ? v : [v])));
+  mount(sh, h("div", { class: "sheetin" }, h("div", { class: "grab" }), ...(Array.isArray(v) ? v : [v])));
   sh.setAttribute("aria-label", sh.querySelector("h2")?.textContent || "Dialog");
   if (!was) { sh.tabIndex = -1; sh.showModal(); sh.focus({ preventScroll: true }) } else sh.scrollTop = k;
   pushLayer("sheet", closeSheet); // no-op when already tracked; covers reopening mid-close
@@ -404,8 +431,21 @@ function closeSheet() {
 function close() {
   if (!popLayer("sheet")) closeSheet(); // closed by something else: just make sure it is shut
 }
-sh.addEventListener("close", () => { stopScan(); clearInterval(timer); sh.classList.remove("closing"); popLayer("sheet") }); // covers Esc and a backdrop tap
+sh.addEventListener("close", () => { stopScan(); clearInterval(timer); sh.classList.remove("closing"); sh.style.transform = sh.style.transition = sh.style.animation = ""; popLayer("sheet") }); // covers Esc and a backdrop tap
 sh.addEventListener("click", e => { if (e.target === sh) close() });
+// no close button: the sheet follows a finger on its handle or title and goes if pulled down far enough
+let sdrag = null;
+sh.addEventListener("pointerdown", e => {
+  if (!e.target.closest(".grab, .sheetin > h2")) return;
+  sdrag = { y: e.clientY, d: 0 }; try { sh.setPointerCapture(e.pointerId) } catch (_) { } sh.style.transition = "none"; sh.style.animation = "none";
+});
+sh.addEventListener("pointermove", e => { if (sdrag) { sdrag.d = Math.max(0, e.clientY - sdrag.y); sh.style.transform = `translateY(${sdrag.d}px)` } });
+const sdragEnd = () => {
+  if (!sdrag) return; const d = sdrag.d; sdrag = null;
+  sh.style.transition = "transform .2s var(--ease)";
+  if (d > 80) { sh.style.transform = "translateY(100%)"; closeSheet() } else sh.style.transform = "";
+};
+sh.addEventListener("pointerup", sdragEnd); sh.addEventListener("pointercancel", sdragEnd);
 swipeDown(sh, close);
 
 function addSheet() {
@@ -508,7 +548,7 @@ themeName();
 tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tint);
 // ---------- Liquid Glass: an opt-in look, off by default ----------
 // All it changes is html.lg plus glass.css (pure CSS, the browser's own blur), so switching is instant and free.
-const GLASS_CSS = "glass.css?v=pl-v87";
+const GLASS_CSS = "glass.css?v=pl-v89";
 const glassOn = () => document.documentElement.classList.contains("lg");
 function glassSet(v) {
   try { localStorage.setItem("pl-lg", v ? "1" : "0") } catch (_) { }
@@ -732,7 +772,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v87"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v89"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1037,6 +1077,7 @@ document.addEventListener("click", async e => {
   if (a === "close") return close();
   if (a === "pvclose") return pvEl.close();
   if (a === "pv") return previewJob(id);
+  if (a === "seen") return seenSheet(id);
   if (a === "pvdraft") return draft?.fileObj ? previewFile(draft.fileObj, draft.pages) : null;
   if (a === "theme") {
     const r = document.documentElement;
