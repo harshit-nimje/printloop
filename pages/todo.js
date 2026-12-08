@@ -228,7 +228,7 @@ async function stage(f, until) {
 }
 
 // ── state ────────────────────────────────────────────────────────────────────────────────────────────────────
-const S = { tab: 'tasks', items: [], files: [], up: [], lim: { file: 10 << 20, files: 30, total: 25 << 20 }, group: true, ready: false, showDone: false, showPast: false, draft: '' };
+const S = { tab: 'tasks', items: [], files: [], up: [], lim: { file: 10 << 20, files: 30, total: 25 << 20 }, group: true, ready: false, showDone: false, showPast: false, draft: '', sel: new Set(), selOn: false, autoFold: false };
 // three tabs, not five. Notes is retired (its rows stay in the database, unread); automations moved to the
 // top of Files, where the files they post from already live.
 const TABS = [['tasks', 'Tasks'], ['rem', 'Remind'], ['files', 'Files']];
@@ -475,19 +475,37 @@ function postSheet(f) {
     h('div', { class: 'opt' }, 'Copies', stepper), h('div', { class: 'opt' }, 'Colour', sw(0, (v) => (o.colour = v ? 1 : 0))), h('div', { class: 'opt' }, 'Two-sided', sw(0, (v) => (o.two = v ? 1 : 0))), fld('Note', note), go, S.group ? goMe : null);
 }
 function drawFiles() {
-  const entries = [...S.up.map((u) => ({ k: 'up:' + u.id, u, s: 'u' + u.id })), ...S.files.map((f) => ({ k: f.id, f, s: [f.name, f.size, f.src].join('|') }))];
+  const entries = [...S.up.map((u) => ({ k: 'up:' + u.id, u, s: 'u' + u.id })), ...S.files.map((f) => ({ k: f.id, f, s: [f.name, f.size, f.src, S.selOn ? 1 : 0, S.sel.has(f.id) ? 1 : 0].join('|') }))];
   sync(els.fileList, entries, () => h('div', { class: 'row file' }), (el, e) => {
     if (e.u) { el.replaceChildren(h('div', { class: 'fi', style: `--h:${hue(ext(e.u.name))}` }, ext(e.u.name).slice(0, 4)), h('div', { class: 'main', style: 'cursor:default' }, h('div', { class: 't' }, e.u.name), h('div', { class: 'fbar' }, h('i', { style: `width:${e.u.p * 100}%` })))); return; }
-    const f = e.f, E = ext(f.name);
-    el.replaceChildren(h('div', { class: 'fi', style: `--h:${f.src === 'drive' ? 145 : hue(E)}` }, f.src === 'drive' ? ic('drive', 20) : E.slice(0, 4)),
-      h('div', { class: 'main', onclick: () => openFile(f) }, h('div', { class: 't' }, f.name), h('div', { class: 'm' }, h('span', { class: 'chip' }, f.src === 'drive' ? 'Google Drive link' : inDrive(f) ? 'In your Drive · ' + bytes(f.size) : bytes(f.size)), h('span', { class: 'chip' }, dayName(f.created)))),
-      h('button', { class: 'ibtn', 'aria-label': 'Download ' + f.name, title: 'Download', onclick: () => saveFile(f) }, ic('dl', 18)),
-      postable(f) && S.group && h('button', { class: 'ibtn', 'aria-label': 'Post to group', onclick: () => postSheet(f) }, ic('send', 18)),
-      h('button', { class: 'ibtn del', 'aria-label': 'Delete file', onclick: async () => {
+    const f = e.f, E = ext(f.name), mode = S.selOn, on = S.sel.has(f.id);
+    const open = () => (mode ? pickFile(f.id) : openFile(f));
+    el.replaceChildren(...[
+      mode
+        ? h('button', { class: 'tick' + (on ? ' on' : ''), 'aria-pressed': String(on), 'aria-label': (on ? 'Deselect ' : 'Select ') + f.name, onclick: () => pickFile(f.id) }, on ? ic('check', 16) : null)
+        : h('div', { class: 'fi', style: `--h:${f.src === 'drive' ? 145 : hue(E)}` }, f.src === 'drive' ? ic('drive', 20) : E.slice(0, 4)),
+      h('div', { class: 'main', onclick: open }, h('div', { class: 't' }, f.name), h('div', { class: 'm' }, h('span', { class: 'chip' }, f.src === 'drive' ? 'Google Drive link' : inDrive(f) ? 'In your Drive · ' + bytes(f.size) : bytes(f.size)), h('span', { class: 'chip' }, dayName(f.created)))),
+      mode ? null : h('button', { class: 'ibtn', 'aria-label': 'Download ' + f.name, title: 'Download', onclick: () => saveFile(f) }, ic('dl', 18)),
+      mode || !(postable(f) && S.group) ? null : h('button', { class: 'ibtn', 'aria-label': 'Post to group', onclick: () => postSheet(f) }, ic('send', 18)),
+      mode ? null : h('button', { class: 'ibtn del', 'aria-label': 'Delete file', onclick: async () => {
         // a Drive file goes to the Drive bin too when Drive is connected; otherwise it only leaves this list
         if (inDrive(f) && GD.ready()) try { await GD.del(f.ref); } catch (er) { return toast(er.message); }
-        S.files = S.files.filter((x) => x.id !== f.id); cache(); render(); try { await BE.rmFile(f.id); } catch (er) { fail(er); } } }, ic('trash', 18)));
+        S.files = S.files.filter((x) => x.id !== f.id); cache(); render(); try { await BE.rmFile(f.id); } catch (er) { fail(er); } } }, ic('trash', 18)),
+    ].filter(Boolean));   // replaceChildren() stringifies a null into "null": drop the gaps
   });
+  const nSel = S.sel.size;
+  els.selbar.hidden = !(S.selOn && S.tab === 'files');
+  if (!els.selbar.hidden) els.selbar.replaceChildren(...[
+    h('span', { class: 'seln' }, nSel ? `${nSel} selected` : 'Pick files'),
+    h('button', { class: 'selact', disabled: !nSel, onclick: bulkDownload }, ic('dl', 18), 'Download'),
+    S.group ? h('button', { class: 'selact', disabled: !nSel, onclick: () => bulkPost(false) }, ic('send', 18), 'Post') : null,
+    S.group ? h('button', { class: 'selact', disabled: !nSel, onclick: () => bulkPost(true) }, ic('bolt', 18), 'To run') : null,
+    h('button', { class: 'selact del', disabled: !nSel, onclick: bulkDelete }, ic('trash', 18), 'Delete'),
+    h('button', { class: 'selact', onclick: () => toggleSel(false) }, 'Cancel'),
+  ].filter(Boolean));
+  els.fileCount.textContent = S.files.length ? String(S.files.length) : '';
+  els.selBtn.textContent = S.selOn ? 'Done' : 'Select';
+  els.selBtn.hidden = !S.files.length;
   els.quota.textContent = LOCAL ? 'Demo · files last until you reload' : 'Files are saved in a PrintLoop folder in your own Google Drive.';
   const on = LOCAL || GD.ready() || GD.linked; // a previous grant is enough to show the drop zone
   els.connect.hidden = on; els.drop.hidden = !on;
@@ -511,6 +529,92 @@ function linkSheet() {
   const name = inp({ placeholder: 'Name, e.g. Unit 3 notes' }), url = inp({ placeholder: 'https://drive.google.com/…', inputmode: 'url' });
   const go = h('button', { class: 'btn', onclick: async () => { if (!name.value.trim() || !/^https:\/\//.test(url.value)) return toast('Add a name and a full https link'); try { S.files.unshift(await BE.link({ name: name.value.trim(), url: url.value.trim() })); cache(); render(); sh.close(); } catch (e) { toast(e.message === 'drive-links-only' ? 'Only Google links for now' : 'Couldn’t add that link'); } } }, 'Add link');
   const sh = sheet('Add from Drive', h('p', { style: 'margin:0 0 14px;color:var(--mut)' }, 'Paste a share link from Google Drive or Docs. It stays in your Drive and opens from here.'), fld('Name', name), fld('Link', url), go);
+}
+
+// ── selection and bulk actions ───────────────────────────────────────────────────────────────────────────────
+// Two tabs share one selection model: a Set of ids and a mode flag. Nothing is fetched until an action runs,
+// so entering the mode costs nothing on a slow phone.
+const pickFile = (id) => { S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); drawFiles(); };
+const toggleSel = (v) => { S.selOn = v === undefined ? !S.selOn : v; S.sel.clear(); drawFiles(); };
+
+// A store-only zip, written here rather than pulled from a CDN: the files are PDFs and photos, which are
+// already compressed, and an offline-first room should not need the network to get its own files back.
+const CRC = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0 } return t })();
+const crcOf = (u8) => { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0 };
+function zipStore(entries) {
+  const enc = new TextEncoder(), parts = [], cd = [];
+  const u16 = (n) => [n & 255, (n >> 8) & 255], u32 = (n) => [n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255];
+  const d = new Date(), time = u16((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)), date = u16(((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate());
+  let off = 0, cdLen = 0;
+  for (const e of entries) {
+    const name = enc.encode(e.name), crc = crcOf(e.data), n = e.data.length;
+    const head = [].concat([0x50, 0x4b, 0x03, 0x04], u16(20), u16(0), u16(0), time, date, u32(crc), u32(n), u32(n), u16(name.length), u16(0));
+    parts.push(new Uint8Array(head), name, e.data);
+    const rec = [].concat([0x50, 0x4b, 0x01, 0x02], u16(20), u16(20), u16(0), u16(0), time, date, u32(crc), u32(n), u32(n), u16(name.length), u16(0), u16(0), u16(0), u16(0), u32(0), u32(off));
+    cd.push(new Uint8Array(rec), name); cdLen += rec.length + name.length;
+    off += head.length + name.length + n;
+  }
+  const end = new Uint8Array([].concat([0x50, 0x4b, 0x05, 0x06], u16(0), u16(0), u16(entries.length), u16(entries.length), u32(cdLen), u32(off), u16(0)));
+  return new Blob([...parts, ...cd, end], { type: 'application/zip' });
+}
+const selFiles = () => S.files.filter((f) => S.sel.has(f.id));
+const saveBlob = (blob, name) => {
+  const url = URL.createObjectURL(blob), a = h('a', { href: url, download: name, style: 'display:none' });
+  document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(url); a.remove() }, 4000);
+};
+async function blobOf(f) {
+  if (inDrive(f) && !LOCAL) { await GD.ensure(); return GD.get(f.ref) }
+  return BE.blob(f);
+}
+async function bulkDownload() {
+  const fs = selFiles(); if (!fs.length) return toast('Pick a file first');
+  const links = fs.filter((f) => f.src === 'drive');
+  const real = fs.filter((f) => f.src !== 'drive');
+  if (!real.length) return toast('Drive links are pointers, not files: open them from the list');
+  toast(`Packing ${real.length} file${real.length === 1 ? '' : 's'}…`);
+  const entries = [];
+  for (const f of real) {
+    try { const b = await blobOf(f); entries.push({ name: f.name, data: new Uint8Array(await b.arrayBuffer()) }) }
+    catch (e) { toast('Skipped ' + f.name) }
+  }
+  if (!entries.length) return toast('Couldn’t read those files');
+  saveBlob(zipStore(entries), `printloop-${entries.length}-file${entries.length === 1 ? '' : 's'}.zip`);
+  toast(`Saved as one zip${links.length ? ` · ${links.length} Drive link${links.length === 1 ? '' : 's'} left out` : ''}`);
+}
+async function bulkPost(carry) {
+  const fs = selFiles().filter(postable);
+  if (!fs.length) return toast('Nothing in that selection can be posted');
+  let ok = 0, bad = 0;
+  for (const f of fs) {
+    try {
+      await stage(f, Date.now());
+      const rule = ruleItem({ trigger: 'at', fileId: f.id, due: Date.now(), copies: 1, title: 'Post ' + f.name });
+      S.items.unshift(rule); await q;
+      await BE.put(rule);
+      const r = await BE.fire(rule.id);
+      rule.done = 1; rule.meta.state = r.state; rule.meta.err = r.error || null;
+      if (r.state !== 'sent') { bad++; continue }
+      ok++;
+      if (carry && r.jobId) { try { await call2('POST', '/api/jobs/batch', { act: 'take', ids: [r.jobId] }) } catch (_) { } }
+    } catch (e) { bad++ }
+  }
+  cache(); toggleSel(false); render();
+  toast(bad ? `${ok} posted · ${bad} failed` : `${ok} posted${carry ? ' · in your run' : ' to your group'}`);
+}
+function bulkDelete() {
+  const fs = selFiles(); if (!fs.length) return toast('Pick a file first');
+  const sh = sheet(`Delete ${fs.length} file${fs.length === 1 ? '' : 's'}?`,
+    h('p', { style: 'margin:0 0 14px;color:var(--mut)' }, 'They leave your room. Anything in your own Drive goes to the Drive bin as well.'),
+    h('button', { class: 'btn', style: 'background:var(--urgent);color:#fff', onclick: async () => {
+      sh.close();
+      for (const f of fs) {
+        if (inDrive(f) && GD.ready()) try { await GD.del(f.ref) } catch (e) { }
+        S.files = S.files.filter((x) => x.id !== f.id);
+        try { await BE.rmFile(f.id) } catch (e) { }
+      }
+      cache(); toggleSel(false); render(); toast('Deleted');
+    } }, 'Delete'),
+    h('button', { class: 'btn ghost', style: 'margin-top:8px', onclick: () => sh.close() }, 'Keep them'));
 }
 
 // ── automations ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -571,6 +675,14 @@ function draw() {
   els.fab.setAttribute('aria-label', { rem: 'New reminder', files: 'Add files' }[S.tab] || 'Add');
   drawTasks(); drawRem(); drawFiles(); drawAuto();
 }
+// the automations block is noise once it is set up: one tap folds it, and the choice sticks per device
+function foldAuto(v, btn) {
+  S.autoFold = v;
+  try { localStorage.setItem('pl_td_autofold', v ? '1' : '0') } catch (_) { }
+  if (els.autoBody) els.autoBody.hidden = v;
+  const b = btn || els.autoBody?.parentElement?.querySelector('.sec-fold');
+  if (b) b.setAttribute('aria-expanded', String(!v));
+}
 const empty = (icon, title, text) => h('div', { class: 'empty', hidden: true }, ic(icon, 30), h('b', {}, title), text);
 function build(host) {
   root = h('div', { class: 'td', role: 'region', 'aria-label': 'To-Do room' });
@@ -587,6 +699,8 @@ function build(host) {
   els.remList = h('div'); els.remEmpty = empty('bell', 'No reminders', 'Tap + to set one. Reminders ring on time, even with PrintLoop closed.');
   els.remBanner = h('div', { class: 'banner', hidden: true }, h('span', {}, 'Turn on notifications so a reminder reaches you even with PrintLoop closed.'), h('button', { class: 'pill acc', onclick: () => Notify.ask() }, 'Enable'));
   els.fileList = h('div'); els.quota = h('div', { class: 'quota' });
+  els.fileCount = h('span', { class: 'sec-n' });
+  els.selbar = h('div', { class: 'selbar', hidden: true });
   const pickr = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { addFiles(pickr.files); pickr.value = ''; } });
   els.drop = h('div', { class: 'drop', tabindex: 0, role: 'button', onclick: () => pickr.click(), onkeydown: (e) => e.key === 'Enter' && pickr.click() }, ic('up', 22), h('b', {}, 'Drop files or tap to upload'), h('span', {}, 'Saved to your Google Drive. Private to you.'));
   // a separate tap: Google's window needs one, and the file picker needs another
@@ -603,10 +717,11 @@ function build(host) {
   panel('files',
     h('section', { class: 'sec' },
       h('div', { class: 'sec-h' },
-        h('div', { class: 'sec-t' }, h('b', {}, 'Automations'), els.autoCount),
+        h('button', { class: 'sec-fold', 'aria-expanded': 'true', onclick: (e) => foldAuto(!S.autoFold, e.currentTarget) },
+          h('span', { class: 'sec-t' }, h('b', {}, 'Automations'), els.autoCount), ic('back', 14)),
         h('button', { class: 'mini', onclick: ruleSheet }, ic('plus', 13), 'New')),
-      els.ruleList, els.autoEmpty),
-    h('div', { class: 'sec-h' }, h('div', { class: 'sec-t' }, h('b', {}, 'Files'))),
+      els.autoBody = h('div', {}, els.ruleList, els.autoEmpty)),
+    h('div', { class: 'sec-h' }, h('div', { class: 'sec-t' }, h('b', {}, 'Files'), els.fileCount), els.selBtn = h('button', { class: 'mini', onclick: () => toggleSel() }, 'Select')),
     els.quota,
     els.connect, els.drop,
     h('div', { class: 'btnrow' }, h('button', { class: 'pill', onclick: pickDrive }, ic('drive', 18), 'From Google Drive'), pickr),
@@ -616,7 +731,9 @@ function build(host) {
   els.prev = h('div', { class: 'prev' });
   els.dock = h('div', { class: 'dock' }, h('div', { class: 'dock-in' }, h('div', { class: 'dock-row' }, els.dockIn, h('button', { class: 'round soft', 'aria-label': 'More options', onclick: () => taskSheet() }, ic('plus', 20)), els.addBtn), els.prev));
   els.fab = h('button', { class: 'fab', hidden: true, onclick: () => ({ rem: remSheet, files: () => (els.drop.hidden ? els.connect : els.drop).click() }[S.tab]?.()) }, ic('plus', 26));
-  root.append(els.dock, els.fab);
+  root.append(els.dock, els.fab, els.selbar);
+  try { S.autoFold = localStorage.getItem('pl_td_autofold') === '1' } catch (_) { }
+  foldAuto(S.autoFold);
   els.body.addEventListener('dragover', (e) => e.preventDefault()); els.body.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files.length) { S.tab = 'files'; render(); addFiles(e.dataTransfer.files); } });
   host.append(root);
 }
