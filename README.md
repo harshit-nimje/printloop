@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.9.2-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.9.3-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-116%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,22 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.9.3
+
+**The glass rebuild is reverted.** 5.9.2's composited backdrop looked worse than the renderer it replaced —
+nested backdrop layers inside a rounded pill read as a milky slab on light pages, and the rim ring was either
+invisible or a hard outline depending on the display. The preview is back on the 5.9.1 renderer, and it stays
+off by default behind **Profile → Experimental**.
+
+**Files can be picked several at a time.** Select in the Files header ticks every row; one bar then carries the
+whole selection: **Download** packs them into a single zip, **Post** sends each to the group as a print job,
+**To run** posts and claims them for your run, **Delete** removes them. The zip is written in the page, ~30 lines
+of store-only ZIP, because the files are already compressed and an offline-first room should not need a CDN to
+get its own files back. Drive links are pointers, so they are counted and skipped rather than silently dropped.
+
+**Automations fold away.** They are a wall of cards once they are set up, so the heading is now the handle, and
+the choice sticks per device.
 
 ## What's new in 5.9.2
 
