@@ -228,7 +228,7 @@ async function stage(f, until) {
 }
 
 // ── state ────────────────────────────────────────────────────────────────────────────────────────────────────
-const S = { tab: 'tasks', items: [], files: [], up: [], lim: { file: 10 << 20, files: 30, total: 25 << 20 }, group: true, ready: false, showDone: false, showPast: false, draft: '', sel: new Set(), selOn: false, autoFold: false };
+const S = { tab: 'tasks', items: [], files: [], up: [], lim: { file: 10 << 20, files: 30, total: 25 << 20 }, group: true, ready: false, showDone: false, showPast: false, draft: '', sel: new Set(), selOn: false, tSel: new Set(), tSelOn: false, autoFold: false };
 // three tabs, not five. Notes is retired (its rows stay in the database, unread); automations moved to the
 // top of Files, where the files they post from already live.
 const TABS = [['tasks', 'Tasks'], ['rem', 'Remind'], ['files', 'Files']];
@@ -315,7 +315,7 @@ function taskMeta(t) {
 }
 function drawTasks() {
   const { g, done } = taskGroups(), entries = [];
-  const sigT = (t) => [t.title, t.due, t.done, t.meta.pri, t.meta.tag, Math.floor(Date.now() / 6e4)].join('|');
+  const sigT = (t) => [t.title, t.due, t.done, t.meta.pri, t.meta.tag, Math.floor(Date.now() / 6e4), S.tSelOn ? 1 : 0, S.tSel.has(t.id) ? 1 : 0].join('|');
   for (const [k, label, list] of g) if (list.length) {
     entries.push({ k: 'h:' + k, kind: 'h', label, bad: k === 'over', s: label + list.length });
     list.forEach((t) => entries.push({ k: t.id, kind: 't', t, s: sigT(t) }));
@@ -329,13 +329,20 @@ function drawTasks() {
     const chk = h('button', { class: 'chk', 'aria-label': 'Complete' }, h('span', { html: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' }));
     const row = h('div', { class: 'row' }, chk, h('div', { class: 'main' }, h('div', { class: 't' }), h('div', { class: 'm' })), h('button', { class: 'x', 'aria-label': 'Delete task' }, ic('x', 16)));
     row._chk = chk; row._t = row.querySelector('.t'); row._m = row.querySelector('.m');
-    chk.onclick = () => { const t = byId(row._id); t.done = t.done ? 0 : 1; row.classList.toggle('done', !!t.done); setTimeout(() => put(t), t.done ? 420 : 0); };
-    row.querySelector('.main').onclick = () => taskSheet(byId(row._id));
+    chk.onclick = () => {
+      if (S.tSelOn) return pickTask(row._id, row);
+      const t = byId(row._id); t.done = t.done ? 0 : 1; row.classList.toggle('done', !!t.done); setTimeout(() => put(t), t.done ? 420 : 0);
+    };
+    row.querySelector('.main').onclick = () => (S.tSelOn ? pickTask(row._id, row) : taskSheet(byId(row._id)));
     row.querySelector('.x').onclick = () => { row.style.transition = '.25s'; row.style.opacity = 0; row.style.transform = 'translateX(30px)'; setTimeout(() => drop(row._id), 220); };
     return row;
   }, (el, e) => {
     if (e.kind === 'h') { el.className = 'gh' + (e.bad ? ' bad' : ''); el.replaceChildren(...[h('span', {}, e.label), e.toggle && h('button', { onclick: () => { S.showDone = !S.showDone; render(); } }, S.showDone ? 'Hide' : 'Show')].filter(Boolean)); return; }
     const t = e.t; el._id = t.id; el.classList.toggle('done', !!t.done);
+    el.classList.toggle('picked', !!(S.tSelOn && S.tSel.has(t.id)));
+    el.classList.toggle('selmode', !!S.tSelOn);
+    if (el._chk) { el._chk.classList.toggle('on', !!(S.tSelOn && S.tSel.has(t.id))); el._chk.setAttribute('aria-label', S.tSelOn ? (S.tSel.has(t.id) ? 'Deselect task' : 'Select task') : 'Complete'); }
+    const xb = el.querySelector('.x'); if (xb) xb.hidden = !!S.tSelOn;
     el._chk.className = 'chk' + (t.meta.pri ? ' p' + t.meta.pri : ''); el._t.textContent = t.title; el._m.replaceChildren(...taskMeta(t));
   });
   const none = !of('task').length;
@@ -474,6 +481,20 @@ function postSheet(f) {
   const sh = sheet('Post to group', h('div', { class: 'row', style: 'box-shadow:none;background:var(--bg)' }, h('div', { class: 'fi', style: `--h:${hue(ext(f.name))}` }, ext(f.name).slice(0, 4)), h('div', { class: 'main', style: 'cursor:default' }, h('div', { class: 't' }, f.name), h('div', { class: 'm' }, h('span', { class: 'chip' }, bytes(f.size))))),
     h('div', { class: 'opt' }, 'Copies', stepper), h('div', { class: 'opt' }, 'Colour', sw(0, (v) => (o.colour = v ? 1 : 0))), h('div', { class: 'opt' }, 'Two-sided', sw(0, (v) => (o.two = v ? 1 : 0))), fld('Note', note), go, S.group ? goMe : null);
 }
+// one bar serves both tabs: same place, same shape, different verbs
+function drawTaskBar() {
+  if (!els.selbar) return;
+  if (S.tab !== 'tasks') return;
+  const n = S.tSel.size;
+  els.selbar.hidden = !S.tSelOn;
+  if (S.tSelOn) els.selbar.replaceChildren(...[
+    h('span', { class: 'seln' }, n ? `${n} selected` : 'Pick tasks'),
+    h('button', { class: 'selact', disabled: !n, onclick: bulkTaskDone }, ic('check', 18), 'Done'),
+    h('button', { class: 'selact del', disabled: !n, onclick: bulkTaskDelete }, ic('trash', 18), 'Delete'),
+    h('button', { class: 'selact', onclick: () => toggleTaskSel(false) }, 'Cancel'),
+  ].filter(Boolean));
+  if (els.taskSelBtn) els.taskSelBtn.textContent = S.tSelOn ? 'Done' : 'Select';
+}
 function drawFiles() {
   const entries = [...S.up.map((u) => ({ k: 'up:' + u.id, u, s: 'u' + u.id })), ...S.files.map((f) => ({ k: f.id, f, s: [f.name, f.size, f.src, S.selOn ? 1 : 0, S.sel.has(f.id) ? 1 : 0].join('|') }))];
   sync(els.fileList, entries, () => h('div', { class: 'row file' }), (el, e) => {
@@ -493,8 +514,11 @@ function drawFiles() {
         S.files = S.files.filter((x) => x.id !== f.id); cache(); render(); try { await BE.rmFile(f.id); } catch (er) { fail(er); } } }, ic('trash', 18)),
     ].filter(Boolean));   // replaceChildren() stringifies a null into "null": drop the gaps
   });
+  drawTaskBar();
+  // the files bar and the tasks bar share one element: whoever owns the tab writes it, the other leaves it alone
+  if (S.tab === 'files') {
   const nSel = S.sel.size;
-  els.selbar.hidden = !(S.selOn && S.tab === 'files');
+  els.selbar.hidden = !S.selOn;
   if (!els.selbar.hidden) els.selbar.replaceChildren(...[
     h('span', { class: 'seln' }, nSel ? `${nSel} selected` : 'Pick files'),
     h('button', { class: 'selact', disabled: !nSel, onclick: bulkDownload }, ic('dl', 18), 'Download'),
@@ -506,6 +530,7 @@ function drawFiles() {
   els.fileCount.textContent = S.files.length ? String(S.files.length) : '';
   els.selBtn.textContent = S.selOn ? 'Done' : 'Select';
   els.selBtn.hidden = !S.files.length;
+  }
   els.quota.textContent = LOCAL ? 'Demo · files last until you reload' : 'Files are saved in a PrintLoop folder in your own Google Drive.';
   const on = LOCAL || GD.ready() || GD.linked; // a previous grant is enough to show the drop zone
   els.connect.hidden = on; els.drop.hidden = !on;
@@ -534,6 +559,28 @@ function linkSheet() {
 // ── selection and bulk actions ───────────────────────────────────────────────────────────────────────────────
 // Two tabs share one selection model: a Set of ids and a mode flag. Nothing is fetched until an action runs,
 // so entering the mode costs nothing on a slow phone.
+const pickTask = (id, row) => {
+  S.tSel.has(id) ? S.tSel.delete(id) : S.tSel.add(id);
+  if (row) { row.classList.toggle('picked', S.tSel.has(id)); if (row._chk) row._chk.classList.toggle('on', S.tSel.has(id)) }
+  drawTaskBar();
+};
+const toggleTaskSel = (v) => { S.tSelOn = v === undefined ? !S.tSelOn : v; S.tSel.clear(); render(); };
+async function bulkTaskDone() {
+  const ids = [...S.tSel]; if (!ids.length) return toast('Pick a task first');
+  let n = 0;
+  for (const id of ids) { const t = byId(id); if (!t || t.done) continue; t.done = 1; t.updated = Date.now(); n++; try { await BE.put(t) } catch (_) { } }
+  cache(); toggleTaskSel(false); toast(`${n} done`);
+}
+function bulkTaskDelete() {
+  const ids = [...S.tSel]; if (!ids.length) return toast('Pick a task first');
+  const sh = sheet(`Delete ${ids.length} task${ids.length === 1 ? '' : 's'}?`,
+    h('p', { style: 'margin:0 0 14px;color:var(--mut)' }, 'They leave your room on every device.'),
+    h('button', { class: 'btn', style: 'background:var(--urgent);color:#fff', onclick: async () => {
+      sh.close(); for (const id of ids) { try { await drop(id) } catch (_) { } }
+      toggleTaskSel(false); toast('Deleted');
+    } }, 'Delete'),
+    h('button', { class: 'btn ghost', style: 'margin-top:8px', onclick: () => sh.close() }, 'Keep them'));
+}
 const pickFile = (id) => { S.sel.has(id) ? S.sel.delete(id) : S.sel.add(id); drawFiles(); };
 const toggleSel = (v) => { S.selOn = v === undefined ? !S.selOn : v; S.sel.clear(); drawFiles(); };
 
@@ -700,6 +747,7 @@ function build(host) {
   els.remBanner = h('div', { class: 'banner', hidden: true }, h('span', {}, 'Turn on notifications so a reminder reaches you even with PrintLoop closed.'), h('button', { class: 'pill acc', onclick: () => Notify.ask() }, 'Enable'));
   els.fileList = h('div'); els.quota = h('div', { class: 'quota' });
   els.fileCount = h('span', { class: 'sec-n' });
+  els.taskCount = h('span', { class: 'sec-n' });
   els.selbar = h('div', { class: 'selbar', hidden: true });
   const pickr = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { addFiles(pickr.files); pickr.value = ''; } });
   els.drop = h('div', { class: 'drop', tabindex: 0, role: 'button', onclick: () => pickr.click(), onkeydown: (e) => e.key === 'Enter' && pickr.click() }, ic('up', 22), h('b', {}, 'Drop files or tap to upload'), h('span', {}, 'Saved to your Google Drive. Private to you.'));
@@ -713,7 +761,9 @@ function build(host) {
   els.autoEmpty = h('div', { class: 'sec-empty' }, 'Post a file to your group on a schedule, or when a task is due. It keeps running with this page closed.');
   els.autoCount = h('span', { class: 'sec-n' });
   els.dockIn = h('input', { placeholder: 'Add a task…', enterkeyhint: 'done', 'aria-label': 'New task', maxlength: 240, oninput: render, onkeydown: (e) => e.key === 'Enter' && addQuick() });
-  panel('tasks', els.taskList, els.taskEmpty); panel('rem', els.remBanner, els.remList, els.remEmpty);
+  panel('tasks',
+    h('div', { class: 'sec-h' }, h('div', { class: 'sec-t' }, h('b', {}, 'Tasks'), els.taskCount), els.taskSelBtn = h('button', { class: 'mini', onclick: () => toggleTaskSel() }, 'Select')),
+    els.taskList, els.taskEmpty); panel('rem', els.remBanner, els.remList, els.remEmpty);
   panel('files',
     h('section', { class: 'sec' },
       h('div', { class: 'sec-h' },
