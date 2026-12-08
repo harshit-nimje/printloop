@@ -24,6 +24,9 @@ or cash. No money passes through PrintLoop.
 
 ## What's new in 5.9.2
 
+> The composited renderer described in this section was **reverted in 5.9.3**: it looked worse than what it
+> replaced. The preview is back on the 5.9.1 renderer and still off by default. Kept here because it shipped.
+
 **Liquid Glass is a preview now, and it is off.** It shipped in 5.9.1 on by default on every phone with WebGL2,
 which is the wrong way round: nobody's app should change shape because they opened it on a newer handset. The
 glass sits behind a switch in **Profile → Experimental**, the choice is remembered per device, and until someone
