@@ -1,4 +1,4 @@
-/* PrintLoop Liquid Glass, iPhone and iPad (index.html loads this only when the head script sets html.lgok).
+/* PrintLoop Liquid Glass, iPhone, iPad and Android (index.html loads this only when the head script sets html.lgok).
    Everything below is scoped to html.lg, so taking the class off gives back the existing design untouched.
    glass.js paints the glass itself into canvas.lgc; these rules clear the old fills, float the dock and tab
    pill over the content so there is something to refract, and make the glyphs white. */
