@@ -1,5 +1,5 @@
-// PrintLoop Liquid Glass, on by default on iOS, opt-in on Android. index.html marks html.lgok on iPhone, iPad and Android
-// when WebGL2 is there, and imports this file when it is on (iOS unless pl-lg=0, Android only if pl-lg=1). Switch: Profile > Look.
+// PrintLoop Liquid Glass, an opt-in preview, off by default. index.html marks html.lgok on iPhone, iPad and Android
+// when WebGL2 is there, and imports this file only when the device switched it on (pl-lg=1). Switch: Profile > Look.
 // Real refraction (the rim bends the backdrop and splits colour) in one small WebGL2 pass per glass shape.
 // Idle cost is zero: frames run only while a spring settles, a finger is down, or the list scrolls.
 (() => {

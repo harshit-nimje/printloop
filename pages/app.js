@@ -506,10 +506,11 @@ const themeName = () => {
 };
 themeName();
 tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tint);
-// ---------- Liquid Glass: on by default on iOS, a switch on Android ----------
-// Desktop keeps the design in app.css. Android starts flat and can switch glass on; iPhones start with glass and can switch it off in
+// ---------- Liquid Glass: an opt-in preview on iPhone and Android, off by default ----------
+// On real iPhones the WebGL backdrop read as blocky and the panel animations as choppy, so nobody gets it unasked.
+// Desktop keeps the design in app.css. Phones can switch it on in
 // Profile > Look (pl-lg=0, also set when the frame-time governor gives up), and all it changes is html.lg plus one canvas the shader draws into.
-const GLASS_CSS = "glass.css?v=pl-v84", GLASS_JS = "./glass.js?v=pl-v84";
+const GLASS_CSS = "glass.css?v=pl-v85", GLASS_JS = "./glass.js?v=pl-v85";
 const glassable = () => document.documentElement.classList.contains("lgok");
 const glassOn = () => document.documentElement.classList.contains("lg");
 const glassText = on => on
@@ -543,7 +544,7 @@ function glassCard() {
       h("button", { class: "tgl", role: "switch", "aria-checked": String(glassOn()), "data-act": "glass", "aria-label": "Liquid Glass" })),
     h("div", { class: "sub lgstate", style: "margin-top:8px;line-height:1.5" }, glassText(glassOn())),
     h("div", { class: "sub", style: "margin-top:6px;line-height:1.5" },
-      "A glass dock: the edges bend what is behind them, and the tab lens springs. It costs some battery, and it switches itself off if this phone starts dropping frames. Turn it off to get the flat design back."));
+      "A preview of a glass dock, off by default. It costs battery, it can look rough and stutter on some phones, and it switches itself off if this phone starts dropping frames. Turn it off to get the flat design back."));
 }
 function profileV(d) {
   const st = d?.stats, ch = d?.change, pend = ch?.status === "pending";
@@ -752,7 +753,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v84"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v85"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
