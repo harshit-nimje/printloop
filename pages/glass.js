@@ -20,6 +20,7 @@
   // glass shapes: the tab pill, the sliding lens inside it (geometry from the pill + a spring), the run pair, Add a print, the cart bar
   const shapes = [".navpill", null, ".dock .runpair", ".dock .pill.main", ".cartbar"].map((s, i) =>
     ({ el: s && q(s), k: ["bar", "ind", "bar", "acc", "acc"][i], r: null, p: { x: 1, v: 0, t: 1 } }));
+  const FIXED = shapes.length, EXTRA = ".page .top .ib,.page .top .act,.page .top .cartb,#app>.top .ib,#app>.top .act";
   const ix = { x: 0, v: 0, t: 0 }, ia = { x: 1, v: 0, t: 1 };
 
   const VS = "#version 300 es\nuniform vec2 u_res;uniform vec4 u_box;out vec2 v_px;\n" +
@@ -33,15 +34,17 @@
     " vec2 n=normalize(vec2(dFdx(d),dFdy(d))+1e-6);\n" +
     " vec4 sh=vec4(0.,0.,0.,u_shadow*.22*(1.-smoothstep(0.,24.,sd(p-vec2(0.,9.),b,u_rad))));\n" +
     " if(d>aa){o=sh*u_op;return;}\n" +
-    // t: 0 at the rim, 1 once past the bevel. rim: how hard the glass bends light there (zero in the flat middle)
-    " float t=clamp(-d/u_bev,0.,1.),rim=pow(1.-t,3.);\n" +
+    // t: 0 at the rim, 1 once past the bevel. A convex squircle bevel: height h(t)=(1-(1-t)^4)^.25, slope -> Snell's law
+    // (glass n=1.5) gives how far the ray shifts. Steep at the rim, zero in the flat middle: real edge bending.
+    " float t=clamp(-d/u_bev,0.,1.),e1=max(t,.004),sl=pow(1.-e1,3.)*pow(max(1.-pow(1.-e1,4.),1e-4),-.75)*.8,a1=atan(sl),a2=asin(sin(a1)/1.5),rim=clamp(tan(a1-a2)/1.118,0.,1.)*(1.-t*.15);\n" +
     " vec2 off=n*u_ref*rim,uv=(v_px+off)/u_res;vec3 col;\n" +
     " if(u_disp>0.&&rim>.02)col=vec3(textureLod(u_bg,(v_px+off*(1.+u_disp))/u_res,1.1).r,textureLod(u_bg,uv,1.1).g,textureLod(u_bg,(v_px+off*(1.-u_disp))/u_res,1.1).b);\n" +
     " else col=textureLod(u_bg,uv,1.1).rgb;\n" +
+    " col=mix(vec3(dot(col,vec3(.299,.587,.114))),col,1.3);\n" +
     " col=mix(col,u_tint.rgb,u_tint.a)+u_lift;\n" +
     " vec2 L=normalize(vec2(-.55,-.83));\n" +
     " float band=1.-smoothstep(0.,2.4,-d),s1=pow(max(dot(n,L),0.),1.6),s2=pow(max(dot(n,-L),0.),2.2);\n" +
-    " col+=band*(.62*s1+.26*s2)+.07*rim;\n" +
+    " col+=band*(.7*s1+.3*s2)+.09*rim+(1.-smoothstep(0.,7.,-d))*(.10*s1+.05*s2)-.10*rim*max(dot(n,-L),0.)*(1.-s2);\n" +
     " o=mix(sh,vec4(col,1.),1.-smoothstep(-aa,aa,d))*u_op;\n}";
 
   const spring = (o, dt, k, c) => {
@@ -66,10 +69,10 @@
     const bar = dark ? [1, 1, 1, .10] : [.063, .078, .14, .62];   // dark smoke on a light page so white glyphs stay readable
     for (const s of shapes) {
       const g = geom(s); if (!g) continue;
-      const ind = s.k === "ind", c = s.k === "acc" ? [acc[0], acc[1], acc[2], .8] : ind ? (dark ? [1, 1, 1, .16] : [.063, .078, .14, .5]) : bar;
+      const ind = s.k === "ind", c = s.k === "btn" ? (dark ? [1, 1, 1, .12] : [.063, .078, .14, .55]) : s.k === "acc" ? [acc[0], acc[1], acc[2], .8] : ind ? (dark ? [1, 1, 1, .16] : [.063, .078, .14, .5]) : bar;
       gl.uniform4f(U.box, g.x - 30, g.y - 30, g.w + 60, g.h + 72); gl.uniform4f(U.rect, g.x, g.y, g.w, g.h); gl.uniform4fv(U.tint, c);
-      gl.uniform1f(U.rad, Math.min(g.w, g.h) / 2); gl.uniform1f(U.bev, Math.min(g.h * .38, 18));
-      gl.uniform1f(U.ref, ind ? 18 : 11); gl.uniform1f(U.lift, ind ? .14 : 0); gl.uniform1f(U.shadow, ind ? 0 : 1); gl.uniform1f(U.op, ind ? ia.x : 1);
+      gl.uniform1f(U.rad, Math.min(g.w, g.h) / 2); gl.uniform1f(U.bev, Math.min(g.h * .46, 24));
+      gl.uniform1f(U.ref, ind ? 22 : 15); gl.uniform1f(U.lift, ind ? .14 : 0); gl.uniform1f(U.shadow, ind ? 0 : s.k === "btn" ? .4 : 1); gl.uniform1f(U.op, ind ? ia.x : 1);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
   }
@@ -100,7 +103,13 @@
       for (const e of sc.querySelectorAll("*")) {
         if (++n > 500) break;
         const r = e.getBoundingClientRect(); if (r.width < 24 || r.height < 16) continue;
-        const cs = getComputedStyle(e), c = cs.backgroundColor; if (!c || c === "rgba(0, 0, 0, 0)" || c === "transparent") continue;
+        const cs = getComputedStyle(e), c = cs.backgroundColor;
+        if ((!c || c === "rgba(0, 0, 0, 0)" || c === "transparent") && !e.firstElementChild && e.textContent.trim()) {   // a text line: ghost it as a bar
+          const g = document.createRange(); g.selectNodeContents(e); const t = g.getBoundingClientRect(), fs = parseFloat(cs.fontSize) || 14;
+          if (t.width > 8) cands.push({ x: t.left - a.left, y: t.top - r0.top + st + t.height * .2, w: t.width, h: Math.max(3, fs * .62), r: 2, c: cs.color.replace(/rgb\(([^)]+)\)/, "rgba($1,.5)") });
+          continue;
+        }
+        if (!c || c === "rgba(0, 0, 0, 0)" || c === "transparent") continue;
         cands.push({ x: r.left - a.left, y: r.top - r0.top + st, w: r.width, h: r.height, r: parseFloat(cs.borderTopLeftRadius) || 0, c });
       }
     }
@@ -115,13 +124,16 @@
   function sync() {
     const a = app.getBoundingClientRect(); if (a.width < 1) return;
     const ch = a.width !== W || a.height !== H; W = a.width; H = a.height;
+    shapes.length = FIXED;   // header buttons of whichever page is showing become glass too
+    for (const el of app.querySelectorAll(EXTRA)) { const r = el.getBoundingClientRect(); if (r.width < 20 || r.right < a.left || r.left > a.right || r.top > a.bottom || getComputedStyle(el).visibility === "hidden") continue;
+      shapes.push(el._lgs || (el._lgs = { el, k: "btn", r: null, p: { x: 1, v: 0, t: 1 } })) }
     for (const s of shapes) { if (!s.el) continue; const r = s.el.getBoundingClientRect(); s.r = r.width > 1 && r.height > 1 ? { x: r.left - a.left, y: r.top - a.top, w: r.width, h: r.height } : null }
     if (ch && cv) size(); need();
   }
   function page() {
     const i = PAGES.indexOf(app.dataset.page); if (i >= 0) ix.t = i; ia.t = i < 0 ? 0 : 1;
     if (reduce) { ix.x = ix.t; ia.x = ia.t }
-    setTimeout(() => { collect(); sync() }, 60); setTimeout(collect, 340); need();   // second pass: the page slide-in has finished
+    setTimeout(() => { collect(); sync() }, 60); setTimeout(() => { collect(); sync() }, 340); setTimeout(sync, 700); need();   // second pass: the page slide-in has finished
   }
 
   const need = () => { if (on && gl && !raf && !document.hidden) raf = requestAnimationFrame(tick) };
@@ -188,6 +200,7 @@
     matchMedia("(prefers-color-scheme:dark)").addEventListener("change", () => { theme(); collect() });
     app.addEventListener("animationend", e => { if (e.target.closest && e.target.closest(".cartbar,.dock,.nav")) sync() }, true);
     // a press swells the glass under the finger; the lens swells most
+    addEventListener("pointerdown", e => { const a = app.getBoundingClientRect(); R.style.setProperty("--ox", (e.clientX - a.left) + "px"); R.style.setProperty("--oy", (e.clientY - a.top) + "px"); R.style.setProperty("--ovx", e.clientX + "px"); R.style.setProperty("--ovy", e.clientY + "px") }, { capture: true, passive: true });
     app.addEventListener("pointerdown", e => {
       const el = e.target.closest ? e.target : null; if (!el || reduce) return;
       const s = el.closest(".navpill") ? shapes[1] : shapes.find(x => x.el && x.el.contains(el));

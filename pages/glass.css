@@ -36,3 +36,22 @@ html.lg #pgtodo .dock{bottom:var(--navh)}
 html.lg #pgtodo .fab{bottom:calc(var(--navh) + 22px)}
 /* the profile page has no glass-free gap of its own: keep its last card clear of the pill */
 html.lg .profbody{padding-bottom:calc(var(--navh) + 24px)}
+
+/* --- v2: glass reaches the headers, panels grow out of the finger like a drop, sheets become glass --- */
+html.lg .page .top .ib,html.lg .page .top .act,html.lg .page .top .cartb,html.lg #app>.top .ib,html.lg #app>.top .act{position:relative;z-index:2;background:none;color:#fff;border-color:transparent;text-shadow:0 1px 2px rgba(0,0,0,.28);transition:none}
+html.lg .page .top .ib:active,html.lg #app>.top .ib:active,html.lg .page .top .act:active,html.lg #app>.top .act:active{transform:none;background:none}
+/* full-page panels: instead of sliding in from the right, a liquid circle swells out from where you tapped */
+html.lg .panel{transform:none;clip-path:circle(0px at var(--ox,50%) var(--oy,90%));transition:clip-path .6s cubic-bezier(.2,1.12,.3,1),visibility .6s}
+html.lg .panel.on{clip-path:circle(160% at var(--ox,50%) var(--oy,90%))}
+/* bottom sheet / centre dialog: real-glass material (the top layer cannot sit under the WebGL canvas, so this one is backdrop-filter),
+   opening as a drop that grows from the tap point */
+html.lg #sheet{background:rgba(255,255,255,.55);color:var(--ink);border-color:rgba(255,255,255,.55);
+  -webkit-backdrop-filter:blur(26px) saturate(190%) brightness(1.05);backdrop-filter:blur(26px) saturate(190%) brightness(1.05);
+  box-shadow:inset 0 1.5px 1px -.5px rgba(255,255,255,.9),inset 0 0 22px rgba(255,255,255,.28),0 -12px 40px rgba(0,0,0,.18)}
+:root.lg[data-theme=dark] #sheet,html.lg.amoled #sheet{background:rgba(32,34,40,.55);border-color:rgba(255,255,255,.14)}
+html.lg #sheet[open]{animation:lgdrop .62s cubic-bezier(.2,1.12,.3,1)}
+html.lg #sheet.closing{animation:none;transform:none;clip-path:circle(0px at var(--ovx,50%) var(--ovy,100%));transition:clip-path .32s cubic-bezier(.5,0,.2,1)}
+html.lg #sheet::backdrop{background:rgba(0,0,0,.28);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+html.lg .sheetx{background:rgba(255,255,255,.35);color:var(--ink)}
+@keyframes lgdrop{from{clip-path:circle(0px at var(--ovx,50%) var(--ovy,100%));transform:scale(.97)}to{clip-path:circle(180% at var(--ovx,50%) var(--ovy,100%));transform:none}}
+@media (prefers-reduced-motion:reduce){html.lg .panel,html.lg #sheet[open]{transition:none;animation:none}}
