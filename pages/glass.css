@@ -1,0 +1,39 @@
+/* PrintLoop Liquid Glass, iPhone and Android (index.html loads this only when the head script sets html.lgok).
+   Everything below is scoped to html.lg, so taking the class off gives back the existing design untouched.
+   glass.js paints the glass itself into canvas.lgc; these rules clear the old fills, float the dock and tab
+   pill over the content so there is something to refract, and make the glyphs white. */
+.lgt[aria-pressed=false]{opacity:.45}
+.lgc{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none}
+.lgc[hidden]{display:none}
+
+html.lg .nav{position:absolute;left:0;right:0;bottom:0;margin:0;z-index:2;background:none;pointer-events:none}
+html.lg .navpill{pointer-events:auto;background:none;border-color:transparent;box-shadow:none}
+html.lg .ind{display:none}   /* the lens is drawn by the shader and springs between tabs */
+html.lg .nb{color:rgba(255,255,255,.66);text-shadow:0 1px 2px rgba(0,0,0,.28)}
+html.lg .nb[aria-current=page]{color:#fff}
+html.lg .nb[aria-current=page] .f{fill-opacity:.3}
+
+html.lg .dock{position:absolute;left:0;right:0;bottom:var(--navh);z-index:2;background:none;border:0;padding-top:0;pointer-events:none}
+html.lg .dock>*{pointer-events:auto}
+html.lg .runpair,html.lg .pill.main{background:none;border-color:transparent;box-shadow:none}
+html.lg .rdiv{background:rgba(255,255,255,.3)}
+html.lg .rgo,html.lg .rlab,html.lg .rlab.on,html.lg .pill.main{color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.28)}
+html.lg .rgo:active{background:none}
+/* the shader swells the glass on press, so the old CSS scale would fight it */
+html.lg .pill:active,html.lg .rgo:active,html.lg .rlab:active{transform:none}
+
+html.lg .cartbar{background:none;box-shadow:none}
+html.lg .cbn,html.lg .cbt{color:#fff}
+html.lg .cbb{background:rgba(255,255,255,.22);color:#fff}
+
+/* content runs under the floating glass, so it needs room to scroll clear of it */
+html.lg #feed{padding-bottom:calc(var(--navh) + 78px)}
+html.lg .pgbody{padding-bottom:calc(var(--navh) + 20px)}
+html.lg #pgshop .pgbody{padding-bottom:calc(var(--navh) + 90px)}
+
+/* The To-Do page pins its own composer and FAB to the page bottom. The nav is out of flow in glass mode,
+   so they used to land on top of the tab pill: white labels on a white composer, unreadable. Lift them clear. */
+html.lg #pgtodo .dock{bottom:var(--navh)}
+html.lg #pgtodo .fab{bottom:calc(var(--navh) + 22px)}
+/* the profile page has no glass-free gap of its own: keep its last card clear of the pill */
+html.lg .profbody{padding-bottom:calc(var(--navh) + 24px)}
