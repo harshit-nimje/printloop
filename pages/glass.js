@@ -1,5 +1,5 @@
-// PrintLoop Liquid Glass, an opt-in preview. index.html marks html.lgok on iPhone and Android when WebGL2 is
-// there; this file is imported only once someone turns it on in Profile > Experimental.
+// PrintLoop Liquid Glass, on by default on iOS. index.html marks html.lgok on iPhone and iPad when WebGL2 is
+// there and imports this file unless the device switched it off in Profile > Look (pl-lg=0).
 // Real refraction (the rim bends the backdrop and splits colour) in one small WebGL2 pass per glass shape.
 // Idle cost is zero: frames run only while a spring settles, a finger is down, or the list scrolls.
 (() => {
@@ -211,7 +211,7 @@
     document.addEventListener("visibilitychange", () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; last = 0 } else { bgDirty = true; need() } });
   }
 
-  // Profile > Experimental owns the switch. This module is imported only when someone turns the preview on,
+  // Profile > Look owns the switch. This module is imported only when someone turns the preview on,
   // and it answers over the pl-glass event so the switch can show what the frame-time governor decided.
   window.plGlass = { set: v => set(!!v), on: () => on };
   { const i = PAGES.indexOf(app.dataset.page); if (i >= 0) ix.x = ix.t = i; ia.x = ia.t = i < 0 ? 0 : 1 }
