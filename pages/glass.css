@@ -30,3 +30,10 @@ html.lg .cbb{background:rgba(255,255,255,.22);color:#fff}
 html.lg #feed{padding-bottom:calc(var(--navh) + 78px)}
 html.lg .pgbody{padding-bottom:calc(var(--navh) + 20px)}
 html.lg #pgshop .pgbody{padding-bottom:calc(var(--navh) + 90px)}
+
+/* The To-Do page pins its own composer and FAB to the page bottom. The nav is out of flow in glass mode,
+   so they used to land on top of the tab pill: white labels on a white composer, unreadable. Lift them clear. */
+html.lg #pgtodo .dock{bottom:var(--navh)}
+html.lg #pgtodo .fab{bottom:calc(var(--navh) + 22px)}
+/* the profile page has no glass-free gap of its own: keep its last card clear of the pill */
+html.lg .profbody{padding-bottom:calc(var(--navh) + 24px)}
