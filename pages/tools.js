@@ -46,7 +46,7 @@ const fit = (f, t, sz, max) => { while (sz > 8 && f.widthOfTextAtSize(t, sz) > m
 const pdfBlob = async d => new Blob([await d.save()], { type: "application/pdf" });
 
 /* ---------- page render + zip engines ---------- */
-const openPdf = async f => (await pdfjs()).getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
+export const openPdf = async f => (await pdfjs()).getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise;
 async function pageCanvas(doc, n, scale) {
   const pg = await doc.getPage(n), vp = pg.getViewport({ scale }), c = document.createElement("canvas");
   c.width = Math.max(1, Math.round(vp.width)); c.height = Math.max(1, Math.round(vp.height));
