@@ -28,3 +28,7 @@ CREATE INDEX IF NOT EXISTS push_sub_u ON push_sub(uid);
 -- Device-to-device share codes (v3.8). A separate code space and a separate room from `drops`.
 CREATE TABLE IF NOT EXISTS shares(code TEXT PRIMARY KEY, uid TEXT, exp INTEGER, used INTEGER DEFAULT 0, created INTEGER);
 CREATE INDEX IF NOT EXISTS shares_uid ON shares(uid, created);
+-- Google Drive grant per account (the worker also creates this itself on first use)
+CREATE TABLE IF NOT EXISTS drive_grants(uid TEXT PRIMARY KEY, rt TEXT NOT NULL, created INTEGER);
+-- who has seen each print (the worker also creates this itself on first use)
+CREATE TABLE IF NOT EXISTS seen(jid TEXT NOT NULL, uid TEXT NOT NULL, ts INTEGER, PRIMARY KEY(jid, uid));

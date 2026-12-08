@@ -242,7 +242,7 @@ const mk = (kind, p = {}) => ({ id: uid(), kind, title: '', body: '', due: null,
 function sheet(title, ...body) {
   const scrim = h('div', { class: 'scrim' });
   const sh = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('div', { class: 'grab' }),
-    h('div', { class: 'sh-h' }, h('h2', {}, title), h('span', { class: 'saved', 'data-saved': '' }), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: () => sh.close() }, ic('x', 18))), ...body);
+    h('div', { class: 'sh-h' }, h('h2', {}, title), h('span', { class: 'saved', 'data-saved': '' })), ...body);  // no close button: swipe down or tap outside
   sh.close = () => { const i = sheets.indexOf(sh); if (i < 0) return; sheets.splice(i, 1); scrim.classList.remove('on'); sh.classList.remove('on'); sh.onclose?.(); setTimeout(() => { scrim.remove(); sh.remove(); }, 350); };
   scrim.onclick = () => sh.close(); swipeDown(sh, () => sh.close());
   root.append(scrim, sh); sheets.push(sh);

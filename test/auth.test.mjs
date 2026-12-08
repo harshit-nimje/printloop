@@ -238,16 +238,22 @@ test("Drive: connect once, the worker keeps the grant, any device gets a token, 
     who = "riya@student.sfit.ac.in";
     const bad = await req(api, api.ctx, `/api/auth/google/callback?state=${g.searchParams.get("state")}&code=dc`);
     assert.equal(bad.headers.get("location"), "https://printloop.pages.dev/#drive=wrongaccount");
-    assert.equal(api.kv.get("dt:ud"), undefined);
+    assert.equal(api.db.prepare("SELECT rt FROM drive_grants WHERE uid='ud'").get(), undefined);
     who = "aarav@student.sfit.ac.in";
     const c2 = new URL((await json(await req(api, api.ctx, "/api/drive/connect?return=" + encodeURIComponent("https://printloop.pages.dev/"), { method: "POST", token }))).url);
     const cb = await req(api, api.ctx, `/api/auth/google/callback?state=${c2.searchParams.get("state")}&code=dc`);
     assert.equal(cb.headers.get("location"), "https://printloop.pages.dev/#drive=ok");
-    assert.equal(api.kv.get("dt:ud").v, "rt-1");
+    // in D1, not KV: KV would still answer "missing" for a minute after the read above, and the app would ask again
+    assert.equal(api.db.prepare("SELECT rt FROM drive_grants WHERE uid='ud'").get().rt, "rt-1");
     const t = await json(await req(api, api.ctx, "/api/drive/token", { method: "POST", token }));
     assert.equal(t.token, "a1"); assert.ok(t.exp > Date.now() + 3500e3);
     grant = "revoked";
     assert.equal((await json(await req(api, api.ctx, "/api/drive/token", { method: "POST", token }))).error, "nodrive");
-    assert.equal(api.kv.get("dt:ud"), undefined, "a dead grant is forgotten, so the app asks to connect again");
+    assert.equal(api.db.prepare("SELECT rt FROM drive_grants WHERE uid='ud'").get(), undefined, "a dead grant is forgotten, so the app asks to connect again");
+    // a grant the first version saved in KV still works, and moves to D1
+    grant = "ok"; api.kv.set("dt:ud", { v: "rt-1" });
+    assert.equal((await json(await req(api, api.ctx, "/api/drive/token", { method: "POST", token }))).token, "a1");
+    assert.equal(api.kv.get("dt:ud"), undefined);
+    assert.equal(api.db.prepare("SELECT rt FROM drive_grants WHERE uid='ud'").get().rt, "rt-1");
   } finally { globalThis.fetch = real }
 });

@@ -99,6 +99,9 @@ const batchOf = v => BATCHES.includes(+v) ? +v : null;
 // a batch-only print is seen by its batch, plus whoever owns or carries it
 const sees = (j, me) => !j.batch || j.batch === me.batch || j.owner === me.id || j.runner === me.id;
 const SEES = "(j.batch IS NULL OR j.batch=? OR j.owner=? OR j.runner=?)";
+// who has had a print on their screen: one row per classmate per print. The table makes itself, so nobody runs a migration.
+let seenTbl = null;
+const seenDB = env => seenTbl ??= env.DB.prepare("CREATE TABLE IF NOT EXISTS seen(jid TEXT NOT NULL, uid TEXT NOT NULL, ts INTEGER, PRIMARY KEY(jid, uid))").run().catch(e => { seenTbl = null; throw e });
 const admins = env => String(env.ADMINS || "").toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
 
 
@@ -109,6 +112,21 @@ function safeReturn(req, env, url) {
   try { const u = new URL(want); if (allow.includes("*") || allow.includes(u.origin)) return u.origin + u.pathname } catch { }
   const fallback = allow.find(a => a !== "*") || "https://printloop.pages.dev";
   return fallback.replace(/\/$/, "") + "/";
+}
+// Drive grants live in D1, not KV: KV caches a missing key for up to a minute, and the app always asks for the
+// grant (miss) just before the student goes to Google, so the fresh grant read back as missing and it asked again.
+// The table makes itself, so no one has to run a migration; a grant saved in KV by the first version moves over once.
+let driveTbl = null;
+const grantDB = env => driveTbl ??= env.DB.prepare("CREATE TABLE IF NOT EXISTS drive_grants(uid TEXT PRIMARY KEY, rt TEXT NOT NULL, created INTEGER)").run().catch(e => { driveTbl = null; throw e });
+const grantPut = async (env, uid, rt) => { await grantDB(env); await env.DB.prepare("INSERT OR REPLACE INTO drive_grants(uid,rt,created) VALUES(?,?,?)").bind(uid, rt, Date.now()).run() };
+const grantDel = async (env, uid) => { await grantDB(env); await env.DB.prepare("DELETE FROM drive_grants WHERE uid=?").bind(uid).run() };
+async function grantGet(env, uid) {
+  await grantDB(env);
+  const row = await env.DB.prepare("SELECT rt FROM drive_grants WHERE uid=?").bind(uid).first();
+  if (row) return row.rt;
+  const old = await env.FILES.get("dt:" + uid);
+  if (old) { await grantPut(env, uid, old); await env.FILES.delete("dt:" + uid) }
+  return old;
 }
 const back = (env, ret, err, lc, drive) => {
   const first = (env.ALLOW_ORIGIN || "").split(",").map(s => s.trim()).find(a => a && a !== "*") || "https://printloop.pages.dev";
@@ -208,7 +226,7 @@ export default {
           const owner = await env.DB.prepare("SELECT email FROM users WHERE id=?").bind(drive).first();
           if (!owner || !GOOGLE_ISS.includes(c.iss) || c.aud !== env.GOOGLE_CLIENT_ID || String(c.email || "").toLowerCase() !== String(owner.email || "").toLowerCase()) return back(env, ret, "", "", "wrongaccount");
           if (!tj.refresh_token) return back(env, ret, "", "", "failed");
-          await env.FILES.put("dt:" + drive, tj.refresh_token);
+          await grantPut(env, drive, tj.refresh_token);
           return back(env, ret, "", "", "ok");
         }
         let claims;
@@ -254,7 +272,7 @@ export default {
       }
       if (p === "/api/drive/token" && req.method === "POST") {
         if (!me) return J({ error: "Sign in first" }, 401);
-        const rt = await env.FILES.get("dt:" + me.id);
+        const rt = await grantGet(env, me.id);
         if (!rt) return J({ error: "nodrive" }, 404);
         if (await limit("dt:" + me.id, 60, 3600000)) return J({ error: "Too many Drive requests. Try again in a bit." }, 429);
         const r = await fetch(GOOGLE_TOKEN, {
@@ -263,7 +281,7 @@ export default {
         }).catch(() => null);
         const j = r ? await r.json().catch(() => ({})) : {};
         // access removed in the Google account, or the grant went unused for months: forget it, the app asks once more
-        if (j.error === "invalid_grant") { await env.FILES.delete("dt:" + me.id); return J({ error: "nodrive" }, 404) }
+        if (j.error === "invalid_grant") { await grantDel(env, me.id); return J({ error: "nodrive" }, 404) }
         if (!r?.ok || !j.access_token) return J({ error: "Google Drive didn't answer. Try again." }, 502);
         return J({ token: j.access_token, exp: now + (j.expires_in || 3600) * 1000 });
       }
@@ -521,6 +539,12 @@ export default {
         const truncated = js.results.length > 300;
         // a finished run is only worth showing for a day; the row stays for the leaderboard
         const live = js.results.slice(0, 300).map(r => pj(r, me.id)).filter(j => j.status !== "paid" || (j.done || j.created || 0) > now - 864e5);
+        // your own prints carry who has seen them, oldest first; nobody else's do
+        try {
+          await seenDB(env); const sn = {};
+          for (const r of (await env.DB.prepare("SELECT s.jid,s.uid FROM seen s JOIN jobs j ON j.id=s.jid WHERE j.gid=? AND j.owner=? AND j.created>? ORDER BY s.ts").bind(gid, me.id, now - 7 * 864e5).all()).results) (sn[r.jid] ||= []).push(r.uid);
+          for (const j of live) if (j.owner === me.id) j.seen = sn[j.id] || [];
+        } catch (e) { console.error("seen", e && e.message) }
         // announced runs: anyone can attach a print until the runner taps Start
         let runs = [];
         try {
@@ -642,6 +666,24 @@ export default {
         await env.FILES.delete("f:" + m[1]); ping(gid, { k: "gone", id: m[1], actor: me.id, b: was?.batch }); return J({ ok: true });
       }
       // one call for a whole run: taking 6 jobs or finishing them is a single round trip, not six
+      // the app reports the classmates' prints that were on screen; only prints this student can see are recorded
+      if (p === "/api/seen" && req.method === "POST") {
+        const ids = [...new Set(((await req.json().catch(() => ({}))).ids || []).slice(0, 100).map(String))].filter(x => /^\w+$/.test(x));
+        if (!ids.length || await limit("seen:" + me.id, 300, 3600000)) return J({ ok: true }); // a lost "seen" is harmless
+        await seenDB(env);
+        await env.DB.prepare(`INSERT OR IGNORE INTO seen(jid,uid,ts) SELECT j.id,?,? FROM jobs j WHERE j.id IN (SELECT value FROM json_each(?)) AND j.gid=? AND j.owner!=? AND ${SEES}`)
+          .bind(me.id, now, JSON.stringify(ids), gid, me.id, me.batch || 0, me.id, me.id).run();
+        return J({ ok: true });
+      }
+      // only the print's owner gets the list: who saw it and when, and who it reaches that has not yet
+      if ((m = p.match(/^\/api\/jobs\/(\w+)\/seen$/)) && req.method === "GET") {
+        const j = await env.DB.prepare("SELECT owner,batch FROM jobs WHERE id=? AND gid=?").bind(m[1], gid).first();
+        if (!j || j.owner !== me.id) return J({ error: "Not found" }, 404);
+        await seenDB(env);
+        const seen = (await env.DB.prepare("SELECT s.uid,s.ts,u.name FROM seen s JOIN users u ON u.id=s.uid WHERE s.jid=? ORDER BY s.ts DESC").bind(m[1]).all()).results;
+        const not = (await env.DB.prepare("SELECT id uid,name FROM users WHERE gid=? AND id!=? AND (? IS NULL OR batch=?) AND id NOT IN (SELECT uid FROM seen WHERE jid=?) ORDER BY name").bind(gid, me.id, j.batch, j.batch, m[1]).all()).results;
+        return J({ seen, not });
+      }
       if (p === "/api/jobs/batch" && req.method === "POST") {
         const b = await req.json(), act = String(b.act || ""), ids = [...new Set((b.ids || []).slice(0, 25).map(String))];
         if (!["take", "release", "printed"].includes(act)) return J({ error: "Unknown action" }, 400);
@@ -711,6 +753,7 @@ export default {
     if (ev.cron && ev.cron !== "17 * * * *") return;
     const now = Date.now();
     ctx.waitUntil(sweep(env, now, ctx).catch(() => 0));
+    ctx.waitUntil(seenDB(env).then(() => env.DB.prepare("DELETE FROM seen WHERE ts<?").bind(now - 35 * 864e5).run()).catch(() => 0)); // jobs go at 35 days too
     ctx.waitUntil(tidy(env, now, ctx).catch(() => 0));
     ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM shares WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM jobs WHERE created<? AND status!='printed'").bind(now - 35 * 864e5), env.DB.prepare("UPDATE runs SET status='done' WHERE status='open' AND starts<?").bind(now - 18e5), env.DB.prepare("DELETE FROM todo_items WHERE (done=1 AND updated<?) OR (kind='reminder' AND due<?)").bind(now - 30 * 864e5, now - 30 * 864e5)]));
   }

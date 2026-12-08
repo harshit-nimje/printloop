@@ -44,6 +44,7 @@ function simulate(id) {
   after(12000, () => { if (j.status !== "taken") return; j.sent = true; emit({ k: "printing", id, file: j.file, owner: "u1", runner: "u3", actor: "u3" }) });
   after(18000, () => { if (j.status !== "taken") return; j.status = "printed"; j.upi = "kabir@okicici"; emit({ k: "printed", id, file: j.file, owner: "u1", runner: "u3", actor: "u3" }) });
 }
+const seenOf = j => Object.keys(members).filter(u => u !== ME.id).slice(0, [...j.id].reduce((n, c) => n + c.charCodeAt(0), 0) % 4);
 async function route(p, o = {}) {
   const m = o.method || "GET", b = typeof o.body === "string" ? JSON.parse(o.body) : o.body; await new Promise(r => after(120, r));
   if (p === "/api/config") return R({ branches: ["COMP", "IT", "EXTC", "MECH", "AIDS"], years: ["FE", "SE", "TE", "BE"], divs: ["A", "B", "C", "D"], limits: { RB: 2, RC: 8, XR: 2, FEE: 3, CAP: 200, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: 20971520 } });
@@ -76,7 +77,11 @@ async function route(p, o = {}) {
   }
   const rm = p.match(/^\/api\/runs\/(\w+)\/(start|cancel)$/);
   if (rm) { const i = runs.findIndex(r => r.id === rm[1]); if (i > -1) runs.splice(i, 1); return R(rm[2] === "start" ? { done: [], failed: [] } : { ok: true }) }
-  if (p === "/api/state") return R({ runs, me: ME, group: { id: ME.gid, name: "TE · EXTC · B" }, members, jobs: jobs.filter(j => j.status !== "paid" || ((j.pays && j.pays._done) || 0) > now() - 864e5).map(out) });
+  if (p === "/api/state") return R({ runs, me: ME, group: { id: ME.gid, name: "TE · EXTC · B" }, members, jobs: jobs.filter(j => j.status !== "paid" || ((j.pays && j.pays._done) || 0) > now() - 864e5).map(out).map(j => j.owner === ME.id ? { ...j, seen: seenOf(j) } : j) });
+  // who has seen your prints: made up per print, same shape as the worker
+  if (p === "/api/seen") return R({ ok: true });
+  const sm = p.match(/^\/api\/jobs\/(\w+)\/seen$/);
+  if (sm) { const j = jobs.find(x => x.id === sm[1]), s = j ? seenOf(j) : []; return R({ seen: s.map((u, i) => ({ uid: u, name: members[u], ts: now() - (i + 1) * 7 * 6e4 })), not: Object.keys(members).filter(u => u !== ME.id && !s.includes(u)).map(u => ({ uid: u, name: members[u] })) }) }
   if (p === "/api/leaderboard") {
     const st = new Map(Object.entries(members).map(([id, name]) => [id, { id, name, sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }]));
     const get = id => st.get(id) || (st.set(id, { id, name: "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }), st.get(id));
