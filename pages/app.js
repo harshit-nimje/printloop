@@ -508,7 +508,7 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // ---------- Liquid Glass: an opt-in preview, never the default ----------
 // The design everyone else sees is the one in app.css. Glass is off unless this device asked for it in
 // Profile > Experimental, and all it changes is html.lg plus one canvas the shader draws into.
-const GLASS_CSS = "glass.css?v=pl-v76", GLASS_JS = "./glass.js?v=pl-v76";
+const GLASS_CSS = "glass.css?v=pl-v77", GLASS_JS = "./glass.js?v=pl-v77";
 const glassable = () => document.documentElement.classList.contains("lgok");
 const glassOn = () => document.documentElement.classList.contains("lg");
 const glassText = on => on
@@ -750,7 +750,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v76"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v77"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;

@@ -1,0 +1,33 @@
+[33mcommit ca721daaa419eff509e77daf80f99a169303a8c4[m
+Author: Harshit Nimje <harshitnimje08@gmail.com>
+Date:   Tue Dec 8 02:37:15 2026 +0000
+
+    feat(glass): make it an opt-in preview in Profile > Experimental
+    
+    5.9.1 shipped it on by default wherever WebGL2 existed, which is the wrong way
+    round for something this new: the design everybody already had should not
+    change under them because they opened the app on a phone.
+    
+    The head script now only marks the device capable (html.lgok) and loads
+    nothing. Profile grows an Experimental card with a real switch; flipping it
+    writes pl-lg, adds html.lg, pulls in glass.css and imports glass.js, and
+    flipping it back takes all three away. The header droplet is gone: one place
+    to turn a preview on, and it is where settings live.
+    
+    glass.js answers over a pl-glass event instead of owning a button, so the
+    switch can report what the frame-time governor decided, including the case
+    where it turns the preview off by itself.
+    
+    Cache pl-v74 -> pl-v75 in all three files that carry the key, and 5.9.2 in
+    package.json, the worker's VER and the README.
+
+ README.md        | 15 [32m++++++++++++++[m[31m-[m
+ package.json     |  2 [32m+[m[31m-[m
+ pages/app.css    |  8 [32m++++++++[m
+ pages/app.js     | 42 [32m+++++++++++++++++++++++++++++++++++++++++[m[31m-[m
+ pages/glass.css  |  1 [31m-[m
+ pages/glass.js   | 20 [32m++++++++++[m[31m----------[m
+ pages/index.html |  6 [32m+++[m[31m---[m
+ pages/sw.js      |  2 [32m+[m[31m-[m
+ src/worker.js    |  2 [32m+[m[31m-[m
+ 9 files changed, 79 insertions(+), 19 deletions(-)
