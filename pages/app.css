@@ -447,3 +447,7 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .tgl[aria-checked=true]::after{transform:translateX(18px)}
 .tgl:focus-visible{outline:2.5px solid var(--accent);outline-offset:3px}
 @media (prefers-reduced-motion:reduce){.tgl,.tgl::after{transition:none}}
+
+/* a tap is not a keyboard: no blue flash on tap, no ring on tap. Keyboard focus keeps its ring. */
+*{-webkit-tap-highlight-color:transparent}
+:focus:not(:focus-visible){outline:none}

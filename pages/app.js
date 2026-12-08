@@ -1349,6 +1349,7 @@ addEventListener("online", () => { toast("Back online"); kick(); if (!ws) connec
 setInterval(() => { if (me && !document.hidden && !sh.open && !pay) refresh() }, 45000);
 setInterval(() => { if (me && !document.hidden) syncPin() }, 15000); // the pill's countdown and its Start button follow the clock, not the next refresh
 try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { }) } catch (_) { } // private mode can throw here; never take the app down with it
+
 (async () => {
   if (location.hash === "#shop") return toShop(true);
   const h = new URLSearchParams(location.hash.slice(1));
