@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.9.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.9.2-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-116%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,27 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.9.2
+
+**Liquid Glass is a preview now, and it is off.** It shipped in 5.9.1 on by default on every phone with WebGL2,
+which is the wrong way round: nobody's app should change shape because they opened it on a newer handset. The
+glass sits behind a switch in **Profile → Experimental**, the choice is remembered per device, and until someone
+flips it the head script only marks the device capable (`html.lgok`) and loads nothing.
+
+**The glass is the page now, not a picture of it.** 5.9.1 bent a third-scale ghost of the cards behind it: flat
+rounded rectangles, no text, uploaded as a texture on every dirty frame. That is why it looked chunky, why it
+looked blurry, and why it trailed the real cards during a fling — WebGL cannot read the page, so whatever it
+draws is a stand-in. The blur is now the compositor's `backdrop-filter`, which *is* the page, live, and costs no
+frame work at all; the rim is a second backdrop layer masked to a 2px ring and scaled a little, which is what
+bends the edge. `glass.js`, the canvas, the quality tiers, the frame-time governor and `?lgdebug` are all gone:
+the preview is one stylesheet and one class on `<html>`.
+
+**Light glass on light pages.** The bars used to be a 62% dark-navy slab so that white glyphs would read on
+them, which made light mode look like dark plastic. The glass is now light where the page is light and dark where
+it is dark, and the labels keep the app's own ink because they no longer have to be white. The primary action
+keeps its accent as a blue glass. `?lg=1` and `?lg=0` still force it either way, for a device whose switch you
+cannot reach.
 
 ## What's new in 5.9.1
 

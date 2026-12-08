@@ -505,6 +505,40 @@ const themeName = () => {
 };
 themeName();
 tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tint);
+// ---------- Liquid Glass: an opt-in preview, never the default ----------
+// Off unless this device asked for it in Profile > Experimental. All it does is add html.lg and load one
+// stylesheet: the blur is the compositor's backdrop-filter, so there is no canvas, no frame loop, no tier to
+// step down, and nothing that can drift out of sync with the page.
+const GLASS_CSS = "glass.css?v=pl-v75";
+const glassable = () => document.documentElement.classList.contains("lgok");
+const glassOn = () => document.documentElement.classList.contains("lg");
+const glassText = on => on
+  ? "On. The dock, the tab pill and the cart bar are glass over the page."
+  : "Off. The design everyone else sees.";
+function glassSync(on) {
+  const b = document.querySelector("#lgcard .tgl"); if (b) b.setAttribute("aria-checked", String(!!on));
+  const t = document.querySelector("#lgcard .lgstate"); if (t) t.textContent = glassText(!!on);
+  if (!on) document.documentElement.classList.remove("lg");
+}
+function glassSet(v) {
+  try { localStorage.setItem("pl-lg", v ? "1" : "0") } catch (_) { }
+  if (!v) return glassSync(false);
+  const r = document.documentElement; r.classList.add("lg");
+  if (!document.querySelector('link[href^="glass.css"]')) {
+    const l = document.createElement("link"); l.rel = "stylesheet"; l.href = GLASS_CSS; document.head.appendChild(l);
+  }
+  glassSync(true);
+}
+// no backdrop-filter support: no card, because there is nothing to switch on
+function glassCard() {
+  if (!glassable()) return null;
+  return h("div", { class: "pcard", id: "lgcard" }, h("h3", null, "Experimental"),
+    h("div", { class: "prow" }, h("span", null, "Liquid Glass"),
+      h("button", { class: "tgl", role: "switch", "aria-checked": String(glassOn()), "data-act": "glass", "aria-label": "Liquid Glass" })),
+    h("div", { class: "sub lgstate", style: "margin-top:8px;line-height:1.5" }, glassText(glassOn())),
+    h("div", { class: "sub", style: "margin-top:6px;line-height:1.5" },
+      "A preview of a glass dock: the page behind it is blurred live and the edge bends it. It costs a little battery to composite, and one tap puts it back. Nothing else in the app changes."));
+}
 function profileV(d) {
   const st = d?.stats, ch = d?.change, pend = ch?.status === "pending";
   if (cf.batch === undefined) cf = { batch: me.batch || null };
@@ -538,6 +572,7 @@ function profileV(d) {
       h("div", { class: "opts" }, ...[["", "Dark grey"], ["1", "Pure black"]].map(([v, n]) =>
         h("button", { class: "opt" + (document.documentElement.classList.contains("amoled") === !!v ? " on" : ""), "data-act": "amoled", "data-v": v }, n))),
       h("div", { class: "sub", style: "margin-top:8px" }, "Pure black saves battery on AMOLED screens.")),
+    glassCard(),
     h("button", { class: "big ghost", "data-act": "logout" }, "Sign out"),
     // the version the server is actually running, not one written into the page: they used to disagree
     h("div", { class: "pver" }, "PrintLoop " + (cfg?.ver || "")));
@@ -711,7 +746,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v74"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v75"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1027,6 +1062,7 @@ document.addEventListener("click", async e => {
     try { localStorage.setItem("pl-t", r.dataset.theme) } catch (_) { }
     tint(); themeName(); return;
   }
+  if (a === "glass") return glassSet(t.getAttribute("aria-checked") !== "true");
   if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); return }
   if (a === "seed") { document.documentElement.style.setProperty("--seed", t.dataset.v); try { localStorage.setItem("pl-seed", t.dataset.v) } catch (_) { } tint(); renderProfile(); return }
   if (a === "otp" || a === "otp2") {
