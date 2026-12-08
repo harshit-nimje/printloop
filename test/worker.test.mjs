@@ -165,6 +165,13 @@ test("take is atomic: no double-claim, and the Rs 200 cap holds", { skip }, asyn
   const big = await postJob(api, a, { pages: 400, copies: 1 });
   assert.equal(big.status, 400);
   assert.match(big.error, /200/);
+  // nor can it grow past the cap later: 10 pages = Rs 23, and every extra copy is another Rs 20
+  const grow = (await postJob(api, a, { pages: 10 })).id, at = (t, act, n) => req(api, api.ctx, `/api/jobs/${grow}/${act}`, { method: "POST", token: t, body: { n } });
+  assert.equal((await at(a, "copies", 9)).status, 200, "Rs 183 still fits");
+  assert.equal((await at(a, "copies", 10)).status, 409, "Rs 203 does not");
+  assert.equal((await at(b, "wants", 1)).status, 409, "and neither does a classmate's +1 on top");
+  assert.equal((await at(a, "copies", 2)).status, 200, "going down is always allowed");
+  assert.equal((await req(api, api.ctx, `/api/jobs/${grow}/take`, { method: "POST", token: b, body: {} })).status, 200, "so it can still be taken");
 });
 
 test("a runner never pays themselves, and the job still completes", { skip }, async () => {
@@ -788,7 +795,7 @@ test("cron: overdue 3 days goes, renewed stays, unpaid printed stays, paid goes 
   const owed = (await postJob(api, a)).id;
   await req(api, api.ctx, `/api/jobs/${owed}/take`, { method: "POST", token: b, body: {} });
   await req(api, api.ctx, `/api/jobs/${owed}/printed`, { method: "POST", token: b, body: {} });
-  set(owed, "due=?", Date.now() - 10 * day);
+  set(owed, "due=?,created=?", Date.now() - 10 * day, Date.now() - 40 * day); // past the 35-day row cleanup too
   const paid = (await postJob(api, a)).id, fresh = (await postJob(api, a)).id;
   for (const id of [paid, fresh]) {
     await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });

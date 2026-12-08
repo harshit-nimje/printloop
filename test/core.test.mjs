@@ -47,3 +47,9 @@ test("pushState: what the Notifications row says, in every case", () => {
   // configured:false wins over everything, so a dormant deploy shows no row even on a blocked browser
   assert.equal(pushState({ ...base, configured: false, permission: "denied", ios: true }), "off");
 });
+test("a settled print is billed as a print, and a paid shop order keeps its cart price", () => {
+  const paid = j({ status: "paid", amt: 23, runner: "r" }); // amt here is the settled total, not a cart
+  assert.deepEqual(bill(paid, "o").ls.map(l => l.t), ["Print", "Runner fee"]);
+  const order = j({ status: "paid", amt: 40, file: "Shop order", pages: 1 });
+  assert.equal(cost(order), 40); assert.equal(bill(order, "o").total, 40);
+});

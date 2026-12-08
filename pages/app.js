@@ -10,7 +10,7 @@ const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none
 const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z" }), h("circle", { cx: 12, cy: 12, r: 3 }));
 const OPEN = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M14 4h6v6M20 4l-9 9M9 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4" }));
 
-let token = "", me = null, group = null, members = {}, jobs = [], cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
+let token = "", me = null, group = null, members = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
 const pend = {};
 // demo.js is imported above, so __demo is already set here: a demo session lives in memory, never in storage
 try { token = (window.__demo ? "demo" : localStorage.getItem("pl-token")) || "" } catch (_) { }
@@ -106,7 +106,7 @@ function logout() {
 async function boot() {
   cfg = cfg || await api("/api/config"); setLimits(cfg.limits); let d;
   try { d = await api("/api/state") } catch (e) { if (/profile/i.test(e.message)) { pf = {}; authProfile(); return true } throw e }
-  me = d.me; group = d.group; members = d.members; jobs = d.jobs; runs = d.runs || [];
+  me = d.me; group = d.group; members = d.members; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || [];
   authEl.classList.remove("on"); sync(); connect(); askPush(true);
   // a QR from another device: open Share with the code already typed, then drop it from the URL. The key rides
   // in the fragment too, so a scanned link is end to end — a fragment is never sent to the server.
@@ -144,7 +144,7 @@ async function refresh() {
   const s = ++seq; if (ctl) ctl.abort(); ctl = new AbortController();
   const d = await run(() => api("/api/state", { signal: ctl.signal }), 0, true);
   if (!d || s < applied) return;
-  applied = s; me = d.me; group = d.group; members = d.members; jobs = d.jobs; runs = d.runs || []; sync();
+  applied = s; me = d.me; group = d.group; members = d.members; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || []; sync();
 }
 const kick = () => { clearTimeout(rt); rt = setTimeout(refresh, 260) };
 async function connect() {
@@ -311,6 +311,7 @@ function syncFeed() {
   if (quiet.length) items.push({ k: "s:stale", v: h("details", { class: "cmp" },
     h("summary", null, h("span", null, "Overdue"), h("em", null, String(quiet.length))),
     h("div", { class: "cmpl" }, ...quiet.sort((a, b) => a.due - b.due).map(j => cardV(j)))) });
+  if (cut) items.push({ k: "s:cut", v: h("div", { class: "sep" }, "Showing the first 300 prints") });
   if (!items.length) items.push({ k: "s:empty", v: h("div", { class: "empty" }, h("div", null, "No prints queued."), h("div", null, "Add one.")) });
   list(feedEl, items);
 }
@@ -505,19 +506,20 @@ const themeName = () => {
 };
 themeName();
 tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tint);
-// ---------- Liquid Glass: an opt-in preview, never the default ----------
-// The design everyone else sees is the one in app.css. Glass is off unless this device asked for it in
-// Profile > Experimental, and all it changes is html.lg plus one canvas the shader draws into.
-const GLASS_CSS = "glass.css?v=pl-v78", GLASS_JS = "./glass.js?v=pl-v78";
+// ---------- Liquid Glass: on by default on iOS only ----------
+// Android and desktop keep the design in app.css. iPhones start with glass and can switch it off in
+// Profile > Look (pl-lg=0, also set when the frame-time governor gives up), and all it changes is html.lg plus one canvas the shader draws into.
+const GLASS_CSS = "glass.css?v=pl-v80", GLASS_JS = "./glass.js?v=pl-v80";
 const glassable = () => document.documentElement.classList.contains("lgok");
 const glassOn = () => document.documentElement.classList.contains("lg");
 const glassText = on => on
   ? "On. The dock, the tab pill and the cart bar are drawn by the GPU."
-  : "Off. The design everyone else sees.";
+  : "Off. The flat design.";
 function glassSync(on, why) {
   const b = document.querySelector("#lgcard .tgl"); if (b) b.setAttribute("aria-checked", String(!!on));
   const t = document.querySelector("#lgcard .lgstate"); if (t) t.textContent = glassText(!!on);
-  if (!on) { try { localStorage.setItem("pl-lg", "0") } catch (_) { } document.documentElement.classList.remove("lg") }
+  // "lost": iOS took the GPU context while in the background; glass.js rebuilds it, so the choice is not saved as off
+  if (!on) { if (why !== "lost") try { localStorage.setItem("pl-lg", "0") } catch (_) { } document.documentElement.classList.remove("lg") }
   if (why === "auto") toast("Liquid Glass switched itself off: this phone was dropping frames");
   if (why === "fail") toast("Liquid Glass did not start on this device");
 }
@@ -536,12 +538,12 @@ document.addEventListener("pl-glass", e => { const d = e.detail || {}; glassSync
 // no WebGL2, or a desktop: no card, because there is nothing to switch on
 function glassCard() {
   if (!glassable()) return null;
-  return h("div", { class: "pcard", id: "lgcard" }, h("h3", null, "Experimental"),
+  return h("div", { class: "pcard", id: "lgcard" }, h("h3", null, "Look"),
     h("div", { class: "prow" }, h("span", null, "Liquid Glass"),
       h("button", { class: "tgl", role: "switch", "aria-checked": String(glassOn()), "data-act": "glass", "aria-label": "Liquid Glass" })),
     h("div", { class: "sub lgstate", style: "margin-top:8px;line-height:1.5" }, glassText(glassOn())),
     h("div", { class: "sub", style: "margin-top:6px;line-height:1.5" },
-      "A preview of a glass dock: the edges bend what is behind them, and the tab lens springs. It costs battery, it can stutter on an older phone, and it switches itself off if it does. Nothing else in the app changes, and turning it off gives you back exactly what everyone else has."));
+      "A glass dock: the edges bend what is behind them, and the tab lens springs. It costs some battery, and it switches itself off if this phone starts dropping frames. Turn it off to get the flat design back."));
 }
 function profileV(d) {
   const st = d?.stats, ch = d?.change, pend = ch?.status === "pending";
@@ -750,7 +752,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v78"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v80"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;

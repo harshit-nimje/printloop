@@ -61,7 +61,8 @@ test("a job that reached the shop PC keeps its claim: the lease is refreshed on 
 
   const row = api.db.prepare("SELECT sent, lease FROM jobs WHERE id=?").get(id);
   assert.equal(row.sent, 1);
-  assert.ok(row.lease > before, "sending to the PC gives 30 more minutes, so a slow queue cannot sweep it back");
+  assert.ok(row.lease > before, "sending to the PC refreshes the claim, so a slow queue cannot sweep it back");
+  assert.ok(row.lease > Date.now() + 55 * 60000, "and it is an hour: the xerox queue's clock, not the 30-minute claim window");
 
   // the sweep leaves a fresh claim alone even if it was taken a long time ago
   api.db.prepare("UPDATE jobs SET lease=? WHERE id=?").run(Date.now() + 25 * 60000, id);
@@ -135,4 +136,15 @@ test("the headers file is one block, and the CSP is inside it", () => {
   for (const origin of ["https://accounts.google.com", "https://www.googleapis.com", "https://apis.google.com"]) {
     assert.ok(block.includes(origin), `${origin} is allowed`);
   }
+});
+
+test("the feed says when it was cut at 300 instead of dropping prints silently", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", prof);
+  const st = async () => json(await req(api, api.ctx, "/api/state", { token: a }));
+  assert.equal((await st()).truncated, false);
+  const ins = api.db.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created) VALUES(?,'SE-COMP-A','a-id','x',1,?,0,0,1,'','open',0,?)");
+  for (let i = 0; i < 301; i++) ins.run("cut" + i, Date.now() + 1e6 + i, Date.now());
+  const s = await st();
+  assert.equal(s.truncated, true); assert.equal(s.jobs.length, 300);
 });

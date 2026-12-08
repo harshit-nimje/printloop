@@ -1,4 +1,4 @@
-/* PrintLoop Liquid Glass, iPhone and Android (index.html loads this only when the head script sets html.lgok).
+/* PrintLoop Liquid Glass, iPhone and iPad (index.html loads this only when the head script sets html.lgok).
    Everything below is scoped to html.lg, so taking the class off gives back the existing design untouched.
    glass.js paints the glass itself into canvas.lgc; these rules clear the old fills, float the dock and tab
    pill over the content so there is something to refract, and make the glyphs white. */
@@ -41,8 +41,9 @@ html.lg .profbody{padding-bottom:calc(var(--navh) + 24px)}
 html.lg .page .top .ib,html.lg .page .top .act,html.lg .page .top .cartb,html.lg #app>.top .ib,html.lg #app>.top .act{position:relative;z-index:2;background:none;color:#fff;border-color:transparent;text-shadow:0 1px 2px rgba(0,0,0,.28);transition:none}
 html.lg .page .top .ib:active,html.lg #app>.top .ib:active,html.lg .page .top .act:active,html.lg #app>.top .act:active{transform:none;background:none}
 /* full-page panels: instead of sliding in from the right, a liquid circle swells out from where you tapped */
-html.lg .panel{transform:none;clip-path:circle(0px at var(--ox,50%) var(--oy,90%));transition:clip-path .6s cubic-bezier(.2,1.12,.3,1),visibility .6s}
-html.lg .panel.on{clip-path:circle(160% at var(--ox,50%) var(--oy,90%))}
+/* #tools is a page that happens to use .panel, shown by data-page and never .on: leave it alone */
+html.lg .panel:not(#tools){transform:none;clip-path:circle(0px at var(--ox,50%) var(--oy,90%));transition:clip-path .6s cubic-bezier(.2,1.12,.3,1),visibility .6s}
+html.lg .panel.on:not(#tools){clip-path:circle(160% at var(--ox,50%) var(--oy,90%))}
 /* bottom sheet / centre dialog: real-glass material (the top layer cannot sit under the WebGL canvas, so this one is backdrop-filter),
    opening as a drop that grows from the tap point */
 html.lg #sheet{background:rgba(255,255,255,.55);color:var(--ink);border-color:rgba(255,255,255,.55);
@@ -54,4 +55,4 @@ html.lg #sheet.closing{animation:none;transform:none;clip-path:circle(0px at var
 html.lg #sheet::backdrop{background:rgba(0,0,0,.28);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
 html.lg .sheetx{background:rgba(255,255,255,.35);color:var(--ink)}
 @keyframes lgdrop{from{clip-path:circle(0px at var(--ovx,50%) var(--ovy,100%));transform:scale(.97)}to{clip-path:circle(180% at var(--ovx,50%) var(--ovy,100%));transform:none}}
-@media (prefers-reduced-motion:reduce){html.lg .panel,html.lg #sheet[open]{transition:none;animation:none}}
+@media (prefers-reduced-motion:reduce){html.lg .panel:not(#tools),html.lg #sheet[open]{transition:none;animation:none}}

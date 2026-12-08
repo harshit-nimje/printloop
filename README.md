@@ -32,7 +32,7 @@ pointer tap no longer draws a focus ring; keyboard focus keeps its own.
 
 **The version was drifting.** 5.9.4 shipped in the merge but `package.json`, the worker's `VER` and this badge
 were left at 5.9.3, so the app reported a version it was not running. All three say 5.9.5 now, and the cache key
-moves to `pl-v78`.
+moves to `pl-v80`.
 
 ## What's new in 5.9.3
 

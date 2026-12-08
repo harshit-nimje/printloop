@@ -1,5 +1,5 @@
-// PrintLoop Liquid Glass, an opt-in preview. index.html marks html.lgok on iPhone and Android when WebGL2 is
-// there; this file is imported only once someone turns it on in Profile > Experimental.
+// PrintLoop Liquid Glass, on by default on iOS. index.html marks html.lgok on iPhone and iPad when WebGL2 is
+// there and imports this file unless the device switched it off in Profile > Look (pl-lg=0).
 // Real refraction (the rim bends the backdrop and splits colour) in one small WebGL2 pass per glass shape.
 // Idle cost is zero: frames run only while a spring settles, a finger is down, or the list scrolls.
 (() => {
@@ -10,7 +10,7 @@
   // quality steps the frame-time governor walks down when a phone struggles: render scale, then colour split, then off
   const TIERS = [{ dpr: 2, disp: .16 }, { dpr: 1.5, disp: .16 }, { dpr: 1, disp: 0 }];
   const q = s => document.querySelector(s);
-  let on = R.classList.contains("lg"), wired = false, gl, cv, prog, tex, bgc, bx;
+  let on = R.classList.contains("lg"), wired = false, lost = false, gl, cv, prog, tex, bgc, bx;
   let W = 0, H = 0, tier = 0, raf = 0, last = 0, ema = 16, fr = 0, sc = null, cands = [], off0 = 0, bgDirty = true;
   let cssBg = "#F5F6F8", dark = false, acc = [.14, .28, .96];
   const U = {};
@@ -165,6 +165,12 @@
     theme(); sync(); collect();
   }
 
+  function revive() {
+    if (!lost || document.hidden) return; lost = false;
+    let pref = null; try { pref = localStorage.getItem(KEY) } catch (_) { }
+    if (pref !== "0") setTimeout(() => set(true), 0);
+  }
+
   function init() {
     try {
       cv = document.createElement("canvas"); cv.className = "lgc"; cv.setAttribute("aria-hidden", "true"); app.prepend(cv);
@@ -181,8 +187,9 @@
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       bgc = document.createElement("canvas"); bx = bgc.getContext("2d");
-      cv.addEventListener("webglcontextlost", e => { e.preventDefault(); stop("auto"); gl = null; cv.remove() });
-      wire(); return true;
+      // iOS drops WebGL contexts of backgrounded pages: not the phone failing, so nothing is saved and glass rebuilds once visible
+      cv.addEventListener("webglcontextlost", e => { e.preventDefault(); stop("lost"); gl = null; cv.remove(); lost = true; revive() });
+      W = 0; wire(); return true;   // W = 0 makes the next sync() size this canvas, which may be a rebuild after a lost context
     } catch (e) { if (dbg) dbg.textContent = "lg init failed: " + e; if (cv) cv.remove(); gl = null; return false }
   }
 
@@ -208,10 +215,10 @@
     }, { passive: true });
     const up = () => { for (const s of shapes) s.p.t = 1; need() };
     addEventListener("pointerup", up); addEventListener("pointercancel", up);
-    document.addEventListener("visibilitychange", () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; last = 0 } else { bgDirty = true; need() } });
+    document.addEventListener("visibilitychange", () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; last = 0 } else { bgDirty = true; need(); revive() } });
   }
 
-  // Profile > Experimental owns the switch. This module is imported only when someone turns the preview on,
+  // Profile > Look owns the switch. This module is imported only when someone turns the preview on,
   // and it answers over the pl-glass event so the switch can show what the frame-time governor decided.
   window.plGlass = { set: v => set(!!v), on: () => on };
   { const i = PAGES.indexOf(app.dataset.page); if (i >= 0) ix.x = ix.t = i; ia.x = ia.t = i < 0 ? 0 : 1 }

@@ -16,6 +16,10 @@ const ttl = (due, now) => Math.ceil((due + KEEP - now) / 1000) + 3600;
 // a claim is a loan, not a deed: the runner has this long to finish, and after that the job goes back
 // to the group instead of sitting locked forever
 const LEASE_TAKE = 30 * 60000;
+// once the file is at the shop PC the clock is the xerox queue, not the runner's reaction time: a job swept
+// while it is already on paper loses both the print and the money owed for it
+const LEASE_SEND = 60 * 60000;
+const OVER = `That would put the print over the Rs ${CAP} a runner can front`;
 const SESSION = 90 * 864e5; // one length for both sign-in doors
 // how many times a receiver may open the same share code: one link that drops is not the end of the code,
 // and the room still holds two sockets, so only one receiver is ever in it at a time
@@ -255,7 +259,8 @@ export default {
       }
       if (p === "/api/verify" && req.method === "POST") {
         const b = await req.json(), e = String(b.email || "").trim().toLowerCase();
-        if (await limit("vf:" + e, 20, 3600000)) return J({ error: "Too many tries. Wait a few minutes." }, 429);
+        // no per-email limit: anyone could lock a classmate out with wrong codes. Guessing is already capped:
+        // 5 tries a code, 3 codes per 10 minutes
         if (await limit("vfip:" + ip, 600, 600000)) return J({ error: "Too many tries from this network. Wait a few minutes." }, 429);
         const o = await env.DB.prepare("SELECT rowid r,* FROM otps WHERE email=? AND exp>? ORDER BY created DESC LIMIT 1").bind(e, now).first();
         if (!o || o.tries >= 5) return J({ error: "Code expired. Ask for a new one." }, 400);
@@ -469,9 +474,11 @@ export default {
         if (maySweep(env)) try { await sweep(env, now, ctx) } catch (e) { console.error("sweep", e && e.message) }
         const g = await env.DB.prepare("SELECT * FROM groups WHERE id=?").bind(gid).first();
         const ms = await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all();
-        const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND (j.status!='paid' OR j.owner=? OR j.runner=?) AND ${SEES} ORDER BY j.due LIMIT 300`).bind(gid, now - 7 * 864e5, me.id, me.id, me.batch || 0, me.id, me.id).all();
+        const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND (j.status!='paid' OR j.owner=? OR j.runner=?) AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, me.id, me.id, me.batch || 0, me.id, me.id).all();
+        // one row over the cap says the feed was cut, without a second COUNT: a silent cut looks like prints never posted
+        const truncated = js.results.length > 300;
         // a finished run is only worth showing for a day; the row stays for the leaderboard
-        const live = js.results.map(r => pj(r, me.id)).filter(j => j.status !== "paid" || (j.done || j.created || 0) > now - 864e5);
+        const live = js.results.slice(0, 300).map(r => pj(r, me.id)).filter(j => j.status !== "paid" || (j.done || j.created || 0) > now - 864e5);
         // announced runs: anyone can attach a print until the runner taps Start
         let runs = [];
         try {
@@ -479,7 +486,7 @@ export default {
           const att = rs.length ? (await env.DB.prepare("SELECT * FROM jobs WHERE gid=? AND run_id IS NOT NULL AND status='open'").bind(gid).all()).results : [];
           runs = rs.map(r => { const mine = att.filter(j => j.run_id === r.id); return { id: r.id, runner: r.runner, starts: r.starts, note: r.note || "", n: mine.length, sum: mine.reduce((t, j) => t + cost(j), 0) } });
         } catch (e) { console.error("runs", e && e.message) } // database older than v2.5
-        return J({ ver: VER, me: meOut(me), needsBatch: !me.batch, group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), jobs: live, runs });
+        return J({ ver: VER, me: meOut(me), needsBatch: !me.batch, group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), jobs: live, runs, truncated });
       }
       // one row per classmate, over the last 30 days. Aggregated here because /api/state deliberately
       // hides other people's finished jobs — a leaderboard built from it would be wrong.
@@ -560,7 +567,7 @@ export default {
         }
         // the claim is a 30-minute loan, but the file is at the shop PC now: refresh it from this moment, or a
         // slow xerox queue sweeps the job back into the feed while it is already printed
-        const lease = now + LEASE_TAKE;
+        const lease = now + LEASE_SEND;
         for (const r of rs) { await env.DB.prepare("UPDATE jobs SET sent=1, lease=? WHERE id=?").bind(lease, r.id).run(); ping(gid, { k: "printing", id: r.id, owner: r.owner, file: r.file, actor: me.id, b: r.batch }) }
         return J({ code, exp });
       }
@@ -663,7 +670,7 @@ export default {
     const now = Date.now();
     ctx.waitUntil(sweep(env, now, ctx).catch(() => 0));
     ctx.waitUntil(tidy(env, now, ctx).catch(() => 0));
-    ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM shares WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM jobs WHERE created<?").bind(now - 35 * 864e5), env.DB.prepare("UPDATE runs SET status='done' WHERE status='open' AND starts<?").bind(now - 18e5), env.DB.prepare("DELETE FROM todo_items WHERE (done=1 AND updated<?) OR (kind='reminder' AND due<?)").bind(now - 30 * 864e5, now - 30 * 864e5)]));
+    ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM shares WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM jobs WHERE created<? AND status!='printed'").bind(now - 35 * 864e5), env.DB.prepare("UPDATE runs SET status='done' WHERE status='open' AND starts<?").bind(now - 18e5), env.DB.prepare("DELETE FROM todo_items WHERE (done=1 AND updated<?) OR (kind='reminder' AND due<?)").bind(now - 30 * 864e5, now - 30 * 864e5)]));
   }
 };
 
@@ -732,14 +739,18 @@ async function actOn(env, gid, me, id, act, b) {
     r = await env.DB.prepare("UPDATE jobs SET pays=?,status=?,amt=?,hasfile=? WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), all ? "paid" : "printed", all ? total : null, all ? 0 : j.hasfile, id, raw).run();
     if (r.meta.changes) { if (all) await env.FILES.delete("f:" + id); ev.amt = ps[me.id].a; ev.mode = ps[me.id].m } else return { error: "Someone else paid at the same time. Refresh.", code: 409 };
   } else if (act === "copies") {
-    r = await env.DB.prepare("UPDATE jobs SET copies=? WHERE id=? AND owner=? AND status='open'").bind(Math.min(50, Math.max(1, b.n | 0)), id, me.id).run();
+    const n = Math.min(50, Math.max(1, b.n | 0));
+    // the cap is checked at posting too, but more copies or +1s later can push a print past what any runner may front
+    if (n > j.copies && cost({ ...j, copies: n }) > CAP) return { error: OVER, code: 409 };
+    r = await env.DB.prepare("UPDATE jobs SET copies=? WHERE id=? AND owner=? AND status='open'").bind(n, id, me.id).run();
   } else { // wants: compare-and-swap so two classmates tapping + at the same moment both land
     if (j.status !== "open" || j.owner === me.id) return { error: "That job changed", code: 409 };
     for (let i = 0; i < 4; i++) {
-      const cur = await env.DB.prepare("SELECT wants FROM jobs WHERE id=?").bind(id).first();
+      const cur = await env.DB.prepare("SELECT wants,copies FROM jobs WHERE id=?").bind(id).first();
       if (!cur) return { error: "Not found", code: 404 };
-      const raw = cur.wants || "{}", w = JSON.parse(raw), v = Math.min(20, Math.max(0, b.n | 0));
+      const raw = cur.wants || "{}", w = JSON.parse(raw), v = Math.min(20, Math.max(0, b.n | 0)), had = w[me.id] || 0;
       if (v) w[me.id] = v; else delete w[me.id];
+      if (v > had && cost({ ...j, copies: cur.copies, wants: JSON.stringify(w) }) > CAP) return { error: OVER, code: 409 };
       r = await env.DB.prepare("UPDATE jobs SET wants=? WHERE id=? AND status='open' AND COALESCE(wants,'{}')=?").bind(JSON.stringify(w), id, raw).run();
       if (r.meta.changes) { ev.k = "wants"; break }
       if (i === 3) return { error: "Busy, try again", code: 409 };
