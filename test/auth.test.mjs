@@ -207,3 +207,40 @@ test("email code falls back Brevo, Gmail, Mailjet in turn, and 502s when every s
     assert.equal((await json(await req(api, ctx, "/api/otp", { method: "POST", body: { email: "z@student.sfit.ac.in" } }))).status, 502);
   } finally { globalThis.fetch = real }
 });
+
+test("Drive: connect once, the worker keeps the grant, any device gets a token, a revoked grant asks again", { skip }, async () => {
+  const api = await load();
+  const { createHash } = await import("node:crypto");
+  api.db.prepare("INSERT INTO users(id,email,created) VALUES('ud','aarav@student.sfit.ac.in',0)").run();
+  api.db.prepare("INSERT INTO sessions(hash,uid,exp) VALUES(?,?,?)").run(createHash("sha256").update("tok-d").digest("hex"), "ud", Date.now() + 864e5);
+  const token = "tok-d";
+
+  // nothing kept yet: the app is told to connect, and an anonymous caller gets nothing
+  assert.equal((await json(await req(api, api.ctx, "/api/drive/token", { method: "POST", token }))).error, "nodrive");
+  assert.equal((await req(api, api.ctx, "/api/drive/token", { method: "POST" })).status, 401);
+
+  const c = await json(await req(api, api.ctx, "/api/drive/connect?return=" + encodeURIComponent("https://printloop.pages.dev/"), { method: "POST", token }));
+  const g = new URL(c.url);
+  assert.equal(g.searchParams.get("scope"), "https://www.googleapis.com/auth/drive.file");
+  assert.equal(g.searchParams.get("access_type"), "offline", "a refresh token, so no device asks again");
+  assert.equal(g.searchParams.get("redirect_uri"), "https://api.test/api/auth/google/callback", "the sign-in callback: nothing new to register with Google");
+
+  const real = globalThis.fetch; let grant = "ok";
+  globalThis.fetch = async (u, o) => {
+    if (!String(u).includes("oauth2.googleapis.com")) return real(u, o);
+    const b = new URLSearchParams(String(o.body));
+    if (b.get("grant_type") === "authorization_code") return Response.json({ access_token: "a0", refresh_token: "rt-1", expires_in: 3599 });
+    assert.equal(b.get("refresh_token"), "rt-1");
+    return grant === "ok" ? Response.json({ access_token: "a1", expires_in: 3599 }) : Response.json({ error: "invalid_grant" }, { status: 400 });
+  };
+  try {
+    const cb = await req(api, api.ctx, `/api/auth/google/callback?state=${g.searchParams.get("state")}&code=dc`);
+    assert.equal(cb.headers.get("location"), "https://printloop.pages.dev/#drive=ok");
+    assert.equal(api.kv.get("dt:ud").v, "rt-1");
+    const t = await json(await req(api, api.ctx, "/api/drive/token", { method: "POST", token }));
+    assert.equal(t.token, "a1"); assert.ok(t.exp > Date.now() + 3500e3);
+    grant = "revoked";
+    assert.equal((await json(await req(api, api.ctx, "/api/drive/token", { method: "POST", token }))).error, "nodrive");
+    assert.equal(api.kv.get("dt:ud"), undefined, "a dead grant is forgotten, so the app asks to connect again");
+  } finally { globalThis.fetch = real }
+});

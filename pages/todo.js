@@ -125,15 +125,12 @@ Remote.stage = async (id, blob, until) => {
 };
 
 // ── Google Drive: uploads go to the student's own Drive, not our storage ───────────────────────────────────────
-// The token lives only in this tab (drive.file: PrintLoop sees only the files it made). Nothing is stored on the server,
-// so connecting needs a tap, and again after the token's hour is up.
+// drive.file: PrintLoop sees only the files it made. The worker holds the account's grant; this page holds an hour's token.
 const GDA = 'https://www.googleapis.com/drive/v3/files', GDU = 'https://www.googleapis.com/upload/drive/v3/files';
-// The access token used to live only in memory, so every visit to this page started at "Connect Google Drive"
-// again. The grant outlives the token: keep both, scoped to the student, and re-mint silently from the browser's
-// own Google session before asking for a tap.
+// the hour's token is kept per student, so a reload inside the hour costs no request at all
 const GDK = () => 'pl_gd:' + UID;
 const GD = {
-  tok: '', exp: 0, cid: undefined, linked: false,
+  tok: '', exp: 0, linked: false,
   ready: () => !!GD.tok && Date.now() < GD.exp - 60000,
   save() { try { localStorage.setItem(GDK(), JSON.stringify({ tok: GD.tok, exp: GD.exp })) } catch (_) { } },
   load() {
@@ -146,43 +143,38 @@ const GD = {
     } catch (_) { }
   },
   drop() { try { localStorage.removeItem(GDK()) } catch (_) { } GD.tok = ''; GD.exp = 0 },
-  // no popup: Google re-issues from the session the browser already has, and only if the scope is still granted
-  async silent() {
-    const id = await GD.client();
-    if (!id) throw new Error('Google Drive isn’t set up on this server yet');
-    await loadScript('https://accounts.google.com/gsi/client');
-    const r = await new Promise((res, rej) => google.accounts.oauth2.initTokenClient({
-      client_id: id, scope: 'https://www.googleapis.com/auth/drive.file', callback: res,
-      error_callback: () => rej(new Error('Google Drive needs reconnecting')),
-    }).requestAccessToken({ prompt: '' }));
-    if (!r.access_token) throw new Error('Google Drive needs reconnecting');
-    GD.tok = r.access_token; GD.exp = Date.now() + (r.expires_in || 3600) * 1000; GD.linked = true; GD.save();
+  // The worker keeps this account's Drive grant (one trip to Google, ever) and mints an hour's token on request.
+  // No Google window per hour, per device, or per action: it used to ask again for every PDF opened after the hour.
+  async mint() {
+    const r = await call2('POST', '/api/drive/token');
+    GD.tok = r.token; GD.exp = r.exp; GD.linked = true; GD.save();
   },
-  // the one call the rest of the page makes: token if we have it, silent refresh if we had a grant, tap if not
+  // the one call the rest of the page makes: token if we have it, a fresh one from the worker, or connect once
   async ensure() {
     if (GD.ready()) return;
-    if (GD.linked) { try { return await GD.silent() } catch (_) { } }
-    return GD.connect();
+    try { return await GD.mint() } catch (e) { if (e.status !== 404) throw e; }
+    GD.linked = false; render();
+    GD.ask();
+    throw new Error('Connect Google Drive first');
   },
-  async client() {
-    if (GD.cid === undefined) GD.cid = HOST.google().clientId || (await fetch(HOST.api() + '/api/config').then((r) => r.json()).catch(() => ({}))).google || '';
-    return GD.cid;
+  ask() {
+    const sh = sheet('Connect Google Drive',
+      h('p', { style: 'margin:0 0 14px;color:var(--mut)' }, 'Once for this account. Your files go in a PrintLoop folder in your own Drive, PrintLoop can only see files it put there, and no phone or laptop you sign in on will ask again.'),
+      h('button', { class: 'btn', onclick: () => { sh.close(); GD.connect().catch((e) => toast(e.message)); } }, 'Continue to Google'),
+      h('button', { class: 'btn ghost', style: 'margin-top:8px', onclick: () => sh.close() }, 'Not now'));
   },
-  async connect() { // call from a tap: it opens Google's window
-    const id = await GD.client();
-    if (!id) throw new Error('Google Drive isn’t set up on this server yet');
-    await loadScript('https://accounts.google.com/gsi/client');
-    const r = await new Promise((res, rej) => google.accounts.oauth2.initTokenClient({
-      client_id: id, scope: 'https://www.googleapis.com/auth/drive.file', callback: res,
-      error_callback: (e) => rej(new Error(e?.type === 'popup_failed_to_open' ? 'Allow pop-ups to connect Google Drive' : 'Google Drive wasn’t connected')),
-    }).requestAccessToken());
-    if (!r.access_token) throw new Error('Google Drive access was declined');
-    GD.tok = r.access_token; GD.exp = Date.now() + (r.expires_in || 3600) * 1000; GD.linked = true; GD.save(); render();
+  async connect() { // this tab goes to Google and comes back with #drive=ok; nothing to allow, no pop-up to block
+    const back = location.origin + location.pathname;
+    const { url } = await call2('POST', '/api/drive/connect?return=' + encodeURIComponent(back));
+    try { sessionStorage.setItem('pl-drive-back', S.tab || 'files'); } catch {}
+    location.href = url;
   },
   async call(url, o = {}) {
     const r = await fetch(url, { ...o, headers: { ...o.headers, authorization: 'Bearer ' + GD.tok } });
     // a dead token is not a dead grant: forget the token, keep the link, and let ensure() mint a new one
-    if (r.status === 401) { GD.drop(); render(); throw new Error('Reconnect Google Drive and try again'); }
+    // an expired or revoked token: get a fresh one from the worker and try once more, instead of asking the student
+    if (r.status === 401 && !o.again) { GD.drop(); await GD.ensure(); return GD.call(url, { ...o, again: 1 }); }
+    if (r.status === 401) { GD.drop(); throw new Error('Google Drive refused the token. Try again'); }
     if (!r.ok && r.status !== 404) throw new Error(r.status === 403 ? 'Google Drive refused. Your college may block it' : 'Google Drive didn’t answer (' + r.status + ')');
     return r;
   },
@@ -216,7 +208,7 @@ const postable = (f) => f.src === 'kv' || inDrive(f);
 // a Drive file headed for the group: leave a copy with the server, which can't reach Drive when the post goes out
 async function stage(f, until) {
   if (!inDrive(f) || LOCAL) return;
-  if (!GD.ready()) await GD.connect();
+  await GD.ensure();
   const blob = await GD.get(f.ref);
   if (blob.size > S.lim.file) throw new Error(`Only files up to ${bytes(S.lim.file)} can be posted`);
   await BE.stage(f.id, blob, until);
@@ -324,6 +316,7 @@ function drawTasks() {
     const chk = h('button', { class: 'chk', 'aria-label': 'Complete' }, h('span', { html: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' }));
     const row = h('div', { class: 'row' }, chk, h('div', { class: 'main' }, h('div', { class: 't' }), h('div', { class: 'm' })), h('button', { class: 'x', 'aria-label': 'Delete task' }, ic('x', 16)));
     row._chk = chk; row._t = row.querySelector('.t'); row._m = row.querySelector('.m');
+    holdToSelect(row, () => { if (!S.tSelOn) { S.tSelOn = true; S.tSel.clear(); } S.tSel.add(row._id); render(); });
     chk.onclick = () => {
       if (S.tSelOn) return pickTask(row._id, row);
       const t = byId(row._id); t.done = t.done ? 0 : 1; row.classList.toggle('done', !!t.done); setTimeout(() => put(t), t.done ? 420 : 0);
@@ -338,7 +331,7 @@ function drawTasks() {
     el.classList.toggle('selmode', !!S.tSelOn);
     if (el._chk) { el._chk.classList.toggle('on', !!(S.tSelOn && S.tSel.has(t.id))); el._chk.setAttribute('aria-label', S.tSelOn ? (S.tSel.has(t.id) ? 'Deselect task' : 'Select task') : 'Complete'); }
     const xb = el.querySelector('.x'); if (xb) xb.hidden = !!S.tSelOn;
-    el._chk.className = 'chk' + (t.meta.pri ? ' p' + t.meta.pri : ''); el._t.textContent = t.title; el._m.replaceChildren(...taskMeta(t));
+    el._chk.className = 'chk' + (t.meta.pri ? ' p' + t.meta.pri : '') + (S.tSelOn && S.tSel.has(t.id) ? ' on' : ''); el._t.textContent = t.title; el._m.replaceChildren(...taskMeta(t));
   });
   const none = !of('task').length;
   els.taskEmpty.hidden = !none;
@@ -494,9 +487,10 @@ function drawTaskBar() {
 }
 function drawFiles() {
   const entries = [...S.up.map((u) => ({ k: 'up:' + u.id, u, s: 'u' + u.id })), ...S.files.map((f) => ({ k: f.id, f, s: [f.name, f.size, f.src, S.selOn ? 1 : 0, S.sel.has(f.id) ? 1 : 0].join('|') }))];
-  sync(els.fileList, entries, () => h('div', { class: 'row file' }), (el, e) => {
-    if (e.u) { el.replaceChildren(h('div', { class: 'fi', style: `--h:${hue(ext(e.u.name))}` }, ext(e.u.name).slice(0, 4)), h('div', { class: 'main', style: 'cursor:default' }, h('div', { class: 't' }, e.u.name), h('div', { class: 'fbar' }, h('i', { style: `width:${e.u.p * 100}%` })))); return; }
+  sync(els.fileList, entries, () => { const el = h('div', { class: 'row file' }); holdToSelect(el, () => { if (!el._fid) return; if (!S.selOn) { S.selOn = true; S.sel.clear(); } S.sel.add(el._fid); drawFiles(); }); return el; }, (el, e) => {
+    if (e.u) { el._fid = ''; el.replaceChildren(h('div', { class: 'fi', style: `--h:${hue(ext(e.u.name))}` }, ext(e.u.name).slice(0, 4)), h('div', { class: 'main', style: 'cursor:default' }, h('div', { class: 't' }, e.u.name), h('div', { class: 'fbar' }, h('i', { style: `width:${e.u.p * 100}%` })))); return; }
     const f = e.f, E = ext(f.name), mode = S.selOn, on = S.sel.has(f.id);
+    el._fid = f.id; el.classList.toggle('picked', mode && on);
     const open = () => (mode ? pickFile(f.id) : openFile(f));
     el.replaceChildren(...[
       mode
@@ -537,9 +531,9 @@ async function pickDrive() {
   const { clientId, apiKey } = HOST.google();
   if (!clientId || !apiKey) return linkSheet();
   try {
-    await Promise.all([loadScript('https://accounts.google.com/gsi/client'), loadScript('https://apis.google.com/js/api.js')]);
+    await loadScript('https://apis.google.com/js/api.js');
     await new Promise((r) => gapi.load('picker', r));
-    const tok = await new Promise((res, rej) => google.accounts.oauth2.initTokenClient({ client_id: clientId, scope: 'https://www.googleapis.com/auth/drive.file', callback: (r) => (r.access_token ? res(r.access_token) : rej(new Error('Drive access was declined'))) }).requestAccessToken());
+    await GD.ensure(); const tok = GD.tok;   // the worker's grant, not another Google window
     new google.picker.PickerBuilder().addView(google.picker.ViewId.DOCS).setOAuthToken(tok).setDeveloperKey(apiKey).setCallback(async (d) => {
       if (d.action !== 'picked') return;
       for (const x of d.docs) { try { S.files.unshift(await BE.link({ name: x.name, url: x.url, mime: x.mimeType, size: x.sizeBytes })); } catch (e) { fail(e); } }
@@ -551,6 +545,22 @@ function linkSheet() {
   const name = inp({ placeholder: 'Name, e.g. Unit 3 notes' }), url = inp({ placeholder: 'https://drive.google.com/…', inputmode: 'url' });
   const go = h('button', { class: 'btn', onclick: async () => { if (!name.value.trim() || !/^https:\/\//.test(url.value)) return toast('Add a name and a full https link'); try { S.files.unshift(await BE.link({ name: name.value.trim(), url: url.value.trim() })); cache(); render(); sh.close(); } catch (e) { toast(e.message === 'drive-links-only' ? 'Only Google links for now' : 'Couldn’t add that link'); } } }, 'Add link');
   const sh = sheet('Add from Drive', h('p', { style: 'margin:0 0 14px;color:var(--mut)' }, 'Paste a share link from Google Drive or Docs. It stays in your Drive and opens from here.'), fld('Name', name), fld('Link', url), go);
+}
+
+// Hold a row to start selecting, the way a phone's gallery does. A finger that moves is a scroll, not a hold,
+// and the click that ends a hold is eaten so it does not open or tick the row a second time.
+function holdToSelect(el, start) {
+  let t = 0, x = 0, y = 0;
+  const stop = () => clearTimeout(t);
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button || e.target.closest('.x,.ibtn,.tick')) return;
+    x = e.clientX; y = e.clientY; stop();
+    t = setTimeout(() => { el._held = 1; try { navigator.vibrate?.(12); } catch {} start(); }, 450);
+  });
+  el.addEventListener('pointermove', (e) => { if (Math.abs(e.clientX - x) + Math.abs(e.clientY - y) > 10) stop(); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(ev, stop);
+  el.addEventListener('click', (e) => { if (el._held) { el._held = 0; e.stopPropagation(); e.preventDefault(); } }, true);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());   // Android's long-press menu would cover the bar
 }
 
 // ── selection and bulk actions ───────────────────────────────────────────────────────────────────────────────
@@ -749,7 +759,7 @@ function build(host) {
   const pickr = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { addFiles(pickr.files); pickr.value = ''; } });
   els.drop = h('div', { class: 'drop', tabindex: 0, role: 'button', onclick: () => pickr.click(), onkeydown: (e) => e.key === 'Enter' && pickr.click() }, ic('up', 22), h('b', {}, 'Drop files or tap to upload'), h('span', {}, 'Saved to your Google Drive. Private to you.'));
   // a separate tap: Google's window needs one, and the file picker needs another
-  els.connect = h('div', { class: 'drop', tabindex: 0, role: 'button', hidden: true, onclick: () => GD.connect().then(() => toast('Google Drive connected')).catch((e) => toast(e.message)), onkeydown: (e) => e.key === 'Enter' && e.currentTarget.click() },
+  els.connect = h('div', { class: 'drop', tabindex: 0, role: 'button', hidden: true, onclick: () => GD.ensure().then(() => { toast('Google Drive connected'); render(); }).catch((e) => e.message !== 'Connect Google Drive first' && toast(e.message)), onkeydown: (e) => e.key === 'Enter' && e.currentTarget.click() },
     ic('drive', 22), h('b', {}, 'Connect Google Drive'), h('span', {}, 'Your files go in a PrintLoop folder in your own Drive. PrintLoop can only see files it put there.'));
   ['dragenter', 'dragover'].forEach((ev) => els.drop.addEventListener(ev, (e) => { e.preventDefault(); els.drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach((ev) => els.drop.addEventListener(ev, (e) => { e.preventDefault(); els.drop.classList.remove('over'); }));
@@ -793,6 +803,7 @@ export async function show(tab, who = '') {
   if (!booted) return;
   if (who !== UID) { // another account (or none): drop the last one's room before drawing anything
     UID = who; S.items = []; S.files = []; S.ready = false; GD.load();
+    if (!LOCAL && who && !GD.ready()) GD.mint().then(render, () => { });   // connected on another device: no button to tap here
     try { const c = who && JSON.parse(localStorage.getItem('pl_todo_cache:' + who) || '{}'); if (c) { S.items = c.items || []; S.files = c.files || []; } } catch {}
   }
   if (tab) S.tab = tab;

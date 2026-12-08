@@ -110,10 +110,10 @@ function safeReturn(req, env, url) {
   const fallback = allow.find(a => a !== "*") || "https://printloop.pages.dev";
   return fallback.replace(/\/$/, "") + "/";
 }
-const back = (env, ret, err, lc) => {
+const back = (env, ret, err, lc, drive) => {
   const first = (env.ALLOW_ORIGIN || "").split(",").map(s => s.trim()).find(a => a && a !== "*") || "https://printloop.pages.dev";
   const to = (ret || first.replace(/\/$/, "") + "/").replace(/#.*$/, "");
-  const h = lc ? "#login=" + lc : err ? "#autherr=" + err : "";
+  const h = lc ? "#login=" + lc : drive ? "#drive=" + drive : err ? "#autherr=" + err : "";
   return new Response(null, { status: 302, headers: { location: to + h, "cache-control": "no-store" } });
 };
 
@@ -189,17 +189,25 @@ export default {
         const state = url.searchParams.get("state") || "", raw = await env.FILES.get("gs:" + state);
         if (raw) await env.FILES.delete("gs:" + state); // single use
         if (!raw) return back(env, "", "badstate");
-        const { ret, v } = JSON.parse(raw);
-        if (url.searchParams.get("error")) return back(env, ret, "denied");
+        const { ret, v, drive } = JSON.parse(raw);
+        if (url.searchParams.get("error")) return drive ? back(env, ret, "", "", "denied") : back(env, ret, "denied");
         const code = url.searchParams.get("code") || "";
         if (!code || !env.GOOGLE_CLIENT_SECRET) return back(env, ret, "nogoogle");
         const tr = await fetch(GOOGLE_TOKEN, {
           method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
           body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: url.origin + "/api/auth/google/callback", grant_type: "authorization_code", code_verifier: v }),
         });
-        if (!tr.ok) { console.error("google token", tr.status, await tr.text().catch(() => "")); return back(env, ret, "token") }
+        if (!tr.ok) { console.error("google token", tr.status, await tr.text().catch(() => "")); return drive ? back(env, ret, "", "", "failed") : back(env, ret, "token") }
+        const tj = await tr.json().catch(() => ({}));
+        // the Drive trip (started by /api/drive/connect for a signed-in student): keep the refresh token, so every
+        // device of this account gets Drive access from /api/drive/token without Google asking again
+        if (drive) {
+          if (!tj.refresh_token) return back(env, ret, "", "", "failed");
+          await env.FILES.put("dt:" + drive, tj.refresh_token);
+          return back(env, ret, "", "", "ok");
+        }
         let claims;
-        try { claims = JSON.parse(unb64u((await tr.json()).id_token.split(".")[1])) } catch { return back(env, ret, "token") }
+        try { claims = JSON.parse(unb64u(tj.id_token.split(".")[1])) } catch { return back(env, ret, "token") }
         // the id_token came straight from Google over TLS, so the claims are the trust anchor (OIDC Core 3.1.3.7)
         const email = String(claims.email || "").toLowerCase();
         if (!GOOGLE_ISS.includes(claims.iss) || claims.aud !== env.GOOGLE_CLIENT_ID) return back(env, ret, "token");
@@ -224,6 +232,35 @@ export default {
         const lc = "lc_" + rnd(24);
         await env.FILES.put("lc:" + lc, u.id, { expirationTtl: 120 }); // one-time handoff: never put a session token in a URL
         return back(env, ret, "", lc);
+      }
+      /* ---- Google Drive for To-Do files: one grant per account, kept here, so no device and no action asks again ---- */
+      if (p === "/api/drive/connect" && req.method === "POST") {
+        if (!me) return J({ error: "Sign in first" }, 401);
+        if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return J({ error: "Google Drive isn't set up on this deployment." }, 503);
+        const ret = safeReturn(req, env, url), state = rnd(16), verifier = rnd(32);
+        const challenge = b64u(await crypto.subtle.digest("SHA-256", enc.encode(verifier)));
+        await env.FILES.put("gs:" + state, JSON.stringify({ ret, v: verifier, drive: me.id }), { expirationTtl: 600 });
+        const q = new URLSearchParams({
+          client_id: env.GOOGLE_CLIENT_ID, redirect_uri: url.origin + "/api/auth/google/callback",
+          response_type: "code", scope: "https://www.googleapis.com/auth/drive.file", state, code_challenge: challenge,
+          code_challenge_method: "S256", access_type: "offline", prompt: "consent", login_hint: me.email || "",
+        });
+        return J({ url: GOOGLE_AUTH + "?" + q });
+      }
+      if (p === "/api/drive/token" && req.method === "POST") {
+        if (!me) return J({ error: "Sign in first" }, 401);
+        const rt = await env.FILES.get("dt:" + me.id);
+        if (!rt) return J({ error: "nodrive" }, 404);
+        if (await limit("dt:" + me.id, 60, 3600000)) return J({ error: "Too many Drive requests. Try again in a bit." }, 429);
+        const r = await fetch(GOOGLE_TOKEN, {
+          method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, refresh_token: rt, grant_type: "refresh_token" }),
+        }).catch(() => null);
+        const j = r ? await r.json().catch(() => ({})) : {};
+        // access removed in the Google account, or the grant went unused for months: forget it, the app asks once more
+        if (j.error === "invalid_grant") { await env.FILES.delete("dt:" + me.id); return J({ error: "nodrive" }, 404) }
+        if (!r?.ok || !j.access_token) return J({ error: "Google Drive didn't answer. Try again." }, 502);
+        return J({ token: j.access_token, exp: now + (j.expires_in || 3600) * 1000 });
       }
       if (p === "/api/auth/exchange" && req.method === "POST") {
         const code = String((await req.json().catch(() => ({}))).code || "");

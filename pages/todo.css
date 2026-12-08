@@ -205,14 +205,23 @@
 
 /* bulk selection: a tick instead of the type badge, and one bar for the whole selection */
 .td{position:relative}
-.tick{flex:none;width:36px;height:36px;border-radius:50%;border:2px solid var(--line);background:none;padding:0;display:grid;place-items:center;color:transparent;transition:background .15s var(--ease),border-color .15s var(--ease)}
-.tick.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
-.selbar{position:absolute;left:8px;right:8px;bottom:8px;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px;border-radius:18px;background:var(--card);border:1px solid var(--line);box-shadow:0 10px 28px rgba(10,14,25,.18);overflow-x:auto;overscroll-behavior-x:contain}
-.selbar[hidden]{display:none}
-.seln{flex:1 0 100%;font-size:12px;font-weight:700;color:var(--mut);padding:0 4px 2px;white-space:nowrap}
-.selact{display:inline-flex;align-items:center;gap:5px;height:36px;padding:0 11px;border-radius:11px;border:0;background:var(--seg);color:var(--ink);font:inherit;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
-.selact.del{color:var(--urgent)}
-.selact:disabled{opacity:.4;cursor:default}
+/* #pgtodo in front: the page reset `#pgtodo .td :where(button)` outranked these, so the bar buttons were bare text */
+#pgtodo .tick{flex:none;width:36px;height:36px;border-radius:50%;border:2px solid var(--line);background:none;padding:0;display:grid;place-items:center;color:transparent;transition:background .15s var(--ease),border-color .15s var(--ease)}
+#pgtodo .tick.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+#pgtodo .selbar{position:absolute;left:8px;right:8px;bottom:8px;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px;border-radius:18px;background:var(--card);border:1px solid var(--line);box-shadow:0 10px 28px rgba(10,14,25,.18);overflow-x:auto;overscroll-behavior-x:contain}
+#pgtodo .selbar[hidden]{display:none}
+#pgtodo .seln{flex:1 0 100%;font-size:12px;font-weight:700;color:var(--mut);padding:0 4px 2px;white-space:nowrap}
+#pgtodo .selact{display:inline-flex;align-items:center;gap:5px;height:36px;padding:0 11px;border-radius:11px;border:0;background:var(--seg);color:var(--ink);font:inherit;font-size:12.5px;font-weight:600;white-space:nowrap;cursor:pointer}
+#pgtodo .selact.del{color:var(--urgent)}
+#pgtodo .selact:disabled{opacity:.4;cursor:default}
+/* the bar floats over the list: give the list room so the last rows can scroll clear of it */
+#pgtodo .td:has(> .selbar:not([hidden])) .td-body{padding-bottom:200px}
+/* a picked row has to look picked: tinted, and its circle filled with a tick */
+#pgtodo .row.picked{background:color-mix(in srgb,var(--acc) 9%,var(--card));border-color:var(--acc)}
+#pgtodo .chk.on{background:var(--acc);border-color:var(--acc)}
+#pgtodo .chk.on path{stroke-dashoffset:0}
+/* a hold must not select text or open the iOS callout on the row */
+#pgtodo .row{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 /* the automations heading is the fold handle */
 .sec-fold{display:flex;align-items:center;gap:6px;background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer}
 .sec-fold .ic{transition:transform .22s var(--ease);transform:rotate(90deg)}
