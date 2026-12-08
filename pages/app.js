@@ -509,7 +509,7 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // ---------- Liquid Glass: on by default on iOS only ----------
 // Android and desktop keep the design in app.css. iPhones start with glass and can switch it off in
 // Profile > Look (pl-lg=0, also set when the frame-time governor gives up), and all it changes is html.lg plus one canvas the shader draws into.
-const GLASS_CSS = "glass.css?v=pl-v79", GLASS_JS = "./glass.js?v=pl-v79";
+const GLASS_CSS = "glass.css?v=pl-v80", GLASS_JS = "./glass.js?v=pl-v80";
 const glassable = () => document.documentElement.classList.contains("lgok");
 const glassOn = () => document.documentElement.classList.contains("lg");
 const glassText = on => on
@@ -518,7 +518,8 @@ const glassText = on => on
 function glassSync(on, why) {
   const b = document.querySelector("#lgcard .tgl"); if (b) b.setAttribute("aria-checked", String(!!on));
   const t = document.querySelector("#lgcard .lgstate"); if (t) t.textContent = glassText(!!on);
-  if (!on) { try { localStorage.setItem("pl-lg", "0") } catch (_) { } document.documentElement.classList.remove("lg") }
+  // "lost": iOS took the GPU context while in the background; glass.js rebuilds it, so the choice is not saved as off
+  if (!on) { if (why !== "lost") try { localStorage.setItem("pl-lg", "0") } catch (_) { } document.documentElement.classList.remove("lg") }
   if (why === "auto") toast("Liquid Glass switched itself off: this phone was dropping frames");
   if (why === "fail") toast("Liquid Glass did not start on this device");
 }
@@ -751,7 +752,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v79"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v80"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
