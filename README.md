@@ -26,14 +26,22 @@ or cash. No money passes through PrintLoop.
 
 **Liquid Glass is a preview now, and it is off.** It shipped in 5.9.1 on by default on every phone with WebGL2,
 which is the wrong way round: nobody's app should change shape because they opened it on a newer handset. The
-dock, the tab pill and its lens, the run pair, **Add a print** and the cart bar are still one WebGL2 pass each,
-but they now sit behind a switch in **Profile → Experimental**. Until someone flips it, the head script only
-marks the device capable (`html.lgok`) and loads nothing — no canvas, no stylesheet, no module.
+glass sits behind a switch in **Profile → Experimental**, the choice is remembered per device, and until someone
+flips it the head script only marks the device capable (`html.lgok`) and loads nothing.
 
-**The droplet in the header is gone.** One place to turn a preview on, and it is where the other settings live.
-The switch remembers the choice per device, and when the frame-time governor gives up on a phone it flips itself
-back and says why, instead of leaving you to work out that the glass had stopped. `?lg=1` and `?lg=0` still force
-it either way for a device whose switch you cannot reach.
+**The glass is the page now, not a picture of it.** 5.9.1 bent a third-scale ghost of the cards behind it: flat
+rounded rectangles, no text, uploaded as a texture on every dirty frame. That is why it looked chunky, why it
+looked blurry, and why it trailed the real cards during a fling — WebGL cannot read the page, so whatever it
+draws is a stand-in. The blur is now the compositor's `backdrop-filter`, which *is* the page, live, and costs no
+frame work at all; the rim is a second backdrop layer masked to a 2px ring and scaled a little, which is what
+bends the edge. `glass.js`, the canvas, the quality tiers, the frame-time governor and `?lgdebug` are all gone:
+the preview is one stylesheet and one class on `<html>`.
+
+**Light glass on light pages.** The bars used to be a 62% dark-navy slab so that white glyphs would read on
+them, which made light mode look like dark plastic. The glass is now light where the page is light and dark where
+it is dark, and the labels keep the app's own ink because they no longer have to be white. The primary action
+keeps its accent as a blue glass. `?lg=1` and `?lg=0` still force it either way, for a device whose switch you
+cannot reach.
 
 ## What's new in 5.9.1
 

@@ -506,34 +506,30 @@ const themeName = () => {
 themeName();
 tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tint);
 // ---------- Liquid Glass: an opt-in preview, never the default ----------
-// The design everyone else sees is the one in app.css. Glass is off unless this device asked for it in
-// Profile > Experimental, and all it changes is html.lg plus one canvas the shader draws into.
-const GLASS_CSS = "glass.css?v=pl-v75", GLASS_JS = "./glass.js?v=pl-v75";
+// Off unless this device asked for it in Profile > Experimental. All it does is add html.lg and load one
+// stylesheet: the blur is the compositor's backdrop-filter, so there is no canvas, no frame loop, no tier to
+// step down, and nothing that can drift out of sync with the page.
+const GLASS_CSS = "glass.css?v=pl-v75";
 const glassable = () => document.documentElement.classList.contains("lgok");
 const glassOn = () => document.documentElement.classList.contains("lg");
 const glassText = on => on
-  ? "On. The dock, the tab pill and the cart bar are drawn by the GPU."
+  ? "On. The dock, the tab pill and the cart bar are glass over the page."
   : "Off. The design everyone else sees.";
-function glassSync(on, why) {
+function glassSync(on) {
   const b = document.querySelector("#lgcard .tgl"); if (b) b.setAttribute("aria-checked", String(!!on));
   const t = document.querySelector("#lgcard .lgstate"); if (t) t.textContent = glassText(!!on);
-  if (!on) { try { localStorage.setItem("pl-lg", "0") } catch (_) { } document.documentElement.classList.remove("lg") }
-  if (why === "auto") toast("Liquid Glass switched itself off: this phone was dropping frames");
-  if (why === "fail") toast("Liquid Glass did not start on this device");
+  if (!on) document.documentElement.classList.remove("lg");
 }
-async function glassSet(v) {
+function glassSet(v) {
   try { localStorage.setItem("pl-lg", v ? "1" : "0") } catch (_) { }
-  if (!v) { document.documentElement.classList.remove("lg"); window.plGlass?.set(false); return glassSync(false) }
-  document.documentElement.classList.add("lg");
+  if (!v) return glassSync(false);
+  const r = document.documentElement; r.classList.add("lg");
   if (!document.querySelector('link[href^="glass.css"]')) {
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = GLASS_CSS; document.head.appendChild(l);
   }
-  if (!window.plGlass) await import(GLASS_JS).catch(() => { });
-  if (!window.plGlass) { document.documentElement.classList.remove("lg"); return glassSync(false, "fail") }
-  window.plGlass.set(true); glassSync(true);
+  glassSync(true);
 }
-document.addEventListener("pl-glass", e => { const d = e.detail || {}; glassSync(!!d.on, d.why) });
-// no WebGL2, or a desktop: no card, because there is nothing to switch on
+// no backdrop-filter support: no card, because there is nothing to switch on
 function glassCard() {
   if (!glassable()) return null;
   return h("div", { class: "pcard", id: "lgcard" }, h("h3", null, "Experimental"),
@@ -541,7 +537,7 @@ function glassCard() {
       h("button", { class: "tgl", role: "switch", "aria-checked": String(glassOn()), "data-act": "glass", "aria-label": "Liquid Glass" })),
     h("div", { class: "sub lgstate", style: "margin-top:8px;line-height:1.5" }, glassText(glassOn())),
     h("div", { class: "sub", style: "margin-top:6px;line-height:1.5" },
-      "A preview of a glass dock: the edges bend what is behind them, and the tab lens springs. It costs battery, it can stutter on an older phone, and it switches itself off if it does. Nothing else in the app changes, and turning it off gives you back exactly what everyone else has."));
+      "A preview of a glass dock: the page behind it is blurred live and the edge bends it. It costs a little battery to composite, and one tap puts it back. Nothing else in the app changes."));
 }
 function profileV(d) {
   const st = d?.stats, ch = d?.change, pend = ch?.status === "pending";

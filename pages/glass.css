@@ -1,38 +1,126 @@
-/* PrintLoop Liquid Glass, iPhone and Android (index.html loads this only when the head script sets html.lgok).
-   Everything below is scoped to html.lg, so taking the class off gives back the existing design untouched.
-   glass.js paints the glass itself into canvas.lgc; these rules clear the old fills, float the dock and tab
-   pill over the content so there is something to refract, and make the glyphs white. */
-.lgc{position:absolute;inset:0;width:100%;height:100%;z-index:1;pointer-events:none}
-.lgc[hidden]{display:none}
+/* PrintLoop Liquid Glass, an opt-in preview (Profile > Experimental).
+   Nothing here is drawn by hand. The blur is the compositor's backdrop-filter, so it is the page itself,
+   live: there is no ghost texture to fall behind, no frame loop, no GPU tier to step down.
+   The rim is a second backdrop layer, masked to a 2px ring and scaled slightly, so the edge samples the
+   page at a slightly larger size. That is the bend, and it is live too.
+   Light glass on light pages, dark glass on dark ones: the app's own ink stays readable, which is why the
+   glyphs are no longer forced white. */
 
+html.lg{
+  --lg-a:rgba(255,255,255,.58);            /* tint, top of the shape */
+  --lg-b:rgba(255,255,255,.36);            /* tint, bottom */
+  --lg-sheen:rgba(255,255,255,.62);        /* the specular sweep */
+  --lg-rim:rgba(255,255,255,.95);          /* 1px inner light along the top edge */
+  --lg-edge:rgba(255,255,255,.62);         /* the ring that separates glass from page */
+  --lg-body:blur(20px) saturate(1.9) brightness(1.06);
+  --lg-lens:blur(5px) saturate(2.3) brightness(1.12);
+  --lg-drop:0 10px 30px rgba(20,26,45,.15),0 2px 6px rgba(20,26,45,.08);
+  --lg-inset:inset 0 1px 0 var(--lg-rim),inset 0 -1px 1px rgba(20,26,45,.05),inset 0 0 0 1px var(--lg-edge);
+}
+@media (prefers-color-scheme:dark){
+  html.lg:not([data-theme=light]){
+    --lg-a:rgba(30,34,42,.52); --lg-b:rgba(18,21,27,.38);
+    --lg-sheen:rgba(255,255,255,.20); --lg-rim:rgba(255,255,255,.26); --lg-edge:rgba(255,255,255,.14);
+    --lg-body:blur(20px) saturate(1.5) brightness(.94);
+    --lg-lens:blur(5px) saturate(1.9) brightness(1.18);
+    --lg-drop:0 10px 30px rgba(0,0,0,.52),0 2px 6px rgba(0,0,0,.34);
+    --lg-inset:inset 0 1px 0 var(--lg-rim),inset 0 -1px 1px rgba(0,0,0,.4),inset 0 0 0 1px var(--lg-edge);
+  }
+}
+html.lg[data-theme=dark],html.lg.amoled{
+  --lg-a:rgba(30,34,42,.52); --lg-b:rgba(18,21,27,.38);
+  --lg-sheen:rgba(255,255,255,.20); --lg-rim:rgba(255,255,255,.26); --lg-edge:rgba(255,255,255,.14);
+  --lg-body:blur(20px) saturate(1.5) brightness(.94);
+  --lg-lens:blur(5px) saturate(1.9) brightness(1.18);
+  --lg-drop:0 10px 30px rgba(0,0,0,.52),0 2px 6px rgba(0,0,0,.34);
+  --lg-inset:inset 0 1px 0 var(--lg-rim),inset 0 -1px 1px rgba(0,0,0,.4),inset 0 0 0 1px var(--lg-edge);
+}
+
+/* ---------- the four shapes: tab pill, run pair, Add a print, cart bar ---------- */
+html.lg :is(.navpill,.dock .runpair,.dock .pill.main,.cartbar){background:none;border-color:transparent;box-shadow:none}
+html.lg :is(.dock .runpair,.dock .pill.main){position:relative}
+/* the body sits under the labels: ::before is the first child, so the text paints over it */
+html.lg :is(.navpill,.dock .runpair,.dock .pill.main,.cartbar)::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  -webkit-backdrop-filter:var(--lg-body);backdrop-filter:var(--lg-body);
+  background:
+    radial-gradient(130% 100% at 22% -30%,var(--lg-sheen) 0%,rgba(255,255,255,0) 58%),
+    linear-gradient(170deg,var(--lg-a),var(--lg-b));
+  box-shadow:var(--lg-inset),var(--lg-drop);
+}
+/* the rim: a 2px ring of backdrop, scaled a touch, so the edge of the shape bends the page instead of
+   just blurring it. Masked to the ring so it can never sit over a label. */
+html.lg :is(.navpill,.dock .runpair,.dock .pill.main,.cartbar)::after{
+  content:"";position:absolute;inset:-2px;border:2px solid transparent;border-radius:inherit;pointer-events:none;
+  -webkit-backdrop-filter:var(--lg-lens);backdrop-filter:var(--lg-lens);
+  transform:scale(1.035);
+  -webkit-mask:linear-gradient(#000,#000) content-box,linear-gradient(#000,#000);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#000,#000) content-box,linear-gradient(#000,#000);
+  mask-composite:exclude;
+}
+html.lg :is(.navpill,.dock .runpair,.dock .pill.main,.cartbar)>*:not(.ind){position:relative;z-index:2}
+/* .runpair clips its corners for the press flash, which would cut the rim off */
+html.lg .dock .runpair{overflow:visible}
+/* a transform on the shape itself would make it its own backdrop root and kill the blur underneath */
+html.lg .pill:active,html.lg .rgo:active,html.lg .rlab:active{transform:none}
+html.lg .rgo:active{background:none}
+
+/* ---------- the tab lens: the same glass, brighter, riding the pill ---------- */
+html.lg .ind{
+  background:rgba(255,255,255,.34);
+  -webkit-backdrop-filter:blur(7px) saturate(1.7) brightness(1.08);
+  backdrop-filter:blur(7px) saturate(1.7) brightness(1.08);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.8),inset 0 0 0 1px rgba(255,255,255,.45),0 2px 8px rgba(20,26,45,.10);
+  z-index:1;
+}
+html.lg[data-theme=dark] .ind,html.lg.amoled .ind{background:rgba(255,255,255,.13);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 0 0 1px rgba(255,255,255,.12),0 2px 8px rgba(0,0,0,.3)}
+@media (prefers-color-scheme:dark){
+  html.lg:not([data-theme=light]) .ind{background:rgba(255,255,255,.13);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 0 0 1px rgba(255,255,255,.12),0 2px 8px rgba(0,0,0,.3)}
+}
+html.lg .nb,html.lg .nb[aria-current=page]{position:relative;z-index:2;text-shadow:none}
+html.lg .nb[aria-current=page]{color:var(--accent)}
+html.lg .nb[aria-current=page] .f{fill-opacity:.14}
+
+/* ---------- labels: the glass is light on light, so the ink is the app's own ---------- */
+html.lg .rgo,html.lg .rlab,html.lg .rlab.on,html.lg .pill.main{position:relative;z-index:2;text-shadow:none;color:var(--ink)}
+html.lg .rgo{color:var(--accent)}
+html.lg .dock .pill.main::before{
+  background:
+    radial-gradient(130% 100% at 22% -30%,rgba(255,255,255,.55) 0%,rgba(255,255,255,0) 58%),
+    linear-gradient(170deg,color-mix(in srgb,var(--accent) 80%,transparent),color-mix(in srgb,var(--accent) 60%,transparent));
+}
+html.lg .dock .pill.main,html.lg .dock .pill.main>span{color:var(--on)}
+html.lg .rdiv{background:color-mix(in srgb,var(--ink) 16%,transparent)}
+html.lg .cartbar{color:var(--ink)}
+html.lg .cbn,html.lg .cbt,html.lg .cbb{position:relative;z-index:2;text-shadow:none;color:var(--ink)}
+html.lg .cbn{color:color-mix(in srgb,var(--ink) 62%,transparent)}
+html.lg .cbb{background:rgba(255,255,255,.5);box-shadow:inset 0 0 0 1px var(--lg-edge)}
+html.lg[data-theme=dark] .cbb,html.lg.amoled .cbb{background:rgba(255,255,255,.12)}
+@media (prefers-color-scheme:dark){
+  html.lg:not([data-theme=light]) .cbb{background:rgba(255,255,255,.12)}
+}
+
+/* ---------- the shell floats, so there is something to look at through the glass ---------- */
 html.lg .nav{position:absolute;left:0;right:0;bottom:0;margin:0;z-index:2;background:none;pointer-events:none}
-html.lg .navpill{pointer-events:auto;background:none;border-color:transparent;box-shadow:none}
-html.lg .ind{display:none}   /* the lens is drawn by the shader and springs between tabs */
-html.lg .nb{color:rgba(255,255,255,.66);text-shadow:0 1px 2px rgba(0,0,0,.28)}
-html.lg .nb[aria-current=page]{color:#fff}
-html.lg .nb[aria-current=page] .f{fill-opacity:.3}
-
+html.lg .navpill{pointer-events:auto}
 html.lg .dock{position:absolute;left:0;right:0;bottom:var(--navh);z-index:2;background:none;border:0;padding-top:0;pointer-events:none}
 html.lg .dock>*{pointer-events:auto}
-html.lg .runpair,html.lg .pill.main{background:none;border-color:transparent;box-shadow:none}
-html.lg .rdiv{background:rgba(255,255,255,.3)}
-html.lg .rgo,html.lg .rlab,html.lg .rlab.on,html.lg .pill.main{color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.28)}
-html.lg .rgo:active{background:none}
-/* the shader swells the glass on press, so the old CSS scale would fight it */
-html.lg .pill:active,html.lg .rgo:active,html.lg .rlab:active{transform:none}
-
-html.lg .cartbar{background:none;box-shadow:none}
-html.lg .cbn,html.lg .cbt{color:#fff}
-html.lg .cbb{background:rgba(255,255,255,.22);color:#fff}
 
 /* content runs under the floating glass, so it needs room to scroll clear of it */
 html.lg #feed{padding-bottom:calc(var(--navh) + 78px)}
 html.lg .pgbody{padding-bottom:calc(var(--navh) + 20px)}
 html.lg #pgshop .pgbody{padding-bottom:calc(var(--navh) + 90px)}
-
-/* The To-Do page pins its own composer and FAB to the page bottom. The nav is out of flow in glass mode,
-   so they used to land on top of the tab pill: white labels on a white composer, unreadable. Lift them clear. */
+html.lg .profbody{padding-bottom:calc(var(--navh) + 24px)}
+/* the To-Do page pins its own composer and FAB to the page bottom; the nav is out of flow in glass mode,
+   so they would land on top of the tab pill (white labels on a white composer). Lift them clear. */
 html.lg #pgtodo .dock{bottom:var(--navh)}
 html.lg #pgtodo .fab{bottom:calc(var(--navh) + 22px)}
-/* the profile page has no glass-free gap of its own: keep its last card clear of the pill */
-html.lg .profbody{padding-bottom:calc(var(--navh) + 24px)}
+
+/* a phone that cannot composite backdrop-filter gets no glass at all: glass.js used to be the guard,
+   now the head script checks CSS.supports and never sets html.lg. Nothing to fall back to. */
+@supports not ((-webkit-backdrop-filter:blur(2px)) or (backdrop-filter:blur(2px))){
+  html.lg :is(.navpill,.dock .runpair,.dock .pill.main,.cartbar)::before,
+  html.lg :is(.navpill,.dock .runpair,.dock .pill.main,.cartbar)::after{display:none}
+  html.lg :is(.navpill,.dock .runpair,.dock .pill.main,.cartbar){background:var(--surface);border-color:var(--line)}
+}
