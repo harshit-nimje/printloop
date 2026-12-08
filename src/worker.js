@@ -110,6 +110,21 @@ function safeReturn(req, env, url) {
   const fallback = allow.find(a => a !== "*") || "https://printloop.pages.dev";
   return fallback.replace(/\/$/, "") + "/";
 }
+// Drive grants live in D1, not KV: KV caches a missing key for up to a minute, and the app always asks for the
+// grant (miss) just before the student goes to Google, so the fresh grant read back as missing and it asked again.
+// The table makes itself, so no one has to run a migration; a grant saved in KV by the first version moves over once.
+let driveTbl = null;
+const grantDB = env => driveTbl ??= env.DB.prepare("CREATE TABLE IF NOT EXISTS drive_grants(uid TEXT PRIMARY KEY, rt TEXT NOT NULL, created INTEGER)").run().catch(e => { driveTbl = null; throw e });
+const grantPut = async (env, uid, rt) => { await grantDB(env); await env.DB.prepare("INSERT OR REPLACE INTO drive_grants(uid,rt,created) VALUES(?,?,?)").bind(uid, rt, Date.now()).run() };
+const grantDel = async (env, uid) => { await grantDB(env); await env.DB.prepare("DELETE FROM drive_grants WHERE uid=?").bind(uid).run() };
+async function grantGet(env, uid) {
+  await grantDB(env);
+  const row = await env.DB.prepare("SELECT rt FROM drive_grants WHERE uid=?").bind(uid).first();
+  if (row) return row.rt;
+  const old = await env.FILES.get("dt:" + uid);
+  if (old) { await grantPut(env, uid, old); await env.FILES.delete("dt:" + uid) }
+  return old;
+}
 const back = (env, ret, err, lc, drive) => {
   const first = (env.ALLOW_ORIGIN || "").split(",").map(s => s.trim()).find(a => a && a !== "*") || "https://printloop.pages.dev";
   const to = (ret || first.replace(/\/$/, "") + "/").replace(/#.*$/, "");
@@ -208,7 +223,7 @@ export default {
           const owner = await env.DB.prepare("SELECT email FROM users WHERE id=?").bind(drive).first();
           if (!owner || !GOOGLE_ISS.includes(c.iss) || c.aud !== env.GOOGLE_CLIENT_ID || String(c.email || "").toLowerCase() !== String(owner.email || "").toLowerCase()) return back(env, ret, "", "", "wrongaccount");
           if (!tj.refresh_token) return back(env, ret, "", "", "failed");
-          await env.FILES.put("dt:" + drive, tj.refresh_token);
+          await grantPut(env, drive, tj.refresh_token);
           return back(env, ret, "", "", "ok");
         }
         let claims;
@@ -254,7 +269,7 @@ export default {
       }
       if (p === "/api/drive/token" && req.method === "POST") {
         if (!me) return J({ error: "Sign in first" }, 401);
-        const rt = await env.FILES.get("dt:" + me.id);
+        const rt = await grantGet(env, me.id);
         if (!rt) return J({ error: "nodrive" }, 404);
         if (await limit("dt:" + me.id, 60, 3600000)) return J({ error: "Too many Drive requests. Try again in a bit." }, 429);
         const r = await fetch(GOOGLE_TOKEN, {
@@ -263,7 +278,7 @@ export default {
         }).catch(() => null);
         const j = r ? await r.json().catch(() => ({})) : {};
         // access removed in the Google account, or the grant went unused for months: forget it, the app asks once more
-        if (j.error === "invalid_grant") { await env.FILES.delete("dt:" + me.id); return J({ error: "nodrive" }, 404) }
+        if (j.error === "invalid_grant") { await grantDel(env, me.id); return J({ error: "nodrive" }, 404) }
         if (!r?.ok || !j.access_token) return J({ error: "Google Drive didn't answer. Try again." }, 502);
         return J({ token: j.access_token, exp: now + (j.expires_in || 3600) * 1000 });
       }
