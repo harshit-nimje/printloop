@@ -133,6 +133,30 @@ test("every module the page imports is in the app shell", () => {
   assert.deepEqual(imports.filter(f => !shell.includes(f)), [], "imported but not in the app shell");
 });
 
+test("no two stylesheets define the same keyframe name", () => {
+  // todo.css is loaded lazily, AFTER app.css. A second @keyframes fade there silently replaced app.css's
+  // opacity-only one with a version that also slides, so the sheet's backdrop and every new feed card started
+  // moving — but only for a student who had opened To-Do once. Two files, one namespace: this is the guard.
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const seen = new Map();
+  for (const f of ["pages/app.css", "pages/todo.css", "pages/glass.css"]) {
+    for (const m of read(f).matchAll(/@keyframes\s+([\w-]+)/g)) {
+      const prev = seen.get(m[1]);
+      assert.ok(!prev, `@keyframes ${m[1]} is defined in both ${prev} and ${f}`);
+      seen.set(m[1], f);
+    }
+  }
+  assert.ok(seen.size >= 10, "the keyframe scan found almost nothing, so it proves nothing");
+});
+
+test("the surfaces whose job is to be read keep a fill", () => {
+  const css = readFileSync(new URL("../pages/glass.css", import.meta.url), "utf8");
+  // the engine drops every pane to a 16% veil; a toast and the run pin have no dim behind them, so they need
+  // the tint back or the words on them disappear over a photo or a busy feed
+  assert.match(css, /#toast\.pl-glass[^{]*\{[^}]*background-color:var\(--g-tint\)/, "the toast has no fill of its own");
+  assert.match(css, /\.pin\.pl-glass[^{]*\{[^}]*background-color:var\(--g-tint\)/, "the pin has no fill of its own");
+});
+
 test("the glass engine sits on overlays, never on a wrapper, and the pop exists", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const list = [...(read("pages/glass.js").match(/const SEL = \[([\s\S]*?)\n\];/)?.[1] || "").matchAll(/"([^"]+)"/g)].map(m => m[1]);
