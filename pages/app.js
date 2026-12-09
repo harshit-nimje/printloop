@@ -548,7 +548,7 @@ themeName();
 tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tint);
 // ---------- Liquid Glass: an opt-in look, off by default ----------
 // All it changes is html.lg plus glass.css (pure CSS, the browser's own blur), so switching is instant and free.
-const GLASS_CSS = "glass.css?v=pl-v89";
+const GLASS_CSS = "glass.css?v=pl-v90";
 const glassOn = () => document.documentElement.classList.contains("lg");
 function glassSet(v) {
   try { localStorage.setItem("pl-lg", v ? "1" : "0") } catch (_) { }
@@ -556,8 +556,50 @@ function glassSet(v) {
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = GLASS_CSS; document.head.appendChild(l);
   }
   document.documentElement.classList.toggle("lg", !!v);
+  v ? lightOn() : lightOff();
   const b = document.querySelector("#lgcard .tgl"); if (b) b.setAttribute("aria-checked", String(!!v));
 }
+// The light. A soft sheen and the lit edge of every glass piece follow the phone's tilt, so the glass catches light as you
+// move it. No tilt sensor (a laptop, a desktop): the mouse is the light. Reduced motion: it stays put.
+// iPhones only give tilt after a tap that says yes, so the first tap with glass on asks once.
+const light = { x: -.3, y: -1, tx: -.3, ty: -1, raf: 0, sensor: false, on: false };
+const clampL = v => Math.max(-1, Math.min(1, v));
+function lightStep() {
+  light.raf = 0;
+  const dx = light.tx - light.x, dy = light.ty - light.y;
+  light.x += dx * .16; light.y += dy * .16;
+  const st = document.documentElement.style;
+  st.setProperty("--lx", light.x.toFixed(3)); st.setProperty("--ly", light.y.toFixed(3));
+  if (Math.abs(dx) + Math.abs(dy) > .003) light.raf = requestAnimationFrame(lightStep);
+}
+function lightTo(x, y) { light.tx = clampL(x); light.ty = clampL(y); if (!light.raf) light.raf = requestAnimationFrame(lightStep) }
+function onTilt(e) {
+  if (e.gamma == null || e.beta == null) return;
+  light.sensor = true;
+  // held upright (beta about 60) the light is overhead; leaning the phone sideways slides it the other way
+  lightTo(-e.gamma / 28, -(e.beta - 15) / 45);
+}
+const onMouseLight = e => { if (!light.sensor && e.pointerType === "mouse") lightTo((e.clientX / innerWidth - .5) * 2, (e.clientY / innerHeight - .5) * 2 - .6) };
+function askTilt() {
+  const D = window.DeviceOrientationEvent;
+  if (D && typeof D.requestPermission === "function") D.requestPermission().then(r => { if (r === "granted") addEventListener("deviceorientation", onTilt) }).catch(() => { });
+}
+function lightOn() {
+  if (light.on || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  light.on = true;
+  addEventListener("pointermove", onMouseLight, { passive: true });
+  if (window.DeviceOrientationEvent) {
+    addEventListener("deviceorientation", onTilt); // Android: events just flow; iOS: none until the tap below says yes
+    if (typeof DeviceOrientationEvent.requestPermission === "function") addEventListener("click", askTilt, { once: true });
+  }
+}
+function lightOff() {
+  light.on = false; light.sensor = false;
+  removeEventListener("pointermove", onMouseLight); removeEventListener("deviceorientation", onTilt); removeEventListener("click", askTilt);
+  const st = document.documentElement.style; st.removeProperty("--lx"); st.removeProperty("--ly");
+  light.x = light.tx = -.3; light.y = light.ty = -1;
+}
+if (glassOn()) lightOn();
 function glassCard() {
   return h("div", { class: "pcard", id: "lgcard" }, h("h3", null, "Look"),
     h("div", { class: "prow" }, h("span", null, "Liquid Glass"),
@@ -772,7 +814,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v89"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v90"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
