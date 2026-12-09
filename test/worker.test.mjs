@@ -115,7 +115,7 @@ test("posting: magic-byte check, page clamp, and the group feed", { skip }, asyn
   assert.equal(j.status, "open");
   assert.equal(j.hasfile, true);
 
-  // pages is clamped to 500 too, and the result is refused at post time: 500 x Rs 2 is over the cap, so
+  // pages is clamped to 500 too, and the result is refused at post time: 500 x Rs 3 is over the cap, so
   // nobody can post a print a runner could not carry
   const huge = await postJob(api, a, { name: "huge.pdf", pages: 9999, copies: 1 });
   assert.equal(huge.status, 400);
@@ -150,25 +150,25 @@ test("take is atomic: no double-claim, and the Rs 200 cap holds", { skip }, asyn
   ]);
   assert.equal([x, y].filter(r => r.status === 200).length, 1, "exactly one claim wins");
 
-  // the SQL cap and the app's price must agree, wants and colour included: 123 + 77 = 200 fits, 123 + 79 doesn't
+  // the SQL cap and the app's price must agree, wants and colour included: 78 + 120 = 198 fits, 78 + 123 doesn't
   {
     const api = await load();
     const [o, r, m] = await Promise.all(["o", "r", "m"].map(x => signup(api, x + "@student.sfit.ac.in", { name: x + "xx", upi: x + "x@okbank", branch: "IT", yr: "TE", sec: "B" })));
-    const j1 = await postJob(api, o, { pages: 5, colour: true }); // 5x8 + 3 = 43
-    await req(api, api.ctx, `/api/jobs/${j1.id}/wants`, { method: "POST", token: m, body: { n: 2 } }); // + 2x5x8 = 123
-    const j2 = await postJob(api, o, { pages: 37 }), j3 = await postJob(api, o, { pages: 38 }); // 77, 79
+    const j1 = await postJob(api, o, { pages: 5, colour: true }); // 5x5 + 3 = 28
+    await req(api, api.ctx, `/api/jobs/${j1.id}/wants`, { method: "POST", token: m, body: { n: 2 } }); // + 2x5x5 = 78
+    const j2 = await postJob(api, o, { pages: 39 }), j3 = await postJob(api, o, { pages: 40 }); // 120, 123
     assert.equal((await req(api, api.ctx, `/api/jobs/${j1.id}/take`, { method: "POST", token: r, body: {} })).status, 200);
     assert.equal((await req(api, api.ctx, `/api/jobs/${j3.id}/take`, { method: "POST", token: r, body: {} })).status, 409);
     assert.equal((await req(api, api.ctx, `/api/jobs/${j2.id}/take`, { method: "POST", token: r, body: {} })).status, 200);
   }
-  // a job above the cap can no longer exist to be taken: 400 x Rs 2 = Rs 803 is refused when it is posted
+  // a job above the cap can no longer exist to be taken: 400 x Rs 3 = Rs 1203 is refused when it is posted
   const big = await postJob(api, a, { pages: 400, copies: 1 });
   assert.equal(big.status, 400);
   assert.match(big.error, /200/);
-  // nor can it grow past the cap later: 10 pages = Rs 23, and every extra copy is another Rs 20
+  // nor can it grow past the cap later: 10 pages = Rs 33, and every extra copy is another Rs 20
   const grow = (await postJob(api, a, { pages: 10 })).id, at = (t, act, n) => req(api, api.ctx, `/api/jobs/${grow}/${act}`, { method: "POST", token: t, body: { n } });
-  assert.equal((await at(a, "copies", 9)).status, 200, "Rs 183 still fits");
-  assert.equal((await at(a, "copies", 10)).status, 409, "Rs 203 does not");
+  assert.equal((await at(a, "copies", 9)).status, 200, "Rs 193 still fits");
+  assert.equal((await at(a, "copies", 10)).status, 409, "Rs 213 does not");
   assert.equal((await at(b, "wants", 1)).status, 409, "and neither does a classmate's +1 on top");
   assert.equal((await at(a, "copies", 2)).status, 200, "going down is always allowed");
   assert.equal((await req(api, api.ctx, `/api/jobs/${grow}/take`, { method: "POST", token: b, body: {} })).status, 200, "so it can still be taken");
@@ -195,7 +195,7 @@ test("a runner never pays themselves, and the job still completes", { skip }, as
   assert.equal((await req(api, api.ctx, `/api/jobs/${id}/paid`, { method: "POST", token: a, body: { mode: "upi" } })).status, 200);
   const done = api.db.prepare("SELECT status,amt,pays FROM jobs WHERE id=?").get(id);
   assert.equal(done.status, "paid");
-  assert.equal(done.amt, 11, "4 pages x Rs2 + Rs3 fee, and no phantom payment from the runner");
+  assert.equal(done.amt, 15, "4 pages x Rs 3 + the Rs 3 fee, and no phantom payment from the runner");
   assert.equal(JSON.parse(done.pays).b, undefined, "no money moved from Riya to Riya");
 
   // a row stranded before this fix (everyone else paid, the runner's self-payment missing) settles instead of charging
@@ -203,7 +203,7 @@ test("a runner never pays themselves, and the job still completes", { skip }, as
   assert.equal((await req(api, api.ctx, `/api/jobs/${id}/paid`, { method: "POST", token: b, body: { mode: "upi" } })).status, 200);
   const fixed = api.db.prepare("SELECT status,amt,pays FROM jobs WHERE id=?").get(id);
   assert.equal(fixed.status, "paid", "the stranded job completes");
-  assert.equal(fixed.amt, 11);
+  assert.equal(fixed.amt, 15);
   assert.equal(JSON.parse(fixed.pays).b, undefined);
 });
 
@@ -304,13 +304,13 @@ test("full money flow: printed -> paid -> file deleted -> job closed", { skip },
   const mid = await json(await req(api, api.ctx, "/api/state", { token: a }));
   const midJob = mid.jobs.find(j => j.id === id);
   assert.equal(midJob.status, "printed");
-  assert.equal(Object.values(midJob.pays)[0].a, 11);
+  assert.equal(Object.values(midJob.pays)[0].a, 15);
 
   assert.equal((await req(api, api.ctx, `/api/jobs/${id}/paid`, { method: "POST", token: c, body: { mode: "cash" } })).status, 200);
   const done = await json(await req(api, api.ctx, "/api/state", { token: b }));
   const j = done.jobs.find(x => x.id === id);
   assert.equal(j.status, "paid");
-  assert.equal(j.amt, 19);
+  assert.equal(j.amt, 23);
   assert.equal(j.hasfile, false);
   assert.equal((await req(api, api.ctx, `/api/jobs/${id}/file`, { token: b })).status, 404, "file is gone once everyone paid");
 });
@@ -561,7 +561,7 @@ test("leaderboard aggregates what state deliberately hides", { skip }, async () 
 
   await req(api, api.ctx, `/api/jobs/${j1}/take`, { method: "POST", token: b, body: {} });
   await req(api, api.ctx, `/api/jobs/${j1}/printed`, { method: "POST", token: b, body: {} });
-  await req(api, api.ctx, `/api/jobs/${j1}/paid`, { method: "POST", token: a, body: { mode: "upi" } }); // 10x2 + 3 = 23
+  await req(api, api.ctx, `/api/jobs/${j1}/paid`, { method: "POST", token: a, body: { mode: "upi" } }); // 10x3 + 3 = 33
   await req(api, api.ctx, `/api/jobs/${j2}/take`, { method: "POST", token: b, body: {} });
   await req(api, api.ctx, `/api/jobs/${j2}/printed`, { method: "POST", token: b, body: {} });
 
@@ -574,10 +574,10 @@ test("leaderboard aggregates what state deliberately hides", { skip }, async () 
   assert.equal(by.Riya.carriedPages, 16);
   assert.equal(lb.rows[0].name, "Riya", "most carried sorts first");
 
-  // Aarav sent both: 10 + (2 x 3) = 16 pages, and paid Rs 23 on the first
+  // Aarav sent both: 10 + (2 x 3) = 16 pages, and paid Rs 33 on the first
   assert.equal(by.Aarav.sent, 2);
   assert.equal(by.Aarav.sentPages, 16);
-  assert.equal(by.Aarav.spent, 23);
+  assert.equal(by.Aarav.spent, 33);
 
   // Kabir joined one job, carried none
   assert.equal(by.Kabir.joined, 1);
@@ -637,7 +637,7 @@ test("a finished run leaves the feed after 24h, and only then", { skip }, async 
   // the leaderboard must not invent a member called "_done"
   const lb = await json(await req(api, api.ctx, "/api/leaderboard", { token: a }));
   assert.ok(!lb.rows.some(r => r.id === "_done" || r.name === "_done"), JSON.stringify(lb.rows.map(r => r.id)));
-  assert.equal(lb.rows.find(r => r.name === "Aarav").spent, 11, "the amount is still right");
+  assert.equal(lb.rows.find(r => r.name === "Aarav").spent, 15, "the amount is still right");
 
   // wind the clock back past the window
   const raw = api.db.prepare("SELECT pays FROM jobs WHERE id=?").get(id).pays;
@@ -976,8 +976,8 @@ test("profile: your own numbers", { skip }, async () => {
   await req(api, api.ctx, `/api/jobs/${id}/printed`, { method: "POST", token: b, body: {} });
   await req(api, api.ctx, `/api/jobs/${id}/paid`, { method: "POST", token: a, body: { mode: "cash" } });
   const pa = await json(await req(api, api.ctx, "/api/profile", { token: a })), pb = await json(await req(api, api.ctx, "/api/profile", { token: b }));
-  assert.equal(pa.stats.posted, 1); assert.equal(pa.stats.spent, 5 * 2 + 3);
-  assert.equal(pb.stats.carried, 1); assert.equal(pb.stats.pagesCarried, 5); assert.equal(pb.stats.collected, 13);
+  assert.equal(pa.stats.posted, 1); assert.equal(pa.stats.spent, 5 * 3 + 3);
+  assert.equal(pb.stats.carried, 1); assert.equal(pb.stats.pagesCarried, 5); assert.equal(pb.stats.collected, 18);
   assert.equal(pa.change, null); assert.ok(pa.canRequestAt <= Date.now() + 1000);
 });
 

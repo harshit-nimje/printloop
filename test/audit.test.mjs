@@ -27,16 +27,16 @@ const prof = { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec
 test("a print a runner could never carry is refused at post time", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", prof);
-  // 120 B&W pages: 120 x Rs 2 + Rs 3 = Rs 243, over the Rs 200 a runner may front
+  // 120 B&W pages: 120 x Rs 3 + Rs 3 = Rs 363, over the Rs 200 a runner may front
   const r = await postJob(api, a, { pages: 120 });
   assert.equal(r.status, 400, JSON.stringify(r));
   assert.match(r.error, /200/);
   assert.equal(api.db.prepare("SELECT COUNT(*) n FROM jobs").get().n, 0, "nothing is stored");
   assert.equal(api.kv.size, 0, "and no file is written to KV");
 
-  // the edge: 98 pages = 199 fits, 99 = 201 does not
-  assert.equal((await postJob(api, a, { pages: 98 })).status, 200);
-  assert.equal((await postJob(api, a, { pages: 99 })).status, 400);
+  // the edge at Rs 3 a page: 65 pages = 198 fits, 66 = 201 does not
+  assert.equal((await postJob(api, a, { pages: 65 })).status, 200);
+  assert.equal((await postJob(api, a, { pages: 66 })).status, 400);
 });
 
 test("a shop order keeps its own cap and is unaffected", { skip }, async () => {
