@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.9.6-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.9.7-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-116%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,36 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.9.7
+
+**The glass is on the surfaces now, not on a layer above them.** 5.9.6 drew every pane from one
+full-screen canvas and cut the buttons out of it, so a label sat over a picture of the page: card text
+read through the word "Run", Add a print turned tan over a warm card, and the dock, the Run pill and
+Add a print each refracted the same strip of feed at a different offset and drew their own rim on top of
+each other. That is gone.
+
+Every floating surface — the dock, both pills, the tab bar, the cart bar, the toast, the sheets, the
+header discs — now carries its own `backdrop-filter` from `pages/glass.js`, so what it bends is the page
+actually behind it. A pill inside the dock refracts the dock's glass, which refracts the feed, in that
+order, the way stacked glass does. Nothing is drawn twice, so there is nothing to keep in step.
+
+**A label has to win.** Each filter diffuses the backdrop first (a 2px gaussian, scoped to that
+surface's own rect — not the 22-30px viewport blurs of 5.9.5) and then displaces it, so what is behind a
+button is a wash rather than readable text. The tint went up with it: chrome sits at 58%, sheets at 94%,
+and the accent button keeps 80% of its blue.
+
+**`pages/glass-gl.js` is deleted.** The WebGL2 canvas, the snapshot rasteriser, the texture-array tiling
+and the dual-Kawase chain went with it — about 650 lines that existed only to draw a picture of a page
+the browser can already draw.
+
+**Three displacement passes are still the default**, one per channel, recombined with `feBlend screen`.
+If frames run long the engine drops to a single pass by itself and stays there for the session; `cfg`
+in `pages/glass.js` has the manual knobs. Where the browser has no SVG backdrop filter (Safari) the same
+surfaces go solid through `html.lg-fb` — no blur, nothing throws.
+
+**Version.** 5.9.7 in `package.json`, `package-lock.json`, the worker's `VER` and the badge; cache key and
+asset queries move to `pl-v92`.
 
 ## What's new in 5.9.6
 

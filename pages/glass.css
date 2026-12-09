@@ -1,21 +1,20 @@
 /* PrintLoop Liquid Glass. Opt-in from Profile > Look: index.html adds html.lg and loads this file, nothing else.
-   5.9.6 — the blur is gone. A 22-30px backdrop-filter per surface is what made the old glass read as a milky
-   slab on light pages and what dropped the dock to 30 fps on a cheap phone: the compositor was blurring a
-   full-screen backdrop four times a frame. Glass is now built from two things only:
+   5.9.7 — the glass moved onto the surfaces themselves.
 
-     · a tint and a 1px rim (rgba + inset shadows), which cost the compositor nothing, and
-     · pages/glass-gl.js — one WebGL2 canvas under the floating controls that refracts the page — or
-       pages/glass.js, the SVG displacement filter, when WebGL2 is not there.
+   5.9.6 drew every pane from one full-screen canvas and cut the buttons out of it, so a label sat over a
+   picture of the page and the page read straight through the dock. Now each floating surface carries its own
+   backdrop-filter (pages/glass.js): what it refracts is the page actually behind it, a pill inside the dock
+   refracts the dock's glass, and nothing is drawn twice.
 
-   Backdrop blur is capped at 2px for the whole file (the sheet's dim, nothing else). Cards and sheets are
-   tint + rim, never glass: text sits on them, so they need to stay readable over any photo or file name.
-   Every rule is scoped to html.lg: taking the class off gives back the existing design untouched. */
+   What is left here is the material: a tint, a 1px rim, a top highlight and a spring. No backdrop blur is
+   written in this file at all — the diffusion lives in the filter, scoped to each surface's own rect.
+   Cards and the sheet body stay on tint alone: text sits on them and has to stay readable. */
 
 /* ---------- the material ---------- */
 html.lg{
-  --g-tint:rgba(255,255,255,.62);        /* solid-ish surfaces: cards, the sheet's body */
-  --g-tint-strong:rgba(255,255,255,.86); /* sheets: more body, text sits on them */
-  --g-veil:rgba(255,255,255,.16);        /* the wash over an engine pane, so text keeps its contrast */
+  --g-tint:rgba(255,255,255,.62);        /* solid-ish surfaces: cards */
+  --g-glass:rgba(255,255,255,.58);       /* the wash over a refracted surface */
+  --g-tint-strong:rgba(255,255,255,.94); /* sheets: more body, text sits on them */
   --g-rim:rgba(255,255,255,.62);         /* the thin edge light catches */
   --g-hi:rgba(255,255,255,.9);           /* specular line along the top edge */
   --g-lo:rgba(255,255,255,.22);          /* the softer return light along the bottom */
@@ -28,31 +27,17 @@ html.lg{
   --sheet:cubic-bezier(.32,.72,0,1);     /* the iOS sheet curve */
 }
 @media (prefers-color-scheme:dark){html.lg:not([data-theme="light"]){
-  --g-tint:rgba(36,39,47,.62);--g-tint-strong:rgba(30,33,40,.9);--g-veil:rgba(255,255,255,.06);
+  --g-tint:rgba(36,39,47,.62);--g-glass:rgba(32,35,42,.60);--g-tint-strong:rgba(28,31,37,.96);
   --g-rim:rgba(255,255,255,.13);--g-hi:rgba(255,255,255,.24);
   --g-lo:rgba(255,255,255,.05);--g-hair:rgba(0,0,0,.4);--g-shine:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,0) 46%);
   --g-shadow:0 12px 30px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3);--g-lens:rgba(255,255,255,.14)}}
 html.lg[data-theme="dark"]{
-  --g-tint:rgba(36,39,47,.62);--g-tint-strong:rgba(30,33,40,.9);--g-veil:rgba(255,255,255,.06);
+  --g-tint:rgba(36,39,47,.62);--g-glass:rgba(32,35,42,.60);--g-tint-strong:rgba(28,31,37,.96);
   --g-rim:rgba(255,255,255,.13);--g-hi:rgba(255,255,255,.24);
   --g-lo:rgba(255,255,255,.05);--g-hair:rgba(0,0,0,.4);--g-shine:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,0) 46%);
   --g-shadow:0 12px 30px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3);--g-lens:rgba(255,255,255,.14)}
 
-/* ---------- surfaces that are glass by tint and rim alone: no blur, no filter, no cost ---------- */
-html.lg .navpill,html.lg .cartbar,html.lg #toast,
-html.lg .page .top .ib,html.lg .page .top .cartb,html.lg #app>.top .ib{
-  background:var(--g-shine),var(--g-tint);
-  border:0;
-  box-shadow:inset 0 1px 0 var(--g-hi),inset 0 -1px 0 var(--g-lo),inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow);
-}
-/* the one action that matters most on each screen keeps the accent, thinned so it reads as glass */
-html.lg .dock .pill.main,html.lg .cartbar{
-  background:var(--g-shine),color-mix(in srgb,var(--accent) 78%,transparent);
-  border:0;color:var(--on);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.42),inset 0 -1px 0 rgba(255,255,255,.12),inset 0 0 0 1px rgba(255,255,255,.18),
-    0 12px 26px -10px color-mix(in srgb,var(--accent) 70%,transparent),0 2px 6px rgba(20,23,28,.08);
-}
-/* cards are not glass: a tint and a rim, so a file name stays readable over anything */
+/* ---------- cards are not glass: a tint and a rim, so a file name stays readable over anything ---------- */
 html.lg .card,html.lg .scard{
   border:0;
   background:var(--g-tint);
@@ -60,55 +45,7 @@ html.lg .card,html.lg .scard{
 }
 html.lg .me .card{background:color-mix(in srgb,var(--mine) 72%,transparent)}
 
-/* ---------- the four engine panes ----------
-   The canvas paints UNDER the dock (z-index 1 vs 2), so these surfaces drop their own fill and keep only
-   the rim: what shows through is refracted page, not a coloured rectangle. */
-html.lg-gl .dock,html.lg-gl .runpair,html.lg-gl .dock .pill.main,html.lg-gl #app>.top [data-act="theme"],
-html.lg-svg .dock,html.lg-svg .runpair,html.lg-svg .dock .pill.main,html.lg-svg #app>.top [data-act="theme"]{
-  background:var(--g-veil);
-  border:0;
-  box-shadow:inset 0 1px 0 var(--g-hi),inset 0 -1px 0 var(--g-lo),inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow);
-}
-html.lg-gl .dock .pill.main,html.lg-svg .dock .pill.main{
-  background:color-mix(in srgb,var(--accent) 62%,transparent);
-  color:var(--on);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.4),inset 0 0 0 1px rgba(255,255,255,.2),
-    0 12px 26px -12px color-mix(in srgb,var(--accent) 66%,transparent);
-}
-/* the header paints under the canvas too: lift the whole bar so the moon button's icon lands on top */
-html.lg-gl .top,html.lg-svg .top{position:relative;z-index:2}
-
-/* SVG engine: the displacement map does the bending, the browser's backdrop is the source */
-html.lg-svg .pl-glass{
-  -webkit-backdrop-filter:var(--pl-f) saturate(1.35);
-  backdrop-filter:var(--pl-f) saturate(1.35);
-}
-/* specular rim: a light that follows the finger. Only these two custom properties move per frame —
-   animating the filter itself would rebuild the whole graph 60 times a second. */
-html.lg-svg .pl-glass{
-  background-image:
-    radial-gradient(130% 100% at var(--pl-lx) var(--pl-ly),rgba(255,255,255,.30),rgba(255,255,255,0) 58%),
-    var(--g-shine);
-}
-@media (prefers-color-scheme:dark){html.lg:not([data-theme="light"]) .pl-glass{
-  background-image:
-    radial-gradient(130% 100% at var(--pl-lx) var(--pl-ly),rgba(255,255,255,.16),rgba(255,255,255,0) 58%),
-    var(--g-shine);
-}}
-html.lg[data-theme="dark"] .pl-glass{
-  background-image:
-    radial-gradient(130% 100% at var(--pl-lx) var(--pl-ly),rgba(255,255,255,.16),rgba(255,255,255,0) 58%),
-    var(--g-shine);
-}
-
-/* last resort: neither engine came up (old Chromium, a lost context, a blocked snapshot). One 6px blur on
-   the four panes only — the single place in this file allowed past 2px, and it never touches a card. */
-html.lg-fb .dock,html.lg-fb .runpair,html.lg-fb .dock .pill.main,html.lg-fb #app>.top [data-act="theme"]{
-  -webkit-backdrop-filter:blur(6px) saturate(1.4);
-  backdrop-filter:blur(6px) saturate(1.4);
-}
-
-/* ---------- float the tab bar and the dock over the content, so there is something behind the glass ---------- */
+/* ---------- float the tab bar and the dock over the content, so there is something to refract ---------- */
 html.lg .nav{position:absolute;left:0;right:0;bottom:0;margin:0;z-index:2;background:none;pointer-events:none}
 html.lg .navpill{pointer-events:auto}
 html.lg .dock{position:absolute;left:0;right:0;bottom:var(--navh);z-index:2;background:none;border:0;padding-top:0;pointer-events:none;border-radius:30px}
@@ -159,7 +96,6 @@ html.lg .cbb{background:rgba(255,255,255,.94);color:var(--accent);box-shadow:0 1
 /* ---------- header: light, the icon buttons are small glass discs ---------- */
 html.lg .top{border-bottom-color:transparent;box-shadow:0 1px 0 color-mix(in srgb,var(--line) 70%,transparent)}
 html.lg .page .top .ib,html.lg .page .top .cartb,html.lg #app>.top .ib{width:40px;height:40px;color:var(--ink)}
-html.lg .page .top .ib:hover,html.lg #app>.top .ib:hover{background:var(--g-shine),var(--g-tint)}
 
 /* ---------- shop: solid cards with depth you can feel, glass stays on the floating bits ---------- */
 html.lg .scard{border-color:transparent;
@@ -171,22 +107,16 @@ html.lg .scard.has{box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 0 0 1.5px var
 @media (prefers-color-scheme:dark){html.lg:not([data-theme="light"]) .scard{box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 0 0 1px var(--line),0 8px 20px -12px rgba(0,0,0,.7)}}
 html.lg[data-theme="dark"] .scard{box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 0 0 1px var(--line),0 8px 20px -12px rgba(0,0,0,.7)}
 
-/* ---------- sheets: a floating card that rises on the iOS curve. Tint + rim, no backdrop blur:
-   a sheet carries the Add Print form, and 30px of blur behind a form is what made it look milky. ---------- */
+/* ---------- sheets: a floating card that rises on the iOS curve ---------- */
 html.lg #sheet{
   inset:auto 8px calc(8px + env(safe-area-inset-bottom,0px)) 8px;width:auto;max-width:504px;
   border:0;border-radius:30px;padding-bottom:16px;   /* the sheet already floats above the home bar: no second inset inside */
-  background:var(--g-shine),var(--g-tint-strong);
-  box-shadow:inset 0 1px 0 var(--g-hi),inset 0 0 0 1px var(--g-rim),0 24px 60px -20px rgba(0,0,0,.45);
 }
 html.lg #sheet[open]{animation:lgsheet .5s var(--sheet)}
 html.lg #sheet.closing{animation:none;transform:translateY(calc(100% + 24px));opacity:.6;transition:transform .16s cubic-bezier(.4,0,1,1),opacity .16s}
-/* the dim behind a sheet is the one place a blur is still worth its cost, and it stays at 2px */
-html.lg #sheet::backdrop{background:rgba(10,12,16,.28);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);animation:fade .3s}
+/* the dim behind a sheet: a tint, no blur */
+html.lg #sheet::backdrop{background:rgba(10,12,16,.42);animation:fade .3s}
 @keyframes lgsheet{from{transform:translateY(40px) scale(.97);opacity:0}to{transform:none;opacity:1}}
-/* the To-Do page's own sheets wear the same material */
-html.lg #pgtodo .sheet{background:var(--g-shine),var(--g-tint-strong);
-  box-shadow:inset 0 1px 0 var(--g-hi),inset 0 0 0 1px var(--g-rim),0 -12px 40px -16px rgba(0,0,0,.35)}
 
 /* ---------- full-page panels slide on the sheet curve ---------- */
 html.lg .panel:not(#tools){transition:transform .5s var(--sheet),visibility .5s}
@@ -194,11 +124,58 @@ html.lg .panel:not(#tools){transition:transform .5s var(--sheet),visibility .5s}
 /* ---------- toast: a small glass capsule ---------- */
 html.lg #toast{color:var(--ink);font-weight:600;border-radius:99px}
 
-/* ---------- no backdrop-filter at all: same shapes, a solid enough fill to read ---------- */
-@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
-  html.lg{--g-tint:color-mix(in srgb,var(--surface) 94%,transparent);--g-tint-strong:var(--surface);--g-veil:var(--surface)}
-  html.lg .dock .pill.main,html.lg .cartbar{background:var(--accent)}
+/* ============================================================================================
+   THE MATERIAL — last, so it wins over the flat fills above. Every surface glass.js hands a filter
+   to (.pl-glass) gets the same tint, rim and highlight; the filter does the refraction.
+   ============================================================================================ */
+html.lg .pl-glass{
+  background:var(--g-shine),var(--g-glass);
+  border:0;
+  box-shadow:inset 0 1px 0 var(--g-hi),inset 0 -1px 0 var(--g-lo),inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow);
 }
+html.lg-svg .pl-glass{
+  -webkit-backdrop-filter:var(--pl-f) saturate(1.35);
+  backdrop-filter:var(--pl-f) saturate(1.35);
+}
+/* specular rim: a light that follows the finger. Only these two custom properties move per frame —
+   animating the filter itself would rebuild the whole graph 60 times a second. */
+html.lg-svg .pl-glass{
+  background-image:
+    radial-gradient(130% 100% at var(--pl-lx) var(--pl-ly),rgba(255,255,255,.30),rgba(255,255,255,0) 58%),
+    var(--g-shine);
+}
+@media (prefers-color-scheme:dark){html.lg:not([data-theme="light"]) .pl-glass{
+  background-image:
+    radial-gradient(130% 100% at var(--pl-lx) var(--pl-ly),rgba(255,255,255,.16),rgba(255,255,255,0) 58%),
+    var(--g-shine);
+}}
+html.lg[data-theme="dark"] .pl-glass{
+  background-image:
+    radial-gradient(130% 100% at var(--pl-lx) var(--pl-ly),rgba(255,255,255,.16),rgba(255,255,255,0) 58%),
+    var(--g-shine);
+}
+
+/* the one primary action keeps its accent through the glass — thin enough to see the page move
+   under it, solid enough to still read as the blue button it is */
+html.lg .pl-glass.pill.main{
+  background:var(--g-shine),color-mix(in srgb,var(--accent) 80%,transparent);
+  color:var(--on);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.42),inset 0 -1px 0 rgba(255,255,255,.12),inset 0 0 0 1px rgba(255,255,255,.18),
+    0 12px 26px -10px color-mix(in srgb,var(--accent) 70%,transparent),0 2px 6px rgba(20,23,28,.08);
+}
+html.lg .pl-glass.cartbar{
+  background:var(--g-shine),color-mix(in srgb,var(--accent) 80%,transparent);
+  color:var(--on);
+}
+/* a sheet carries a form: more body than the chrome, still the same material.
+   #sheet and #toast are written with ids in app.css, so these two have to name the id to win. */
+html.lg .pl-glass#sheet,html.lg .pl-glass.sheet{background:var(--g-shine),var(--g-tint-strong);border:0}
+html.lg #toast.pl-glass{background:var(--g-shine),var(--g-tint-strong);color:var(--ink);border:0}
+
+/* last resort: no SVG filter in this browser (Safari, an old Chromium). The same surfaces go solid
+   enough to read on. No blur: a 30px backdrop blur on a scrolling feed is what 5.9.5 was. */
+html.lg-fb .pl-glass{background:var(--g-shine),var(--g-tint-strong)}
+html.lg-fb .pl-glass.pill.main,html.lg-fb .pl-glass.cartbar{background:var(--accent);color:var(--on)}
 
 /* ---------- reduced motion: things still change, they just do not travel or bounce ---------- */
 @media (prefers-reduced-motion:reduce){
