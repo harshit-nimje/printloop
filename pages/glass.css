@@ -18,24 +18,24 @@ html.lg{
   --lx:-.3;--ly:-1;
   --g-sheen:.4;
   --g-shine:radial-gradient(115% 130% at calc(50% + var(--lx)*45%) calc(40% + var(--ly)*60%),rgba(255,255,255,var(--g-sheen)),rgba(255,255,255,0) 62%);
-  --g-ex:calc(var(--lx)*-1.6px);--g-ey:calc(var(--ly)*-1.6px); /* the lit edge sits on the side facing the light */
+  --g-ex:calc(var(--lx)*-2.2px);--g-ey:calc(var(--ly)*-2.2px); /* the lit edge sits on the side facing the light */
   --g-shadow:0 10px 28px -10px rgba(20,23,28,.26),0 2px 6px rgba(20,23,28,.06);
   --g-blur:blur(10px) saturate(1.5);
-  --g-edge:rgba(20,23,28,.28);--g-fringe:.55; /* the lens's thin outer outline, and how strong its colour fringe is */
+  --g-edge:rgba(20,23,28,.28); /* the lens's thin outer outline */
   --spring:cubic-bezier(.34,1.32,.5,1); /* a press releasing: a little overshoot, no wobble */
   --sheet:cubic-bezier(.32,.72,0,1);    /* the iOS sheet curve */
 }
 @media (prefers-color-scheme:dark){html.lg:not([data-theme="light"]){
   --g-tint:rgba(36,39,47,.62);--g-tint-strong:rgba(30,33,40,.8);--g-rim:rgba(255,255,255,.13);--g-hi:rgba(255,255,255,.24);
   --g-lo:rgba(255,255,255,.05);--g-hair:rgba(0,0,0,.4);--g-sheen:.12;
-  --g-shadow:0 12px 30px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3);--g-edge:rgba(0,0,0,.7);--g-fringe:.9}}
+  --g-shadow:0 12px 30px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3);--g-edge:rgba(0,0,0,.7)}}
 html.lg[data-theme="dark"]{
   --g-tint:rgba(36,39,47,.62);--g-tint-strong:rgba(30,33,40,.8);--g-rim:rgba(255,255,255,.13);--g-hi:rgba(255,255,255,.24);
   --g-lo:rgba(255,255,255,.05);--g-hair:rgba(0,0,0,.4);--g-sheen:.12;
-  --g-shadow:0 12px 30px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3);--g-edge:rgba(0,0,0,.7);--g-fringe:.9}
+  --g-shadow:0 12px 30px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3);--g-edge:rgba(0,0,0,.7)}
 
 /* the shared surface: tint + shine over a live blur, rim and highlights drawn inside so no border shifts layout */
-html.lg .navpill,html.lg .runpair,html.lg .cartbar,html.lg #toast,
+html.lg .navpill::before,html.lg .runpair,html.lg .cartbar,html.lg #toast,
 html.lg .page .top .ib,html.lg .page .top .cartb,html.lg #app>.top .ib{
   background:var(--g-shine),var(--g-tint);
   -webkit-backdrop-filter:var(--g-blur);backdrop-filter:var(--g-blur);
@@ -69,15 +69,18 @@ html.lg #pgtodo .dock{bottom:var(--navh)}
 html.lg #pgtodo .fab{bottom:calc(var(--navh) + 22px)}
 
 /* ---------- tab bar: a glass lens that slides between tabs ---------- */
-html.lg .navpill{height:62px;padding:5px}
+/* The bar's glass is drawn by ::before, not by .navpill itself: an element with backdrop-filter hides the page from anything
+   inside it, and the lens must see the live page and icons to bend them. */
+html.lg .navpill{height:62px;padding:5px;background:none;box-shadow:none}
+html.lg .navpill::before{content:"";position:absolute;inset:0;border-radius:inherit;z-index:0;pointer-events:none}
 html.lg .nb{color:color-mix(in srgb,var(--ink) 62%,transparent)}
 html.lg .nb[aria-current=page]{color:var(--accent)}
-/* The lens sits ABOVE the icons (z-index 2, taps pass through) so it has something to bend: Chromium magnifies what is under it
-   and splits the edge into colour (the #pl-lens filter in index.html); where backdrop-filter cannot take a filter, it stays
-   a clear pane with the same rim. The rainbow fringe on the edge is painted, and turns with the light. */
+/* The lens sits ABOVE the icons (z-index 2, taps pass through) and sees the live page behind the bar: Chromium bends what is
+   under it, hardest at the rim, and the rim splits into colour by itself (the #pl-lens filter in index.html). Nothing is painted
+   on for the colour. Where backdrop-filter cannot take a filter it stays a clear pane with the same bright edges. */
 html.lg .ind{z-index:2;pointer-events:none;top:5px;left:5px;height:calc(100% - 10px);
   scale:1.16 1.3;
-  background:radial-gradient(120% 140% at calc(50% + var(--lx)*40%) calc(40% + var(--ly)*60%),rgba(255,255,255,.2),rgba(255,255,255,0) 60%);
+  background:radial-gradient(120% 140% at calc(50% + var(--lx)*40%) calc(40% + var(--ly)*60%),rgba(255,255,255,.3),rgba(255,255,255,0) 60%);
   -webkit-backdrop-filter:saturate(1.25) brightness(1.05);backdrop-filter:saturate(1.25) brightness(1.05);
   box-shadow:
     inset var(--g-ex) var(--g-ey) 1px -.5px rgba(255,255,255,.95),
@@ -87,11 +90,6 @@ html.lg .ind{z-index:2;pointer-events:none;top:5px;left:5px;height:calc(100% - 1
     0 6px 14px -6px rgba(20,23,28,.4);
   transition:transform .55s var(--spring),scale .45s var(--spring),opacity .25s}
 @supports (backdrop-filter:url(#a)){html.lg .ind{-webkit-backdrop-filter:url(#pl-lens) saturate(1.25);backdrop-filter:url(#pl-lens) saturate(1.25)}}
-html.lg .ind::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:2px;pointer-events:none;
-  /* two colour glints on the left and right edges (where a lens bends most), clear along the top and bottom, rocking with the light */
-  background:conic-gradient(from calc(var(--lx)*20deg),transparent 40deg,rgba(255,60,110,.9) 72deg,rgba(255,200,40,.85) 104deg,transparent 140deg,transparent 220deg,rgba(60,215,140,.8) 252deg,rgba(50,140,255,.9) 288deg,transparent 320deg);
-  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);
-  opacity:var(--g-fringe)}
 /* a finger on a tab swells the lens, the way Apple's does */
 html.lg .navpill:has(.nb:active) .ind{scale:1.3 1.42}
 
