@@ -49,6 +49,9 @@ function toast(t) {
 // on the shop PC the sign-in screen sits over a live shop screen: always offer the way back to it
 const authShow = v => { authEl.classList.add("on"); mount(authEl, h("div", null, ...v, pcMod ? h("button", { class: "big ghost", "data-act": "shoppc", style: "margin-top:8px" }, "Back to Shop PC") : null)) };
 const googleHref = () => API + "/api/auth/google/start?return=" + encodeURIComponent(location.origin + location.pathname);
+// a #login= link only counts if this browser started a sign-in: stops a planted link logging you into someone else's account
+document.addEventListener("click", e => { if (e.target.closest?.('a[href*="/api/auth/google/start"]')) try { localStorage.setItem("pl-login-at", Date.now()) } catch (_) { } }, true);
+const loginStarted = () => { let t = 0; try { t = +localStorage.getItem("pl-login-at"); localStorage.removeItem("pl-login-at") } catch (_) { } return Date.now() - t < 15 * 60e3 };
 const AUTH_ERR = { badstate: "That sign-in link expired. Try again.", denied: "Sign-in cancelled.", domain: "Use your @student.sfit.ac.in Google account.", unverified: "Google hasn\u2019t verified that email address.", token: "Google sign-in failed. Try again.", emailtaken: "That college address is already linked to a different Google account. Ask your class admin.", nogoogle: "Google sign-in isn\u2019t set up on this deployment." };
 const authStart = (err = "") => authShow([
   h("div", { class: "av", style: "--c:var(--accent);width:56px;height:56px;font-size:24px" }, "P"),
@@ -127,6 +130,8 @@ async function finishLogin(h) {
   if (!cfg) { cfg = await run(() => api("/api/config"), 0, true); if (cfg) setLimits(cfg.limits) }
   const lc = h.get("login"), er = h.get("autherr");
   if (lc) {
+    // shortcut: iOS Home-Screen apps may come back from Google with other storage, so they skip the check; tighten if that is proven safe
+    if (!loginStarted() && !(isIOS() && isStandalone())) { authStart("Sign-in expired. Try again."); return true }
     const d = await run(() => api("/api/auth/exchange", { method: "POST", json: { code: lc } }));
     if (!d) { authStart("Sign-in expired. Try again."); return true }
     token = d.token; try { localStorage.setItem("pl-token", token) } catch (_) { }
@@ -547,12 +552,12 @@ const themeName = () => {
 themeName();
 tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tint);
 // ---------- Liquid Glass: an opt-in look, off by default ----------
-// Two halves. glass.css is the material — a tint and a 1px rim, no backdrop blur — and it costs nothing to
-// switch. The refraction is a separate engine, loaded only while the look is on: glass-gl.js (one WebGL2
-// canvas under the four floating controls) and, where WebGL2 is missing, glass.js (an SVG displacement
-// filter on the same four). If both fail the four panes keep a 6px blur and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v90";
-const GLASS_V = "?v=pl-v90";
+// Two halves. glass.css is the material (tint, rim, shape) and glass.js is the optics: one SVG displacement
+// filter PER glass element, built from that element's own size and radius and applied through
+// backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
+// backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
+const GLASS_CSS = "glass.css?v=pl-v92";
+const GLASS_V = "?v=pl-v92";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -560,16 +565,15 @@ function glassEngineUp() {
   if (glassEngine || glassBusy) return Promise.resolve(glassEngine);
   glassBusy = true;
   const take = m => { glassBusy = false; glassEngine = m || null; return glassEngine };
-  return import("./glass-gl.js" + GLASS_V)
+  return import("./glass.js" + GLASS_V)
     .then(m => m.enable().then(ok => ok ? m : Promise.reject(0)))
-    .catch(() => import("./glass.js" + GLASS_V).then(m => m.enable().then(ok => ok ? m : Promise.reject(0))))
     .catch(() => { document.documentElement.classList.add("lg-fb"); return null })
     .then(take, take);
 }
 function glassEngineDown() {
   if (glassEngine && glassEngine.disable) { try { glassEngine.disable() } catch (_) { } }
   glassEngine = null; glassBusy = false;
-  document.documentElement.classList.remove("lg-fb", "lg-gl", "lg-svg");
+  document.documentElement.classList.remove("lg-fb", "lg-svg");
 }
 // a page swap, a theme flip or a new print changes what sits behind the glass: one call, debounced by the engine
 const glassRefresh = () => { if (glassEngine && glassEngine.refresh) { try { glassEngine.refresh() } catch (_) { } } };
@@ -797,7 +801,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v90"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v92"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
