@@ -1,5 +1,5 @@
 import { startScan } from "./scan.js";
-import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind, left, stale, goneAt, pushState } from "./core.js";
+import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, unit, due, bucket, ice, kind, left, stale, goneAt, pushState } from "./core.js";
 import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 import { createWrites } from "./opt.js";
 if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
@@ -286,6 +286,8 @@ function actionV(j) {
     // carrying it means you already handed the xerox the money for your own copies: no bill, no "Received"
     if (carrying) {
       const got = Object.values(j.pays || {}).reduce((s, x) => s + ((x && x.a) || 0), 0);
+      // carrying your own print: nothing changes hands, but the xerox still wants its money, so say how much
+      if (!got && j.owner === me.id) return [h("span", { class: "status" }, `Billed Rs ${billed(j)} \u00b7 you pay the xerox`)];
       return [h("span", { class: "status" }, got ? `Collected Rs ${got} of ${cost(j)}` : `You carried this \u00b7 Rs ${cost(j)} to collect`)];
     }
     if (mine || j.wants?.[me.id]) return p
@@ -591,8 +593,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v96";
-const GLASS_V = "?v=pl-v96";
+const GLASS_CSS = "glass.css?v=pl-v97";
+const GLASS_V = "?v=pl-v97";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -836,7 +838,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v96"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v97"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -901,7 +903,12 @@ function runV() {
             : h("div", { class: "warn" }, "File expired. Ask " + nm(j.owner) + " to repost.")))),
       J.length ? null : h("div", { class: "empty", style: "padding:24px" }, "Nothing in your run.")),
     h("div", { class: "bar" },
-      h("button", { class: "big", "data-act": "share", disabled: !paper || finishing }, live ? "Show sending status" : "Send to PC"),
+      // two halves: send the files to the shop PC, or settle with the xerox in one tap
+      h("div", { class: "two" },
+        h("button", { class: "big", "data-act": "share", disabled: !paper || finishing }, live ? "Sending status" : "Send to PC"),
+        sum > 0
+          ? h("a", { class: "big ghost", href: xeroxUpi(sum), title: `Pay the xerox Rs ${sum} to ${XEROX_UPI}` }, "Pay for Xerox")
+          : h("button", { class: "big ghost", disabled: true, title: "Nothing to pay yet" }, "Pay for Xerox")),
       finishing
         ? h("div", { class: "slide busy", role: "status", "aria-live": "polite" },
             h("span", { class: "slt" }, "Finishing\u2026"),
@@ -1036,6 +1043,10 @@ pvEl.addEventListener("close", () => { pvSeq++; popLayer("pv"); if (pvLocal) { U
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const UPI_APPS = IOS ? [["GPay", "gpay://upi/pay"], ["PhonePe", "phonepe://pay"], ["Paytm", "paytmmp://pay"]] : [["UPI", "upi://pay"]];
 const upiUrl = (p, s) => `${s}?pa=${encodeURIComponent(p.upi)}&pn=${encodeURIComponent(p.who)}&am=${p.b.total}.00&cu=INR&tn=PrintLoop`;
+// The shop's own UPI id, fixed for the class. The runner fronts the whole run, so paying the xerox should be
+// one tap from the run page, not a QR code and a wait for everyone to settle first.
+const XEROX_UPI = "Q631060516@ybl";
+const xeroxUpi = am => `${IOS ? "gpay://upi/pay" : "upi://pay"}?pa=${encodeURIComponent(XEROX_UPI)}&pn=${encodeURIComponent("Xerox")}&am=${am}.00&cu=INR&tn=${encodeURIComponent("PrintLoop xerox run")}`;
 function openPay(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
   // never open checkout on your own carried job: there is nobody to pay but the xerox, and you already did
