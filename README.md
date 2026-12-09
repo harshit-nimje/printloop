@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.12.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-132%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.13.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-133%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,26 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.13.0
+
+**Hold a card and it opens a menu.** 500 ms on any print — yours or a classmate's — or a right-click on a
+desktop, and you get the card as one thing: what it asks of the shop (pages × copies = sides, ink and its rate,
+one- or two-sided, who joined for copies, the due chip, which batch can see it, the xerox bill and what you
+owe), then the two things you can do with a card whole — *Open file* and *Select*. A press that moves is a
+scroll, a press on a button is that button, and a press that ends early is a tap, so none of them open it.
+
+**The seen line left the card.** It was a row on every one of your prints, and it is a row in the menu now
+(`Views`, same sheet, same names and times). A card is one glance again.
+
+**Select, then batch.** *Select* turns the feed into a picker: a tap on a card picks it instead of doing what
+the card does, picked cards wear the accent ring, and a bar sits where the cart bar does. *Save* writes each
+picked file to the device in turn — one file per gesture is all a phone gives you, so a batch is a short queue
+with a 400 ms gap and an honest count at the end. *Run* carries the picked prints, and only the eligible ones:
+a print that is already taken cannot be carried twice, so the button says `Run (2)` when 2 of your 3 picks are
+open, and the existing pick sheet shows the cap before anything is claimed.
+
+**Version.** 5.13.0 everywhere, cache key `pl-v98`.
 
 ## What's new in 5.12.0
 
