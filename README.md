@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.11.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-129%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.11.1-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-131%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,34 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.11.1
+
+A visual and motion pass over the whole app. Five real defects, no new surfaces.
+
+**Two stylesheets defined `@keyframes fade`.** `todo.css` is loaded lazily, after `app.css`, and its version
+also *slid* the element. So once a student had opened To-Do even once, the sheet's backdrop, the preview and
+every new feed card started moving 8px while they faded — a glitch nobody could reproduce from a fresh load.
+It is `tdfade` now, and a test fails if any two stylesheets ever define the same keyframe name again.
+
+**The toast and the run pin lost their fill in 5.11.** Making them engine panes dropped them to the 16% veil,
+and unlike the sheet they have no dim behind them, so a toast over a photo was a toast nobody could read. Both
+keep the tint; the engine still bends their rim.
+
+**The glass scan was measuring the page on every mutation.** `paint()` read `getBoundingClientRect`,
+`offsetWidth` and `offsetHeight` per pane, per scan, and 5.11 put a pane on every overlay. The sizes come from
+the `ResizeObserver` now — which already knew them — and one scan serves a whole burst of mutations instead of
+one per frame.
+
+**FLIP was gliding every card during a scroll.** The feed's keyed list measured every child, twice, on every
+update. It now skips the glide while the finger is moving and on lists over 80 rows, where the measurement
+costs more frames than the animation is worth.
+
+**Small ones.** The dock and tab bar no longer ghost through an open panel (an Add a print pill showing
+through the checkout reads as a rendering bug). Dragging a sheet down drops its displacement filter for the
+duration of the drag, which is the one thing this engine cannot afford per frame on a cheap phone.
+
+**Version.** 5.11.1 everywhere, cache key `pl-v96`.
 
 ## What's new in 5.11.0
 
