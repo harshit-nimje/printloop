@@ -570,8 +570,6 @@ function boot() {
   });
 }
 
-import { watchTilt } from "./tilt.js";
-let stopTilt = null;
 export function enable() {
   if (enabled) return Promise.resolve(true);
   enabled = true;
@@ -589,7 +587,6 @@ export function enable() {
     light.y = t ? t.clientY : e.clientY;
     dirty = true;
   };
-  stopTilt = watchTilt((fx, fy) => { light.x = fx * innerWidth; light.y = fy * innerHeight; dirty = true });   // tilting the phone moves the light
   addEventListener("resize", onResize, { passive: true });
   addEventListener("hashchange", refresh);
   addEventListener("pointermove", onPointer, { passive: true });
@@ -625,7 +622,6 @@ export function disable() {
   cancelAnimationFrame(raf);
   if (ro) { try { ro.disconnect() } catch (_) { } ro = null }
   if (mo) { try { mo.disconnect() } catch (_) { } mo = null }
-  if (stopTilt) { stopTilt(); stopTilt = null }
   if (onResize) removeEventListener("resize", onResize);
   removeEventListener("hashchange", refresh);
   if (onPointer) { removeEventListener("pointermove", onPointer); removeEventListener("touchmove", onPointer) }
