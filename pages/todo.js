@@ -234,8 +234,29 @@ function toast(msg) {
   setTimeout(() => { t.classList.remove('on'); setTimeout(() => t.remove(), 400); }, 2600);
 }
 const fail = (e) => toast(e.status === 401 ? 'Sign in again to sync' : e.message === 'too-big' ? 'That file is over 10 MB' : e.message === 'too-many-files' ? 'File limit reached. Delete one first' : e.message === 'rate' ? 'That’s a lot of files posted today. Try again tomorrow' : e.message === 'full' ? 'Your To-Do is full. Delete some finished items' : 'Couldn’t save that. Check your connection');
-function put(it) { it.updated = Date.now(); q = q.then(() => BE.put(it)).catch(fail); cache(); render(); }
-function drop(id) { S.items = S.items.filter((i) => i.id !== id); q = q.then(() => BE.del(id)).catch(fail); cache(); render(); }
+// the last copy the server confirmed, per row: a refusal puts that back instead of a guess about it
+const SRV = new Map();
+const seed = (items) => { SRV.clear(); for (const it of items || []) SRV.set(it.id, JSON.stringify(it)); };
+const back = (was) => { try { return JSON.parse(was) } catch { return null } };
+// a tap moves the list, the request follows, a refusal puts the row back where it was and says why
+function put(it) {
+  it.updated = Date.now(); cache(); render();
+  const was = SRV.get(it.id);
+  q = q.then(() => BE.put(it)).then(() => SRV.set(it.id, JSON.stringify(it))).catch((e) => {
+    const old = was && back(was), i = S.items.findIndex((x) => x.id === it.id);
+    if (old) { if (i >= 0) S.items[i] = old; else S.items.unshift(old) }
+    else if (i >= 0) S.items.splice(i, 1);      // a row the server never took must not stay
+    cache(); render(); fail(e);
+  });
+}
+function drop(id) {
+  const i = S.items.findIndex((x) => x.id === id), was = S.items[i];
+  S.items = S.items.filter((x) => x.id !== id); cache(); render();
+  q = q.then(() => BE.del(id)).then(() => SRV.delete(id)).catch((e) => {
+    if (was) S.items.splice(Math.min(i, S.items.length), 0, was);   // back in its old place, not at the top
+    cache(); render(); fail(e);
+  });
+}
 const mk = (kind, p = {}) => ({ id: uid(), kind, title: '', body: '', due: null, done: 0, meta: {}, created: Date.now(), updated: Date.now(), ...p });
 
 // ── sheets, fields ───────────────────────────────────────────────────────────────────────────────────────────
@@ -502,7 +523,10 @@ function drawFiles() {
       mode ? null : h('button', { class: 'ibtn del', 'aria-label': 'Delete file', onclick: async () => {
         // a Drive file goes to the Drive bin too when Drive is connected; otherwise it only leaves this list
         if (inDrive(f) && GD.ready()) try { await GD.del(f.ref); } catch (er) { return toast(er.message); }
-        S.files = S.files.filter((x) => x.id !== f.id); cache(); render(); try { await BE.rmFile(f.id); } catch (er) { fail(er); } } }, ic('trash', 18)),
+        const at = S.files.findIndex((x) => x.id === f.id);
+        S.files = S.files.filter((x) => x.id !== f.id); cache(); render();
+        // the row leaves the list on the tap and comes back in its old place if the server refuses
+        try { await BE.rmFile(f.id) } catch (er) { S.files.splice(Math.min(at < 0 ? S.files.length : at, S.files.length), 0, f); cache(); render(); fail(er) } } }, ic('trash', 18)),
     ].filter(Boolean));   // replaceChildren() stringifies a null into "null": drop the gaps
   });
   drawTaskBar();
@@ -661,12 +685,15 @@ function bulkDelete() {
     h('p', { style: 'margin:0 0 14px;color:var(--mut)' }, 'They leave your room. Anything in your own Drive goes to the Drive bin as well.'),
     h('button', { class: 'btn', style: 'background:var(--urgent);color:#fff', onclick: async () => {
       sh.close();
+      const ids = new Set(fs.map((f) => f.id));
+      S.files = S.files.filter((x) => !ids.has(x.id)); cache(); toggleSel(false); render();   // gone on the tap
+      const left = [];
       for (const f of fs) {
         if (inDrive(f) && GD.ready()) try { await GD.del(f.ref) } catch (e) { }
-        S.files = S.files.filter((x) => x.id !== f.id);
-        try { await BE.rmFile(f.id) } catch (e) { }
+        try { await BE.rmFile(f.id) } catch (e) { left.push(f) }
       }
-      cache(); toggleSel(false); render(); toast('Deleted');
+      if (left.length) { S.files = [...left, ...S.files]; cache(); render(); return toast(`Couldn’t delete ${left.length}`) }
+      toast('Deleted');
     } }, 'Delete'),
     h('button', { class: 'btn ghost', style: 'margin-top:8px', onclick: () => sh.close() }, 'Keep them'));
 }
@@ -808,7 +835,7 @@ export async function show(tab, who = '') {
   }
   if (tab) S.tab = tab;
   render();
-  try { const d = await BE.load(); if (who !== UID) return; S.items = d.items; S.files = d.files; S.lim = d.lim || S.lim; S.group = d.group !== false; cache(); }
+  try { const d = await BE.load(); if (who !== UID) return; S.items = d.items; S.files = d.files; S.lim = d.lim || S.lim; S.group = d.group !== false; seed(S.items); cache(); }
   catch (e) { if (!S.ready) toast(e.status === 401 ? 'Sign in to open your room' : 'Offline. Showing what\u2019s saved on this device'); }
   S.ready = true; render(); tick();
 }
