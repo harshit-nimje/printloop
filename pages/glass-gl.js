@@ -36,13 +36,16 @@ const MAX_PIXELS = 26e6;
 
 // Surfaces that live under the canvas (z-index 2+). Sheets are dialogs in the top layer, above the
 // canvas, so they stay on CSS tint — the canvas can never paint over one.
+/* The controls themselves, never the containers that hold them. ".dock" used to be in this list,
+   which painted one rounded slab across the whole bar — the giant off-centre button — and on the
+   To-Do page matched a full-bleed gradient wrapper instead of the composer. */
 const PANE_SELECTORS = [
-  ".dock",
   ".dock .runpair",
   ".dock .pill.main",
+  "#pgtodo .dock-in",
   ".navpill",
   ".cartbar",
-  '#app>.top [data-act="theme"]',
+  '.top [data-act="theme"]',
   ".page .top .ib",
   ".page .top .cartb"
 ];
@@ -61,6 +64,9 @@ precision highp float;
 precision highp sampler2DArray;
 
 uniform sampler2DArray uBg, uBlur;
+uniform sampler2D uUi, uUiBlur;      // the app itself, flat: the backdrop for panes the feed is not under
+uniform vec2  uAppOrigin, uAppSize;  // canvas px
+uniform float uUiMode;               // 1.0 = sample the app, 0.0 = sample the scroller
 uniform vec2  uTexSize;      // snapshot px (w, h)
 uniform float uTileH;        // snapshot px per texture-array layer
 uniform vec2  uFeedOrigin;   // canvas px, top-left of the scroller's viewport
@@ -95,9 +101,18 @@ vec3 uvAt(vec2 dPx){
 }
 
 vec3 sampleBg(vec2 dPx, float soft){
-  vec3 uv = uvAt(dPx);
-  vec3 sharp = texture(uBg,   vec3(uv.xy, uv.z)).rgb;
-  vec3 blur  = texture(uBlur, vec3(uv.xy, uv.z)).rgb;
+  vec3 sharp, blur;
+  if (uUiMode > 0.5){
+    vec2 f = vec2(gl_FragCoord.x, uCanvasH - gl_FragCoord.y);
+    vec2 uv = clamp((f + dPx - uAppOrigin) / uAppSize, vec2(0.0006), vec2(0.9994));
+    uv.y = 1.0 - uv.y;
+    sharp = texture(uUi, uv).rgb;
+    blur  = texture(uUiBlur, uv).rgb;
+  } else {
+    vec3 uv = uvAt(dPx);
+    sharp = texture(uBg,   vec3(uv.xy, uv.z)).rgb;
+    blur  = texture(uBlur, vec3(uv.xy, uv.z)).rgb;
+  }
   return mix(sharp, blur, soft);
 }
 
@@ -150,7 +165,7 @@ void main(){
   float spec = pow(max(dot(n2, -L), 0.0), 12.0) * fres;
   col += fres * 0.28 + spec * 0.85;
 
-  col = mix(col, uFlat, uFlatMix);                     // panes over flat chrome
+  col = mix(col, uFlat, uFlatMix);                     // kept at 0: every pane has a real backdrop now
   col += (hash(frag) - 0.5) / 255.0;                   // dither: kills 8-bit banding
   o = vec4(col * mask, mask);                          // premultiplied, matching the context
 }`;
@@ -265,9 +280,47 @@ let tex = { w: 0, h: 0, scale: 1, layers: 0, tileH: TILE_H };
 let sharpCv = null, blurCv = null, sharpCtx = null;
 let light = { x: 0, y: 0 };
 let frameTimes = [], lowDpr = false;
-let snapBusy = false, snapAgain = false;
+let snapBusy = false, snapAgain = false, moving = 0;
+let uiTex = null, uiBlurTex = null, uiCv = null, uiReady = false, uiBusy = false;
+let bgRgb = [15, 17, 21];
+let appBox = { x: 0, y: 0, w: 1, h: 1 };
+let feedBox = { x: 0, y: 0, w: 0, h: 0 };
+const radCache = new WeakMap();
 
 const cfg = { ior: 1.46, disp: 0.30, thick: 20, bevel: 12, frost: 0.55, core: 0.9, sign: 1 };
+
+function readPageBg() {
+  const m = getComputedStyle(document.body).backgroundColor.match(/\d+(\.\d+)?/g);
+  if (m && m.length >= 3) bgRgb = [Number(m[0]), Number(m[1]), Number(m[2])];
+  return bgRgb;
+}
+
+/* 1x1 of the page colour. A pane is never black and never blank: before the first shot lands it
+   reads as frosted page, which is what the surface would look like with no glass on it at all. */
+function flatTex() {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE,
+    new Uint8Array([bgRgb[0], bgRgb[1], bgRgb[2], 255]));
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+
+function upload2D(cv) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  return t;
+}
 
 function compile(type, src) {
   const s = gl.createShader(type);
@@ -304,17 +357,22 @@ function initGL() {
 
   const names = ["uBg", "uBlur", "uTexSize", "uTileH", "uFeedOrigin", "uDpr", "uScroll", "uTexScale",
     "uRectC", "uRectH", "uRadius", "uBevel", "uThick", "uIOR", "uDisp", "uFrost", "uSign", "uCore",
-    "uLight", "uFlat", "uFlatMix", "uCanvasH"];
+    "uLight", "uFlat", "uFlatMix", "uCanvasH", "uUi", "uUiBlur", "uAppOrigin", "uAppSize", "uUiMode"];
   U = {};
   names.forEach(n => { U[n] = gl.getUniformLocation(prog, n) });
   gl.uniform1i(U.uBg, 0);
   gl.uniform1i(U.uBlur, 1);
+  gl.uniform1i(U.uUi, 2);
+  gl.uniform1i(U.uUiBlur, 3);
 
   canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); lost = true });
   canvas.addEventListener("webglcontextrestored", () => { lost = false; ready = false; boot() });
 
   document.body.appendChild(canvas);
   sizeCanvas();
+  readPageBg();
+  uiTex = flatTex();
+  uiBlurTex = flatTex();
 }
 
 function sizeCanvas() {
@@ -416,9 +474,51 @@ function snapshot() {
   });
 }
 
+/* The app itself, viewport sized: the backdrop for every pane the feed is not under — the header
+   discs, the To-Do composer, the dock on a page whose body ends above it. The panes are hidden
+   inside the clone, otherwise each surface would sample a picture of itself. */
+function snapshotUi() {
+  if (uiBusy) return Promise.resolve(false);
+  const app = document.querySelector("#app");
+  if (!app) return Promise.resolve(false);
+  const r = app.getBoundingClientRect();
+  const w = Math.round(r.width), h = Math.round(r.height);
+  if (w < 2 || h < 2) return Promise.resolve(false);
+  uiBusy = true;
+  const tw = Math.min(4096, Math.round(w * dpr)), th = Math.min(4096, Math.round(h * dpr));
+
+  const clone = app.cloneNode(true);
+  clone.removeAttribute("id");
+  inlineTree(clone, app);
+  try {
+    clone.querySelectorAll(PANE_SELECTORS.join(",")).forEach(n => { n.style.visibility = "hidden" });
+  } catch (_) { }
+  clone.style.height = h + "px";
+  clone.style.maxHeight = "none";
+
+  return toImage(clone, w, h).then(img => {
+    if (!uiCv) uiCv = document.createElement("canvas");
+    uiCv.width = tw; uiCv.height = th;
+    const c = uiCv.getContext("2d");
+    c.fillStyle = "rgb(" + bgRgb[0] + "," + bgRgb[1] + "," + bgRgb[2] + ")";
+    c.fillRect(0, 0, tw, th);
+    c.drawImage(img, 0, 0, tw, th);
+    const soft = kawase(uiCv, tw, th);
+    if (uiTex) gl.deleteTexture(uiTex);
+    if (uiBlurTex) gl.deleteTexture(uiBlurTex);
+    uiTex = upload2D(uiCv);
+    uiBlurTex = upload2D(soft);
+    uiReady = true;
+    uiBusy = false;
+    dirty = true;
+    return true;
+  }).catch(e => { uiBusy = false; lastError = e; return false });
+}
+
 /* ------------------------------------------------------------------ the panes */
 
 function measure() {
+  if (!scroller || !scroller.isConnected) scroller = findScroller();
   const live = [];
   for (let i = 0; i < PANE_SELECTORS.length && live.length < MAX_PANES; i++) {
     let nodes;
@@ -428,11 +528,27 @@ function measure() {
       if (live.some(p => p.el === el)) continue;
       const r = el.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) continue;
-      const rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
-      live.push({ el, r, radius: Math.min(rad, r.height / 2) });
+      const key = Math.round(r.width) + "x" + Math.round(r.height);
+      let c = radCache.get(el);
+      if (!c || c.key !== key) {           // the only style read left, and only on a size change
+        c = { key, rad: parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0 };
+        radCache.set(el, c);
+      }
+      live.push({ el, r, radius: Math.min(c.rad, r.height / 2) });
     }
   }
   panes = live;
+
+  // the two boxes the shader needs, cached here so the frame path never touches layout
+  const app = document.querySelector("#app");
+  if (app) {
+    const a = app.getBoundingClientRect();
+    appBox = { x: a.left * dpr, y: a.top * dpr, w: Math.max(1, a.width * dpr), h: Math.max(1, a.height * dpr) };
+  }
+  if (scroller) {
+    const f = scroller.getBoundingClientRect();
+    feedBox = { x: f.left, y: f.top, w: f.width, h: f.height };
+  }
 }
 
 /* True when a pane's rect moved since the last frame. Measured every frame on purpose: a page
@@ -453,7 +569,7 @@ function panesMoved() {
 /* ------------------------------------------------------------------- drawing */
 
 function draw() {
-  if (!ready || lost) return;
+  if (lost) return;
   if (!panes.length) { gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); return }
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(0, 0, 0, 0);
@@ -461,16 +577,18 @@ function draw() {
   gl.enable(gl.SCISSOR_TEST);
 
   const ch = canvas.height;
-  const fRect = scroller ? scroller.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
-  const bg = getComputedStyle(document.body).backgroundColor.match(/\d+(\.\d+)?/g) || [15, 17, 21];
-  const flat = [Number(bg[0]) / 255, Number(bg[1]) / 255, Number(bg[2]) / 255];
+  const flat = [bgRgb[0] / 255, bgRgb[1] / 255, bgRgb[2] / 255];
 
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, bgTex);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, blurTex);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, uiTex);
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, uiBlurTex);
+  gl.uniform2f(U.uAppOrigin, appBox.x, appBox.y);
+  gl.uniform2f(U.uAppSize, appBox.w, appBox.h);
 
   gl.uniform2f(U.uTexSize, tex.w, tex.h);
   gl.uniform1f(U.uTileH, tex.tileH);
-  gl.uniform2f(U.uFeedOrigin, fRect.left * dpr, fRect.top * dpr);
+  gl.uniform2f(U.uFeedOrigin, feedBox.x * dpr, feedBox.y * dpr);
   gl.uniform1f(U.uDpr, dpr);
   gl.uniform1f(U.uScroll, scroller ? scroller.scrollTop : 0);
   gl.uniform1f(U.uTexScale, tex.scale);
@@ -493,10 +611,13 @@ function draw() {
     gl.uniform2f(U.uRectH, w / 2, h / 2);
     gl.uniform1f(U.uRadius, Math.min(p.radius * dpr, Math.min(w, h) / 2));
     gl.uniform1f(U.uBevel, Math.min(cfg.bevel * dpr, Math.min(w, h) * 0.25));
-    // the moon button floats on the header, which is a solid: refracting a flat colour is a no-op,
-    // so it samples that colour instead of the feed's texture
-    const overFeed = r.top + r.height > fRect.top && r.top < fRect.top + fRect.height;
-    gl.uniform1f(U.uFlatMix, overFeed ? 0 : 1);
+    // Which backdrop this pane sits on. Under the scroller's viewport: the scrolling content, whose
+    // offset is a uniform. Anywhere else — the header, a composer below the body — the app snapshot,
+    // because sampling the feed there would be sampling a region that is not on screen at all.
+    const overFeed = ready && scroller &&
+      r.top + r.height > feedBox.y && r.top < feedBox.y + feedBox.h &&
+      r.left + r.width > feedBox.x && r.left < feedBox.x + feedBox.w;
+    gl.uniform1f(U.uUiMode, overFeed ? 0 : 1);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   gl.disable(gl.SCISSOR_TEST);
@@ -506,17 +627,22 @@ function loop() {
   raf = requestAnimationFrame(loop);
   if (!ready || lost) return;
 
-  // a page swap replaces the scroller: rebind and clear in the same frame, so nothing of the last
-  // page stays painted over the new one
-  const sc = findScroller();
-  if (sc !== scroller) { scroller = sc; hardRefresh(); return }
+  // a page swap replaces the scroller. Checked by identity, not by re-querying the DOM every frame:
+  // that querySelector plus a rect read was one of the things making the whole UI jitter.
+  if (!scroller || !scroller.isConnected) { scroller = findScroller(); hardRefresh(); return }
 
-  if ((++tick & 31) === 0) measure();
+  tick++;
+  if ((tick & 31) === 0) measure();
 
   const scroll = scroller ? scroller.scrollTop : 0;
-  const moved = panesMoved();
+  // Reading every pane's rect every frame is a layout read every frame. Only do it while something
+  // can actually be moving — a transition, an animation, a mutation, a scroll — and sample it
+  // sparsely when nothing is. That is the difference between following a transition exactly and
+  // making the whole screen jitter.
+  const probe = performance.now() < moving || (tick & 7) === 0;
+  const moved = probe ? panesMoved() : false;
   if (moved) measure();
-  if (scroll !== lastScroll) { lastScroll = scroll; dirty = true }
+  if (scroll !== lastScroll) { lastScroll = scroll; dirty = true; noteMoving() }
   if (!dirty && !moved) return;
   dirty = false;
 
@@ -620,8 +746,20 @@ function clearCanvas() {
 function hardRefresh() {
   ready = false;
   clearCanvas();
-  scheduleSnapshot(true);
+  readPageBg();
+  scroller = findScroller();
+  measure();
+  // the chrome first, so the panes have a real backdrop immediately; then both again once the page
+  // transition has finished, because a shot taken mid-animation is a picture of the last page
+  snapshotUi();
+  clearTimeout(hardT);
+  hardT = setTimeout(() => { scheduleSnapshot(true); snapshotUi(); }, 340);
 }
+let hardT = 0;
+
+/* Anything that can move a pane between two frames. A transition is the obvious one: a page slides
+   for 260ms and its buttons slide with it. */
+function noteMoving() { moving = performance.now() + 420; }
 
 function scheduleSnapshot(hard) {
   if (hard) ready = false;
@@ -634,14 +772,19 @@ function runSnapshot() {
   moTimer = 0;
   if (!enabled) return;
   if (snapBusy) { snapAgain = true; return }
+  // Re-resolve here, not only when the old node leaves the DOM: a page switch sets the old scroller
+  // to display:none but keeps it connected, so "isConnected" is not the question — "is it on screen"
+  // is. Holding the old one is what painted the last page's feed inside the tab bar.
+  const sc = findScroller();
+  if (sc !== scroller) { scroller = sc; measure() }
   snapBusy = true;
   // never re-shoot while the finger is moving: the uniform handles scroll, the texture does not need it
   const scrolling = scroller && Math.abs(scroller.scrollTop - lastScroll) > 2;
   const wait = scrolling ? 140 : 0;
   setTimeout(() => {
-    snapshot().then(() => {
+    snapshot().then(ok => {
       snapBusy = false;
-      ready = true;
+      ready = !!ok;                      // a failed shot must not leave the old texture live
       lastScroll = scroller ? scroller.scrollTop : 0;
       measure();
       dirty = true;
@@ -688,6 +831,10 @@ export function enable() {
   addEventListener("pointermove", onPointer, { passive: true });
   addEventListener("touchmove", onPointer, { passive: true });
   addEventListener("hashchange", hardRefresh);
+  addEventListener("transitionrun", noteMoving, true);
+  addEventListener("transitionend", noteMoving, true);
+  addEventListener("animationstart", noteMoving, true);
+  addEventListener("animationend", noteMoving, true);
 
   ro = new ResizeObserver(() => scheduleSnapshot(false));
   if (scroller) ro.observe(scroller);
@@ -695,6 +842,7 @@ export function enable() {
   // the page element swaps on navigation and the feed mutates constantly; both mean the picture we
   // hold is out of date
   mo = new MutationObserver(list => {
+    noteMoving();
     for (let i = 0; i < list.length && i < 8; i++) {
       const n = list[i];
       if (n.type === "attributes") {
@@ -726,14 +874,21 @@ export function disable() {
   if (ro) { try { ro.disconnect() } catch (_) { } ro = null }
   if (mo) { try { mo.disconnect() } catch (_) { } mo = null }
   if (moTimer) { clearTimeout(moTimer); moTimer = 0 }
+  if (hardT) { clearTimeout(hardT); hardT = 0 }
   if (onResize) removeEventListener("resize", onResize);
   if (onPointer) { removeEventListener("pointermove", onPointer); removeEventListener("touchmove", onPointer) }
   removeEventListener("hashchange", hardRefresh);
+  removeEventListener("transitionrun", noteMoving, true);
+  removeEventListener("transitionend", noteMoving, true);
+  removeEventListener("animationstart", noteMoving, true);
+  removeEventListener("animationend", noteMoving, true);
   document.documentElement.classList.remove("lg-gl");
   if (canvas && canvas.parentNode) canvas.parentNode.removeChild(canvas);
   if (gl && bgTex) gl.deleteTexture(bgTex);
   if (gl && blurTex) gl.deleteTexture(blurTex);
-  bgTex = blurTex = null; canvas = null; gl = null; prog = null;
+  if (gl && uiTex) gl.deleteTexture(uiTex);
+  if (gl && uiBlurTex) gl.deleteTexture(uiBlurTex);
+  bgTex = blurTex = uiTex = uiBlurTex = null; uiReady = false; uiBusy = false; canvas = null; gl = null; prog = null;
   panes = []; sharpCv = blurCv = null; snapBusy = false; snapAgain = false;
 }
 

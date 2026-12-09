@@ -64,9 +64,9 @@ html.lg .me .card{background:color-mix(in srgb,var(--mine) 72%,transparent)}
 /* ---------- the four engine panes ----------
    The canvas paints UNDER the dock (z-index 1 vs 2), so these surfaces drop their own fill and keep only
    the rim: what shows through is refracted page, not a coloured rectangle. */
-html.lg-gl .dock,html.lg-gl .runpair,html.lg-gl .dock .pill.main,html.lg-gl #app>.top [data-act="theme"],
-html.lg-gl .navpill,html.lg-gl .cartbar,
-html.lg-svg .dock,html.lg-svg .runpair,html.lg-svg .dock .pill.main,html.lg-svg #app>.top [data-act="theme"]{
+html.lg-gl .runpair,html.lg-gl .dock .pill.main,html.lg-gl #app>.top [data-act="theme"],
+html.lg-gl .navpill,html.lg-gl .cartbar,html.lg-gl #pgtodo .dock-in,
+html.lg-svg .runpair,html.lg-svg .dock .pill.main,html.lg-svg #app>.top [data-act="theme"]{
   background:var(--g-veil);
   border:0;
   box-shadow:inset 0 1px 0 var(--g-hi),inset 0 -1px 0 var(--g-lo),inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow);
@@ -79,7 +79,10 @@ html.lg-gl .dock .pill.main,html.lg-gl .cartbar,html.lg-svg .dock .pill.main{
 }
 /* the tab bar and the cart bar are panes too: they keep the rim and drop the flat fill, so the
    refraction runs edge to edge instead of stopping at the dock */
-html.lg-gl .navpill,html.lg-gl .cartbar{border:0}
+html.lg-gl .navpill,html.lg-gl .cartbar,html.lg-gl #pgtodo .dock-in{border:0}
+/* the dock is a container, not a surface: Run and Add a print are the buttons, and painting a slab
+   behind them is what made one huge off-centre button out of two */
+html.lg .dock,html.lg #pgtodo .dock{background:none;box-shadow:none;border:0}
 /* the header paints under the canvas too: lift the whole bar so the moon button's icon lands on top */
 html.lg-gl .top,html.lg-svg .top{position:relative;z-index:2}
 
