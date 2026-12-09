@@ -411,10 +411,13 @@ function measure() {
 /* ------------------------------------------------------------------- drawing */
 
 function draw() {
-  if (!ready || lost || !panes.length) return;
+  if (!ready || lost) return;
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(0, 0, 0, 0);
   gl.clear(gl.COLOR_BUFFER_BIT);
+  // a page with no glass controls (Share, Tools, To-Do) must leave the canvas EMPTY: returning before the clear kept
+  // the last page's panes on screen as ghost blobs
+  if (!panes.length) return;
   gl.enable(gl.SCISSOR_TEST);
 
   const ch = canvas.height;

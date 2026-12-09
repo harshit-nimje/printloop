@@ -545,14 +545,14 @@ const themeName = () => {
   if (b) b.setAttribute("aria-label", dark ? "Light theme" : "Dark theme");
 };
 themeName();
-tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tint);
+tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { tint(); glassRefresh() });   // the glass snapshot holds the old colours
 // ---------- Liquid Glass: an opt-in look, off by default ----------
 // Two halves. glass.css is the material — a tint and a 1px rim, no backdrop blur — and it costs nothing to
 // switch. The refraction is a separate engine, loaded only while the look is on: glass-gl.js (one WebGL2
 // canvas under the four floating controls) and, where WebGL2 is missing, glass.js (an SVG displacement
 // filter on the same four). If both fail the four panes keep a 6px blur and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v90";
-const GLASS_V = "?v=pl-v90";
+const GLASS_CSS = "glass.css?v=pl-v91";
+const GLASS_V = "?v=pl-v91";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -797,7 +797,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v90"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v91"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;

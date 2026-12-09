@@ -14,7 +14,7 @@
 /* ---------- the material ---------- */
 html.lg{
   --g-tint:rgba(255,255,255,.62);        /* solid-ish surfaces: cards, the sheet's body */
-  --g-tint-strong:rgba(255,255,255,.86); /* sheets: more body, text sits on them */
+  --g-tint-strong:rgba(255,255,255,.965); /* sheets: nearly solid, no blur here, so anything less lets the page text behind ghost through */
   --g-veil:rgba(255,255,255,.16);        /* the wash over an engine pane, so text keeps its contrast */
   --g-rim:rgba(255,255,255,.62);         /* the thin edge light catches */
   --g-hi:rgba(255,255,255,.9);           /* specular line along the top edge */
@@ -28,12 +28,12 @@ html.lg{
   --sheet:cubic-bezier(.32,.72,0,1);     /* the iOS sheet curve */
 }
 @media (prefers-color-scheme:dark){html.lg:not([data-theme="light"]){
-  --g-tint:rgba(36,39,47,.62);--g-tint-strong:rgba(30,33,40,.9);--g-veil:rgba(255,255,255,.06);
+  --g-tint:rgba(36,39,47,.62);--g-tint-strong:rgba(30,33,40,.97);--g-veil:rgba(255,255,255,.06);
   --g-rim:rgba(255,255,255,.13);--g-hi:rgba(255,255,255,.24);
   --g-lo:rgba(255,255,255,.05);--g-hair:rgba(0,0,0,.4);--g-shine:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,0) 46%);
   --g-shadow:0 12px 30px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3);--g-lens:rgba(255,255,255,.14)}}
 html.lg[data-theme="dark"]{
-  --g-tint:rgba(36,39,47,.62);--g-tint-strong:rgba(30,33,40,.9);--g-veil:rgba(255,255,255,.06);
+  --g-tint:rgba(36,39,47,.62);--g-tint-strong:rgba(30,33,40,.97);--g-veil:rgba(255,255,255,.06);
   --g-rim:rgba(255,255,255,.13);--g-hi:rgba(255,255,255,.24);
   --g-lo:rgba(255,255,255,.05);--g-hair:rgba(0,0,0,.4);--g-shine:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,0) 46%);
   --g-shadow:0 12px 30px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3);--g-lens:rgba(255,255,255,.14)}
@@ -45,6 +45,9 @@ html.lg .page .top .ib,html.lg .page .top .cartb,html.lg #app>.top .ib{
   border:0;
   box-shadow:inset 0 1px 0 var(--g-hi),inset 0 -1px 0 var(--g-lo),inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow);
 }
+/* the tab bar and toasts carry labels over a scrolling page with no blur behind them, so they need body: at the shared tint the
+   file names underneath read straight through "Shop" and "Tools" */
+html.lg .navpill,html.lg #toast{background:var(--g-shine),color-mix(in srgb,var(--surface) 92%,transparent)}
 /* the one action that matters most on each screen keeps the accent, thinned so it reads as glass */
 html.lg .dock .pill.main,html.lg .cartbar{
   background:var(--g-shine),color-mix(in srgb,var(--accent) 78%,transparent);
@@ -63,8 +66,8 @@ html.lg .me .card{background:color-mix(in srgb,var(--mine) 72%,transparent)}
 /* ---------- the four engine panes ----------
    The canvas paints UNDER the dock (z-index 1 vs 2), so these surfaces drop their own fill and keep only
    the rim: what shows through is refracted page, not a coloured rectangle. */
-html.lg-gl .dock,html.lg-gl .runpair,html.lg-gl .dock .pill.main,html.lg-gl #app>.top [data-act="theme"],
-html.lg-svg .dock,html.lg-svg .runpair,html.lg-svg .dock .pill.main,html.lg-svg #app>.top [data-act="theme"]{
+html.lg-gl #app>.dock,html.lg-gl .runpair,html.lg-gl .dock .pill.main,html.lg-gl #app>.top [data-act="theme"],
+html.lg-svg #app>.dock,html.lg-svg .runpair,html.lg-svg .dock .pill.main,html.lg-svg #app>.top [data-act="theme"]{
   background:var(--g-veil);
   border:0;
   box-shadow:inset 0 1px 0 var(--g-hi),inset 0 -1px 0 var(--g-lo),inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow);
@@ -103,7 +106,7 @@ html.lg[data-theme="dark"] .pl-glass{
 
 /* last resort: neither engine came up (old Chromium, a lost context, a blocked snapshot). One 6px blur on
    the four panes only — the single place in this file allowed past 2px, and it never touches a card. */
-html.lg-fb .dock,html.lg-fb .runpair,html.lg-fb .dock .pill.main,html.lg-fb #app>.top [data-act="theme"]{
+html.lg-fb #app>.dock,html.lg-fb .runpair,html.lg-fb .dock .pill.main,html.lg-fb #app>.top [data-act="theme"]{
   -webkit-backdrop-filter:blur(6px) saturate(1.4);
   backdrop-filter:blur(6px) saturate(1.4);
 }
@@ -176,7 +179,7 @@ html.lg[data-theme="dark"] .scard{box-shadow:inset 0 1px 0 rgba(255,255,255,.06)
 html.lg #sheet{
   inset:auto 8px calc(8px + env(safe-area-inset-bottom,0px)) 8px;width:auto;max-width:504px;
   border:0;border-radius:30px;padding-bottom:16px;   /* the sheet already floats above the home bar: no second inset inside */
-  background:var(--g-shine),var(--g-tint-strong);
+  background:var(--g-shine),var(--surface);   /* solid: any see-through shows the page text behind the form as ghost words */
   box-shadow:inset 0 1px 0 var(--g-hi),inset 0 0 0 1px var(--g-rim),0 24px 60px -20px rgba(0,0,0,.45);
 }
 html.lg #sheet[open]{animation:lgsheet .5s var(--sheet)}
@@ -185,7 +188,7 @@ html.lg #sheet.closing{animation:none;transform:translateY(calc(100% + 24px));op
 html.lg #sheet::backdrop{background:rgba(10,12,16,.28);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);animation:fade .3s}
 @keyframes lgsheet{from{transform:translateY(40px) scale(.97);opacity:0}to{transform:none;opacity:1}}
 /* the To-Do page's own sheets wear the same material */
-html.lg #pgtodo .sheet{background:var(--g-shine),var(--g-tint-strong);
+html.lg #pgtodo .sheet{background:var(--g-shine),var(--surface);
   box-shadow:inset 0 1px 0 var(--g-hi),inset 0 0 0 1px var(--g-rim),0 -12px 40px -16px rgba(0,0,0,.35)}
 
 /* ---------- full-page panels slide on the sheet curve ---------- */
