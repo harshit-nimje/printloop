@@ -1,5 +1,5 @@
 // App shell cached, network preferred for pages. API calls (other origin) are never cached.
-const C = "pl-v94";
+const C = "pl-v90";
 const S = ["./", "index.html", "app.css", "fonts/instrument-sans-latin.woff2", "app.js", "ui.js", "core.js", "tools.js", "shop.js", "scan.js", "qr.js", "store.js", "preview.js", "demo.js", "config.js", "todo.js", "todo.css", "glass.css", "glass.js", "glass-gl.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => e.waitUntil(

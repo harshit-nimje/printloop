@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.9.9-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.9.6-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-116%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,36 +21,6 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
-
-## What's new in 5.9.9
-
-**The canvas engine, rebuilt.** 5.9.7 and 5.9.8 moved the glass onto the elements with
-`backdrop-filter`; both are reverted. `backdrop-filter` only ever hands a filter the backdrop
-*inside the element's own rect*, so a surface can never pull in what sits outside its own box —
-the bend is capped no matter how the map is tuned, and a tint strong enough to keep a label
-readable is a tint strong enough to hide the refraction. That is a dead end, not a setting.
-
-So the canvas is back, with the three things that were actually wrong with it fixed:
-
-**The panes were windows.** A 16% veil let the feed read through: card text sat under the word
-"Run" and Add a print went tan over a warm card. A surface is a material now — the core shows a
-deeply diffused backdrop (dual-Kawase, three levels down to an eighth), the rim shows a sharp one,
-and the two are mixed over a 12px bevel. The blur is what makes a label win, not a coat of white.
-
-**The bevel ate the whole button.** At 26px on a 60px pill there was no core left, so everything
-was sharp and text fought the label. 12px, capped at a quarter of the height: a bend band at the
-edge, a quiet middle for the label, and the spectral fringe gets a sharp edge to split on.
-
-**The panes did not follow their buttons.** Rects were measured on resize only, so a page
-transition left a mask behind at the old position. Every pane is measured inside the same rAF that
-draws now, and on a page change the canvas is cleared the same frame — nothing of the last page is
-painted over the new one. Scroll is a uniform, never a re-snapshot.
-
-The tab bar and the cart bar are panes too, not just the dock, so the refraction runs across every
-floating surface. The dock keeps its tray, the pills sit on it, and each is drawn once.
-
-**Version.** 5.9.9 in `package.json`, `package-lock.json`, the worker's `VER` and the badge; cache
-key and asset queries move to `pl-v94`.
 
 ## What's new in 5.9.6
 
