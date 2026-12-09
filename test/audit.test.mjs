@@ -133,6 +133,30 @@ test("every module the page imports is in the app shell", () => {
   assert.deepEqual(imports.filter(f => !shell.includes(f)), [], "imported but not in the app shell");
 });
 
+test("the card menu: long press opens it, and the seen line left the card", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js");
+  // the gesture: a hold, a desktop right-click, and both cancel on a move so a scroll is never a menu
+  assert.match(app, /feedEl\.addEventListener\("pointerdown"/, "no long press on the feed");
+  assert.match(app, /setTimeout\(\(\) => \{ const id = lpId; lpCancel\(\); if \(id\)/, "the hold never fires");
+  assert.match(app, /feedEl\.addEventListener\("pointermove"[\s\S]{0,200}lpCancel\(\)/, "a scroll would open the menu");
+  assert.match(app, /feedEl\.addEventListener\("contextmenu"/, "no right-click path on desktop");
+  assert.match(app, /function menuSheet\(id\)/, "no menu");
+  // the seen line moved into the menu: the card must not render it any more
+  assert.ok(!/seenV\(j\)/.test(app), "the card still renders the seen line");
+  assert.match(app, /function seenLine\(j\)/, "the seen summary is gone too");
+  assert.match(app, /"data-act": "seen"[^\n]*EYE/, "the menu has no Views row");
+  // the requirements block
+  for (const k of ["Pages", "Ink", "Sides", "Due", "Visible to"]) assert.ok(app.includes(`line("${k}"`), `the menu has no ${k} row`);
+  // selection: the bar, and only open prints can go on a run
+  const html = read("pages/index.html");
+  assert.match(html, /id="selbar"[^>]*hidden/, "no selection bar");
+  for (const a of ["selx", "seldl", "selrun"]) assert.ok(html.includes(`data-act="${a}"`), `the bar has no ${a}`);
+  assert.match(app, /const selOpen = \(\) => \[\.\.\.sel\]\.filter\(id => jobs\.find\(j => j\.id === id\)\?\.status === "open"\)/, "the run button would carry non-open prints");
+  // and it wears the glass material like every other floating bar
+  assert.match(read("pages/glass.css"), /html\.lg \.navpill,html\.lg \.cartbar,html\.lg #selbar/, "#selbar is not glass");
+});
+
 test("no two stylesheets define the same keyframe name", () => {
   // todo.css is loaded lazily, AFTER app.css. A second @keyframes fade there silently replaced app.css's
   // opacity-only one with a version that also slides, so the sheet's backdrop and every new feed card started

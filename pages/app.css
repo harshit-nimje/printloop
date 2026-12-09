@@ -319,6 +319,19 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .dock{border-top:0;padding-top:8px;padding-bottom:11px}
 /* the cart bar: above the dock, only on the shop page, only while the cart has something */
 .cartbar{position:absolute;left:16px;right:16px;bottom:calc(var(--navh) + 6px);margin:0 auto;width:max-content;max-width:calc(100% - 32px);z-index:3;display:flex;align-items:center;gap:14px;padding:6px 6px 6px 16px;border-radius:99px;background:var(--accent);color:var(--on);box-shadow:0 8px 22px color-mix(in srgb,var(--accent) 35%,transparent);text-align:left;animation:cardIn .2s var(--ease)}
+/* the selection bar: same place and shape as the cart bar, because both are "a thing is in flight" */
+#selbar{position:absolute;left:16px;right:16px;bottom:calc(var(--navh) + 6px);margin:0 auto;width:max-content;max-width:calc(100% - 32px);z-index:3;display:flex;align-items:center;gap:6px;padding:6px 6px 6px 8px;border-radius:99px;background:var(--surface);border:1px solid var(--line);box-shadow:0 8px 22px rgba(20,23,28,.16);animation:cardIn .2s var(--ease)}
+#selbar[hidden]{display:none}
+#selbar .seln{font-size:13px;font-weight:600;padding:0 8px;white-space:nowrap;font-variant-numeric:tabular-nums}
+#selbar .act{height:36px}
+.line1.sel .card{outline:2px solid var(--accent);outline-offset:2px}
+.line1.sel .card .file .ib{opacity:.5}
+/* the requirements block in the long-press menu: a list, not a paragraph */
+.mgrid{display:flex;flex-direction:column;gap:1px;margin-top:12px;border-radius:14px;overflow:hidden;background:var(--chip)}
+.mrow{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:10px 12px;background:var(--surface);font-size:14px}
+.mrow>span{color:var(--muted);flex:none}
+.mrow>b{font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.mnote{margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--chip);font-size:14px;white-space:pre-wrap;word-break:break-word}
 .cbcol{display:flex;align-items:baseline;gap:8px;min-width:0}
 .cbn{font-size:12px;opacity:.8;line-height:1.2}
 .cbt{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2}
