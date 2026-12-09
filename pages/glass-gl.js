@@ -1,36 +1,52 @@
-/* PrintLoop · Liquid Glass — WebGL2 layer (the primary engine, 5.9.6).
+/* PrintLoop · Liquid Glass — WebGL2 engine, second build (5.9.9).
    ---------------------------------------------------------------------------------------------
-   One fixed, full-viewport canvas sits under the floating controls and refracts the page behind
-   them. The real buttons stay in the DOM and keep their taps: the canvas is pointer-events:none
-   and paints below the dock (z-index 1 vs 2), so every label and icon lands on top of the glass.
+   One fixed, full-viewport canvas under the floating controls. The real buttons keep their taps and
+   their labels sit on top; the canvas paints what is behind them.
 
-   The four rules that keep it from being choppy, blocky or jittery:
-   1. The background is ONE snapshot of the scrolling container, taken once and on change — never
-      per frame. Scroll is a uniform. Each rAF reads scroller.scrollTop and compares; unchanged and
-      nothing dirty means no draw at all, so an idle screen costs zero GPU.
-   2. Blur is precomputed per snapshot with a dual-Kawase down/up chain (4 passes) into a second
-      texture. A Gaussian per frame, or raw high-LOD mips, both show up as banding and boxes.
-   3. Dispersion is a 7-tap spectral loop in the shader, one IOR per tap. Three taps ghost into
-      coloured bands.
-   4. Edge bending is a rounded-rect SDF with a convex bevel profile: normal from the SDF gradient,
-      GLSL refract() with a real IOR, offset = refracted.xy / -refracted.z * thickness. The centre
-      is flat, so the centre is untouched.
-   Any failure — no WebGL2, no snapshot, context lost and not restored — hands over to glass.js
-   (the SVG engine), which hands over to plain CSS tint + rim. Nothing throws at the user. */
+   What went wrong in the first build, and what each fix is:
 
-const DPR_MAX = 2;          // quality ceiling; drops to 1.5 if frames run long
+   1. THE PANES WERE WINDOWS. A 16% veil let the feed read through, so card text sat under the word
+      "Run" and the accent button went tan over a warm card. A surface is a MATERIAL now: the core
+      shows a deeply diffused backdrop, the rim shows a sharp one, and the two are mixed by distance
+      from the edge. The blur is what makes a label win — not a coat of white, which is what turned
+      the per-element build cloudy.
+
+   2. THE DISPERSION HAD NOWHERE TO SHOW. Blurring everything killed the fringe. Sharp sampling is
+      kept in the rim band, where the bevel actually bends light, so the spectral taps have edges to
+      split.
+
+   3. THE PANES DID NOT TRACK THEIR BUTTONS. Rects were measured on resize only, so a page transition
+      left a mask behind at the old position. Every pane is now measured inside the same rAF that
+      draws — six getBoundingClientRect calls, no forced layout — and the mask follows the button
+      wherever it goes, mid-transition included.
+
+   4. A PAGE SWITCH LEFT A PICTURE OF THE LAST PAGE. A snapshot is of one scroll container. On a page
+      change the canvas is cleared the same frame, nothing paints until the new snapshot lands, and
+      the new one is taken after the transition settles. Scroll is a uniform, never a re-snapshot.
+
+   The optics, unchanged and correct: rounded-rect SDF, convex bevel, normal from the SDF gradient,
+   GLSL refract() with a real IOR, offset = refracted.xy / -refracted.z * thickness, seven spectral
+   taps normalised against a weight curve, Fresnel rim, pointer specular, dither, fwidth() AA. */
+
+const DPR_MAX = 2;
 const DPR_MIN = 1.5;
-const TILE_H = 4096;        // a taller snapshot is split into texture-array layers of this height
+const TILE_H = 4096;
 const MAX_LAYERS = 6;
-const MAX_PIXELS = 26e6;    // guard: 26 MP is ~104 MB of RGBA at rest; past this we scale down
+const MAX_PIXELS = 26e6;
 
-// The only four surfaces that get the engine. Everything else is CSS tint + rim (glass.css).
+// Surfaces that live under the canvas (z-index 2+). Sheets are dialogs in the top layer, above the
+// canvas, so they stay on CSS tint — the canvas can never paint over one.
 const PANE_SELECTORS = [
-  ".dock",                  // the bottom dock
-  ".dock .runpair",         // the Run pill
-  ".dock .pill.main",       // "Add a print"
-  '.top [data-act="theme"]' // the header moon button
+  ".dock",
+  ".dock .runpair",
+  ".dock .pill.main",
+  ".navpill",
+  ".cartbar",
+  '#app>.top [data-act="theme"]',
+  ".page .top .ib",
+  ".page .top .cartb"
 ];
+const MAX_PANES = 8;
 
 /* ------------------------------------------------------------------ shaders */
 
@@ -42,7 +58,7 @@ void main(){
 
 const FRAG = `#version 300 es
 precision highp float;
-precision highp sampler2DArray;   // ES 3.00 wants the precision stated for array samplers too
+precision highp sampler2DArray;
 
 uniform sampler2DArray uBg, uBlur;
 uniform vec2  uTexSize;      // snapshot px (w, h)
@@ -52,7 +68,7 @@ uniform float uDpr;
 uniform float uScroll;       // CSS px
 uniform float uTexScale;     // snapshot px per CSS px
 uniform vec2  uRectC, uRectH;// glass centre, half-size (canvas px)
-uniform float uRadius, uBevel, uThick, uIOR, uDisp, uFrost, uSign;
+uniform float uRadius, uBevel, uThick, uIOR, uDisp, uFrost, uSign, uCore;
 uniform vec2  uLight;        // canvas px, GL orientation
 uniform float uCanvasH;      // canvas px
 uniform vec3  uFlat;         // colour behind a pane that sits on flat chrome
@@ -66,20 +82,23 @@ float sdRR(vec2 p, vec2 b, float r){
 float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 
 /* gl_FragCoord.y counts from the bottom of the framebuffer and every DOM rectangle counts from the
-   top, so the flip belongs here, once, on the fragment — not on the texture. Getting this wrong is
-   the classic mirrored glass: content upside down and the rim reading inside-out. */
-vec3 sampleBg(vec2 dPx){
+   top, so the flip belongs here, once, on the fragment — not on the texture. */
+vec3 uvAt(vec2 dPx){
   vec2 f = vec2(gl_FragCoord.x, uCanvasH - gl_FragCoord.y);
   vec2 css = (f + dPx - uFeedOrigin) / uDpr + vec2(0.0, uScroll);
   vec2 sp  = css * uTexScale;
-  sp.y = clamp(sp.y, 0.0, uTexSize.y - 1.0);          // never read past the painted content
+  sp.y = clamp(sp.y, 0.0, uTexSize.y - 1.0);
   sp.x = clamp(sp.x, 0.0, uTexSize.x - 1.0);
   float ly = clamp(floor(sp.y / uTileH), 0.0, 15.0);
   float inY = sp.y - ly * uTileH;
-  vec2 uv = clamp(vec2(sp.x / uTexSize.x, inY / uTileH), vec2(0.0006), vec2(0.9994));
-  vec3 sharp = texture(uBg,   vec3(uv, ly)).rgb;
-  vec3 soft  = texture(uBlur, vec3(uv, ly)).rgb;
-  return mix(mix(sharp, soft, uFrost), uFlat, uFlatMix);
+  return vec3(clamp(vec2(sp.x / uTexSize.x, inY / uTileH), vec2(0.0006), vec2(0.9994)), ly);
+}
+
+vec3 sampleBg(vec2 dPx, float soft){
+  vec3 uv = uvAt(dPx);
+  vec3 sharp = texture(uBg,   vec3(uv.xy, uv.z)).rgb;
+  vec3 blur  = texture(uBlur, vec3(uv.xy, uv.z)).rgb;
+  return mix(sharp, blur, soft);
 }
 
 void main(){
@@ -90,11 +109,14 @@ void main(){
   float mask = 1.0 - smoothstep(-aa, aa, sd);
   if (mask < 0.001) { o = vec4(0.0); return; }
 
-  // SDF gradient = outward normal of the rounded rect
+  // outward normal of the rounded rect
   vec2 e = vec2(1.0, 0.0);
   vec2 n2 = normalize(vec2(
     sdRR(p + e.xy, uRectH, uRadius) - sdRR(p - e.xy, uRectH, uRadius),
     sdRR(p + e.yx, uRectH, uRadius) - sdRR(p - e.yx, uRectH, uRadius)) + 1e-5);
+
+  // 1 at the rim, 0 once we are uBevel inside: the lens lives in this band
+  float rim = 1.0 - smoothstep(0.0, uBevel, -sd);
 
   // convex bevel: the surface tilts hard at the rim and is flat in the middle
   float t = clamp(-sd / uBevel, 0.0, 1.0);
@@ -102,7 +124,8 @@ void main(){
   float slope = min(x / sqrt(max(1.0 - x * x, 0.04)), 3.0) * step(0.001, x);
   vec3 N = normalize(vec3(n2 * slope, 1.0));
 
-  // 7 taps, each a slightly different IOR, weighted along a spectrum curve and normalised
+  // seven taps, each a slightly different IOR, weighted along a spectrum curve and normalised.
+  // Sampled SHARP: a fringe only exists where there is an edge to split.
   vec3 acc = vec3(0.0), wsum = vec3(0.0);
   for (int i = 0; i < 7; i++){
     float k = float(i) / 6.0;
@@ -110,25 +133,29 @@ void main(){
     vec3 r = refract(vec3(0.0, 0.0, -1.0), N, 1.0 / ior);
     vec2 off = uSign * r.xy / max(-r.z, 0.2) * uThick;
     vec3 w = vec3(1.0 - k, 1.0 - abs(2.0 * k - 1.0), k);
-    acc += sampleBg(vec2(off.x, -off.y)) * w;   // the lookup is top-down, the normal is GL-up
+    acc += sampleBg(vec2(off.x, -off.y), 0.0) * w;   // lookup is top-down, the normal is GL-up
     wsum += w;
   }
-  vec3 col = acc / wsum;
+  vec3 lens = acc / wsum;
+
+  // the body of the surface: deeply diffused, which is what keeps a label readable
+  vec3 body = sampleBg(vec2(0.0), 1.0);
+
+  // rim shows the lens, core shows the body, the blend happens over the bevel
+  vec3 col = mix(body, lens, rim);
 
   // Fresnel rim plus a specular that follows the pointer / finger
   float fres = pow(1.0 - clamp(N.z, 0.0, 1.0), 2.5);
   vec2 L = normalize(uLight - frag);
   float spec = pow(max(dot(n2, -L), 0.0), 12.0) * fres;
-  col += fres * 0.30 + spec * 0.85;
+  col += fres * 0.28 + spec * 0.85;
 
-  col += (hash(frag) - 0.5) / 255.0;   // dither: kills the banding a smooth gradient shows on 8-bit
-  o = vec4(col * mask, mask);          // premultiplied, matching the context's premultipliedAlpha
+  col = mix(col, uFlat, uFlatMix);                     // panes over flat chrome
+  col += (hash(frag) - 0.5) / 255.0;                   // dither: kills 8-bit banding
+  o = vec4(col * mask, mask);                          // premultiplied, matching the context
 }`;
 
-/* ------------------------------------------------------- snapshot rasteriser
-   html-to-image style: clone, inline the computed styles we need, embed the font once, wrap in an
-   SVG foreignObject and let the browser draw it. Not html2canvas: no re-implementation of layout,
-   so what comes out is what the phone actually rendered. */
+/* ------------------------------------------------------- snapshot rasteriser */
 
 const STYLE_PROPS = [
   "position", "left", "top", "right", "bottom", "width", "height", "minWidth", "minHeight",
@@ -170,9 +197,8 @@ function inline(el, src) {
   let css = "";
   for (let i = 0; i < STYLE_PROPS.length; i++) {
     const k = STYLE_PROPS[i];
-    let v = cs.getPropertyValue(k.replace(/[A-Z]/g, c => "-" + c.toLowerCase()));
+    const v = cs.getPropertyValue(k.replace(/[A-Z]/g, c => "-" + c.toLowerCase()));
     if (!v || v === "none" || v === "normal" || v === "auto") continue;
-    if (k === "backgroundImage" && v === "none") continue;
     css += k.replace(/[A-Z]/g, c => "-" + c.toLowerCase()) + ":" + v + ";";
   }
   // never bake a blur into the snapshot: the snapshot is what the glass refracts
@@ -211,40 +237,37 @@ function toImage(node, w, h) {
   });
 }
 
-/* dual-Kawase: two downs (1/2, 1/4) then two ups back to full. Four passes, done once per snapshot.
-   Bilinear at a quarter size is smooth; a 3×3 box kernel at full size is what makes glass look
-   like frosted plastic on a cheap panel. */
+/* Dual-Kawase, six passes: down to an eighth and back. Three levels, because the body of the glass
+   has to lose the text behind it — a quarter-size blur leaves it legible and it fights the label. */
 function kawase(src, w, h) {
-  const mk = (ww, hh) => { const c = document.createElement("canvas"); c.width = ww; c.height = hh; return c };
-  const half = mk(Math.max(1, w >> 1), Math.max(1, h >> 1));
-  const quart = mk(Math.max(1, w >> 2), Math.max(1, h >> 2));
-  const hc = half.getContext("2d"), qc = quart.getContext("2d");
-  hc.imageSmoothingEnabled = qc.imageSmoothingEnabled = true;
-  hc.imageSmoothingQuality = qc.imageSmoothingQuality = "high";
-  hc.drawImage(src, 0, 0, half.width, half.height);
-  qc.drawImage(half, 0, 0, quart.width, quart.height);
-  // up one: the quarter buffer is stretched back to half, then half to full — both bilinear
-  const mid = mk(half.width, half.height), mc = mid.getContext("2d");
-  mc.imageSmoothingEnabled = true; mc.imageSmoothingQuality = "high";
-  mc.drawImage(quart, 0, 0, mid.width, mid.height);
-  const back = mk(w, h), bc = back.getContext("2d");
-  bc.imageSmoothingEnabled = true; bc.imageSmoothingQuality = "high";
-  bc.drawImage(mid, 0, 0, w, h);
-  return back;
+  const mk = (ww, hh) => { const c = document.createElement("canvas"); c.width = Math.max(1, ww | 0); c.height = Math.max(1, hh | 0); return c };
+  const ctxOf = c => { const x = c.getContext("2d"); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = "high"; return x };
+  const a = mk(w >> 1, h >> 1), b = mk(w >> 2, h >> 2), c3 = mk(w >> 3, h >> 3);
+  const ac = ctxOf(a), bc = ctxOf(b), cc = ctxOf(c3);
+  ac.drawImage(src, 0, 0, a.width, a.height);
+  bc.drawImage(a, 0, 0, b.width, b.height);
+  cc.drawImage(b, 0, 0, c3.width, c3.height);
+  const u2 = mk(w >> 2, h >> 2), u1 = mk(w >> 1, h >> 1), out = mk(w, h);
+  const u2c = ctxOf(u2), u1c = ctxOf(u1), oc = ctxOf(out);
+  u2c.drawImage(c3, 0, 0, u2.width, u2.height);
+  u1c.drawImage(u2, 0, 0, u1.width, u1.height);
+  oc.drawImage(u1, 0, 0, w, h);
+  return out;
 }
 
 /* --------------------------------------------------------------- GL plumbing */
 
 let gl = null, canvas = null, prog = null, U = {}, bgTex = null, blurTex = null;
-let lastError = null;   // why the engine handed over, if it did: app.js keeps quiet, this is for a debugger
+let lastError = null;
 let ready = false, lost = false, enabled = false, dpr = 1;
-let scroller = null, panes = [], raf = 0, lastScroll = -1, dirty = true;
-let tex = { w: 0, h: 0, scale: 1, layers: 0 };
+let scroller = null, panes = [], raf = 0, lastScroll = -1, dirty = true, tick = 0;
+let tex = { w: 0, h: 0, scale: 1, layers: 0, tileH: TILE_H };
 let sharpCv = null, blurCv = null, sharpCtx = null;
 let light = { x: 0, y: 0 };
 let frameTimes = [], lowDpr = false;
+let snapBusy = false, snapAgain = false;
 
-const cfg = { ior: 1.46, disp: 0.22, thick: 13, bevel: 26, frost: 0.55, sign: 1 };
+const cfg = { ior: 1.46, disp: 0.30, thick: 20, bevel: 12, frost: 0.55, core: 0.9, sign: 1 };
 
 function compile(type, src) {
   const s = gl.createShader(type);
@@ -280,7 +303,7 @@ function initGL() {
   gl.disable(gl.BLEND);
 
   const names = ["uBg", "uBlur", "uTexSize", "uTileH", "uFeedOrigin", "uDpr", "uScroll", "uTexScale",
-    "uRectC", "uRectH", "uRadius", "uBevel", "uThick", "uIOR", "uDisp", "uFrost", "uSign",
+    "uRectC", "uRectH", "uRadius", "uBevel", "uThick", "uIOR", "uDisp", "uFrost", "uSign", "uCore",
     "uLight", "uFlat", "uFlatMix", "uCanvasH"];
   U = {};
   names.forEach(n => { U[n] = gl.getUniformLocation(prog, n) });
@@ -326,14 +349,13 @@ function uploadLayer(t, layer, source, yOff, hPx) {
 }
 
 function uploadAll() {
-  const layers = tex.layers;
   if (bgTex) gl.deleteTexture(bgTex);
   if (blurTex) gl.deleteTexture(blurTex);
-  bgTex = makeTex(layers);
-  blurTex = makeTex(layers);
-  for (let i = 0; i < layers; i++) {
+  bgTex = makeTex(tex.layers);
+  blurTex = makeTex(tex.layers);
+  for (let i = 0; i < tex.layers; i++) {
     const y0 = i * tex.tileH;
-    uploadLayer(bgTex, i, sharpCv, y0, tex.tileH);   // every tile is full: the canvas is padded
+    uploadLayer(bgTex, i, sharpCv, y0, tex.tileH);
     uploadLayer(blurTex, i, blurCv, y0, tex.tileH);
   }
   gl.bindTexture(gl.TEXTURE_2D_ARRAY, bgTex); gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
@@ -344,9 +366,12 @@ function uploadAll() {
 
 function findScroller() {
   const feed = document.querySelector("#feed");
-  if (feed && feed.offsetParent !== null) return feed;
-  const bodies = document.querySelectorAll(".pg .pgbody");
-  for (let i = 0; i < bodies.length; i++) if (bodies[i].offsetParent !== null) return bodies[i];
+  if (feed && feed.getBoundingClientRect().height > 2) return feed;
+  const bodies = document.querySelectorAll(".pg .pgbody, .profbody");
+  for (let i = 0; i < bodies.length; i++) {
+    const r = bodies[i].getBoundingClientRect();
+    if (r.height > 2 && r.width > 2) return bodies[i];
+  }
   return null;
 }
 
@@ -394,24 +419,42 @@ function snapshot() {
 /* ------------------------------------------------------------------ the panes */
 
 function measure() {
-  panes = [];
-  for (let i = 0; i < PANE_SELECTORS.length && panes.length < 4; i++) {
-    const el = document.querySelector(PANE_SELECTORS[i]);
-    if (!el || el.offsetParent === null) continue;
-    const r = el.getBoundingClientRect();
-    if (r.width < 2 || r.height < 2) continue;
-    if (panes.some(p => p.el === el)) continue;
-    const cs = getComputedStyle(el);
-    const rad = parseFloat(cs.borderTopLeftRadius) || 0;
-    panes.push({ el, r, radius: Math.min(rad, r.height / 2) });
+  const live = [];
+  for (let i = 0; i < PANE_SELECTORS.length && live.length < MAX_PANES; i++) {
+    let nodes;
+    try { nodes = document.querySelectorAll(PANE_SELECTORS[i]) } catch (_) { continue }
+    for (let n = 0; n < nodes.length && live.length < MAX_PANES; n++) {
+      const el = nodes[n];
+      if (live.some(p => p.el === el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      const rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+      live.push({ el, r, radius: Math.min(rad, r.height / 2) });
+    }
   }
-  dirty = true;
+  panes = live;
+}
+
+/* True when a pane's rect moved since the last frame. Measured every frame on purpose: a page
+   transition animates a transform, which fires no scroll and no resize, and a mask left behind at
+   the old position is exactly the remnant this build exists to remove. */
+function panesMoved() {
+  if (!panes.length) return true;
+  for (let i = 0; i < panes.length; i++) {
+    const p = panes[i];
+    if (!p.el.isConnected) return true;
+    const r = p.el.getBoundingClientRect();
+    if (Math.abs(r.top - p.r.top) > 0.5 || Math.abs(r.left - p.r.left) > 0.5 ||
+        Math.abs(r.width - p.r.width) > 0.5 || Math.abs(r.height - p.r.height) > 0.5) return true;
+  }
+  return false;
 }
 
 /* ------------------------------------------------------------------- drawing */
 
 function draw() {
-  if (!ready || lost || !panes.length) return;
+  if (!ready || lost) return;
+  if (!panes.length) { gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); return }
   gl.viewport(0, 0, canvas.width, canvas.height);
   gl.clearColor(0, 0, 0, 0);
   gl.clear(gl.COLOR_BUFFER_BIT);
@@ -435,6 +478,7 @@ function draw() {
   gl.uniform1f(U.uDisp, cfg.disp);
   gl.uniform1f(U.uThick, cfg.thick * dpr);
   gl.uniform1f(U.uFrost, cfg.frost);
+  gl.uniform1f(U.uCore, cfg.core);
   gl.uniform1f(U.uSign, cfg.sign);
   gl.uniform2f(U.uLight, light.x * dpr, ch - light.y * dpr);
   gl.uniform1f(U.uCanvasH, ch);
@@ -448,7 +492,7 @@ function draw() {
     gl.uniform2f(U.uRectC, x + w / 2, ch - (y + h / 2));
     gl.uniform2f(U.uRectH, w / 2, h / 2);
     gl.uniform1f(U.uRadius, Math.min(p.radius * dpr, Math.min(w, h) / 2));
-    gl.uniform1f(U.uBevel, Math.min(cfg.bevel * dpr, Math.min(w, h) * 0.45));
+    gl.uniform1f(U.uBevel, Math.min(cfg.bevel * dpr, Math.min(w, h) * 0.25));
     // the moon button floats on the header, which is a solid: refracting a flat colour is a no-op,
     // so it samples that colour instead of the feed's texture
     const overFeed = r.top + r.height > fRect.top && r.top < fRect.top + fRect.height;
@@ -461,27 +505,35 @@ function draw() {
 function loop() {
   raf = requestAnimationFrame(loop);
   if (!ready || lost) return;
-  // a page swap replaces the scroller: re-bind instead of refracting a node that is gone
-  if ((++tick & 63) === 0 && (!scroller || !scroller.isConnected)) refresh();
-  const sc = scroller ? scroller.scrollTop : 0;
-  if (sc !== lastScroll) { lastScroll = sc; dirty = true }
-  if (!dirty) return;
+
+  // a page swap replaces the scroller: rebind and clear in the same frame, so nothing of the last
+  // page stays painted over the new one
+  const sc = findScroller();
+  if (sc !== scroller) { scroller = sc; hardRefresh(); return }
+
+  if ((++tick & 31) === 0) measure();
+
+  const scroll = scroller ? scroller.scrollTop : 0;
+  const moved = panesMoved();
+  if (moved) measure();
+  if (scroll !== lastScroll) { lastScroll = scroll; dirty = true }
+  if (!dirty && !moved) return;
   dirty = false;
+
   const t0 = performance.now();
   draw();
-  // perf budget: a mid-range Android has to hold 60. If frames run long for a while, drop DPR once.
   frameTimes.push(performance.now() - t0);
   if (frameTimes.length > 40) {
     const avg = frameTimes.reduce((a, b) => a + b, 0) / frameTimes.length;
     frameTimes = [];
-    if (!lowDpr && avg > 9) { lowDpr = true; sizeCanvas(); snapshot().catch(() => { }); }
+    if (!lowDpr && avg > 9) { lowDpr = true; sizeCanvas(); hardRefresh() }
   }
 }
 
 /* --------------------------------------------------------- dynamic content
    A progress bar moves every few seconds. Re-snapshotting the whole feed for that is what makes
-   glass feel like it stutters: the fix is to rasterise only the node that changed and patch the
-   region with texSubImage2D, at most ten times a second. */
+   glass stutter: rasterise only the node that changed and patch the region with texSubImage2D, at
+   most ten times a second. */
 
 const patchQueue = new Set();
 let patchTimer = 0;
@@ -491,7 +543,7 @@ function markDirty(el) {
   if (!card || !scroller || !scroller.contains(card)) return;
   patchQueue.add(card);
   if (patchTimer) return;
-  patchTimer = setTimeout(flushPatches, 100);   // 10 Hz
+  patchTimer = setTimeout(flushPatches, 100);
 }
 
 function flushPatches() {
@@ -503,6 +555,7 @@ function flushPatches() {
 }
 
 function patchNode(el) {
+  if (!sharpCtx || !tex.scale) return;
   const r = el.getBoundingClientRect(), fr = scroller.getBoundingClientRect();
   const cx = r.left - fr.left + scroller.scrollLeft;
   const cy = r.top - fr.top + scroller.scrollTop;
@@ -515,15 +568,13 @@ function patchNode(el) {
     const pw = Math.round(r.width * s), ph = Math.round(r.height * s);
     sharpCtx.clearRect(px, py, pw, ph);
     sharpCtx.drawImage(img, px, py, pw, ph);
-    // re-blur a padded rect so the frosted texture keeps up with the sharp one
     const pad = Math.round(24 * s);
     const bx = Math.max(0, px - pad), by = Math.max(0, py - pad);
     const bw = Math.min(tex.w - bx, pw + pad * 2), bh = Math.min(tex.h - by, ph + pad * 2);
     if (bw > 0 && bh > 0) {
       const sub = document.createElement("canvas");
       sub.width = bw; sub.height = bh;
-      const sc2 = sub.getContext("2d");
-      sc2.drawImage(sharpCv, bx, by, bw, bh, 0, 0, bw, bh);
+      sub.getContext("2d").drawImage(sharpCv, bx, by, bw, bh, 0, 0, bw, bh);
       const soft = kawase(sub, bw, bh);
       const bctx = blurCv.getContext("2d");
       bctx.clearRect(bx, by, bw, bh);
@@ -556,10 +607,55 @@ function uploadRegion(px, py, pw, ph, isBlur) {
 
 /* ------------------------------------------------------------------ lifecycle */
 
-let ro = null, mo = null, onResize = null, onPointer = null, tick = 0;
+let ro = null, mo = null, onResize = null, onPointer = null, moTimer = 0, pageObserver = null;
+
+function clearCanvas() {
+  if (!gl) return;
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+}
+
+/* hard = the picture we have is of a page that is gone. Blank immediately, then re-shoot. */
+function hardRefresh() {
+  ready = false;
+  clearCanvas();
+  scheduleSnapshot(true);
+}
+
+function scheduleSnapshot(hard) {
+  if (hard) ready = false;
+  if (snapBusy) { snapAgain = true; return }
+  if (moTimer) clearTimeout(moTimer);
+  moTimer = setTimeout(runSnapshot, hard ? 0 : 120);
+}
+
+function runSnapshot() {
+  moTimer = 0;
+  if (!enabled) return;
+  if (snapBusy) { snapAgain = true; return }
+  snapBusy = true;
+  // never re-shoot while the finger is moving: the uniform handles scroll, the texture does not need it
+  const scrolling = scroller && Math.abs(scroller.scrollTop - lastScroll) > 2;
+  const wait = scrolling ? 140 : 0;
+  setTimeout(() => {
+    snapshot().then(() => {
+      snapBusy = false;
+      ready = true;
+      lastScroll = scroller ? scroller.scrollTop : 0;
+      measure();
+      dirty = true;
+      if (snapAgain) { snapAgain = false; scheduleSnapshot(false) }
+    }).catch(e => {
+      lastError = e;
+      snapBusy = false;
+      if (snapAgain) { snapAgain = false; scheduleSnapshot(false) }
+    });
+  }, wait);
+}
 
 function boot() {
-  if (!enabled) return;
+  if (!enabled) return Promise.resolve(true);
   scroller = findScroller();
   measure();
   return snapshot().then(ok => {
@@ -567,6 +663,7 @@ function boot() {
     ready = true;
     lastScroll = scroller ? scroller.scrollTop : 0;
     dirty = true;
+    return true;
   });
 }
 
@@ -580,7 +677,7 @@ export function enable() {
     enabled = false;
     return Promise.resolve(false);
   }
-  onResize = () => { sizeCanvas(); measure(); snapshot().catch(() => { }) };
+  onResize = () => { sizeCanvas(); hardRefresh() };
   onPointer = e => {
     const t = e.touches && e.touches[0];
     light.x = t ? t.clientX : e.clientX;
@@ -588,24 +685,30 @@ export function enable() {
     dirty = true;
   };
   addEventListener("resize", onResize, { passive: true });
-  addEventListener("hashchange", refresh);
   addEventListener("pointermove", onPointer, { passive: true });
   addEventListener("touchmove", onPointer, { passive: true });
+  addEventListener("hashchange", hardRefresh);
 
-  ro = new ResizeObserver(() => { measure(); snapshot().catch(() => { }) });
+  ro = new ResizeObserver(() => scheduleSnapshot(false));
   if (scroller) ro.observe(scroller);
 
+  // the page element swaps on navigation and the feed mutates constantly; both mean the picture we
+  // hold is out of date
   mo = new MutationObserver(list => {
     for (let i = 0; i < list.length && i < 8; i++) {
       const n = list[i];
-      if (n.type === "attributes") markDirty(n.target);
-      else if (n.type === "characterData") markDirty(n.target.parentElement);
+      if (n.type === "attributes") {
+        if (n.target.id === "app" || n.attributeName === "data-page" || n.attributeName === "data-theme") hardRefresh();
+        else markDirty(n.target);
+      } else if (n.type === "characterData") markDirty(n.target.parentElement);
       else n.addedNodes.forEach(x => x.nodeType === 1 && markDirty(x));
     }
   });
 
   return boot().then(() => {
-    if (mo && scroller) mo.observe(scroller, { subtree: true, childList: true, attributes: true, characterData: true, attributeFilter: ["class", "style", "data-p"] });
+    if (mo) {
+      mo.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true, attributeFilter: ["class", "style", "data-page", "data-theme"] });
+    }
     document.documentElement.classList.add("lg-gl");
     raf = requestAnimationFrame(loop);
     return true;
@@ -622,32 +725,26 @@ export function disable() {
   cancelAnimationFrame(raf);
   if (ro) { try { ro.disconnect() } catch (_) { } ro = null }
   if (mo) { try { mo.disconnect() } catch (_) { } mo = null }
+  if (moTimer) { clearTimeout(moTimer); moTimer = 0 }
   if (onResize) removeEventListener("resize", onResize);
-  removeEventListener("hashchange", refresh);
   if (onPointer) { removeEventListener("pointermove", onPointer); removeEventListener("touchmove", onPointer) }
+  removeEventListener("hashchange", hardRefresh);
   document.documentElement.classList.remove("lg-gl");
   if (canvas && canvas.parentNode) canvas.parentNode.removeChild(canvas);
   if (gl && bgTex) gl.deleteTexture(bgTex);
   if (gl && blurTex) gl.deleteTexture(blurTex);
   bgTex = blurTex = null; canvas = null; gl = null; prog = null;
-  panes = []; sharpCv = blurCv = null;
+  panes = []; sharpCv = blurCv = null; snapBusy = false; snapAgain = false;
 }
 
-/* Re-snapshot on demand: after a page switch, a new print, a theme flip. Debounced by the caller. */
-export function refresh() {
-  if (!enabled) return;
-  scroller = findScroller();
-  measure();
-  if (ro && scroller) { try { ro.disconnect(); ro.observe(scroller) } catch (_) { } }
-  snapshot().then(() => { dirty = true }).catch(() => { });
-}
+export function refresh() { if (enabled) hardRefresh() }
 
 export const isOn = () => enabled;
 export const error = () => lastError;
-export const SHADERS = { vert: VERT, frag: FRAG };   // the test harness compiles these verbatim
+export const SHADERS = { vert: VERT, frag: FRAG };
 export const state = () => ({
   tex, dpr, scroll: scroller ? scroller.scrollTop : 0,
   origin: scroller ? scroller.getBoundingClientRect() : null,
   canvas: canvas ? [canvas.width, canvas.height] : null,
-  panes: panes.map(p => ({ r: { t: p.r.top, l: p.r.left, w: p.r.width, h: p.r.height } }))
+  panes: panes.map(p => ({ t: p.r.top, l: p.r.left, w: p.r.width, h: p.r.height }))
 });

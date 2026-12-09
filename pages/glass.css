@@ -15,7 +15,8 @@
 html.lg{
   --g-tint:rgba(255,255,255,.62);        /* solid-ish surfaces: cards, the sheet's body */
   --g-tint-strong:rgba(255,255,255,.86); /* sheets: more body, text sits on them */
-  --g-veil:rgba(255,255,255,.16);        /* the wash over an engine pane, so text keeps its contrast */
+  --g-veil:rgba(255,255,255,.12);        /* the wash over an engine pane. Light on purpose: the canvas
+                                            already diffuses the core, so a heavy tint is just milk */
   --g-rim:rgba(255,255,255,.62);         /* the thin edge light catches */
   --g-hi:rgba(255,255,255,.9);           /* specular line along the top edge */
   --g-lo:rgba(255,255,255,.22);          /* the softer return light along the bottom */
@@ -64,17 +65,21 @@ html.lg .me .card{background:color-mix(in srgb,var(--mine) 72%,transparent)}
    The canvas paints UNDER the dock (z-index 1 vs 2), so these surfaces drop their own fill and keep only
    the rim: what shows through is refracted page, not a coloured rectangle. */
 html.lg-gl .dock,html.lg-gl .runpair,html.lg-gl .dock .pill.main,html.lg-gl #app>.top [data-act="theme"],
+html.lg-gl .navpill,html.lg-gl .cartbar,
 html.lg-svg .dock,html.lg-svg .runpair,html.lg-svg .dock .pill.main,html.lg-svg #app>.top [data-act="theme"]{
   background:var(--g-veil);
   border:0;
   box-shadow:inset 0 1px 0 var(--g-hi),inset 0 -1px 0 var(--g-lo),inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow);
 }
-html.lg-gl .dock .pill.main,html.lg-svg .dock .pill.main{
-  background:color-mix(in srgb,var(--accent) 62%,transparent);
+html.lg-gl .dock .pill.main,html.lg-gl .cartbar,html.lg-svg .dock .pill.main{
+  background:color-mix(in srgb,var(--accent) 76%,transparent);
   color:var(--on);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.4),inset 0 0 0 1px rgba(255,255,255,.2),
     0 12px 26px -12px color-mix(in srgb,var(--accent) 66%,transparent);
 }
+/* the tab bar and the cart bar are panes too: they keep the rim and drop the flat fill, so the
+   refraction runs edge to edge instead of stopping at the dock */
+html.lg-gl .navpill,html.lg-gl .cartbar{border:0}
 /* the header paints under the canvas too: lift the whole bar so the moon button's icon lands on top */
 html.lg-gl .top,html.lg-svg .top{position:relative;z-index:2}
 
