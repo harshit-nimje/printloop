@@ -1,6 +1,7 @@
 import { startScan } from "./scan.js";
 import { L, setLimits, API, WSB, clamp, T, cost, bill, payers, unit, due, bucket, ice, kind, left, stale, goneAt, pushState } from "./core.js";
 import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
+import { createWrites } from "./opt.js";
 if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
 
 const $ = s => document.querySelector(s);
@@ -38,6 +39,33 @@ async function api(p, o = {}) {
   if (!r.ok) throw new Error(d.error || "Something went wrong"); return d;
 }
 const run = async (f, msg, silent) => { try { return await f() } catch (e) { if (!silent) toast(msg || e.message); return null } };
+
+/* ---------- optimistic writes ----------
+   A tap moves the screen, the request goes out behind it, and a refusal puts the old screen back with the
+   reason. Two round trips used to sit in front of every paint — the write, then a full /api/state — and on
+   the college wifi the second one was the slow one. Now the paint is first, the write is the only thing in
+   front of it, and the refresh that follows is the reconcile. */
+const clone = v => (v == null ? v : typeof structuredClone === "function" ? structuredClone(v) : JSON.parse(JSON.stringify(v)));
+// everything a refusal may have to put back. profD rides along: a profile save repaints from it.
+const snapState = () => ({ jobs: clone(jobs), runs: clone(runs), me: clone(me), group: clone(group), members: clone(members), profD: clone(profD), pinId });
+const putState = s => { jobs = s.jobs; runs = s.runs; me = s.me; group = s.group; members = s.members; profD = s.profD; pinId = s.pinId };
+const writes = createWrites({ snap: snapState, put: putState, paint: () => sync(), say: t => toast(t), after: () => kick() });
+// opt(apply, send, label) — apply is the client's copy of what the server is about to do
+let heldAt = 0;
+const opt = (apply, send, label) => { heldAt = Date.now(); return writes.write(apply, send, label) };
+// a write that never answers must not freeze the live feed for good: the hold lapses after 15 s
+const holding = () => writes.busy() && Date.now() - heldAt < 15000;
+
+// the client's copy of actOn (src/worker.js), so the feed moves on the tap and not on the reply
+const LEASE_TAKE = 30 * 60000;
+function localAct(id, act) {
+  const j = jobs.find(x => x.id === id); if (!j) return false;
+  if (act === "take") { if (j.status !== "open") return false; j.status = "taken"; j.runner = me.id; j.lease = Date.now() + LEASE_TAKE }
+  else if (act === "release") { j.status = "open"; j.runner = null; j.sent = false; j.lease = null }
+  else if (act === "printed") { j.status = "printed"; j.lease = null }
+  else return false;
+  return true;
+}
 let toastT = 0;
 function toast(t) {
   const e = $("#toast"); e.textContent = t;
@@ -145,7 +173,7 @@ async function finishLogin(h) {
 
 /* ---------- live state: one refresh per burst, newest reply wins ---------- */
 async function refresh() {
-  if (Object.keys(pend).length) return kick(); // local edits still waiting to be sent
+  if (Object.keys(pend).length || holding()) return kick(); // local edits still waiting to be sent
   const s = ++seq; if (ctl) ctl.abort(); ctl = new AbortController();
   const d = await run(() => api("/api/state", { signal: ctl.signal }), 0, true);
   if (!d || s < applied) return;
@@ -378,6 +406,7 @@ function sync() {
 }
 // optimistic +/-: UI moves at once, one request goes out 400ms after the last tap
 function bump(j, k, d) {
+  const was = k === "mc" ? j.copies : (j.wants || {})[me.id] || 0;
   if (k === "mc") j.copies = clamp(j.copies + d, 1, L.maxCopies);
   else { const w = j.wants || (j.wants = {}), v = clamp((w[me.id] || 0) + d, 0, L.maxWants); v ? w[me.id] = v : delete w[me.id] }
   syncFeed();
@@ -385,7 +414,13 @@ function bump(j, k, d) {
   const key = j.id + k; clearTimeout(pend[key]);
   pend[key] = setTimeout(async () => {
     delete pend[key];
-    await run(() => post(j.id, k === "mc" ? "copies" : "wants", { n: k === "mc" ? j.copies : (j.wants[me.id] || 0) }));
+    try { await post(j.id, k === "mc" ? "copies" : "wants", { n: k === "mc" ? j.copies : (j.wants[me.id] || 0) }) }
+    catch (e) {
+      // the stepper goes back to the last number the server took, and says why
+      if (k === "mc") j.copies = was;
+      else { const w = j.wants || (j.wants = {}); was ? w[me.id] = was : delete w[me.id] }
+      syncFeed(); toast(e.message || "Couldn’t save that");
+    }
     kick();
   }, 400);
 }
@@ -556,8 +591,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v93";
-const GLASS_V = "?v=pl-v93";
+const GLASS_CSS = "glass.css?v=pl-v94";
+const GLASS_V = "?v=pl-v94";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -801,7 +836,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v93"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v94"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1150,7 +1185,12 @@ document.addEventListener("click", async e => {
     return toast(ok ? "Notifications on" : "Notifications were not allowed");
   }
   if (a === "board") return openBoard();
-  if (a === "saveupi") { const d = await run(() => api("/api/profile", { method: "PUT", json: { ...me, upi: $("#mu").value } })); if (d) { me = d.me; close(); toast("UPI ID saved") } return }
+  if (a === "saveupi") {
+    const upi = $("#mu").value; close();
+    const d = await opt(() => { me = { ...me, upi } }, () => api("/api/profile", { method: "PUT", json: { ...me, upi } }), "Couldn’t save the UPI ID");
+    if (d) me = d.me;
+    return d ? toast("UPI ID saved") : null;
+  }
   if (a === "logout") return logout();
   if (a === "nav") return setPage(t.dataset.p);
   if (a === "cart") { if (!shopMod) return; if (!cartReady) { shopMod.mountCart(cartEl, { onBack: hideCart }); cartReady = true } return showCart() }
@@ -1159,12 +1199,19 @@ document.addEventListener("click", async e => {
     const m = shopMod; if (!m) return;
     if (t.disabled) return;          // a slow network must not post the cart twice
     t.disabled = true;
-    const fd = new FormData();
-    fd.append("meta", JSON.stringify({ kind: "order", items: m.getCart().map(i => ({ id: i.id, qty: i.qty })), dueH: 4 }));
-    const d = await run(() => api("/api/jobs", { method: "POST", body: fd }));
-    t.disabled = false;              // still open on failure, so the tap can be repeated
-    if (!d) return;
-    m.clear(); close(); await refresh(); askPush(); return toast(`Sent to the group \u00b7 Rs ${d.amt}`);
+    const cart = m.getCart(), fd = new FormData();
+    fd.append("meta", JSON.stringify({ kind: "order", items: cart.map(i => ({ id: i.id, qty: i.qty })), dueH: 4 }));
+    // the row lands in the feed on the tap, in the same shape and at the same price the cart is showing, so
+    // nothing jumps when the server's copy arrives with the real id
+    const tmp = "tmp" + Date.now(), amt = cart.reduce((s, i) => s + i.price * i.qty, 0);
+    close();
+    const d = await opt(() => {
+      jobs = [{ id: tmp, owner: me.id, file: "Shop order", pages: 1, due: Date.now() + 4 * 36e5, colour: false, two: false, copies: 1, note: "", status: "open", runner: null, sent: false, wants: {}, amt, hasfile: false, pays: {}, done: {}, lease: null, run: null, created: Date.now() }, ...jobs];
+    }, () => api("/api/jobs", { method: "POST", body: fd }), "Couldn’t send the order");
+    t.disabled = false;
+    if (!d) return;                 // the cart is still there, so the tap can be repeated
+    jobs = jobs.map(j => j.id === tmp ? { ...j, id: d.id, amt: d.amt } : j);
+    m.clear(); sync(); askPush(); return toast(`Sent to the group \u00b7 Rs ${d.amt}`);
   }
   if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "", batch: null }; return addSheet() }
   if (a === "run" || a === "more") {
@@ -1186,17 +1233,24 @@ document.addEventListener("click", async e => {
   if (a === "cf") { cf[t.dataset.k] = t.dataset.k === "batch" ? +t.dataset.v : t.dataset.v; return changeSheet() }
   if (a === "reqchange") return changeSheet();
   if (a === "reqsend") {
-    const d = await run(() => api("/api/profile/change", { method: "POST", json: { ...cf, note: $("#cnote")?.value || "" } }));
+    const body = { ...cf, note: $("#cnote")?.value || "" };
+    close();
+    // the profile page says "waiting for an admin" on the tap; the reply only decides whether that was true
+    const d = await opt(() => { profD = { ...(profD || {}), change: { status: "pending" } }; renderProfile() }, () => api("/api/profile/change", { method: "POST", json: body }), "Couldn’t send the request");
     if (!d) return;
-    profD = null; close(); toast("Request sent \u00b7 an admin will decide"); return renderProfile();
+    profD = null; toast("Request sent \u00b7 an admin will decide"); return renderProfile();
   }
   if (a === "savebatch") {
-    const d = await run(() => api("/api/profile", { method: "PUT", json: { ...me, batch: cf.batch } }));
-    if (!d) return; me = d.me; profD = null; toast("Batch saved"); return renderProfile();
+    const batch = cf.batch;
+    const d = await opt(() => { me = { ...me, batch }; renderProfile() }, () => api("/api/profile", { method: "PUT", json: { ...me, batch } }), "Couldn’t save the batch");
+    if (!d) return;
+    me = d.me; toast("Batch saved"); return renderProfile();
   }
   if (a === "saveprofile") {
-    const d = await run(() => api("/api/profile", { method: "PUT", json: { ...me, name: $("#pfn").value.trim(), upi: $("#pfu").value.trim() } }));
-    if (!d) return; me = d.me; profD = null; toast("Saved"); return renderProfile();
+    const name = $("#pfn").value.trim(), upi = $("#pfu").value.trim();
+    const d = await opt(() => { me = { ...me, name, upi }; renderProfile() }, () => api("/api/profile", { method: "PUT", json: { ...me, name, upi } }), "Couldn’t save");
+    if (!d) return;
+    me = d.me; toast("Saved"); return renderProfile();
   }
   if (a === "runpick") { runMin = +t.dataset.v; return runNewSheet() }
   if (a === "runpost") {
@@ -1210,9 +1264,13 @@ document.addEventListener("click", async e => {
     const err = $("#rerr");
     if (err) { err.textContent = bad; err.hidden = !bad }
     if (bad) return;
-    const d = await run(() => api("/api/runs", { method: "POST", json: { starts, note } }));
-    if (!d) return;
-    pinId = d.id; close(); await refresh(); return toast("Run announced \u00b7 others can join until you start");
+    // the pin shows on the tap under a temporary id and takes the real one from the reply
+    const tmp = "tmp" + Date.now();
+    close();
+    const d = await opt(() => { runs = [...runs, { id: tmp, runner: me.id, starts, note, n: 0, sum: 0 }] }, () => api("/api/runs", { method: "POST", json: { starts, note } }), "Couldn’t announce the run");
+    if (!d) return runNewSheet();                       // refused: the picker comes back, not an empty screen
+    runs = runs.map(r => r.id === tmp ? { ...r, id: d.id } : r); pinId = d.id; syncPin();
+    return toast("Run announced \u00b7 others can join until you start");
   }
   if (a === "runjoin") {
     if (!runs.some(r => r.id === id)) return toast("That run is gone");
@@ -1220,16 +1278,20 @@ document.addEventListener("click", async e => {
     return addSheet();
   }
   if (a === "runstart") {
-    const d = await run(() => api(`/api/runs/${id}/start`, { method: "POST" }));
-    await refresh();
-    if (d) { toast(d.failed?.length ? `${d.done.length} taken \u00b7 ${d.failed.length} skipped` : `Run started \u00b7 ${d.done.length} file${d.done.length === 1 ? "" : "s"}`); if (myRun().length) showRun() }
+    const mine = jobs.filter(j => j.run === id && j.status === "open").map(j => j.id);
+    const d = await opt(() => { runs = runs.map(r => r.id === id ? { ...r, status: "done" } : r); mine.forEach(i => localAct(i, "take")) }, () => api(`/api/runs/${id}/start`, { method: "POST" }), "Couldn’t start the run");
+    if (!d) return;
+    if (d.failed?.length) await refresh();
+    toast(d.failed?.length ? `${d.done.length} taken · ${d.failed.length} skipped` : `Run started · ${d.done.length} file${d.done.length === 1 ? "" : "s"}`);
+    if (myRun().length) showRun();
     return;
   }
   if (a === "runcancel") {
     // two taps: the first arms the button for 3 s, the second cancels. One stray tap must not kill an announcement.
     if (!(armed.id === id && Date.now() - armed.t < 3000)) { armed = { id, t: Date.now() }; syncPin(); setTimeout(syncPin, 3050); return }
     armed = { id: "", t: 0 };
-    await run(() => api(`/api/runs/${id}/cancel`, { method: "POST" })); await refresh(); return toast("Run cancelled \u00b7 prints stay in the group");
+    const d = await opt(() => { runs = runs.map(r => r.id === id ? { ...r, status: "done" } : r); jobs.forEach(j => { if (j.run === id) j.run = null }) }, () => api(`/api/runs/${id}/cancel`, { method: "POST" }), "Couldn’t cancel the run");
+    return d ? toast("Run cancelled \u00b7 prints stay in the group") : null;
   }
   if (a === "set") { draft.note = $("#nt").value; const v = t.dataset.v; draft[t.dataset.k] = t.dataset.k === "due" ? +v : v === "true"; return addSheet() }
   if (/^d[cp][+-]$/.test(a)) { draft.note = $("#nt").value; const k = a[1] === "c" ? "copies" : "pages"; draft[k] = clamp(draft[k] + (a[2] === "+" ? 1 : -1), 1, k === "copies" ? L.maxCopies : L.maxPages); return addSheet() }
@@ -1247,16 +1309,17 @@ document.addEventListener("click", async e => {
   }
   if (a === "take") {
     const ids = [...picks]; close();
-    const d = await run(() => api("/api/jobs/batch", { method: "POST", json: { act: "take", ids } }));
-    await refresh();
-    if (d && d.failed?.length) toast(`${d.failed.length} job${d.failed.length === 1 ? "" : "s"} already gone`);
-    if (myRun().length) showRun()
+    // the queue empties on the tap: those prints are yours now, and come back if the server refuses one
+    const d = await opt(() => ids.forEach(i => localAct(i, "take")), () => api("/api/jobs/batch", { method: "POST", json: { act: "take", ids } }), "Couldn’t take");
+    if (!d) return;
+    if (d.failed?.length) { await refresh(); toast(`${d.failed.length} job${d.failed.length === 1 ? "" : "s"} already gone`) }
+    if (myRun().length) showRun();
     return;
   }
   if (a === "take1") {
-    const d = await run(() => api("/api/jobs/batch", { method: "POST", json: { act: "take", ids: [id] } }));
-    await refresh();
-    if (d?.failed?.length) return toast(d.failed[0].error);
+    const d = await opt(() => localAct(id, "take"), () => api("/api/jobs/batch", { method: "POST", json: { act: "take", ids: [id] } }), "Couldn’t take");
+    if (!d) return;
+    if (d.failed?.length) { await refresh(); return toast(d.failed[0].error) }
     if (myRun().length) showRun();
     return;
   }
@@ -1275,9 +1338,10 @@ document.addEventListener("click", async e => {
     h("div", { class: "two", style: "margin-top:16px" }, h("button", { class: "big ghost", "data-act": "close" }, "Keep run"), h("button", { class: "big", style: "background:var(--urgent);color:#fff", "data-act": "cancel" }, "Cancel run"))]);
   if (a === "cancel") {
     const ids = myRun().map(x => x.id);
-    await run(() => api("/api/jobs/batch", { method: "POST", json: { act: "release", ids } }));
-    if (drop?.ws) drop.ws.close(); drop = null; close(); await refresh();
-    return hideRun();
+    close(); hideRun();
+    await opt(() => ids.forEach(i => localAct(i, "release")), () => api("/api/jobs/batch", { method: "POST", json: { act: "release", ids } }), "Couldn’t cancel");
+    if (drop?.ws) drop.ws.close(); drop = null;
+    return;
   }
   if (a === "pay") return openPay(id);
   if (a === "pclose") return hidePay();
@@ -1296,7 +1360,10 @@ document.addEventListener("click", async e => {
   if (a === "again") { clearTimeout(pay.t); return payStep("pick") }
   if (a === "confirm") {
     const p = pay; if (!p || p.busy) return; p.busy = true; t.disabled = true;
+    // money is the one thing the server decides: the button answers on the tap, the claim waits for the reply
+    const was = t.textContent; t.textContent = "Confirming…"; t.setAttribute("aria-busy", "true");
     const d = await run(() => post(p.id, "paid", { mode: p.mode })); p.busy = false;
+    t.textContent = was; t.removeAttribute("aria-busy");
     if (!d) {
       await refresh(); const k = jobs.find(x => x.id === p.id);
       if (!k || k.pays?.[me.id]) payEl.querySelector('[data-act="pclose"]')?.click(); else t.disabled = false;
@@ -1305,8 +1372,8 @@ document.addEventListener("click", async e => {
     clearTimeout(p.t); payStep("done"); renderPay(); return refresh();
   }
   if (a === "shoppc") { location.hash = "#shop"; return }
-  if (a === "renew") { t.disabled = true; const d = await run(() => post(id, "renew")); t.disabled = false; if (d) { await refresh(); toast("Renewed · due in 24h") } return }
-  if (a === "wd") { await run(() => api("/api/jobs/" + id, { method: "DELETE" })); await refresh(); return toast("Withdrawn") }
+  if (a === "renew") { const d = await opt(() => { const j = jobs.find(x => x.id === id); if (j) j.lease = Date.now() + 24 * 36e5 }, () => post(id, "renew"), "Couldn’t renew"); return d ? toast("Renewed · due in 24h") : null }
+  if (a === "wd") { const d = await opt(() => { jobs = jobs.filter(x => x.id !== id) }, () => api("/api/jobs/" + id, { method: "DELETE" }), "Couldn’t withdraw"); return d ? toast("Withdrawn") : null }
   if (j && /^m[c][+-]$|^w[c][+-]$/.test(a)) return bump(j, a.slice(0, 2), a[2] === "+" ? 1 : -1);
 });
 // slide-to-finish (accidental taps can't end a run); Enter/Space on the knob is the keyboard path
@@ -1315,17 +1382,16 @@ async function finishRun() {
   const ids = myRun().map(x => x.id);
   if (!ids.length) return;
   finishing = true; syncRun();                       // the bar says "Finishing" on the tap, not on the reply
-  let d = null;
-  try { d = await api("/api/jobs/batch", { method: "POST", json: { act: "printed", ids } }) }
-  catch (e) { toast(e.message || "Couldn't finish the job") }
+  // the prints leave the run on the tap: the batch reply only decides which of them really landed
+  const p = opt(() => ids.forEach(x => localAct(x, "printed")), () => api("/api/jobs/batch", { method: "POST", json: { act: "printed", ids } }), "Couldn’t finish the job");
+  if (!myRun().length) hideRun();
+  const d = await p;
   if (drop?.ws) { drop.ws.close(); drop = null }
   finishing = false;
-  if (d) for (const id of d.done) { const j = jobs.find(x => x.id === id); if (j) j.status = "printed" } // move the screen now, reconcile after
-  const left = myRun().length;
-  if (!left) hideRun();
+  if (!d) { if (myRun().length) showRun(); sync(); return } // the refusal said why, and put the run back
   sync();
-  if (!left && d) toast(d.failed?.length ? `${d.done.length} finished \u00b7 ${d.failed.length} already gone` : "Job done \u00b7 classmates notified");
-  await refresh();
+  if (d.failed?.length) toast(`${d.done.length} finished · ${d.failed.length} already gone`);
+  else toast("Job done · classmates notified");
 }
 document.addEventListener("pointerdown", e => {
   const k = e.target.closest("#kn"); if (!k || finishing) return;
