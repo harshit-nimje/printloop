@@ -24,13 +24,6 @@ const TILE_H = 4096;        // a taller snapshot is split into texture-array lay
 const MAX_LAYERS = 6;
 const MAX_PIXELS = 26e6;    // guard: 26 MP is ~104 MB of RGBA at rest; past this we scale down
 
-// The only four surfaces that get the engine. Everything else is CSS tint + rim (glass.css).
-const PANE_SELECTORS = [
-  ".dock",                  // the bottom dock
-  ".dock .runpair",         // the Run pill
-  ".dock .pill.main",       // "Add a print"
-  '.top [data-act="theme"]' // the header moon button
-];
 
 /* ------------------------------------------------------------------ shaders */
 
@@ -350,6 +343,27 @@ function findScroller() {
   return null;
 }
 
+/* The page colour as 0-255 RGB. getComputedStyle hands back whatever syntax the CSS used, and a current browser keeps
+   oklch()/color-mix() as written ("oklch(0.985 0.015 266)"): reading the numbers out of that string as RGB made the flat
+   colour behind the header buttons and the strip under the feed a saturated blue. A 1px canvas does the conversion. */
+let rgbCtx = null, rgbKey = "", rgbVal = [15, 17, 21];
+function pageRgb() {
+  const css = getComputedStyle(document.body).backgroundColor;
+  if (css === rgbKey) return rgbVal;
+  rgbKey = css;
+  try {
+    if (!rgbCtx) rgbCtx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    rgbCtx.canvas.width = rgbCtx.canvas.height = 1;
+    rgbCtx.clearRect(0, 0, 1, 1);
+    rgbCtx.fillStyle = "#0f1115";          // what an unparseable colour leaves behind
+    rgbCtx.fillStyle = css;
+    rgbCtx.fillRect(0, 0, 1, 1);
+    const d = rgbCtx.getImageData(0, 0, 1, 1).data;
+    rgbVal = [d[0], d[1], d[2]];
+  } catch (_) { }
+  return rgbVal;
+}
+
 function snapshot() {
   if (!scroller) return Promise.resolve(false);
   const w = scroller.clientWidth;
@@ -381,7 +395,8 @@ function snapshot() {
     sharpCtx = sharpCv.getContext("2d");
     sharpCtx.imageSmoothingQuality = "high";
     // the strip below the last card is page background, not black: paint it before the content
-    sharpCtx.fillStyle = getComputedStyle(document.body).backgroundColor || "#0F1115";
+    const pc = pageRgb();
+    sharpCtx.fillStyle = "rgb(" + pc[0] + "," + pc[1] + "," + pc[2] + ")";
     sharpCtx.fillRect(0, 0, tw, padH);
     sharpCtx.drawImage(img, 0, 0, tw, th);
     blurCv = kawase(sharpCv, tw, padH);
@@ -394,18 +409,25 @@ function snapshot() {
 /* ------------------------------------------------------------------ the panes */
 
 function measure() {
-  panes = [];
-  for (let i = 0; i < PANE_SELECTORS.length && panes.length < 4; i++) {
-    const el = document.querySelector(PANE_SELECTORS[i]);
-    if (!el || el.offsetParent === null) continue;
+  // the glass goes on whatever buttons and docks are on screen now (glass-panes.js), not on four fixed spots
+  panes = findPanes().map(el => {
     const r = el.getBoundingClientRect();
-    if (r.width < 2 || r.height < 2) continue;
-    if (panes.some(p => p.el === el)) continue;
-    const cs = getComputedStyle(el);
-    const rad = parseFloat(cs.borderTopLeftRadius) || 0;
-    panes.push({ el, r, radius: Math.min(rad, r.height / 2) });
-  }
+    const rad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+    return { el, r, radius: Math.min(rad, r.height / 2) };
+  });
   dirty = true;
+}
+// a few times a second, and on every frame for the panes already tracked: controls appear (the order bar), hide, and slide
+// during a page change without telling anyone, and a pane left where its button was is a ghost
+function track() {
+  if ((tick & 7) === 0) {
+    const now = findPanes();
+    if (!sameSet(now, panes.map(p => p.el))) { measure(); return }
+  }
+  for (const p of panes) {
+    const r = p.el.getBoundingClientRect();
+    if (r.left !== p.r.left || r.top !== p.r.top || r.width !== p.r.width || r.height !== p.r.height) { p.r = r; dirty = true }
+  }
 }
 
 /* ------------------------------------------------------------------- drawing */
@@ -422,8 +444,8 @@ function draw() {
 
   const ch = canvas.height;
   const fRect = scroller ? scroller.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
-  const bg = getComputedStyle(document.body).backgroundColor.match(/\d+(\.\d+)?/g) || [15, 17, 21];
-  const flat = [Number(bg[0]) / 255, Number(bg[1]) / 255, Number(bg[2]) / 255];
+  const bg = pageRgb();
+  const flat = [bg[0] / 255, bg[1] / 255, bg[2] / 255];
 
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, bgTex);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D_ARRAY, blurTex);
@@ -466,6 +488,7 @@ function loop() {
   if (!ready || lost) return;
   // a page swap replaces the scroller: re-bind instead of refracting a node that is gone
   if ((++tick & 63) === 0 && (!scroller || !scroller.isConnected)) refresh();
+  track();
   const sc = scroller ? scroller.scrollTop : 0;
   if (sc !== lastScroll) { lastScroll = sc; dirty = true }
   if (!dirty) return;
@@ -573,6 +596,7 @@ function boot() {
   });
 }
 
+import { findPanes, sameSet, clearPanes } from "./glass-panes.js";
 export function enable() {
   if (enabled) return Promise.resolve(true);
   enabled = true;
@@ -629,6 +653,7 @@ export function disable() {
   removeEventListener("hashchange", refresh);
   if (onPointer) { removeEventListener("pointermove", onPointer); removeEventListener("touchmove", onPointer) }
   document.documentElement.classList.remove("lg-gl");
+  clearPanes();
   if (canvas && canvas.parentNode) canvas.parentNode.removeChild(canvas);
   if (gl && bgTex) gl.deleteTexture(bgTex);
   if (gl && blurTex) gl.deleteTexture(blurTex);

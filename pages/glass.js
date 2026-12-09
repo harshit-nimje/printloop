@@ -19,7 +19,6 @@
      rainbow fringe loud  → dispersion 0.1
      cheap phone          → dispersion 0 (one pass instead of three) */
 
-const SEL = [".dock", ".dock .runpair", ".dock .pill.main", '.top [data-act="theme"]'];
 
 const cfg = {
   strength: 20,     // displacement, px at the rim
@@ -151,7 +150,9 @@ function buildSvg() {
   document.body.appendChild(svg);
 }
 
-function paint(i, el, w, h) {
+let uid = 0;
+function paint(_i, el, w, h) {
+  const i = el.__plId || (el.__plId = ++uid);   // one filter per element, whatever its place in the list
   const rad = cfg.radius >= 0 ? cfg.radius : (parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0);
   const f = filterFor(i, w, h, Math.min(rad, h / 2));
   const old = defs.querySelector("#pl-lg-" + i);
@@ -162,13 +163,10 @@ function paint(i, el, w, h) {
 
 function layout() {
   if (!on) return;
-  const live = [];
-  for (let i = 0; i < SEL.length; i++) {
-    const el = document.querySelector(SEL[i]);
-    if (!el || el.offsetParent === null) continue;
-    if (live.includes(el)) continue;
-    live.push(el);
-  }
+  const live = findPanes();   // whatever buttons and docks are on screen now (glass-panes.js)
+  // a control that left the list stops wearing the glass: otherwise it keeps a stale filter and blur
+  panes.forEach(el => { if (!live.includes(el)) { el.classList.remove("pl-glass"); el.style.removeProperty("--pl-f"); el.__plSize = "";
+    const f = defs && defs.querySelector("#pl-lg-" + el.__plId); if (f) f.remove() } });
   live.forEach((el, i) => {
     const r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return;
@@ -181,6 +179,7 @@ function layout() {
 
 function frame() {
   raf = requestAnimationFrame(frame);
+  if ((++frames & 7) === 0) layout();   // controls appear, hide and slide without telling anyone
   if (!dirty) return;
   dirty = false;
   // only CSS custom properties move: animating the filter itself would rebuild the graph every frame
@@ -196,6 +195,8 @@ function pointer(e) {
   dirty = true;
 }
 
+import { findPanes, clearPanes } from "./glass-panes.js";
+let frames = 0;
 export function enable() {
   if (on) return Promise.resolve(true);
   // backdrop-filter: url(#…) is Chromium-only. Anywhere else this is a quiet no: glass.css then
@@ -237,6 +238,7 @@ export function disable() {
     delete el.__plSize;
   });
   panes = [];
+  clearPanes();
   document.documentElement.classList.remove("lg-svg");
   if (svg && svg.parentNode) svg.parentNode.removeChild(svg);
   svg = defs = null;
