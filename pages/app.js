@@ -551,8 +551,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // surface carries its own backdrop-filter, so what it bends is the page actually behind it. Nothing is
 // drawn twice and there is no second layer to keep in step. Where the browser has no SVG backdrop filter
 // (Safari) the same surfaces go solid through html.lg-fb and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v92";
-const GLASS_V = "?v=pl-v92";
+const GLASS_CSS = "glass.css?v=pl-v93";
+const GLASS_V = "?v=pl-v93";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -796,7 +796,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v92"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v93"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;

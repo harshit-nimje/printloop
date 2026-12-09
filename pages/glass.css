@@ -13,7 +13,7 @@
 /* ---------- the material ---------- */
 html.lg{
   --g-tint:rgba(255,255,255,.62);        /* solid-ish surfaces: cards */
-  --g-glass:rgba(255,255,255,.58);       /* the wash over a refracted surface */
+  --g-glass:rgba(255,255,255,.13);       /* the wash over a refracted surface: a whisper, not a coat */
   --g-tint-strong:rgba(255,255,255,.94); /* sheets: more body, text sits on them */
   --g-rim:rgba(255,255,255,.62);         /* the thin edge light catches */
   --g-hi:rgba(255,255,255,.9);           /* specular line along the top edge */
@@ -27,12 +27,12 @@ html.lg{
   --sheet:cubic-bezier(.32,.72,0,1);     /* the iOS sheet curve */
 }
 @media (prefers-color-scheme:dark){html.lg:not([data-theme="light"]){
-  --g-tint:rgba(36,39,47,.62);--g-glass:rgba(32,35,42,.60);--g-tint-strong:rgba(28,31,37,.96);
+  --g-tint:rgba(36,39,47,.62);--g-glass:rgba(255,255,255,.09);--g-tint-strong:rgba(28,31,37,.96);
   --g-rim:rgba(255,255,255,.13);--g-hi:rgba(255,255,255,.24);
   --g-lo:rgba(255,255,255,.05);--g-hair:rgba(0,0,0,.4);--g-shine:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,0) 46%);
   --g-shadow:0 12px 30px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3);--g-lens:rgba(255,255,255,.14)}}
 html.lg[data-theme="dark"]{
-  --g-tint:rgba(36,39,47,.62);--g-glass:rgba(32,35,42,.60);--g-tint-strong:rgba(28,31,37,.96);
+  --g-tint:rgba(36,39,47,.62);--g-glass:rgba(255,255,255,.09);--g-tint-strong:rgba(28,31,37,.96);
   --g-rim:rgba(255,255,255,.13);--g-hi:rgba(255,255,255,.24);
   --g-lo:rgba(255,255,255,.05);--g-hair:rgba(0,0,0,.4);--g-shine:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,0) 46%);
   --g-shadow:0 12px 30px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3);--g-lens:rgba(255,255,255,.14)}
@@ -131,7 +131,9 @@ html.lg #toast{color:var(--ink);font-weight:600;border-radius:99px}
 html.lg .pl-glass{
   background:var(--g-shine),var(--g-glass);
   border:0;
-  box-shadow:inset 0 1px 0 var(--g-hi),inset 0 -1px 0 var(--g-lo),inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.72),inset 0 -1px 0 rgba(255,255,255,.20),
+    inset 0 0 0 1px rgba(255,255,255,.34),inset 0 0 14px -6px rgba(255,255,255,.45),
+    0 0 0 .5px var(--g-hair),var(--g-shadow);
 }
 html.lg-svg .pl-glass{
   -webkit-backdrop-filter:var(--pl-f) saturate(1.35);
@@ -158,7 +160,7 @@ html.lg[data-theme="dark"] .pl-glass{
 /* the one primary action keeps its accent through the glass — thin enough to see the page move
    under it, solid enough to still read as the blue button it is */
 html.lg .pl-glass.pill.main{
-  background:var(--g-shine),color-mix(in srgb,var(--accent) 80%,transparent);
+  background:var(--g-shine),color-mix(in srgb,var(--accent) 74%,transparent);
   color:var(--on);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.42),inset 0 -1px 0 rgba(255,255,255,.12),inset 0 0 0 1px rgba(255,255,255,.18),
     0 12px 26px -10px color-mix(in srgb,var(--accent) 70%,transparent),0 2px 6px rgba(20,23,28,.08);
