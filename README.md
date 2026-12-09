@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.9.7-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-120%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.10.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-128%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,31 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.10.0
+
+**The screen moves on the tap, not on the reply.** Every state change in the app used to cost two round
+trips before anything painted: the write, then a full `/api/state`. On the college wifi the second one was
+the slow one, so a tap looked dead for a moment. Now the local state is changed and painted first, the
+request goes out behind it, and the refresh that follows is only the reconcile.
+
+**A refusal snaps back and says why.** `pages/opt.js` is the whole engine — about forty lines, no DOM, so
+`test/optimistic.test.mjs` can hold it to that promise. It takes a snapshot, applies the change, paints, sends,
+and on a refusal puts the snapshot back and toasts the server's own words (`Couldn't take — Run cap is Rs 200`).
+A background refresh is held while a write is in the air, so a reply that left before the tap cannot land
+after it and undo the guess on screen.
+
+**What is optimistic now:** take, take a print from the run bar, finish a run, cancel a run, announce a run,
+start a run, withdraw, renew, the +/− steppers (they already were), profile name and UPI, batch, a change
+request, the cart's order row, and To-Do rows, files and deletes. The order row and an announced run show
+under a temporary id and take the real one from the reply.
+
+**What is not, on purpose:** signing in, uploading a file (there is no id to show until the server makes
+one) and **marking a payment received**. Money is the one thing the server decides, so that button answers on
+the tap with `Confirming…` and the claim still waits for the reply.
+
+**Version.** `package.json`, `package-lock.json`, `src/worker.js` and the badge above all say 5.10.0, and the
+cache key moves to `pl-v94`.
 
 ## What's new in 5.9.7
 

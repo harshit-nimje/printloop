@@ -123,6 +123,16 @@ test("the cache key and the version agree everywhere", () => {
   assert.equal(ver, pkg, "the worker version and package.json disagree");
 });
 
+test("every module the page imports is in the app shell", () => {
+  // the page is one static module and its imports are fetched by the service worker: a new one that is not in
+  // the shell is a blank screen offline, which is the one thing this app must never do
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const shell = (read("pages/sw.js").match(/const S = \[(.*?)\]/s)?.[1] || "").match(/"[^"]+"/g)?.map(s => s.slice(1, -1)) || [];
+  const imports = [...read("pages/app.js").matchAll(/from "\.\/([^"]+)"/g)].map(m => m[1]);
+  assert.ok(imports.length >= 3, "the import scan found nothing, so it proves nothing");
+  assert.deepEqual(imports.filter(f => !shell.includes(f)), [], "imported but not in the app shell");
+});
+
 test("the headers file is one block, and the CSP is inside it", () => {
   const s = readFileSync(new URL("../pages/_headers", import.meta.url), "utf8");
   const lines = s.split("\n").map(l => l.trim());
