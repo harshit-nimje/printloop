@@ -1,0 +1,188 @@
+/* PrintLoop Liquid Glass. Opt-in from Profile > Look: index.html adds html.lg and loads this file, nothing else.
+   5.10 — one filter per element. The optics live in pages/glass.js: every glass element gets its OWN SVG
+   displacement filter (built from its own size and border-radius, Snell's-law refraction through a convex
+   bevel, three-channel dispersion) applied with backdrop-filter, so it bends the LIVE page behind it.
+   There is no canvas over the page and no snapshot of it. glass.js tags each element .pl-glass and hangs two
+   variables on it:  --pl-f      its displacement filter
+                     --pl-shade  its baked specular + fresnel rim (a PNG, painted ON the glass)
+   This file is the material around that: a faint veil, a 1px rim, the shadow. Without the engine (Safari,
+   Firefox) the same surfaces fall back to tint + rim and still read as glass.
+   RULE: never put backdrop-filter on a wrapper AND its children. A backdrop-filter element is a backdrop
+   root, so a child inside it only sees the parent's pixels, not the page. .dock is a wrapper: it stays flat.
+   Every rule is scoped to html.lg: taking the class off gives back the existing design untouched. */
+
+/* ---------- the material ---------- */
+html.lg{
+  --g-tint:rgba(255,255,255,.62);        /* solid-ish surfaces: cards, the sheet's body */
+  --g-tint-strong:rgba(255,255,255,.86); /* sheets: more body, text sits on them */
+  --g-veil:rgba(255,255,255,.16);        /* the wash over an engine pane, so text keeps its contrast */
+  --g-rim:rgba(255,255,255,.62);         /* the thin edge light catches */
+  --g-hi:rgba(255,255,255,.9);           /* specular line along the top edge */
+  --g-lo:rgba(255,255,255,.22);          /* the softer return light along the bottom */
+  --g-hair:rgba(20,23,28,.07);           /* keeps the edge readable on a white page */
+  --g-shine:linear-gradient(180deg,rgba(255,255,255,.34),rgba(255,255,255,0) 46%);
+  --g-shadow:0 10px 28px -10px rgba(20,23,28,.26),0 2px 6px rgba(20,23,28,.06);
+  --g-lens:rgba(255,255,255,.72);
+  --spring:cubic-bezier(.34,1.32,.5,1);  /* a press releasing: a little overshoot, no wobble */
+  --sheet:cubic-bezier(.32,.72,0,1);     /* the iOS sheet curve */
+}
+@media (prefers-color-scheme:dark){html.lg:not([data-theme="light"]){
+  --g-tint:rgba(36,39,47,.62);--g-tint-strong:rgba(30,33,40,.9);--g-veil:rgba(255,255,255,.06);
+  --g-rim:rgba(255,255,255,.13);--g-hi:rgba(255,255,255,.24);
+  --g-lo:rgba(255,255,255,.05);--g-hair:rgba(0,0,0,.4);--g-shine:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,0) 46%);
+  --g-shadow:0 12px 30px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3);--g-lens:rgba(255,255,255,.14)}}
+html.lg[data-theme="dark"]{
+  --g-tint:rgba(36,39,47,.62);--g-tint-strong:rgba(30,33,40,.9);--g-veil:rgba(255,255,255,.06);
+  --g-rim:rgba(255,255,255,.13);--g-hi:rgba(255,255,255,.24);
+  --g-lo:rgba(255,255,255,.05);--g-hair:rgba(0,0,0,.4);--g-shine:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,0) 46%);
+  --g-shadow:0 12px 30px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3);--g-lens:rgba(255,255,255,.14)}
+
+/* ---------- surfaces that are glass by tint and rim alone: no blur, no filter, no cost ---------- */
+html.lg .navpill,html.lg .cartbar,html.lg #toast,html.lg .dock .runpair,
+html.lg .page .top .ib,html.lg .page .top .cartb,html.lg #app>.top .ib{
+  background:var(--g-shine),var(--g-tint);
+  border:0;
+  box-shadow:inset 0 1px 0 var(--g-hi),inset 0 -1px 0 var(--g-lo),inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow);
+}
+/* the one action that matters most on each screen keeps the accent, thinned so it reads as glass */
+html.lg .dock .pill.main,html.lg .cartbar{
+  background:var(--g-shine),color-mix(in srgb,var(--accent) 78%,transparent);
+  border:0;color:var(--on);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.42),inset 0 -1px 0 rgba(255,255,255,.12),inset 0 0 0 1px rgba(255,255,255,.18),
+    0 12px 26px -10px color-mix(in srgb,var(--accent) 70%,transparent),0 2px 6px rgba(20,23,28,.08);
+}
+/* cards are not glass: a tint and a rim, so a file name stays readable over anything */
+html.lg .card,html.lg .scard{
+  border:0;
+  background:var(--g-tint);
+  box-shadow:inset 0 1px 0 var(--g-hi),0 0 0 1px var(--g-rim),0 0 0 1.5px var(--g-hair),0 4px 14px -10px rgba(20,23,28,.35);
+}
+html.lg .me .card{background:color-mix(in srgb,var(--mine) 72%,transparent)}
+
+/* ---------- engine panes: every element glass.js tags .pl-glass ----------
+   The fill drops to a faint veil: what shows through is the refracted live page. The doubled class bumps
+   specificity above the tint rules and the shorthand `background:` in them, which would otherwise reset the
+   shade image. */
+html.lg-svg .pl-glass.pl-glass{
+  background-color:var(--g-veil);
+  background-image:var(--pl-shade);
+  background-size:100% 100%;background-repeat:no-repeat;
+  border:0;
+  -webkit-backdrop-filter:blur(1.2px) var(--pl-f) saturate(1.45) brightness(1.05);
+  backdrop-filter:blur(1.2px) var(--pl-f) saturate(1.45) brightness(1.05);
+  box-shadow:inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow);
+}
+/* the primary action keeps the accent, thinned so it reads as tinted glass, not paint */
+html.lg-svg .dock .pill.main.pl-glass,html.lg-svg .cartbar.pl-glass{
+  background-color:color-mix(in srgb,var(--accent) 56%,transparent);color:var(--on);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.2),0 12px 26px -12px color-mix(in srgb,var(--accent) 66%,transparent);
+}
+/* the tab bar's selection puck: glass sitting in glass (it refracts the pill's own lens) */
+html.lg-svg .navpill .ind.pl-glass{
+  background-color:color-mix(in srgb,var(--accent) 14%,transparent);
+  box-shadow:inset 0 0 0 1px var(--g-rim),0 4px 12px -6px rgba(0,0,0,.35);
+}
+/* the engine could not start (old Chromium, blocked filter): one 6px blur on the same panes, nothing else */
+html.lg-fb .navpill,html.lg-fb .dock .runpair,html.lg-fb .dock .pill.main,html.lg-fb .cartbar,html.lg-fb #app>.top .ib{
+  -webkit-backdrop-filter:blur(6px) saturate(1.4);
+  backdrop-filter:blur(6px) saturate(1.4);
+}
+
+/* ---------- float the tab bar and the dock over the content, so there is something behind the glass ---------- */
+html.lg .nav{position:absolute;left:0;right:0;bottom:0;margin:0;z-index:2;background:none;pointer-events:none}
+html.lg .navpill{pointer-events:auto}
+html.lg .dock{position:absolute;left:0;right:0;bottom:var(--navh);z-index:2;background:none;border:0;padding-top:0;pointer-events:none;border-radius:30px}
+/* a floating control stays phone-sized on a wide screen instead of stretching across it */
+html.lg #app>.dock{max-width:min(560px,calc(100% - 16px));margin-inline:auto;padding-inline:8px;padding-bottom:8px}
+html.lg .dock>*{pointer-events:auto}
+/* layers 2 and 3, under full-screen panels (4): an open cart or run panel covers the floating glass, as it covers the flat bars */
+html.lg .cartbar{z-index:3}
+/* content scrolls clear of the floating glass */
+html.lg #feed{padding-bottom:calc(var(--navh) + 84px)}
+html.lg .pgbody{padding-bottom:calc(var(--navh) + 24px)}
+html.lg #pgshop .pgbody{padding-bottom:calc(var(--navh) + 96px)}
+html.lg .profbody{padding-bottom:calc(var(--navh) + 24px)}
+html.lg #pgtodo .dock{bottom:var(--navh)}
+html.lg #pgtodo .fab{bottom:calc(var(--navh) + 22px)}
+
+/* ---------- tab bar: a lens that slides between tabs ---------- */
+html.lg .navpill{height:62px;padding:5px}
+html.lg .ind{top:5px;left:5px;height:calc(100% - 10px);
+  background:var(--g-lens);
+  box-shadow:inset 0 1px 0 var(--g-hi),inset 0 0 0 1px var(--g-rim),0 2px 8px -2px rgba(20,23,28,.18);
+  transition:transform .55s var(--spring),opacity .25s}
+html.lg .nb{color:color-mix(in srgb,var(--ink) 62%,transparent)}
+html.lg .nb[aria-current=page]{color:var(--accent)}
+/* pressing a tab squeezes the whole bar a touch, the way a real button gives */
+html.lg .navpill{transition:transform .35s var(--spring)}
+html.lg .navpill:has(.nb:active){transform:scale(.985)}
+
+/* ---------- dock: Run and Add a print ---------- */
+html.lg .rdiv{background:color-mix(in srgb,var(--ink) 14%,transparent)}
+html.lg .rgo:active,html.lg .rgo:hover{background:none}
+html.lg .dock .pill.main{font-weight:650;letter-spacing:-.005em}
+html.lg .dock .pill.main svg{transition:transform .45s var(--spring)}
+html.lg .dock .pill.main:active svg{transform:translateY(-2px)}
+/* presses sink in fast and spring back; the base design's .12s linear scale would cut the spring short.
+   Only transform, colour and shadow move — never a filter. */
+html.lg .pill,html.lg .runpair,html.lg .rlab,html.lg .rgo,html.lg .ib,html.lg .cbb,html.lg .act,html.lg .sadd,html.lg .sq button{
+  transition:transform .4s var(--spring),background-color .2s,box-shadow .2s,color .2s}
+html.lg .pill:active,html.lg .cbb:active,html.lg .act:active{transform:scale(.955);transition-duration:.12s}
+html.lg .rlab:active,html.lg .rgo:active,html.lg .ib:active,html.lg .sadd:active,html.lg .sq button:active{transform:scale(.9);transition-duration:.12s}
+html.lg .runpair:has(:active){transform:scale(.97);transition-duration:.12s}
+
+/* ---------- cart bar ---------- */
+html.lg .cartbar{animation:lgfloat .5s var(--spring)}
+html.lg .cbb{background:rgba(255,255,255,.94);color:var(--accent);box-shadow:0 1px 2px rgba(20,23,28,.12)}
+@keyframes lgfloat{from{opacity:0;transform:translateY(14px) scale(.96)}to{opacity:1;transform:none}}
+
+/* ---------- header: light, the icon buttons are small glass discs ---------- */
+html.lg .top{border-bottom-color:transparent;box-shadow:0 1px 0 color-mix(in srgb,var(--line) 70%,transparent)}
+html.lg .page .top .ib,html.lg .page .top .cartb,html.lg #app>.top .ib{width:40px;height:40px;color:var(--ink)}
+html.lg .page .top .ib:hover,html.lg #app>.top .ib:hover{background:var(--g-shine),var(--g-tint)}
+
+/* ---------- shop: solid cards with depth you can feel, glass stays on the floating bits ---------- */
+html.lg .scard{border-color:transparent;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 0 0 1px color-mix(in srgb,var(--line) 80%,transparent),0 6px 18px -12px rgba(20,23,28,.3);
+  transition:transform .45s var(--spring),box-shadow .25s}
+html.lg .scard:active{transform:scale(.985);transition-duration:.15s}
+@media (hover:hover){html.lg .scard:hover{transform:translateY(-2px);box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 0 0 1px color-mix(in srgb,var(--line) 80%,transparent),0 14px 28px -14px rgba(20,23,28,.35)}}
+html.lg .scard.has{box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 0 0 1.5px var(--accent),0 10px 24px -14px color-mix(in srgb,var(--accent) 60%,transparent)}
+@media (prefers-color-scheme:dark){html.lg:not([data-theme="light"]) .scard{box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 0 0 1px var(--line),0 8px 20px -12px rgba(0,0,0,.7)}}
+html.lg[data-theme="dark"] .scard{box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 0 0 1px var(--line),0 8px 20px -12px rgba(0,0,0,.7)}
+
+/* ---------- sheets: a floating card that rises on the iOS curve. Tint + rim, no backdrop blur:
+   a sheet carries the Add Print form, and 30px of blur behind a form is what made it look milky. ---------- */
+html.lg #sheet{
+  inset:auto 8px calc(8px + env(safe-area-inset-bottom,0px)) 8px;width:auto;max-width:504px;
+  border:0;border-radius:30px;padding-bottom:16px;   /* the sheet already floats above the home bar: no second inset inside */
+  background:var(--g-shine),var(--g-tint-strong);
+  box-shadow:inset 0 1px 0 var(--g-hi),inset 0 0 0 1px var(--g-rim),0 24px 60px -20px rgba(0,0,0,.45);
+}
+html.lg #sheet[open]{animation:lgsheet .5s var(--sheet)}
+html.lg #sheet.closing{animation:none;transform:translateY(calc(100% + 24px));opacity:.6;transition:transform .16s cubic-bezier(.4,0,1,1),opacity .16s}
+/* the dim behind a sheet is the one place a blur is still worth its cost, and it stays at 2px */
+html.lg #sheet::backdrop{background:rgba(10,12,16,.28);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);animation:fade .3s}
+@keyframes lgsheet{from{transform:translateY(40px) scale(.97);opacity:0}to{transform:none;opacity:1}}
+/* the To-Do page's own sheets wear the same material */
+html.lg #pgtodo .sheet{background:var(--g-shine),var(--g-tint-strong);
+  box-shadow:inset 0 1px 0 var(--g-hi),inset 0 0 0 1px var(--g-rim),0 -12px 40px -16px rgba(0,0,0,.35)}
+
+/* ---------- full-page panels slide on the sheet curve ---------- */
+html.lg .panel:not(#tools){transition:transform .5s var(--sheet),visibility .5s}
+
+/* ---------- toast: a small glass capsule ---------- */
+html.lg #toast{color:var(--ink);font-weight:600;border-radius:99px}
+
+/* ---------- no backdrop-filter at all: same shapes, a solid enough fill to read ---------- */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  html.lg{--g-tint:color-mix(in srgb,var(--surface) 94%,transparent);--g-tint-strong:var(--surface);--g-veil:var(--surface)}
+  html.lg .dock .pill.main,html.lg .cartbar{background:var(--accent)}
+}
+
+/* ---------- reduced motion: things still change, they just do not travel or bounce ---------- */
+@media (prefers-reduced-motion:reduce){
+  html.lg .ind,html.lg .navpill,html.lg .pill,html.lg .runpair,html.lg .rlab,html.lg .rgo,html.lg .ib,html.lg .cbb,html.lg .act,html.lg .scard,html.lg .panel{transition:none}
+  html.lg .cartbar,html.lg #sheet[open]{animation:none}
+  html.lg .navpill:has(.nb:active),html.lg .runpair:has(:active),html.lg .pill:active,html.lg .scard:active{transform:none}
+}

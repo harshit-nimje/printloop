@@ -1,0 +1,310 @@
+/* PrintLoop · Liquid Glass — per-element engine (5.10).
+   ---------------------------------------------------------------------------------------------
+   Why this is not WebGL any more. A canvas can only refract a SNAPSHOT of the page: it is stale the
+   moment you scroll or animate, it loses every image and pseudo-element the rasteriser can't clone,
+   and it paints on top of the live DOM, so it can never sit correctly between layers. The only
+   thing in a browser that sees the REAL pixels behind an element, live, at 60fps, is
+   `backdrop-filter`. And `backdrop-filter: url(#svg)` lets that filter be a real displacement map.
+
+   So every glass element gets its own filter, built from its own box:
+
+   · SHAPE     rounded-rect SDF taken from the element's own width / height / border-radius.
+   · PROFILE   a convex-squircle bevel, h(u) = (1-(1-u)^4)^(1/4): vertical wall at the rim, flat in
+               the middle. The slope of that profile is the surface tilt at every ring of the bevel.
+   · OPTICS    Snell's law (GLSL refract(), eta = 1/ior) on that tilt, through a slab of real
+               thickness: offset = refracted.xy / -refracted.z * thickness. Computed once into a
+               256-entry table, then painted into the displacement map along the SDF normal.
+               The centre is neutral, so the middle of the pill is untouched and the rim bends hard.
+   · DISPERSION three displacement passes, one per channel, at scales proportional to the IOR of
+               that wavelength (blue bends most). Recombined with additive blend.
+   · LIGHT     a second baked image per element: Blinn-Phong specular from two lights (top-left
+               strong, bottom-right weak) plus a Fresnel rim, from the same normals. Painted as the
+               element's background, so it sits ON the glass, not under it.
+
+   Nothing runs per frame. Maps are built when an element's size changes, cached by size, and shared
+   between elements of the same size. No canvas over the page, no snapshot, no z-index fight.
+
+   Browser support: Chromium (Chrome / Edge / Android). Elsewhere `enable()` resolves false and
+   glass.css keeps the surfaces as tint + rim, which still reads as glass.
+
+   Never put backdrop-filter on a wrapper AND on its children: a backdrop-filter element is a
+   "backdrop root", so a child inside it can only see the parent's own pixels, not the page. That is
+   why .dock (the wrapper) is not in the list below and .navpill .ind is allowed to refract the pill.
+
+   Tuning (cfg):
+     rim too violent      → thickness 14, or ior 1.4
+     rim too timid        → thickness 26
+     rainbow too loud     → dispersion 0.08            phone struggling → dispersion 0 (one pass)
+     wider curved lip     → bevel 22                   edges look inside-out → sign -1 */
+
+const SEL = [
+  ".navpill",
+  ".navpill .ind",
+  ".dock .runpair",
+  ".dock .pill.main",
+  ".cartbar",
+  "#app>.top .ib",
+  ".page .top .ib",
+  ".page .top .cartb"
+];
+
+const cfg = {
+  ior: 1.5,          // glass
+  thickness: 20,     // px of slab the ray crosses: bigger = stronger bend
+  bevel: 18,         // px width of the curved lip (clamped to 40% of the short side)
+  bevelHeight: 0.85, // lip rise as a fraction of its width: steeper = harder rim
+  dispersion: 0.16,  // 0 turns the three-pass fringe off
+  blur: 1.2,         // px, the slight frost Apple's glass has; 0 for none
+  sat: 1.45,
+  bright: 1.05,
+  sign: 1
+};
+
+if (typeof navigator !== "undefined" && navigator.deviceMemory && navigator.deviceMemory <= 3) cfg.dispersion = 0;
+
+let on = false, svg = null, defs = null, ro = null, mo = null, panes = [];
+const mapCache = new Map();   // key -> {map, shade, maxD}
+const filters = new Map();    // key -> filter id
+
+/* ----------------------------------------------------------------- optics */
+
+function sdRR(px, py, bx, by, r) {
+  const qx = Math.abs(px) - bx + r, qy = Math.abs(py) - by + r;
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+}
+
+function refractXY(slope, ior) {
+  // N = normalize(slope * outward, 1); I = (0,0,-1); eta = 1/ior. Same maths as GLSL refract().
+  const len = Math.hypot(slope, 1), nxy = slope / len, nz = 1 / len;
+  const eta = 1 / ior, cosi = nz;                       // -dot(N, I) = nz
+  const k = 1 - eta * eta * (1 - cosi * cosi);
+  if (k < 0) return { xy: 0, z: -1 };
+  const c = eta * cosi - Math.sqrt(k);
+  return { xy: c * nxy, z: -eta + c * nz };             // xy is along the outward normal: c < 0, so it points inward
+}
+
+/* One table: for each ring u (0 = rim .. 1 = end of the lip), the surface slope and the inward
+   sample offset in px. Built per (bevel, ior-set), not per pixel. */
+function lipTable(bevelPx, ior, thick) {
+  const N = 256, slope = new Float32Array(N), off = new Float32Array(N);
+  const h = u => Math.pow(Math.max(0, 1 - Math.pow(1 - u, 4)), 0.25);
+  const rise = cfg.bevelHeight;                         // bevel height / bevel width
+  for (let i = 0; i < N; i++) {
+    const u = (i + 0.5) / N, e = 1 / (N * 2);
+    const dh = (h(Math.min(1, u + e)) - h(Math.max(0, u - e))) / (Math.min(1, u + e) - Math.max(0, u - e));
+    const s = Math.min(dh * rise, 8);                   // vertical wall at the rim, capped
+    slope[i] = s;
+    const r = refractXY(s, ior);
+    off[i] = -r.xy / Math.max(-r.z, 0.2) * thick; // positive px, inward
+  }
+  return { slope, off, N };
+}
+
+function build(w, h, radius) {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const key = [w, h, radius.toFixed(1), dpr, cfg.bevel, cfg.thickness, cfg.ior, cfg.dispersion, cfg.bevelHeight].join("_");
+  const hit = mapCache.get(key);
+  if (hit) return { key, ...hit };
+
+  const cw = Math.max(2, Math.round(w * dpr)), ch = Math.max(2, Math.round(h * dpr));
+  const bx = cw / 2, by = ch / 2;
+  const r = Math.max(0, Math.min(radius * dpr, Math.min(cw, ch) / 2));
+  const bev = Math.max(2, Math.min(cfg.bevel * dpr, Math.min(cw, ch) * 0.4));
+  // a slab the size of a 40px button cannot bend light as far as a 300px bar: scale the thickness down
+  const thick = cfg.thickness * Math.min(1, Math.min(w, h) / 64);
+
+  // the table works in CSS px; scale the offsets to the bevel actually used
+  const tbl = lipTable(bev / dpr, cfg.ior, thick);
+  const tblR = lipTable(bev / dpr, cfg.ior - cfg.ior * cfg.dispersion * 0.12, thick);   // red: lower index
+  const tblB = lipTable(bev / dpr, cfg.ior + cfg.ior * cfg.dispersion * 0.12, thick);   // blue: higher
+  let maxD = 0;
+  for (let i = 0; i < tbl.N; i++) maxD = Math.max(maxD, tbl.off[i], tblB.off[i]);
+  maxD = Math.max(maxD, 1);
+  const scaleCss = maxD * 2;                            // feDisplacementMap: offset = scale * (C - 0.5)
+
+  const map = document.createElement("canvas"); map.width = cw; map.height = ch;
+  const shade = document.createElement("canvas"); shade.width = cw; shade.height = ch;
+  const mctx = map.getContext("2d"), sctx = shade.getContext("2d");
+  const mimg = mctx.createImageData(cw, ch), simg = sctx.createImageData(cw, ch);
+  const md = mimg.data, sd8 = simg.data;
+
+  // two lights, in the plane of the glass: top-left strong, bottom-right weak (screen y is down)
+  const L1 = [-0.568, -0.823], L2 = [0.568, 0.823];   // unit vectors toward each light
+
+  for (let y = 0; y < ch; y++) {
+    for (let x = 0; x < cw; x++) {
+      const px = x + 0.5 - bx, py = y + 0.5 - by;
+      const sd = sdRR(px, py, bx, by, r);               // negative inside
+      const i = (y * cw + x) * 4;
+      md[i] = 128; md[i + 1] = 128; md[i + 2] = 128; md[i + 3] = 255;
+      if (sd > 0.5 || sd < -bev) continue;              // neutral outside the shape and in the flat middle
+
+      const gx = sdRR(px + 1, py, bx, by, r) - sdRR(px - 1, py, bx, by, r);
+      const gy = sdRR(px, py + 1, bx, by, r) - sdRR(px, py - 1, bx, by, r);
+      const gl = Math.hypot(gx, gy) || 1, nx = gx / gl, ny = gy / gl;   // outward normal
+
+      const u = Math.max(0, Math.min(0.9999, -sd / bev));
+      const k = Math.floor(u * tbl.N);
+      const d = tbl.off[k] / maxD * cfg.sign;           // 0..1 of the max offset, inward
+      // sample inward: offset = -normal * d, encoded around 0.5
+      md[i] = Math.max(0, Math.min(255, 127.5 - nx * d * 127.5));
+      md[i + 1] = Math.max(0, Math.min(255, 127.5 - ny * d * 127.5));
+
+      // ---- lighting from the same surface normal. Everything scales with the TILT of the surface, so
+      // the flat middle and the gentle part of the lip get exactly zero: only the wall catches light.
+      const s = Math.min(tbl.slope[k], 3);
+      const tilt = s / Math.hypot(s, 1);                // 0 flat .. ~0.95 at the wall
+      const lit1 = Math.max(0, nx * L1[0] + ny * L1[1]); // outward normal vs. direction to the light
+      const lit2 = Math.max(0, nx * L2[0] + ny * L2[1]);
+      const spec = Math.pow(lit1, 2) * Math.pow(tilt, 2.2) * 1.0 + Math.pow(lit2, 2) * Math.pow(tilt, 2.2) * 0.34;
+      const fres = Math.pow(tilt, 3) * 0.26;            // thin even rim all the way round
+      const a = Math.min(1, spec * 0.95 + fres);
+      const edge = Math.max(0, Math.min(1, (0.5 - sd) / 1));   // soft outer edge, 1px
+      simg.data[i] = 255; simg.data[i + 1] = 255; simg.data[i + 2] = 255;
+      simg.data[i + 3] = Math.round(a * edge * 255);
+    }
+  }
+  mctx.putImageData(mimg, 0, 0);
+  sctx.putImageData(simg, 0, 0);
+
+  // red / blue sit at slightly different scales (their IOR differs), so they get their own scale
+  const scR = (tblR.off.reduce((a, b) => Math.max(a, b), 0) / maxD) * scaleCss;
+  const scB = (tblB.off.reduce((a, b) => Math.max(a, b), 0) / maxD) * scaleCss;
+  const scG = (tbl.off.reduce((a, b) => Math.max(a, b), 0) / maxD) * scaleCss;
+
+  const out = { map: map.toDataURL("image/png"), shade: shade.toDataURL("image/png"), scale: scaleCss, scR, scG, scB };
+  if (mapCache.size > 40) mapCache.clear();
+  mapCache.set(key, out);
+  return { key, ...out };
+}
+
+/* ---------------------------------------------------------------- filters */
+
+function ensureFilter(w, h, radius) {
+  const b = build(w, h, radius);
+  let id = filters.get(b.key);
+  if (id) return { id, shade: b.shade };
+  id = "pl-lg-" + filters.size + "-" + Math.random().toString(36).slice(2, 6);
+  filters.set(b.key, id);
+
+  const d = cfg.dispersion > 0;
+  // every pass uses the SAME map and the SAME scale basis; what differs is how far that channel
+  // travels. A pass scaled by (sc / base) is a pass of the map multiplied by that ratio.
+  const base = b.scale;
+  const pass = (n, sc) => '<feDisplacementMap in="SourceGraphic" in2="map" scale="' + sc.toFixed(3) +
+    '" xChannelSelector="R" yChannelSelector="G" result="d' + n + '"/>';
+  let body = '<feImage href="' + b.map + '" xlink:href="' + b.map + '" x="0" y="0" width="' + w + '" height="' + h +
+    '" preserveAspectRatio="none" result="map"/>';
+  if (d) {
+    const K = {
+      R: "1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0",
+      G: "0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0",
+      B: "0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0"
+    };
+    body += pass(0, base * (1 - cfg.dispersion * 0.5)) + '<feColorMatrix in="d0" type="matrix" values="' + K.R + '" result="R"/>';
+    body += pass(1, base) + '<feColorMatrix in="d1" type="matrix" values="' + K.G + '" result="G"/>';
+    body += pass(2, base * (1 + cfg.dispersion * 0.5)) + '<feColorMatrix in="d2" type="matrix" values="' + K.B + '" result="B"/>';
+    body += '<feBlend in="R" in2="G" mode="screen" result="RG"/><feBlend in="RG" in2="B" mode="screen"/>';
+  } else {
+    body += pass(0, base);
+  }
+
+  const f = document.createElementNS("http://www.w3.org/2000/svg", "filter");
+  f.setAttribute("id", id);
+  f.setAttribute("x", "0"); f.setAttribute("y", "0");
+  f.setAttribute("width", String(w)); f.setAttribute("height", String(h));
+  f.setAttribute("filterUnits", "userSpaceOnUse");
+  f.setAttribute("primitiveUnits", "userSpaceOnUse");
+  f.setAttribute("color-interpolation-filters", "sRGB");
+  f.innerHTML = body;
+  defs.appendChild(f);
+  return { id, shade: b.shade };
+}
+
+/* ----------------------------------------------------------------- panes */
+
+function paint(el) {
+  const r = el.getBoundingClientRect();
+  const w = Math.round(el.offsetWidth || r.width), h = Math.round(el.offsetHeight || r.height);
+  if (w < 4 || h < 4) return;
+  const tag = w + "x" + h;
+  if (el.__plSize === tag) return;
+  el.__plSize = tag;
+  const rad = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, h / 2, w / 2);
+  const f = ensureFilter(w, h, rad);
+  el.style.setProperty("--pl-f", "url(#" + f.id + ")");
+  el.style.setProperty("--pl-shade", "url(" + f.shade + ")");
+  el.classList.add("pl-glass");
+}
+
+function scan() {
+  if (!on) return;
+  const seen = new Set();
+  SEL.forEach(s => document.querySelectorAll(s).forEach(el => {
+    if (seen.has(el)) return;
+    seen.add(el);
+    if (!el.__plObs) { el.__plObs = true; ro.observe(el) }
+    paint(el);
+  }));
+  panes = [...seen];
+  // drop filters no pane points at any more
+  const live = new Set(panes.map(p => (p.style.getPropertyValue("--pl-f").match(/#([^)]+)/) || [])[1]).filter(Boolean));
+  [...defs.children].forEach(c => { if (!live.has(c.id)) { c.remove() } });
+  [...filters.entries()].forEach(([k, id]) => { if (!live.has(id)) filters.delete(k) });
+}
+
+let pend = 0;
+function soon() { if (pend) return; pend = requestAnimationFrame(() => { pend = 0; scan() }) }
+
+/* ------------------------------------------------------------- lifecycle */
+
+export function enable() {
+  if (on) return Promise.resolve(true);
+  const ok = window.CSS && CSS.supports && (CSS.supports("backdrop-filter", "url(#a)") || CSS.supports("-webkit-backdrop-filter", "url(#a)"));
+  if (!ok) return Promise.resolve(false);
+  on = true;
+  try {
+    svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("width", "0"); svg.setAttribute("height", "0");
+    svg.style.cssText = "position:absolute;width:0;height:0;overflow:hidden;pointer-events:none";
+    defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
+    svg.appendChild(defs);
+    document.body.appendChild(svg);
+    document.documentElement.classList.add("lg-svg");
+    ro = new ResizeObserver(entries => { entries.forEach(e => { e.target.__plSize = null }); soon() });
+    // panes come and go (the cart bar, the page headers, the run pill): rescan on structure changes
+    mo = new MutationObserver(soon);
+    mo.observe(document.getElementById("app") || document.body, { childList: true, subtree: true });
+    addEventListener("resize", soon, { passive: true });
+    addEventListener("hashchange", soon);
+    scan();
+    return Promise.resolve(true);
+  } catch (_) {
+    disable();
+    return Promise.resolve(false);
+  }
+}
+
+export function disable() {
+  on = false;
+  if (ro) { try { ro.disconnect() } catch (_) { } ro = null }
+  if (mo) { try { mo.disconnect() } catch (_) { } mo = null }
+  removeEventListener("resize", soon);
+  removeEventListener("hashchange", soon);
+  panes.forEach(el => {
+    el.classList.remove("pl-glass");
+    el.style.removeProperty("--pl-f"); el.style.removeProperty("--pl-shade");
+    delete el.__plSize; delete el.__plObs;
+  });
+  panes = [];
+  filters.clear();
+  document.documentElement.classList.remove("lg-svg");
+  if (svg && svg.parentNode) svg.parentNode.removeChild(svg);
+  svg = defs = null;
+}
+
+export function refresh() { if (on) soon() }
+export const isOn = () => on;
+export const config = cfg;
+export const SELECTORS = SEL;
