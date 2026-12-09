@@ -237,7 +237,7 @@ let sharpCv = null, blurCv = null, sharpCtx = null;
 let light = { x: 0, y: 0 };
 let frameTimes = [], lowDpr = false;
 
-const cfg = { ior: 1.46, disp: 0.22, thick: 13, bevel: 26, frost: 0.55, sign: 1 };
+const cfg = { ior: 1.46, disp: 0.22, thick: 8, bevel: 26, frost: 0.55, sign: 1 };
 
 function compile(type, src) {
   const s = gl.createShader(type);
