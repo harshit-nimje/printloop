@@ -49,6 +49,9 @@ function toast(t) {
 // on the shop PC the sign-in screen sits over a live shop screen: always offer the way back to it
 const authShow = v => { authEl.classList.add("on"); mount(authEl, h("div", null, ...v, pcMod ? h("button", { class: "big ghost", "data-act": "shoppc", style: "margin-top:8px" }, "Back to Shop PC") : null)) };
 const googleHref = () => API + "/api/auth/google/start?return=" + encodeURIComponent(location.origin + location.pathname);
+// a #login= link only counts if this browser started a sign-in: stops a planted link logging you into someone else's account
+document.addEventListener("click", e => { if (e.target.closest?.('a[href*="/api/auth/google/start"]')) try { localStorage.setItem("pl-login-at", Date.now()) } catch (_) { } }, true);
+const loginStarted = () => { let t = 0; try { t = +localStorage.getItem("pl-login-at"); localStorage.removeItem("pl-login-at") } catch (_) { } return Date.now() - t < 15 * 60e3 };
 const AUTH_ERR = { badstate: "That sign-in link expired. Try again.", denied: "Sign-in cancelled.", domain: "Use your @student.sfit.ac.in Google account.", unverified: "Google hasn\u2019t verified that email address.", token: "Google sign-in failed. Try again.", emailtaken: "That college address is already linked to a different Google account. Ask your class admin.", nogoogle: "Google sign-in isn\u2019t set up on this deployment." };
 const authStart = (err = "") => authShow([
   h("div", { class: "av", style: "--c:var(--accent);width:56px;height:56px;font-size:24px" }, "P"),
@@ -127,6 +130,8 @@ async function finishLogin(h) {
   if (!cfg) { cfg = await run(() => api("/api/config"), 0, true); if (cfg) setLimits(cfg.limits) }
   const lc = h.get("login"), er = h.get("autherr");
   if (lc) {
+    // shortcut: iOS Home-Screen apps may come back from Google with other storage, so they skip the check; tighten if that is proven safe
+    if (!loginStarted() && !(isIOS() && isStandalone())) { authStart("Sign-in expired. Try again."); return true }
     const d = await run(() => api("/api/auth/exchange", { method: "POST", json: { code: lc } }));
     if (!d) { authStart("Sign-in expired. Try again."); return true }
     token = d.token; try { localStorage.setItem("pl-token", token) } catch (_) { }
