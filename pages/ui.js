@@ -62,10 +62,17 @@ export function mountAll(host, kids) {
 
 // Keyed list: keeps nodes, moves only what moved, animates what is new and glides what shifted (FLIP).
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+// the last time anything scrolled: a glide during a scroll gesture is the one animation nobody sees and
+// everybody feels, and measuring every card to build it costs more frames than the glide is worth
+let lastScroll = 0;
+// ui.js is imported by the node tests too, where there is no window: only listen when there is one
+if (typeof addEventListener === "function") addEventListener("scroll", () => { lastScroll = Date.now() }, { passive: true, capture: true });
 export function list(host, items) {
-  // FLIP: remember where everything is, change the DOM, then slide each node from where it was to where it is
+  // FLIP: remember where everything is, change the DOM, then slide each node from where it was to where it is.
+  // Skipped on a long list and while the finger is moving — both are where it turns into jank.
+  const flip = !still() && host.children.length <= 80 && Date.now() - lastScroll > 140 && host.getClientRects().length > 0;
   const first = new Map();
-  if (host.getClientRects().length && !still()) for (const n of host.children) first.set(n, n.getBoundingClientRect().top);
+  if (flip) for (const n of host.children) first.set(n, n.getBoundingClientRect().top);
   const have = new Map();
   for (const n of host.children) have.set(n.dataset.k, n);
   let ref = host.firstChild;
@@ -80,6 +87,7 @@ export function list(host, items) {
     if (n !== ref) host.insertBefore(n, ref); else ref = ref.nextSibling;
   }
   for (const n of have.values()) n.remove();
+  if (!flip) return;
   for (const [n, y0] of first) {
     if (!n.isConnected || n.classList.contains("in")) continue;
     const dy = y0 - n.getBoundingClientRect().top;
@@ -123,10 +131,12 @@ export function swipeDown(el, close) {
     const t = e.touches[0]; dy = t.clientY - y0;
     if (!drag && (dy <= 0 || Math.abs(t.clientX - x0) > dy)) { y0 = null; return } // an upward or sideways move is the sheet's own
     drag = true; e.preventDefault();
+    el.classList.add("pl-drag");   // the engine's filter comes off while the finger owns the sheet
     el.style.transition = "none"; el.style.transform = `translateY(${Math.max(0, dy)}px)`;
   }, { passive: false });
   const end = e => {
     y0 = null; if (!drag) return; drag = false;
+    el.classList.remove("pl-drag");
     el.style.transition = "transform .16s ease-out"; el.style.transform = ""; // .16s matches closeSheet; back up, or on down from where the finger let go
     el.addEventListener("transitionend", () => { el.style.transition = "" }, { once: true });
     if (e.type === "touchend" && (dy > 90 || dy / Math.max(1, e.timeStamp - t0) > 0.6)) close();
