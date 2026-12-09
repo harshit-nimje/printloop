@@ -196,6 +196,8 @@ function pointer(e) {
   dirty = true;
 }
 
+import { watchTilt } from "./tilt.js";
+let stopTilt = null;
 export function enable() {
   if (on) return Promise.resolve(true);
   // backdrop-filter: url(#…) is Chromium-only. Anywhere else this is a quiet no: glass.css then
@@ -211,6 +213,7 @@ export function enable() {
     layout();
     ro = new ResizeObserver(() => { layout(); dirty = true });
     panes.forEach(el => ro.observe(el));
+    stopTilt = watchTilt((fx, fy) => { lightX = fx; lightY = fy; dirty = true });   // tilting the phone moves the light
     addEventListener("pointermove", pointer, { passive: true });
     addEventListener("touchmove", pointer, { passive: true });
     addEventListener("resize", layout, { passive: true });
@@ -227,6 +230,7 @@ export function disable() {
   on = false;
   cancelAnimationFrame(raf);
   if (ro) { try { ro.disconnect() } catch (_) { } ro = null }
+  if (stopTilt) { stopTilt(); stopTilt = null }
   removeEventListener("pointermove", pointer);
   removeEventListener("touchmove", pointer);
   removeEventListener("resize", layout);
