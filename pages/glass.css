@@ -25,6 +25,7 @@ html.lg{
   --g-lens:rgba(255,255,255,.72);
   --spring:cubic-bezier(.34,1.32,.5,1);  /* a press releasing: a little overshoot, no wobble */
   --sheet:cubic-bezier(.32,.72,0,1);     /* the iOS sheet curve */
+  --pop:cubic-bezier(.22,1.18,.36,1);    /* an overlay arriving: the overshoot lives in the keyframes */
 }
 @media (prefers-color-scheme:dark){html.lg:not([data-theme="light"]){
   --g-tint:rgba(36,39,47,.62);--g-tint-strong:rgba(30,33,40,.9);--g-veil:rgba(255,255,255,.06);
@@ -151,25 +152,61 @@ html.lg .scard.has{box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 0 0 1.5px var
 @media (prefers-color-scheme:dark){html.lg:not([data-theme="light"]) .scard{box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 0 0 1px var(--line),0 8px 20px -12px rgba(0,0,0,.7)}}
 html.lg[data-theme="dark"] .scard{box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 0 0 1px var(--line),0 8px 20px -12px rgba(0,0,0,.7)}
 
-/* ---------- sheets: a floating card that rises on the iOS curve. Tint + rim, no backdrop blur:
-   a sheet carries the Add Print form, and 30px of blur behind a form is what made it look milky. ---------- */
+/* ---------- sheets: a floating card of clear glass. 5.11 puts the engine on it (it was tint + rim, because
+   30px of blur behind a form looked milky). The engine has no blur worth the name — 1.2px — so the form now
+   sits on the live page, bent at the rim, with the veil in glass.css keeping the contrast. ---------- */
 html.lg #sheet{
   inset:auto 8px calc(8px + env(safe-area-inset-bottom,0px)) 8px;width:auto;max-width:504px;
   border:0;border-radius:30px;padding-bottom:16px;   /* the sheet already floats above the home bar: no second inset inside */
   background:var(--g-shine),var(--g-tint-strong);
   box-shadow:inset 0 1px 0 var(--g-hi),inset 0 0 0 1px var(--g-rim),0 24px 60px -20px rgba(0,0,0,.45);
 }
-html.lg #sheet[open]{animation:lgsheet .5s var(--sheet)}
+/* with the engine on, the body drops to the veil: what shows through is the refracted live page */
+html.lg #sheet[open]{animation:lgsheetpop .56s var(--pop) both}
 html.lg #sheet.closing{animation:none;transform:translateY(calc(100% + 24px));opacity:.6;transition:transform .16s cubic-bezier(.4,0,1,1),opacity .16s}
 /* the dim behind a sheet is the one place a blur is still worth its cost, and it stays at 2px */
 html.lg #sheet::backdrop{background:rgba(10,12,16,.28);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);animation:fade .3s}
-@keyframes lgsheet{from{transform:translateY(40px) scale(.97);opacity:0}to{transform:none;opacity:1}}
 /* the To-Do page's own sheets wear the same material */
 html.lg #pgtodo .sheet{background:var(--g-shine),var(--g-tint-strong);
   box-shadow:inset 0 1px 0 var(--g-hi),inset 0 0 0 1px var(--g-rim),0 -12px 40px -16px rgba(0,0,0,.35)}
+html.lg #pgtodo .sheet.on{animation:lgsheetpop .52s var(--pop) both}
 
-/* ---------- full-page panels slide on the sheet curve ---------- */
+/* ---------- full-page panels: glass you can see the page through, by fill alone. No displacement filter and
+   no backdrop-filter: a surface the size of the screen has nothing behind it but itself, and a full-screen
+   backdrop-filter that re-samples every frame of a slide is the exact cost 5.9.6 was written to remove. ---------- */
 html.lg .panel:not(#tools){transition:transform .5s var(--sheet),visibility .5s}
+html.lg .panel{background:color-mix(in srgb,var(--bg) 88%,transparent)}
+/* #auth is the parent of an engine pane, so it must not be a backdrop root: fill only, never a filter */
+html.lg #auth{background:color-mix(in srgb,var(--bg) 88%,transparent)}
+html.lg #auth>div{background:var(--g-veil);border-radius:26px;padding:20px 18px;
+  box-shadow:inset 0 1px 0 var(--g-hi),inset 0 0 0 1px var(--g-rim),0 18px 44px -18px rgba(0,0,0,.4)}
+
+/* ---------- the pop: an overlay arrives like an object with weight, not like a fade ----------
+   One curve for every floating surface: up from 90%, a visible overshoot past 100%, a small settle. */
+@keyframes lgpop{
+  0%{opacity:0;transform:translateY(12px) scale(.9)}
+  42%{opacity:1;transform:translateY(-4px) scale(1.04)}
+  66%{transform:translateY(2px) scale(.988)}
+  84%{transform:translateY(-1px) scale(1.006)}
+  100%{opacity:1;transform:none}
+}
+@keyframes lgsheetpop{
+  0%{opacity:0;transform:translateY(64px) scale(.9)}
+  46%{opacity:1;transform:translateY(-8px) scale(1.03)}
+  70%{transform:translateY(3px) scale(.994)}
+  100%{opacity:1;transform:none}
+}
+/* the toast and the run pin carry translateX(-50%) of their own, so their pop has to keep it */
+@keyframes lgpopcentred{
+  0%{opacity:0;transform:translate(-50%,12px) scale(.9)}
+  42%{opacity:1;transform:translate(-50%,-4px) scale(1.045)}
+  66%{transform:translate(-50%,2px) scale(.99)}
+  100%{opacity:1;transform:translate(-50%,0) scale(1)}
+}
+html.lg #toast:popover-open{animation:lgpopcentred .5s var(--pop) both}
+/* the pin lives in a collapsing grid: pop it when its row opens, not once on load */
+html.lg .pinwrap.on .pin{animation:lgpop .5s var(--pop) both}
+html.lg #auth.on>div{animation:lgpop .5s var(--pop) both}
 
 /* ---------- toast: a small glass capsule ---------- */
 html.lg #toast{color:var(--ink);font-weight:600;border-radius:99px}
@@ -183,6 +220,6 @@ html.lg #toast{color:var(--ink);font-weight:600;border-radius:99px}
 /* ---------- reduced motion: things still change, they just do not travel or bounce ---------- */
 @media (prefers-reduced-motion:reduce){
   html.lg .ind,html.lg .navpill,html.lg .pill,html.lg .runpair,html.lg .rlab,html.lg .rgo,html.lg .ib,html.lg .cbb,html.lg .act,html.lg .scard,html.lg .panel{transition:none}
-  html.lg .cartbar,html.lg #sheet[open]{animation:none}
+  html.lg .cartbar,html.lg #sheet[open],html.lg #pgtodo .sheet.on,html.lg #toast:popover-open,html.lg .pinwrap.on .pin,html.lg #auth.on>div{animation:none}
   html.lg .navpill:has(.nb:active),html.lg .runpair:has(:active),html.lg .pill:active,html.lg .scard:active{transform:none}
 }
