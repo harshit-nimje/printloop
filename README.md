@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.10.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-128%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.11.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-129%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,28 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.11.0
+
+**The glass reaches the overlays.** The engine used to stop at the four floating controls, because a sheet
+with 30px of blur behind a form read milky. The engine's blur is 1.2px, not 30, so the sheet is clear glass
+now: the Add Print form sits on the live page, bent at the rim, and the dim behind the sheet is what keeps it
+readable. `#toast`, the run pin, the To-Do page's sheets and the sign-in card are panes too.
+
+**Two surfaces are deliberately not panes.** A `.scrim` and the full-page `.panel`s sit *behind* other
+surfaces: a backdrop-filter element is a backdrop root, so a scrim in the pane list would blind the sheet
+inside it. The panels are glass by fill instead — 88% of the page colour, so the feed shows through a cart or
+a checkout — and they carry no filter at all, because a full-screen backdrop-filter that re-samples every
+frame of a slide is the cost 5.9.6 was written to remove. `#pv` stays opaque: it is a document viewer, and
+warping a PDF is a bug, not a look.
+
+**The pop.** Every overlay arrives like an object: up from 90%, a visible overshoot past 100%, a small settle
+(`@keyframes lgpop`, `lgsheetpop` for the sheets, `lgpopcentred` for the toast and the pin, which carry a
+`translateX(-50%)` of their own). Sheets rise 64px as they pop. `prefers-reduced-motion` turns all of it off
+and leaves the surfaces where they land.
+
+**Version.** `package.json`, `package-lock.json`, `src/worker.js` and the badge above all say 5.11.0, and the
+cache key moves to `pl-v95`.
 
 ## What's new in 5.10.0
 

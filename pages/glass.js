@@ -45,7 +45,16 @@ const SEL = [
   ".cartbar",
   "#app>.top .ib",
   ".page .top .ib",
-  ".page .top .cartb"
+  ".page .top .cartb",
+  // Overlays, 5.11: everything that floats over the page has something to refract. NOT in this list, and
+  // each for a reason: .scrim (a backdrop root would blind the sheet inside it), .panel and #auth (page-sized:
+  // a surface the size of the screen has nothing behind it but itself, so it is tinted glass in glass.css
+  // instead), and #pv (a document viewer: warping the page behind a PDF is a bug, not a look).
+  "#sheet",
+  "#toast",
+  ".pin",
+  "#pgtodo .sheet",
+  "#auth>div"
 ];
 
 const cfg = {

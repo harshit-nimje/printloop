@@ -133,6 +133,22 @@ test("every module the page imports is in the app shell", () => {
   assert.deepEqual(imports.filter(f => !shell.includes(f)), [], "imported but not in the app shell");
 });
 
+test("the glass engine sits on overlays, never on a wrapper, and the pop exists", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const list = [...(read("pages/glass.js").match(/const SEL = \[([\s\S]*?)\n\];/)?.[1] || "").matchAll(/"([^"]+)"/g)].map(m => m[1]);
+  assert.ok(list.length >= 8, "the pane list was not parsed, so this proves nothing");
+  for (const s of ["#sheet", "#toast", "#pgtodo .sheet", "#auth>div"]) assert.ok(list.includes(s), `${s} is not a pane`);
+  // a backdrop-filter element is a backdrop root: a scrim or a full-screen panel in this list would blind
+  // every pane inside it, which is the one mistake this engine's comments warn about
+  assert.deepEqual(list.filter(s => /scrim|^\.panel$|^#auth$/.test(s)), [], "a wrapper is in the pane list");
+  const css = read("pages/glass.css");
+  assert.ok(/@keyframes lgpop/.test(css) && /@keyframes lgsheetpop/.test(css), "the pop keyframes are missing");
+  assert.ok(/#sheet\[open\]\{animation:lgsheetpop/.test(css), "the sheet does not pop");
+  assert.ok(/#toast:popover-open\{animation:lgpopcentred/.test(css), "the toast does not pop");
+  const rm = css.slice(css.indexOf("prefers-reduced-motion"));
+  assert.ok(rm.includes("#sheet[open]") && rm.includes("animation:none"), "the pop ignores reduced motion");
+});
+
 test("the headers file is one block, and the CSP is inside it", () => {
   const s = readFileSync(new URL("../pages/_headers", import.meta.url), "utf8");
   const lines = s.split("\n").map(l => l.trim());
