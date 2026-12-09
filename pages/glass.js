@@ -40,10 +40,12 @@ const SEL = [
 const MAX_PANES = 12;
 
 const cfg = {
-  strength: 18,     // displacement, px at the rim
-  dispersion: 0.2,  // how far the R and B taps sit from the G tap
-  bevel: 24,        // px over which the rim ramps back to flat
-  blur: 2,          // stdDeviation of the diffusion pass, CSS px
+  strength: 24,     // px of bend at the rim — this is the displacement you can see
+  dispersion: 0.30, // how far the R and B taps sit from the G tap — this is the fringe
+  bevel: 26,        // px over which the rim ramps back to flat. Tight: the bend lives at the edge,
+                    // the middle stays flat so a label has somewhere quiet to sit
+  blur: 3,          // stdDeviation of the diffusion pass, CSS px. Enough to turn the text behind a
+                    // button into a wash, not enough to milk the surface out
   sign: 1           // flip to -1 when the edges read inside-out
 };
 
@@ -60,10 +62,10 @@ function sdRR(px, py, bx, by, r) {
   return Math.hypot(ax, ay) + Math.min(Math.max(qx, qy), 0) - r;
 }
 
-function makeMap(w, h, radius, bevel, strength) {
+function makeMap(w, h, radius, bevel) {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const cw = Math.max(2, Math.round(w * dpr)), chh = Math.max(2, Math.round(h * dpr));
-  const key = cw + "x" + chh + ":" + radius.toFixed(1) + ":" + bevel.toFixed(1) + ":" + strength;
+  const key = cw + "x" + chh + ":" + radius.toFixed(1) + ":" + bevel.toFixed(1);
   const hit = mapCache.get(key);
   if (hit) return hit;
 
@@ -90,9 +92,12 @@ function makeMap(w, h, radius, bevel, strength) {
       const t = Math.max(0, Math.min(1, -sd / bev));
       const fall = (1 - t) * (1 - t);
 
-      // encoded so the filter samples INWARD: 128 - outward = inward
-      const dx = nx * fall * strength * dpr;
-      const dy = ny * fall * strength * dpr;
+      // Encode the normal, normalised — not the displacement in pixels. feDisplacementMap's scale is
+      // in CSS px, so baking strength*dpr into the map made the real offset strength²*dpr/255, which
+      // saturates to 0/255 (a hard step) and changes with the screen. 126 keeps it inside the range,
+      // and `scale` in the filter is then literally "px of bend at the rim".
+      const dx = nx * fall * 126;
+      const dy = ny * fall * 126;
       const i = (y * cw + x) * 4;
       data[i] = Math.max(0, Math.min(255, 128 - cfg.sign * dx));
       data[i + 1] = Math.max(0, Math.min(255, 128 - cfg.sign * dy));
@@ -123,7 +128,7 @@ function makeMap(w, h, radius, bevel, strength) {
 
 function filterFor(i, w, h, radius) {
   const id = "pl-lg-" + i;
-  const url = makeMap(w, h, radius, cfg.bevel, cfg.strength);
+  const url = makeMap(w, h, radius, cfg.bevel);
   const s = cfg.strength;
   const d = degraded ? 0 : cfg.dispersion;
 

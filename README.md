@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.9.7-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.9.8-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-116%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,23 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.9.8
+
+**The glass was cloudy because I tinted it.** 5.9.7 put 58% white over every refracted surface,
+which hides exactly the refraction the surface exists to show. Chrome sits at 13% now (9% in dark),
+the sheets stay at 94% because a form has to be readable, and Add a print keeps 74% of its blue.
+
+**The displacement was wrong, twice.** `makeMap` baked `strength × dpr` into the map while
+`feDisplacementMap`'s scale is in CSS px, so the real offset was `strength² × dpr / 255` — the map
+saturated at 0/255, a hard step rather than a gradient, and the same settings bent differently on a
+2× and a 3× screen. The map now encodes a normalised normal and `scale` is literally px of bend at
+the rim. A 2px gaussian in front of the displacement was also smearing the bend away; diffusion is
+3px now.
+
+**What it looks like.** strength 24, bevel 26, dispersion 0.30, blur 3 — a tight bend band at the
+rim, a flat middle for the label, three spectral taps for the fringe, a lit 1px rim. Measured
+against a no-displacement control on the same backdrop: flat, visibly bent at 12, a full lens at 26.
 
 ## What's new in 5.9.7
 
