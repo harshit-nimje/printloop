@@ -547,9 +547,33 @@ const themeName = () => {
 themeName();
 tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tint);
 // ---------- Liquid Glass: an opt-in look, off by default ----------
-// All it changes is html.lg plus glass.css (pure CSS, the browser's own blur), so switching is instant and free.
-const GLASS_CSS = "glass.css?v=pl-v89";
+// Two halves. glass.css is the material — a tint and a 1px rim, no backdrop blur — and it costs nothing to
+// switch. The refraction is a separate engine, loaded only while the look is on: glass-gl.js (one WebGL2
+// canvas under the four floating controls) and, where WebGL2 is missing, glass.js (an SVG displacement
+// filter on the same four). If both fail the four panes keep a 6px blur and nothing throws.
+const GLASS_CSS = "glass.css?v=pl-v90";
+const GLASS_V = "?v=pl-v90";
 const glassOn = () => document.documentElement.classList.contains("lg");
+let glassEngine = null, glassBusy = false;
+
+function glassEngineUp() {
+  if (glassEngine || glassBusy) return Promise.resolve(glassEngine);
+  glassBusy = true;
+  const take = m => { glassBusy = false; glassEngine = m || null; return glassEngine };
+  return import("./glass-gl.js" + GLASS_V)
+    .then(m => m.enable().then(ok => ok ? m : Promise.reject(0)))
+    .catch(() => import("./glass.js" + GLASS_V).then(m => m.enable().then(ok => ok ? m : Promise.reject(0))))
+    .catch(() => { document.documentElement.classList.add("lg-fb"); return null })
+    .then(take, take);
+}
+function glassEngineDown() {
+  if (glassEngine && glassEngine.disable) { try { glassEngine.disable() } catch (_) { } }
+  glassEngine = null; glassBusy = false;
+  document.documentElement.classList.remove("lg-fb", "lg-gl", "lg-svg");
+}
+// a page swap, a theme flip or a new print changes what sits behind the glass: one call, debounced by the engine
+const glassRefresh = () => { if (glassEngine && glassEngine.refresh) { try { glassEngine.refresh() } catch (_) { } } };
+
 function glassSet(v) {
   try { localStorage.setItem("pl-lg", v ? "1" : "0") } catch (_) { }
   if (v && !document.querySelector('link[href^="glass.css"]')) {
@@ -557,6 +581,7 @@ function glassSet(v) {
   }
   document.documentElement.classList.toggle("lg", !!v);
   const b = document.querySelector("#lgcard .tgl"); if (b) b.setAttribute("aria-checked", String(!!v));
+  if (v) glassEngineUp(); else glassEngineDown();
 }
 function glassCard() {
   return h("div", { class: "pcard", id: "lgcard" }, h("h3", null, "Look"),
@@ -772,7 +797,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v89"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v90"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -798,6 +823,7 @@ async function setPage(p) {
   app.dataset.page = p;
   pageSlide(curPage, p); curPage = p;
   markNav(p);
+  glassRefresh();   // the scroller changed: the glass has a new backdrop to refract
   // a page is a place, not an overlay: give it one history entry so the phone's back gesture returns
   // to chat instead of leaving the app (which is the one thing the layers list exists to prevent)
   if (p === "chat") popLayer("page");
@@ -1083,7 +1109,7 @@ document.addEventListener("click", async e => {
     const r = document.documentElement;
     r.dataset.theme = getComputedStyle(r).colorScheme === "dark" ? "light" : "dark";
     try { localStorage.setItem("pl-t", r.dataset.theme) } catch (_) { }
-    tint(); themeName(); return;
+    tint(); themeName(); glassRefresh(); return;
   }
   if (a === "glass") return glassSet(t.getAttribute("aria-checked") !== "true");
   if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); return }
@@ -1375,6 +1401,7 @@ try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js"
   const dr = h.get("drive");
   if (dr) history.replaceState(null, "", location.pathname + location.search);
   await start();
+  if (glassOn()) glassSet(true);   // the look was on from the last visit: bring its engine up now the feed exists
   if (dr && me) {
     toast(dr === "ok" ? "Google Drive connected. No device will ask again." : dr === "denied" ? "Google Drive wasn\u2019t connected" : dr === "wrongaccount" ? "Use the Google account you sign in to PrintLoop with" : "Couldn\u2019t connect Google Drive. Try again.");
     let tab = ""; try { tab = sessionStorage.getItem("pl-drive-back") || ""; sessionStorage.removeItem("pl-drive-back") } catch (_) { }
