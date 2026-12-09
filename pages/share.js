@@ -138,7 +138,7 @@ const CSS = `
 .zen-scan .cap{position:relative;z-index:2;text-align:center;color:#fff;font-size:13px;line-height:1.45;text-shadow:0 1px 8px rgba(0,0,0,.6);margin-bottom:auto}
 .zen-scan .cap b{display:block;font-size:15px;font-weight:600;margin-bottom:4px}
 .zen-scan .cap small{font-size:12px;opacity:.8}
-.zen-scan .x{position:relative;z-index:2;align-self:center;width:52px;height:52px;border-radius:99px;display:grid;place-items:center;background:rgba(255,255,255,.14);color:#fff;backdrop-filter:blur(6px)}
+.zen-scan .x{position:relative;z-index:2;align-self:center;width:52px;height:52px;border-radius:99px;display:grid;place-items:center;background:rgba(20,23,28,.42);color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.28)}
 .zen-scan .x:active{transform:scale(.94)}
 .zen-scan .fail{position:relative;z-index:2;margin:auto;max-width:34ch;text-align:center;color:#fff;font-size:13px;line-height:1.5}
 .zen-scan .fail b{display:block;font-size:15px;margin-bottom:6px}
