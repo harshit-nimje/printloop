@@ -88,6 +88,17 @@ html.lg-fb .navpill,html.lg-fb .dock .runpair,html.lg-fb .dock .pill.main,html.l
   -webkit-backdrop-filter:blur(6px) saturate(1.4);
   backdrop-filter:blur(6px) saturate(1.4);
 }
+/* Text sits on these two and nothing dims the page behind them: a toast over a photo, or the run pin over a
+   feed, is a surface whose job is to be read. The engine still bends the rim; the body keeps a real fill. */
+html.lg-svg #toast.pl-glass,html.lg-svg .pin.pl-glass{background-color:var(--g-tint)}
+/* While the finger owns the sheet, the displacement filter comes off. Re-filtering a full-width surface on
+   every frame of a drag is the one thing this engine cannot afford on a cheap phone. */
+html.lg-svg .pl-glass.pl-drag{-webkit-backdrop-filter:none;backdrop-filter:none;background-color:var(--g-tint-strong)}
+/* A panel covers the screen, so the floating glass behind it must not ghost through it: an Add a print pill
+   showing through the checkout is the kind of thing that reads as a rendering bug. */
+html.lg #app:has(.panel.on) .dock,html.lg #app:has(.panel.on) .nav,html.lg #app:has(.panel.on) .cartbar{
+  opacity:0;transition:opacity .18s var(--ease);pointer-events:none;
+}
 
 /* ---------- float the tab bar and the dock over the content, so there is something behind the glass ---------- */
 html.lg .nav{position:absolute;left:0;right:0;bottom:0;margin:0;z-index:2;background:none;pointer-events:none}

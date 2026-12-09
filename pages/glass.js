@@ -233,8 +233,13 @@ function ensureFilter(w, h, radius) {
 /* ----------------------------------------------------------------- panes */
 
 function paint(el) {
-  const r = el.getBoundingClientRect();
-  const w = Math.round(el.offsetWidth || r.width), h = Math.round(el.offsetHeight || r.height);
+  // Sizes come from the ResizeObserver, not from the DOM. Reading the box here cost three layout reads per
+  // pane per scan, and 5.11 put a pane on every overlay, so the feed's own updates were forcing the page to
+  // lay itself out again to answer a question the observer had already answered.
+  let w, h;
+  const box = el.__plBox;
+  if (box) { w = box[0]; h = box[1] }
+  else { const r = el.getBoundingClientRect(); w = Math.round(el.offsetWidth || r.width); h = Math.round(el.offsetHeight || r.height) }
   if (w < 4 || h < 4) return;
   const tag = w + "x" + h;
   if (el.__plSize === tag) return;
@@ -263,7 +268,10 @@ function scan() {
 }
 
 let pend = 0;
-function soon() { if (pend) return; pend = requestAnimationFrame(() => { pend = 0; scan() }) }
+// One scan per burst. A frame-aligned scan ran on almost every mutation of the feed, and every scan walks
+// fourteen selectors. 90 ms is under the eye and over the burst, so a card arriving still gets its glass
+// before it finishes sliding in.
+function soon() { if (pend) return; pend = setTimeout(() => { pend = 0; scan() }, 90) }
 
 /* ------------------------------------------------------------- lifecycle */
 
@@ -286,7 +294,14 @@ export function enable() {
     guard = document.createElement("style");
     guard.textContent = "html.lg-svg .dock,html.lg-svg .nav{background:none!important;box-shadow:none!important;border:0!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}";
     document.head.appendChild(guard);
-    ro = new ResizeObserver(entries => { entries.forEach(e => { e.target.__plSize = null }); soon() });
+    ro = new ResizeObserver(entries => {
+      for (const e of entries) {
+        const b = e.borderBoxSize ? (e.borderBoxSize[0] || e.borderBoxSize) : null;
+        if (b) e.target.__plBox = [Math.round(b.inlineSize), Math.round(b.blockSize)];
+        e.target.__plSize = null;
+      }
+      soon();
+    });
     // panes come and go (the cart bar, the page headers, the run pill): rescan on structure changes
     mo = new MutationObserver(soon);
     mo.observe(document.getElementById("app") || document.body, { childList: true, subtree: true });
@@ -309,7 +324,7 @@ export function disable() {
   panes.forEach(el => {
     el.classList.remove("pl-glass");
     el.style.removeProperty("--pl-f"); el.style.removeProperty("--pl-shade");
-    delete el.__plSize; delete el.__plObs;
+    delete el.__plSize; delete el.__plObs; delete el.__plBox;
   });
   panes = [];
   filters.clear();

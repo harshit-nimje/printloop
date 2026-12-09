@@ -34,8 +34,11 @@
 
 /* ---------- body, sections ---------- */
 #pgtodo .td-body{flex:1;overflow:auto;overscroll-behavior:contain;padding:10px 16px 116px;scroll-behavior:smooth}
-#pgtodo .td-panel{animation:fade .42s var(--ease)}
-@keyframes fade{from{opacity:0;transform:translateY(8px)}
+#pgtodo .td-panel{animation:tdfade .42s var(--ease)}
+/* named tdfade, not fade: this file loads lazily, after app.css, and a second @keyframes fade here silently
+   replaced app.css's one (opacity only) with this one (which also slides) for every user of it — the sheet's
+   backdrop, the preview and every new feed card started moving once the student had opened To-Do once. */
+@keyframes tdfade{from{opacity:0;transform:translateY(8px)}
 }
 #pgtodo .gh{display:flex;justify-content:space-between;align-items:center;margin:22px 4px 8px;font-size:12.5px;font-weight:650;color:var(--mut)}
 #pgtodo .gh.bad{color:var(--bad)}
