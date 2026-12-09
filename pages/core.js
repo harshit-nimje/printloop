@@ -1,6 +1,8 @@
 // Pure helpers + shared rules. Importable by app, shop, tools, tests — and by the worker, so the price rules exist once.
 export const API = (globalThis.PL && globalThis.PL.API) || "", WSB = API.replace(/^http/, "ws");
-const DEF = { RB: 2, RC: 8, XR: 2, FEE: 3, CAP: 200, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: 20 * 1024 * 1024 };
+// Rs per page. RB is a B&W original off the machine, XR is a B&W xerox copy of one, RC is a colour page —
+// and a colour copy of a colour page is priced at the colour rate, because that is what the shop charges.
+const DEF = { RB: 3, RC: 5, XR: 2, FEE: 3, CAP: 200, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: 20 * 1024 * 1024 };
 export const L = { ...DEF }; // overwritten by /api/config -> limits
 export const setLimits = c => { for (const k in DEF) if (c && Number.isFinite(c[k])) L[k] = c[k] };
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -42,6 +44,11 @@ export const bill = (j, u) => {
   return { ls, total: ls.reduce((s, l) => s + l.a, 0) };
 };
 export const cost = j => isShop(j) ? j.amt : payers(j).reduce((s, u) => s + bill(j, u).total, 0);
+// What the xerox charges for a print, whoever carries it: every page at its rate, and no runner fee, because
+// the fee is what a runner earns and there is no runner when you carry your own. cost() is the money that
+// changes hands between classmates and it is 0 in exactly that case, so the two are not the same number.
+export const billed = j => isShop(j) ? j.amt
+  : j.pages * rate(j) + (j.copies - 1) * unit(j) + Object.values(j.wants || {}).reduce((s, n) => s + n * unit(j), 0);
 const M = 60000;
 export const due = (j, now = Date.now()) => { const d = j.due - now; if (d < 0) return ["Overdue", "urgent"]; if (d < 60 * M) return ["Due in " + Math.max(1, Math.round(d / M)) + "m", "urgent"]; if (d < 864e5) return ["Due in " + Math.round(d / 36e5) + "h", "due"]; if (d < 2 * 864e5) return ["Due tomorrow", "due"]; return ["Due in " + Math.round(d / 864e5) + "d", "due"] };
 // minutes left on a runner's claim, or null when the job is not on a clock
