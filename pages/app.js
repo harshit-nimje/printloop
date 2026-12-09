@@ -313,13 +313,13 @@ function chipsV(j) {
     j.run && runs.some(x => x.id === j.run) ? h("span", { class: "chip" }, "In " + nm((runs.find(x => x.id === j.run) || {}).runner) + "\u2019s run") : null,
     h("span", { class: "spec" }, `${j.colour ? "Colour" : "B&W"} \u00b7 ${j.two ? "2-sided" : "1-sided"} \u00b7 ${pl(T(j), "copy")}`));
 }
-// your own print says who has had it on screen; tap for the names and times
-function seenV(j) {
+// Who has had your print on screen. This used to be a line on every card; it is a row in the long-press menu
+// now, so a card stays one glance and the count still comes from /api/state.
+function seenLine(j) {
   if (j.owner !== me.id || !j.seen || j.status === "paid") return null;
   const n = j.seen.length, others = Object.keys(members).length - 1;
-  const t = !n ? "Not seen yet" : !j.batch && n >= others ? "Seen by everyone"
+  return !n ? "Not seen yet" : !j.batch && n >= others ? "Seen by everyone"
     : "Seen by " + j.seen.slice(0, 2).map(u => nm(u).split(/[ _]/)[0]).join(", ") + (n > 2 ? ` +${n - 2}` : "");
-  return h("button", { class: "seenby", "data-act": "seen", "data-id": j.id }, EYE, h("span", null, t));
 }
 async function seenSheet(id) {
   const d = await run(() => api(`/api/jobs/${id}/seen`)); if (!d) return;
@@ -335,6 +335,129 @@ async function seenSheet(id) {
   ]);
 }
 const ago = ts => { const m = Math.round((Date.now() - ts) / 6e4); return m < 1 ? "just now" : m < 60 ? m + "m ago" : m < 1440 ? Math.round(m / 60) + "h ago" : clock(ts) };
+
+/* ---------- long press: the card menu ----------
+   Hold a card and it opens the way a chat message does: what the print is, who has seen it, and the two things
+   you can do with a card as a whole (open or save the file, and start selecting). A press that moves is a
+   scroll, a press on a button is that button, and a press that ends before 500ms is a tap, so all three cancel. */
+let selOn = false; const sel = new Set();
+let lp = 0, lpId = null, lpX = 0, lpY = 0;
+const lpCancel = () => { clearTimeout(lp); lp = 0; lpId = null };
+const lpStart = el => {
+  if (!el) return;
+  lpId = el.dataset.id;
+  clearTimeout(lp);
+  lp = setTimeout(() => { const id = lpId; lpCancel(); if (id) { try { navigator.vibrate?.(8) } catch (_) { } menuSheet(id) } }, 500);
+};
+feedEl.addEventListener("pointerdown", e => {
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  const card = e.target.closest(".line1");
+  if (!card || e.target.closest("button,a,input,label,summary")) return;
+  lpX = e.clientX; lpY = e.clientY; lpStart(card);
+}, { passive: true });
+feedEl.addEventListener("pointermove", e => {
+  if (!lpId) return;
+  if (Math.abs(e.clientX - lpX) > 10 || Math.abs(e.clientY - lpY) > 10) lpCancel(); // that is a scroll, not a hold
+}, { passive: true });
+["pointerup", "pointercancel"].forEach(ev => feedEl.addEventListener(ev, lpCancel, { passive: true }));
+document.addEventListener("scroll", lpCancel, { passive: true, capture: true });
+feedEl.addEventListener("contextmenu", e => {
+  const card = e.target.closest(".line1"); if (!card) return;
+  e.preventDefault(); menuSheet(card.dataset.id);                       // the desktop way to the same menu
+});
+
+// selecting: a tap on a card picks it instead of doing what the card does, so one finger cannot do both
+feedEl.addEventListener("click", e => {
+  if (!selOn) return;
+  const card = e.target.closest(".line1"); if (!card) return;
+  e.preventDefault(); e.stopPropagation();
+  toggleSel(card.dataset.id);
+}, true);
+
+function selStart(id) {
+  selOn = true; sel.clear();
+  if (id) sel.add(id);
+  close(); syncFeed(); syncSel(); pushLayer("sel", () => selOff());
+}
+function selOff() {
+  if (!selOn) return;
+  selOn = false; sel.clear();
+  popLayer("sel"); syncFeed(); syncSel();
+}
+function toggleSel(id) {
+  if (!jobs.some(j => j.id === id)) return;
+  sel.has(id) ? sel.delete(id) : sel.add(id);
+  if (!sel.size) return selOff();
+  syncFeed(); syncSel();
+}
+// the eligible ones: only an open print can be carried, and a shop order has nothing to print
+const selOpen = () => [...sel].filter(id => jobs.find(j => j.id === id)?.status === "open");
+const selFiles = () => [...sel].filter(id => jobs.find(j => j.id === id)?.hasfile);
+function syncSel() {
+  const bar = $("#selbar"); if (!bar) return;
+  bar.hidden = !selOn; if (!selOn) return;
+  const n = sel.size, can = selOpen().length, files = selFiles().length;
+  bar.querySelector(".seln").textContent = n === 1 ? "1 selected" : n + " selected";
+  const run = bar.querySelector('[data-act="selrun"]');
+  run.disabled = !can; run.textContent = can && can < n ? `Run (${can})` : "Run";
+  const dl = bar.querySelector('[data-act="seldl"]');
+  dl.disabled = !files; dl.textContent = files > 1 ? `Save ${files}` : "Save";
+}
+
+// the menu itself: what the print asks of the shop, then what you can do with the card
+function menuSheet(id) {
+  const j = jobs.find(x => x.id === id); if (!j) return;
+  const mine = j.owner === me.id, seen = seenLine(j), owes = mine ? 0 : bill(j, me.id).total;
+  const settled = j.status === "paid" && j.amt != null;   // a paid row carries the total that was actually settled
+  const line = (k, v) => h("div", { class: "mrow" }, h("span", null, k), h("b", null, v));
+  const ink = j.colour ? "Colour · Rs " + L.RC + "/page" : "B&W · Rs " + L.RB + "/page";
+  const copies = T(j), extras = copies - 1, joined = Object.keys(j.wants || {}).length;
+  open([
+    h("h2", { style: "word-break:break-word" }, j.file),
+    h("div", { class: "sub" }, `${mine ? "You posted this" : nm(j.owner) + " posted this"} \u00b7 ${isOrder(j) ? "shop order" : j.status === "open" ? "waiting for a runner" : j.status === "taken" ? "with " + nm(j.runner) : j.status}`),
+    h("div", { class: "mgrid" },
+      isOrder(j) ? null : line("Pages", `${j.pages} \u00d7 ${copies} ${copies === 1 ? "copy" : "copies"} = ${j.pages * copies} sides`),
+      isOrder(j) ? null : line("Ink", ink),
+      isOrder(j) ? null : line("Sides", j.two ? "Two-sided" : "One side"),
+      isOrder(j) ? null : line("Xerox copies", extras > 0 || joined ? [extras > 0 ? `${extras} yours` : "", joined ? `${joined} classmate${joined === 1 ? "" : "s"}` : ""].filter(Boolean).join(" + ") : "none"),
+      line("Due", due(j)[0]),
+      line("Visible to", j.batch ? "Batch " + j.batch : "Whole class"),
+      line(settled ? "Paid" : "Xerox bill", "Rs " + (settled ? j.amt : billed(j))),
+      owes > 0 ? line("You pay", "Rs " + owes) : null),
+    j.note ? h("div", { class: "mnote" }, j.note) : null,
+    seen ? h("button", { class: "act ghost", style: "margin-top:12px", "data-act": "seen", "data-id": id }, EYE, h("span", null, seen)) : null,
+    h("div", { class: "two", style: "margin-top:14px" },
+      j.hasfile ? h("button", { class: "big ghost", "data-act": "pv", "data-id": id }, "Open file") : null,
+      h("button", { class: "big", "data-act": "sel1", "data-id": id }, "Select")),
+    j.hasfile ? h("button", { class: "act ghost", style: "margin-top:8px", "data-act": "dl", "data-id": id }, "Save to this device") : null,
+  ]);
+}
+
+// saving: one file per gesture is all a phone gives you, so a batch is a short queue with a gap between each
+async function saveJob(id) {
+  const j = jobs.find(x => x.id === id); if (!j) return false;
+  const r = await getFile(id);
+  if (!r) { toast("File expired. Ask " + nm(j.owner) + " to repost."); return false }
+  const blob = await r.blob(), url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = j.file || "print"; a.rel = "noopener";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 8000);
+  return true;
+}
+async function saveSel() {
+  const ids = selFiles(); if (!ids.length) return;
+  const n = ids.length;
+  if (n > 1) toast(`Saving ${n} files \u00b7 your browser may ask for each one`);
+  let ok = 0;
+  for (const id of ids) { if (await saveJob(id)) ok++; await new Promise(r => setTimeout(r, 400)) }
+  if (n > 1) toast(ok === n ? `Saved ${n} files` : `Saved ${ok} of ${n}`);
+  if (ok) selOff();
+}
+function runSel() {
+  const ids = selOpen();
+  if (!ids.length) return toast("Only open prints can go on a run");
+  picks.clear(); ids.forEach(i => picks.add(i)); selOff(); pickSheet();
+}
 // a classmate's print counts as seen once most of its card has been on screen; reported in small batches
 const seenSent = new Set(), seenQ = new Set(); let seenT = 0;
 const seenObs = "IntersectionObserver" in window ? new IntersectionObserver(es => {
@@ -344,7 +467,7 @@ const seenObs = "IntersectionObserver" in window ? new IntersectionObserver(es =
 }, { threshold: .6 }) : null;
 function cardV(j) {
   const mine = j.owner === me.id;
-  return h("div", { class: "line1" + (mine ? " me" : ""), "data-jid": mine ? null : j.id },
+  return h("div", { class: "line1" + (mine ? " me" : "") + (sel.has(j.id) ? " sel" : ""), "data-id": j.id, "data-jid": mine ? null : j.id },
     mine ? null : avV(j.owner, "sm"),
     h("div", { class: "col" },
       mine ? null : h("div", { class: "who" }, nm(j.owner)),
@@ -353,7 +476,7 @@ function cardV(j) {
           fileIco(isOrder(j) ? "Shop order" : j.file),
           h("div", { class: "grow" }, h("div", { class: "fn", title: j.file }, j.file), h("div", { class: "sub" }, isOrder(j) ? "Rs " + cost(j) + (j.status === "paid" ? " \u00b7 paid" : " \u00b7 to buy") : j.pages + " pages")),
           j.hasfile ? h("button", { class: "ib", "data-act": "pv", "data-id": j.id, "aria-label": "Preview " + j.file, title: "Preview" }, EYE) : null),
-        chipsV(j), plusV(j), seenV(j),
+        chipsV(j), plusV(j),
         j.note ? h("div", { class: "note" }, j.note) : null,
         tlV(j),
         h("div", { class: "row" }, ...actionV(j)))));
@@ -378,6 +501,7 @@ function syncFeed() {
   if (cut) items.push({ k: "s:cut", v: h("div", { class: "sep" }, "Showing the first 300 prints") });
   if (!items.length) items.push({ k: "s:empty", v: h("div", { class: "empty" }, h("div", null, "No prints queued."), h("div", null, "Add one.")) });
   list(feedEl, items);
+  syncSel();
   if (seenObs) for (const c of feedEl.querySelectorAll(".line1[data-jid]")) if (!seenSent.has(c.dataset.jid)) seenObs.observe(c);
 }
 function syncHead() {
@@ -593,8 +717,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v97";
-const GLASS_V = "?v=pl-v97";
+const GLASS_CSS = "glass.css?v=pl-v98";
+const GLASS_V = "?v=pl-v98";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -820,6 +944,7 @@ const showCart = () => { cartEl.classList.add("on"); pushLayer("cart", () => car
 const hideCart = () => { if (!popLayer("cart")) cartEl.classList.remove("on") };
 const markNav = p => document.querySelectorAll(".nb").forEach(b => b.dataset.p === p ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
 async function setPage(p) {
+  selOff();                       // a selection belongs to the feed it was made in
   const app = $("#app");
   // leaving Share hangs up: an open socket and an open data channel to a stranger is not something to leave running
   // a tool left open would keep its history entry after the page changes, so back would close a tool nobody is
@@ -838,7 +963,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v97"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v98"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1154,6 +1279,11 @@ document.addEventListener("click", async e => {
   if (a === "pvclose") return pvEl.close();
   if (a === "pv") return previewJob(id);
   if (a === "seen") return seenSheet(id);
+  if (a === "dl") return saveJob(id);
+  if (a === "sel1") return selStart(id);
+  if (a === "selx") return selOff();
+  if (a === "seldl") return saveSel();
+  if (a === "selrun") return runSel();
   if (a === "pvdraft") return draft?.fileObj ? previewFile(draft.fileObj, draft.pages) : null;
   if (a === "theme") {
     const r = document.documentElement;
