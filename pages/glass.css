@@ -1,14 +1,14 @@
 /* PrintLoop Liquid Glass. Opt-in from Profile > Look: index.html adds html.lg and loads this file, nothing else.
-   5.9.6 — the blur is gone. A 22-30px backdrop-filter per surface is what made the old glass read as a milky
-   slab on light pages and what dropped the dock to 30 fps on a cheap phone: the compositor was blurring a
-   full-screen backdrop four times a frame. Glass is now built from two things only:
-
-     · a tint and a 1px rim (rgba + inset shadows), which cost the compositor nothing, and
-     · pages/glass-gl.js — one WebGL2 canvas under the floating controls that refracts the page — or
-       pages/glass.js, the SVG displacement filter, when WebGL2 is not there.
-
-   Backdrop blur is capped at 2px for the whole file (the sheet's dim, nothing else). Cards and sheets are
-   tint + rim, never glass: text sits on them, so they need to stay readable over any photo or file name.
+   5.10 — one filter per element. The optics live in pages/glass.js: every glass element gets its OWN SVG
+   displacement filter (built from its own size and border-radius, Snell's-law refraction through a convex
+   bevel, three-channel dispersion) applied with backdrop-filter, so it bends the LIVE page behind it.
+   There is no canvas over the page and no snapshot of it. glass.js tags each element .pl-glass and hangs two
+   variables on it:  --pl-f      its displacement filter
+                     --pl-shade  its baked specular + fresnel rim (a PNG, painted ON the glass)
+   This file is the material around that: a faint veil, a 1px rim, the shadow. Without the engine (Safari,
+   Firefox) the same surfaces fall back to tint + rim and still read as glass.
+   RULE: never put backdrop-filter on a wrapper AND its children. A backdrop-filter element is a backdrop
+   root, so a child inside it only sees the parent's pixels, not the page. .dock is a wrapper: it stays flat.
    Every rule is scoped to html.lg: taking the class off gives back the existing design untouched. */
 
 /* ---------- the material ---------- */
@@ -23,7 +23,6 @@ html.lg{
   --g-shine:linear-gradient(180deg,rgba(255,255,255,.34),rgba(255,255,255,0) 46%);
   --g-shadow:0 10px 28px -10px rgba(20,23,28,.26),0 2px 6px rgba(20,23,28,.06);
   --g-lens:rgba(255,255,255,.72);
-  --pl-lx:50%;--pl-ly:0%;                /* the specular point, moved by glass.js once per frame */
   --spring:cubic-bezier(.34,1.32,.5,1);  /* a press releasing: a little overshoot, no wobble */
   --sheet:cubic-bezier(.32,.72,0,1);     /* the iOS sheet curve */
 }
@@ -39,7 +38,7 @@ html.lg[data-theme="dark"]{
   --g-shadow:0 12px 30px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3);--g-lens:rgba(255,255,255,.14)}
 
 /* ---------- surfaces that are glass by tint and rim alone: no blur, no filter, no cost ---------- */
-html.lg .navpill,html.lg .cartbar,html.lg #toast,
+html.lg .navpill,html.lg .cartbar,html.lg #toast,html.lg .dock .runpair,
 html.lg .page .top .ib,html.lg .page .top .cartb,html.lg #app>.top .ib{
   background:var(--g-shine),var(--g-tint);
   border:0;
@@ -60,50 +59,31 @@ html.lg .card,html.lg .scard{
 }
 html.lg .me .card{background:color-mix(in srgb,var(--mine) 72%,transparent)}
 
-/* ---------- the four engine panes ----------
-   The canvas paints UNDER the dock (z-index 1 vs 2), so these surfaces drop their own fill and keep only
-   the rim: what shows through is refracted page, not a coloured rectangle. */
-html.lg-gl .dock,html.lg-gl .runpair,html.lg-gl .dock .pill.main,html.lg-gl #app>.top [data-act="theme"],
-html.lg-svg .dock,html.lg-svg .runpair,html.lg-svg .dock .pill.main,html.lg-svg #app>.top [data-act="theme"]{
-  background:var(--g-veil);
+/* ---------- engine panes: every element glass.js tags .pl-glass ----------
+   The fill drops to a faint veil: what shows through is the refracted live page. The doubled class bumps
+   specificity above the tint rules and the shorthand `background:` in them, which would otherwise reset the
+   shade image. */
+html.lg-svg .pl-glass.pl-glass{
+  background-color:var(--g-veil);
+  background-image:var(--pl-shade);
+  background-size:100% 100%;background-repeat:no-repeat;
   border:0;
-  box-shadow:inset 0 1px 0 var(--g-hi),inset 0 -1px 0 var(--g-lo),inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow);
+  -webkit-backdrop-filter:blur(1.2px) var(--pl-f) saturate(1.45) brightness(1.05);
+  backdrop-filter:blur(1.2px) var(--pl-f) saturate(1.45) brightness(1.05);
+  box-shadow:inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow);
 }
-html.lg-gl .dock .pill.main,html.lg-svg .dock .pill.main{
-  background:color-mix(in srgb,var(--accent) 62%,transparent);
-  color:var(--on);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.4),inset 0 0 0 1px rgba(255,255,255,.2),
-    0 12px 26px -12px color-mix(in srgb,var(--accent) 66%,transparent);
+/* the primary action keeps the accent, thinned so it reads as tinted glass, not paint */
+html.lg-svg .dock .pill.main.pl-glass,html.lg-svg .cartbar.pl-glass{
+  background-color:color-mix(in srgb,var(--accent) 56%,transparent);color:var(--on);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.2),0 12px 26px -12px color-mix(in srgb,var(--accent) 66%,transparent);
 }
-/* the header paints under the canvas too: lift the whole bar so the moon button's icon lands on top */
-html.lg-gl .top,html.lg-svg .top{position:relative;z-index:2}
-
-/* SVG engine: the displacement map does the bending, the browser's backdrop is the source */
-html.lg-svg .pl-glass{
-  -webkit-backdrop-filter:var(--pl-f) saturate(1.35);
-  backdrop-filter:var(--pl-f) saturate(1.35);
+/* the tab bar's selection puck: glass sitting in glass (it refracts the pill's own lens) */
+html.lg-svg .navpill .ind.pl-glass{
+  background-color:color-mix(in srgb,var(--accent) 14%,transparent);
+  box-shadow:inset 0 0 0 1px var(--g-rim),0 4px 12px -6px rgba(0,0,0,.35);
 }
-/* specular rim: a light that follows the finger. Only these two custom properties move per frame —
-   animating the filter itself would rebuild the whole graph 60 times a second. */
-html.lg-svg .pl-glass{
-  background-image:
-    radial-gradient(130% 100% at var(--pl-lx) var(--pl-ly),rgba(255,255,255,.30),rgba(255,255,255,0) 58%),
-    var(--g-shine);
-}
-@media (prefers-color-scheme:dark){html.lg:not([data-theme="light"]) .pl-glass{
-  background-image:
-    radial-gradient(130% 100% at var(--pl-lx) var(--pl-ly),rgba(255,255,255,.16),rgba(255,255,255,0) 58%),
-    var(--g-shine);
-}}
-html.lg[data-theme="dark"] .pl-glass{
-  background-image:
-    radial-gradient(130% 100% at var(--pl-lx) var(--pl-ly),rgba(255,255,255,.16),rgba(255,255,255,0) 58%),
-    var(--g-shine);
-}
-
-/* last resort: neither engine came up (old Chromium, a lost context, a blocked snapshot). One 6px blur on
-   the four panes only — the single place in this file allowed past 2px, and it never touches a card. */
-html.lg-fb .dock,html.lg-fb .runpair,html.lg-fb .dock .pill.main,html.lg-fb #app>.top [data-act="theme"]{
+/* the engine could not start (old Chromium, blocked filter): one 6px blur on the same panes, nothing else */
+html.lg-fb .navpill,html.lg-fb .dock .runpair,html.lg-fb .dock .pill.main,html.lg-fb .cartbar,html.lg-fb #app>.top .ib{
   -webkit-backdrop-filter:blur(6px) saturate(1.4);
   backdrop-filter:blur(6px) saturate(1.4);
 }
