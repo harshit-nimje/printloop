@@ -120,15 +120,13 @@ void main(){
   vec2 frag = gl_FragCoord.xy;
   vec2 p = frag - uRectC;
   float sd = sdRR(p, uRectH, uRadius);
-  float aa = max(fwidth(sd), 1e-4);
+  // The gradient of a distance field is its unit normal, and the hardware hands it over for free.
+  // Four extra sdRR evaluations per fragment — the old way — was the most expensive thing here.
+  vec2 grad = vec2(dFdx(sd), dFdy(sd));
+  float aa = max(length(grad), 1e-4);
   float mask = 1.0 - smoothstep(-aa, aa, sd);
   if (mask < 0.001) { o = vec4(0.0); return; }
-
-  // outward normal of the rounded rect
-  vec2 e = vec2(1.0, 0.0);
-  vec2 n2 = normalize(vec2(
-    sdRR(p + e.xy, uRectH, uRadius) - sdRR(p - e.xy, uRectH, uRadius),
-    sdRR(p + e.yx, uRectH, uRadius) - sdRR(p - e.yx, uRectH, uRadius)) + 1e-5);
+  vec2 n2 = normalize(grad + 1e-5);
 
   // 1 at the rim, 0 once we are uBevel inside: the lens lives in this band
   float rim = 1.0 - smoothstep(0.0, uBevel, -sd);
@@ -159,11 +157,14 @@ void main(){
   // rim shows the lens, core shows the body, the blend happens over the bevel
   vec3 col = mix(body, lens, rim);
 
-  // Fresnel rim plus a specular that follows the pointer / finger
-  float fres = pow(1.0 - clamp(N.z, 0.0, 1.0), 2.5);
-  vec2 L = normalize(uLight - frag);
-  float spec = pow(max(dot(n2, -L), 0.0), 12.0) * fres;
-  col += fres * 0.28 + spec * 0.85;
+  // Fresnel rim, a fixed key light through Blinn-Phong, and the pointer highlight on top
+  float fres = pow(1.0 - clamp(N.z, 0.0, 1.0), 3.0);
+  vec3 Lk = normalize(vec3(-0.35, -0.60, 0.72));      // upper left, slightly in front
+  vec3 Hk = normalize(Lk + vec3(0.0, 0.0, 1.0));
+  float key = pow(max(dot(N, Hk), 0.0), 48.0);        // 48 = glossiness of the lip
+  vec2 Lp = normalize(uLight - frag);
+  float follow = pow(max(dot(n2, -Lp), 0.0), 14.0) * fres;
+  col += fres * 0.30 + key * 0.55 + follow * 0.70;
 
   col = mix(col, uFlat, uFlatMix);                     // kept at 0: every pane has a real backdrop now
   col += (hash(frag) - 0.5) / 255.0;                   // dither: kills 8-bit banding
@@ -287,7 +288,7 @@ let appBox = { x: 0, y: 0, w: 1, h: 1 };
 let feedBox = { x: 0, y: 0, w: 0, h: 0 };
 const radCache = new WeakMap();
 
-const cfg = { ior: 1.46, disp: 0.30, thick: 20, bevel: 12, frost: 0.55, core: 0.9, sign: 1 };
+const cfg = { ior: 1.46, disp: 0.06, thick: 20, bevel: 12, frost: 0.55, core: 0.9, sign: 1 };
 
 function readPageBg() {
   const m = getComputedStyle(document.body).backgroundColor.match(/\d+(\.\d+)?/g);
