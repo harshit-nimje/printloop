@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.9.6-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-116%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.9.7-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-120%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -22,6 +22,24 @@ or cash. No money passes through PrintLoop.
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
 
+## What's new in 5.9.7
+
+**The glass is per element now, and the canvas is gone.** `pages/glass-gl.js` (653 lines of WebGL2) is
+deleted. Every glass surface builds its own SVG displacement map from its own width, height and corner
+radius, and applies it through `backdrop-filter`, so it refracts the live page behind it instead of a
+snapshot of it. There is no canvas to keep in sync with scroll, so the engine that had to be reverted twice
+is no longer the default path. Browsers without `backdrop-filter: url()` (anything but Chromium) keep the
+tint and the 1px rim, and nothing throws.
+
+**A planted sign-in link can't log you into someone else's account.** `#login=` is only exchanged when this
+browser started a Google sign-in in the last 15 minutes; iOS Home-Screen apps skip the check, because they
+can come back with separate storage.
+
+**The header title gets the full width,** and the meta line stays on one line.
+
+**Version.** `package.json`, `package-lock.json`, `src/worker.js` and the badge above all say 5.9.7, and the
+cache key moves to `pl-v93`. The 5.9.6 section below describes the WebGL2 canvas that 5.9.7 removed.
+
 ## What's new in 5.9.6
 
 **The glass is real glass now, and the blur is gone.** Every surface used to run its own
@@ -30,7 +48,7 @@ cheap phone and made a light page read as a milky slab. Nothing in `glass.css` b
 (the sheet's dim, nothing else). Cards and the Add Print sheet are a tint and a 1px rim: text sits on them, so
 they stay readable over any file name.
 
-**Refraction is an engine, not a CSS trick.** `pages/glass-gl.js` puts one full-viewport WebGL2 canvas under
+**Refraction is an engine, not a CSS trick.** *(Removed in 5.9.7.)* `pages/glass-gl.js` put one full-viewport WebGL2 canvas under
 the floating controls. It snapshots the scrolling feed once (SVG `foreignObject`, not html2canvas), blurs it
 once with a dual-Kawase chain into a second texture, and then scroll is a uniform — the texture is never
 re-rendered per frame. The shader bends the rim with a rounded-rect SDF and a real `refract()`, disperses
