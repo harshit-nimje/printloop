@@ -278,9 +278,28 @@ test("the glass engine sits on overlays, never on a wrapper, and the pop exists"
   const css = read("pages/glass.css");
   assert.ok(/@keyframes lgpop/.test(css) && /@keyframes lgsheetpop/.test(css), "the pop keyframes are missing");
   assert.ok(/#sheet\[open\]\{animation:lgsheetpop/.test(css), "the sheet does not pop");
-  assert.ok(/#toast:popover-open\{animation:lgpopcentred/.test(css), "the toast does not pop");
+  // the toast arrives on its own transition with the pop curve. An animation AND a transition on the same
+  // property is the double-drive that read as a jitter, so it borrows the curve and keeps one mechanism.
+  assert.ok(/#toast\{transition:[^}]*var\(--pop\)/.test(css), "the toast does not pop");
+  assert.ok(!/lgpopcentred/.test(css), "the toast is driven twice");
   const rm = css.slice(css.indexOf("prefers-reduced-motion"));
   assert.ok(rm.includes("#sheet[open]") && rm.includes("animation:none"), "the pop ignores reduced motion");
+});
+
+test("a pop is one curve, and no map is rebuilt while a surface moves", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const css = read("pages/glass.css"), js = read("pages/glass.js");
+  // the overshoot lives in the curve now, not in the keyframes: an overshooting curve over keyframes that
+  // also bounce is what the pops looked like
+  const pop = css.slice(css.indexOf("@keyframes lgpop{"), css.indexOf("@keyframes lgsheetpop{"));
+  assert.equal((pop.match(/%\{/g) || []).length, 0, "the pop still has mid-keyframes");
+  assert.ok(/--pop:cubic-bezier/.test(css), "the pop curve is gone");
+  // a pane must not carry its backdrop filter while it moves, or the browser re-filters it every frame
+  assert.match(css, /\.pl-glass\.pl-anim\{[^}]*backdrop-filter:none/, "a moving pane still filters its backdrop");
+  // and the map must not be built while it moves, nor walked over the flat middle
+  assert.ok(/if \(busy\(el\) &&[^\n]*!mapCache\.has\(keyFor\(w, h, rad\)\)\)/.test(js), "a moving pane still builds its map");
+  assert.ok(/\(qx > qy \? qx : qy\) < r - bev\) continue/.test(js), "the flat middle is still walked pixel by pixel");
+  assert.ok(/Uint32Array\(mimg\.data\.buffer\)\.fill/.test(js), "the map is not pre-filled neutral");
 });
 
 test("the headers file is one block, and the CSP is inside it", () => {

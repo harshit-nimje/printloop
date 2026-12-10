@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.24.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-153%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.25.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-154%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,33 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.25.0
+
+**The glass moved like it weighed nothing.** Every pop overshot twice — once in the curve
+(`cubic-bezier(.22,1.18,.36,1)`) and three more times in the keyframes (104% → 98.8% → 100.6% → 100% over 560 ms),
+which reads as a wobble, not a landing. A pop is now two keyframes and one curve: the surface travels, decelerates
+once and stops. `translate` and `scale` instead of `transform`, so the toast's `translateX(-50%)` and the desktop
+sheet's centring are never clobbered, and every animated property is compositor-only. The toast and the run pin each
+had two mechanisms driving the same property — a transition *and* an animation — and now each has one.
+
+**Nothing re-filters a moving backdrop.** A pane carried its three-pass displacement filter while it slid in, so the
+browser re-filtered it every frame. That is the biggest single reason the overlays stuttered. `.pl-anim` now takes
+the filter off for the duration of any animation or transition on a pane and puts it back when the surface lands.
+The fill and the rim never change, so nothing clears when the motion stops: only the lip starts to bend.
+
+**No build mid-motion.** `build()` ran a canvas loop plus two PNG encodes over the whole element, synchronously,
+90 ms into the open animation, and a surface whose height animated (the run pin rides a grid row open) rebuilt on
+every frame. The flat middle of the rect is now skipped before the SDF — with both axis terms negative the SDF is
+`max(qx,qy) - r`, so a max and two compares replace a hypot on the nine pixels in ten that make up a sheet, and the
+map is pre-filled neutral with one `Uint32Array.fill` — and a pane that is still moving gets no map until it lands.
+A size already in the cache costs nothing, so the second open of a sheet is glass from the first frame.
+
+**Less frost.** Sheets 0.86 → 0.70, cards and a sheet's body 0.62 → 0.54, the veil over an engine pane 0.16 → 0.13,
+full-page panels 88% → 74% of the page colour, and the sheet's backdrop lost its 2px blur — a full-screen blur that
+fades in re-samples the whole viewport on every frame. Dark mode follows.
+
+**Version.** 5.25.0 everywhere, cache key `pl-v115`.
 
 ## What's new in 5.24.0
 
