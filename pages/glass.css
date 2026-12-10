@@ -102,8 +102,16 @@ html.lg-svg #toast.pl-glass,html.lg-svg .pin.pl-glass{background-color:var(--g-t
 html.lg-svg .pl-glass.pl-drag{-webkit-backdrop-filter:none;backdrop-filter:none;background-color:var(--g-tint-strong)}
 /* The same rule for motion. While a pane is arriving, leaving or growing, its backdrop is re-filtered on every
    frame, and a three-pass displacement filter is the one thing here that cannot afford that. The fill and the
-   rim stay exactly as they are, so nothing changes colour when the motion stops: only the lip starts to bend. */
-html.lg-svg .pl-glass.pl-anim{-webkit-backdrop-filter:none;backdrop-filter:none}
+   rim stay exactly as they are, so nothing changes colour when the motion stops: only the lip starts to bend.
+   !important because the surfaces that carry their own optics (.navpill, .dock .runpair, the lens) are written
+   at a higher specificity than this one, and a state rule that loses is a state rule that does nothing. */
+html.lg-svg .pl-glass.pl-anim{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+/* ...except the tab lens, whose whole point is the fringe, and which is small enough (~70x50) to keep it while
+   it flies. On a lite phone it drops it with everything else. */
+html.lg-svg .pl-glass.pl-anim.pl-lens{
+  -webkit-backdrop-filter:blur(.5px) var(--pl-f) saturate(1.95) brightness(1.1)!important;
+  backdrop-filter:blur(.5px) var(--pl-f) saturate(1.95) brightness(1.1)!important}
+html.lg-lite.lg-svg .pl-glass.pl-anim.pl-lens{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 /* A panel covers the screen, so the floating glass behind it must not ghost through it: an Add a print pill
    showing through the checkout is the kind of thing that reads as a rendering bug. */
 html.lg #app:has(.panel.on) .dock,html.lg #app:has(.panel.on) .nav,html.lg #app:has(.panel.on) .cartbar{
@@ -253,14 +261,38 @@ html.lg-svg .navpill.pl-glass.pl-glass,html.lg-svg .dock .runpair.pl-glass.pl-gl
   background-color:rgba(255,255,255,.04);
   -webkit-backdrop-filter:blur(.8px) var(--pl-f) saturate(1.8) brightness(1.08);
   backdrop-filter:blur(.8px) var(--pl-f) saturate(1.8) brightness(1.08)}
+/* the tab lens: a wider lip, a harder bend, a louder fringe — glass.js builds its own map for it, and this rule
+   outranks .pl-anim so the fringe stays put while the lens flies to the next tab */
+html.lg-svg .pl-glass.pl-lens{
+  background-color:rgba(255,255,255,.1);
+  -webkit-backdrop-filter:blur(.5px) var(--pl-f) saturate(1.95) brightness(1.1);
+  backdrop-filter:blur(.5px) var(--pl-f) saturate(1.95) brightness(1.1)}
 /* no engine (Safari, Firefox): a real frosted blur instead of a flat tint */
 html.lg:not(.lg-svg) .navpill,html.lg:not(.lg-svg) .dock .runpair{
   -webkit-backdrop-filter:blur(16px) saturate(1.8);backdrop-filter:blur(16px) saturate(1.8)}
-/* Dragging: the lens used to ease toward the finger (.09s) and re-run the displacement filter each frame, so it
-   trailed behind. Now it moves 1:1 with no easing and no per-frame filter: swelling, rim and shadow carry the glass look. */
+/* 5.28 — the lens keeps its optics while a finger owns it. It is the smallest pane in the app (~70x50), so the
+   three-pass filter that is too dear for a sheet costs almost nothing here; what made it trail was the eased
+   translate and the per-move layout read, and both are gone. The transition list is no longer touched from a
+   state: one list lives on .ind and the drag switches it off inline, so a release always flies from the finger. */
 html.lg .navpill.drag .ind,html.lg-svg .navpill.drag .ind.pl-glass.pl-glass{
-  transition:scale .35s var(--spring),box-shadow .3s;
-  will-change:translate,scale;
-  background-color:rgba(255,255,255,.16);
-  -webkit-backdrop-filter:saturate(1.7) brightness(1.12);backdrop-filter:saturate(1.7) brightness(1.12);
+  scale:1.32 1.42;
+  background-color:rgba(255,255,255,.1);
   box-shadow:inset 0 1.5px 0 rgba(255,255,255,.75),inset 0 0 0 1.5px rgba(255,255,255,.55),0 12px 28px -6px rgba(0,0,0,.45)}
+
+/* ---------- 5.28: the two costs a cheap Android cannot pay ---------- */
+/* While a scroller moves, the page behind every pane is new on every frame, so each pane would re-filter it on
+   every frame. The fill is untouched — the veil stays exactly where it is, so nothing flashes — and only the
+   bend pauses. This is the single biggest win when a feed scrolls under a fixed dock. */
+html.lg-svg.lg-scroll .pl-glass{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+/* the lens keeps its fringe while it flies, but not while the page behind it is scrolling: a moving backdrop is
+   the one thing no pane should be filtering */
+html.lg-svg.lg-scroll .pl-glass.pl-anim.pl-lens,html.lg-svg.lg-scroll .pl-glass.pl-lens{
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+/* A lite phone (<=4 GB or <=4 cores, or Save-Data) gets one dispersion pass instead of three, maps capped at
+   1.5x instead of 2x, the four header buttons left as flat tinted discs, a lens that keeps saturation but not
+   the three-pass bend, and shadows that cost less to composite. Everything still reads as glass. */
+html.lg-lite{--g-shadow:0 6px 18px -10px rgba(20,23,28,.22),0 1px 3px rgba(20,23,28,.05)}
+html.lg-lite.lg-svg .pl-glass.pl-glass{
+  box-shadow:inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow)}
+html.lg-lite.lg-svg .pl-glass.pl-lens{
+  -webkit-backdrop-filter:saturate(1.6) brightness(1.06);backdrop-filter:saturate(1.6) brightness(1.06)}

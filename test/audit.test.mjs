@@ -297,7 +297,7 @@ test("a pop is one curve, and no map is rebuilt while a surface moves", () => {
   // a pane must not carry its backdrop filter while it moves, or the browser re-filters it every frame
   assert.match(css, /\.pl-glass\.pl-anim\{[^}]*backdrop-filter:none/, "a moving pane still filters its backdrop");
   // and the map must not be built while it moves, nor walked over the flat middle
-  assert.ok(/if \(busy\(el\) &&[^\n]*!mapCache\.has\(keyFor\(w, h, rad\)\)\)/.test(js), "a moving pane still builds its map");
+  assert.ok(/if \(busy\(el\) &&[^\n]*!mapCache\.has\(keyFor\(w, h, rad, v\)\)\)/.test(js), "a moving pane still builds its map");
   assert.ok(/\(qx > qy \? qx : qy\) < r - bev\) continue/.test(js), "the flat middle is still walked pixel by pixel");
   assert.ok(/Uint32Array\(mimg\.data\.buffer\)\.fill/.test(js), "the map is not pre-filled neutral");
 });
@@ -443,4 +443,29 @@ test("the first-run tour is wired, themed by the app, and namespaced", () => {
   // retakeable from Profile, not only on the first day
   assert.match(app, /"data-act": "tour"/, "Profile has no row that reruns the tour");
   assert.match(app, /if \(a === "tour"\) return tour\(true, true\)/, "the Profile row is not wired to a forced tour");
+});
+
+test("the tab lens is one transition, one page owner, and cheap where it must be", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), css = read("pages/glass.css"), js = read("pages/glass.js");
+  // a drag must not rewrite the transition list: that is what left the release with nothing to animate from
+  assert.ok(!/\.navpill\.drag \.ind\{[^}]*transition:translate/.test(css), "the drag still swaps the translate transition");
+  assert.match(app, /ind\.style\.transition = "none"/, "the drag does not switch the spring off inline");
+  assert.match(app, /ind\.style\.transition = ""/, "the release does not put the spring back");
+  // the newest tap owns the page, and no await may outlive it
+  assert.match(app, /const my = \+\+pageSeq/, "setPage has no sequence number");
+  assert.match(app, /\/\/ the tab marks itself[\s\S]{0,600}?markNav\(p\);/, "the tab is not marked before the first await");
+  const guards = (app.match(/my !== pageSeq\) return/g) || []).length;
+  assert.ok(guards >= 5, `only ${guards} awaits are guarded against a newer tap`);
+  // the lens has its own optics and keeps them while it moves
+  assert.match(js, /const LENS = \{ thickness: 30, bevel: 12/, "the lens has no optics of its own");
+  assert.match(js, /el\.__plVar = el\.matches\("\.navpill \.ind"\) \? "lens" : ""/, "the lens is not painted with the lens variant");
+  assert.match(css, /\.pl-glass\.pl-anim\.pl-lens\{[^}]*backdrop-filter:[^}]*var\(--pl-f\)/, "a moving lens loses its fringe");
+  // and the two cheap tiers
+  assert.match(css, /\.lg-scroll \.pl-glass\{-webkit-backdrop-filter:none!important/, "scrolling does not pause the bend");
+  assert.match(js, /addEventListener\("scroll", onScroll/, "the engine does not watch for scroll");
+  assert.match(js, /classList\.toggle\("lg-lite", lite\)/, "a lite phone is not marked");
+  assert.match(js, /const LIST = lite \? SEL\.filter/, "a lite phone still pays for the header buttons");
+  // the moving-pane rule must outrank .navpill and .dock .runpair, which carry their own filters
+  assert.match(css, /\.pl-glass\.pl-anim\{-webkit-backdrop-filter:none!important/, "a moving pane still re-filters its backdrop");
 });

@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.27.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.28.0-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-155%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,34 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.28.0
+
+**The tab lens stopped bouncing.** Two things made it stutter. A page switch marked the tab at the *end* of
+`setPage()`, after every `await import()` — so a first visit to Shop or Tools held the lens still for a whole module
+download, and two quick taps could each finish and fly it to different tabs, the stale one winning. `setPage()` now
+has a sequence number, the newest tap owns the page, and every `await` is followed by a check that it is still the
+newest. The tab marks itself on the first line, so the lens moves with the tap instead of after the download.
+
+**And it keeps its optics while it flies.** someonevro's drag state swapped `transition` per state, which left the
+release with no transition to start from — the jitter. One transition list now lives on `.ind`, the drag switches it
+off inline, and a release restores it, so the flight always starts from where the thumb let go. The lens also stopped
+losing its fringe: it is the smallest pane in the app (~70×50), so the three-pass filter that is too dear for a sheet
+costs almost nothing on it. It now has its own map — a wider lip, a harder bend, a louder fringe (`--pl-f` from a
+`lens` variant, built by `glass.js`) — and it keeps it while dragging and while flying.
+
+**Cheap Android gets a cheaper engine, not a broken one.** Three tiers of cost, each measured rather than guessed:
+
+- **While a scroller moves**, every pane would re-filter a new backdrop every frame. `.lg-scroll` pauses the bend for
+  160 ms after the last scroll event and leaves the fill exactly where it was, so nothing flashes — the single
+  biggest win for a feed scrolling under a fixed dock.
+- **A lite phone** (`Save-Data`, ≤ 4 GB, or a ≤ 4-core mobile) gets one dispersion pass instead of three, maps capped
+  at 1.5× instead of 2×, the four header icon buttons left as flat tinted discs, a lens that keeps its saturation but
+  not the three-pass bend, and a cheaper shadow. Everything still reads as glass.
+- **While any pane moves** it drops the filter entirely — now with `!important`, because `.navpill` and the Run pill
+  are written at a higher specificity than that rule and were quietly ignoring it.
+
+**Version.** 5.28.0 everywhere, cache key `pl-v118`.
 
 ## What's new in 5.27.0
 

@@ -69,7 +69,26 @@ const cfg = {
   sign: 1
 };
 
-if (typeof navigator !== "undefined" && navigator.deviceMemory && navigator.deviceMemory <= 3) cfg.dispersion = 0;
+/* A phone that will struggle gets a cheaper engine rather than a broken one. Measured, not guessed: the
+   dispersion pass is the only part that costs three displacements instead of one, and the four header buttons
+   are the only panes whose job a flat tint does just as well. */
+const lite = (() => {
+  try {
+    const m = navigator.deviceMemory, c = navigator.hardwareConcurrency;
+    const save = navigator.connection && navigator.connection.saveData;
+    const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || "");
+    // 4 GB or less is the budget tier on any platform; a 4-core phone is the same tier even when it reports
+    // more memory. A 4-core laptop keeps the full fringe, because a desktop can afford three passes.
+    return !!(save || (m && m <= 4) || (mobile && c && c <= 4));
+  } catch (_) { return false }
+})();
+if (lite) cfg.dispersion = 0;
+
+/* The tab lens is the one pane a finger drags across the screen, so it gets its own optics: a wider lip, a
+   harder bend and a louder fringe. It is also the smallest pane in the app (~70x50), which is what makes a
+   three-pass filter affordable on it when the same filter on a sheet is not. */
+const LENS = { thickness: 30, bevel: 12, dispersion: lite ? 0 : 0.34 };
+const optics = v => v === "lens" ? { ...cfg, ...LENS } : cfg;
 
 let on = false, guard = null, svg = null, defs = null, ro = null, mo = null, panes = [];
 const mapCache = new Map();   // key -> {map, shade, maxD}
@@ -94,10 +113,9 @@ function refractXY(slope, ior) {
 
 /* One table: for each ring u (0 = rim .. 1 = end of the lip), the surface slope and the inward
    sample offset in px. Built per (bevel, ior-set), not per pixel. */
-function lipTable(bevelPx, ior, thick) {
+function lipTable(bevelPx, ior, thick, rise) {
   const N = 256, slope = new Float32Array(N), off = new Float32Array(N);
   const h = u => Math.pow(Math.max(0, 1 - Math.pow(1 - u, 4)), 0.25);
-  const rise = cfg.bevelHeight;                         // bevel height / bevel width
   for (let i = 0; i < N; i++) {
     const u = (i + 0.5) / N, e = 1 / (N * 2);
     const dh = (h(Math.min(1, u + e)) - h(Math.max(0, u - e))) / (Math.min(1, u + e) - Math.max(0, u - e));
@@ -109,28 +127,28 @@ function lipTable(bevelPx, ior, thick) {
   return { slope, off, N };
 }
 
-function keyFor(w, h, radius) {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  return [w, h, radius.toFixed(1), dpr, cfg.bevel, cfg.thickness, cfg.ior, cfg.dispersion, cfg.bevelHeight].join("_");
+function keyFor(w, h, radius, v) {
+  const c = optics(v), dpr = Math.min(window.devicePixelRatio || 1, lite ? 1.5 : 2);
+  return [w, h, radius.toFixed(1), dpr, c.bevel, c.thickness, c.ior, c.dispersion, c.bevelHeight, v || ""].join("_");
 }
 
-function build(w, h, radius) {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const key = keyFor(w, h, radius);
+function build(w, h, radius, v) {
+  const c = optics(v), dpr = Math.min(window.devicePixelRatio || 1, lite ? 1.5 : 2);
+  const key = keyFor(w, h, radius, v);
   const hit = mapCache.get(key);
   if (hit) return { key, ...hit };
 
   const cw = Math.max(2, Math.round(w * dpr)), ch = Math.max(2, Math.round(h * dpr));
   const bx = cw / 2, by = ch / 2;
   const r = Math.max(0, Math.min(radius * dpr, Math.min(cw, ch) / 2));
-  const bev = Math.max(2, Math.min(cfg.bevel * dpr, Math.min(cw, ch) * 0.4));
+  const bev = Math.max(2, Math.min(c.bevel * dpr, Math.min(cw, ch) * 0.4));
   // a slab the size of a 40px button cannot bend light as far as a 300px bar: scale the thickness down
-  const thick = cfg.thickness * Math.min(1, Math.min(w, h) / 64);
+  const thick = c.thickness * Math.min(1, Math.min(w, h) / 64);
 
   // the table works in CSS px; scale the offsets to the bevel actually used
-  const tbl = lipTable(bev / dpr, cfg.ior, thick);
-  const tblR = lipTable(bev / dpr, cfg.ior - cfg.ior * cfg.dispersion * 0.12, thick);   // red: lower index
-  const tblB = lipTable(bev / dpr, cfg.ior + cfg.ior * cfg.dispersion * 0.12, thick);   // blue: higher
+  const tbl = lipTable(bev / dpr, c.ior, thick, c.bevelHeight);
+  const tblR = lipTable(bev / dpr, c.ior - c.ior * c.dispersion * 0.12, thick, c.bevelHeight);   // red: lower index
+  const tblB = lipTable(bev / dpr, c.ior + c.ior * c.dispersion * 0.12, thick, c.bevelHeight);   // blue: higher
   let maxD = 0;
   for (let i = 0; i < tbl.N; i++) maxD = Math.max(maxD, tbl.off[i], tblB.off[i]);
   maxD = Math.max(maxD, 1);
@@ -203,14 +221,14 @@ function build(w, h, radius) {
 
 /* ---------------------------------------------------------------- filters */
 
-function ensureFilter(w, h, radius) {
-  const b = build(w, h, radius);
+function ensureFilter(w, h, radius, v) {
+  const b = build(w, h, radius, v);
   let id = filters.get(b.key);
   if (id) return { id, shade: b.shade };
   id = "pl-lg-" + filters.size + "-" + Math.random().toString(36).slice(2, 6);
   filters.set(b.key, id);
 
-  const d = cfg.dispersion > 0;
+  const c = optics(v), d = c.dispersion > 0;
   // every pass uses the SAME map and the SAME scale basis; what differs is how far that channel
   // travels. A pass scaled by (sc / base) is a pass of the map multiplied by that ratio.
   const base = b.scale;
@@ -224,9 +242,9 @@ function ensureFilter(w, h, radius) {
       G: "0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0",
       B: "0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0"
     };
-    body += pass(0, base * (1 - cfg.dispersion * 0.5)) + '<feColorMatrix in="d0" type="matrix" values="' + K.R + '" result="R"/>';
+    body += pass(0, base * (1 - c.dispersion * 0.5)) + '<feColorMatrix in="d0" type="matrix" values="' + K.R + '" result="R"/>';
     body += pass(1, base) + '<feColorMatrix in="d1" type="matrix" values="' + K.G + '" result="G"/>';
-    body += pass(2, base * (1 + cfg.dispersion * 0.5)) + '<feColorMatrix in="d2" type="matrix" values="' + K.B + '" result="B"/>';
+    body += pass(2, base * (1 + c.dispersion * 0.5)) + '<feColorMatrix in="d2" type="matrix" values="' + K.B + '" result="B"/>';
     body += '<feBlend in="R" in2="G" mode="screen" result="RG"/><feBlend in="RG" in2="B" mode="screen"/>';
   } else {
     body += pass(0, base);
@@ -305,19 +323,25 @@ function paint(el) {
   // canvas loop plus two PNG encodes that the next frame throws away. Mid-motion the pane runs on its fill
   // alone and the glass arrives when the motion stops. A size already in the cache costs nothing, so the
   // second open of the same sheet is glass from the first frame.
-  if (busy(el) && Date.now() - (el.__plWait || (el.__plWait = Date.now())) < 1500 && !mapCache.has(keyFor(w, h, rad))) { watch(el); return }
+  const v = el.__plVar !== undefined ? el.__plVar : (el.__plVar = el.matches(".navpill .ind") ? "lens" : "");
+  if (busy(el) && Date.now() - (el.__plWait || (el.__plWait = Date.now())) < 1500 && !mapCache.has(keyFor(w, h, rad, v))) { watch(el); return }
   el.__plWait = 0;
   el.__plSize = tag;
-  const f = ensureFilter(w, h, rad);
+  const f = ensureFilter(w, h, rad, v);
   el.style.setProperty("--pl-f", "url(#" + f.id + ")");
   el.style.setProperty("--pl-shade", "url(" + f.shade + ")");
   el.classList.add("pl-glass");
+  if (v) el.classList.add("pl-" + v);   // glass.css keys the lens's stronger optics off this
 }
+
+// on a lite phone the header icon buttons drop out of the engine: a 40px tinted disc reads as glass and costs
+// nothing, and four fewer maps is four fewer canvas loops and eight fewer PNG encodes at boot
+const LIST = lite ? SEL.filter(s => !/\.(ib|cartb)$/.test(s)) : SEL;
 
 function scan() {
   if (!on) return;
   const seen = new Set();
-  SEL.forEach(s => document.querySelectorAll(s).forEach(el => {
+  LIST.forEach(s => document.querySelectorAll(s).forEach(el => {
     if (seen.has(el)) return;
     seen.add(el);
     if (!el.__plObs) { el.__plObs = true; ro.observe(el) }
@@ -345,6 +369,17 @@ function scanNow() { if (nowQ) return; nowQ = setTimeout(() => { nowQ = 0; scan(
 
 // A transition or animation starting on a pane means its backdrop is about to be re-filtered on every frame
 // of that motion: .pl-anim takes the filter off for the duration and the paint waits for the landing.
+/* While a scroller moves, the page behind every pane is new on every frame, so each pane would re-filter it on
+   every frame — the one cost a fixed dock over a feed cannot avoid while scrolling. The fill is untouched (the
+   veil stays put), only the bend pauses, and it comes back 160 ms after the last scroll event. */
+let scrollT = 0;
+function onScroll() {
+  const r = document.documentElement;
+  if (!r.classList.contains("lg-scroll")) r.classList.add("lg-scroll");
+  clearTimeout(scrollT);
+  scrollT = setTimeout(() => r.classList.remove("lg-scroll"), 160);
+}
+
 const animH = e => syncAnim(e.target);
 const ANIM = ["animationstart", "animationend", "animationcancel", "transitionrun", "transitionend", "transitioncancel"];
 
@@ -382,7 +417,9 @@ export function enable() {
     mo.observe(document.getElementById("app") || document.body, { childList: true, subtree: true });
     addEventListener("resize", soon, { passive: true });
     addEventListener("hashchange", soon);
+    addEventListener("scroll", onScroll, { passive: true, capture: true });
     ANIM.forEach(t => document.addEventListener(t, animH, true));
+    document.documentElement.classList.toggle("lg-lite", lite);
     scan();
     return Promise.resolve(true);
   } catch (_) {
@@ -397,6 +434,9 @@ export function disable() {
   if (mo) { try { mo.disconnect() } catch (_) { } mo = null }
   removeEventListener("resize", soon);
   removeEventListener("hashchange", soon);
+  removeEventListener("scroll", onScroll, true);
+  clearTimeout(scrollT);
+  document.documentElement.classList.remove("lg-lite", "lg-scroll");
   ANIM.forEach(t => document.removeEventListener(t, animH, true));
   clearTimeout(pend); pend = 0;
   clearTimeout(nowQ); nowQ = 0;
@@ -404,7 +444,8 @@ export function disable() {
     el.classList.remove("pl-glass", "pl-anim");
     if (el.__plWatch) { clearTimeout(el.__plWatch); el.__plWatch = 0 }
     el.style.removeProperty("--pl-f"); el.style.removeProperty("--pl-shade");
-    delete el.__plSize; delete el.__plObs; delete el.__plBox; delete el.__plRad; delete el.__plRadTag;
+    el.classList.remove("pl-lens");
+    delete el.__plSize; delete el.__plObs; delete el.__plBox; delete el.__plRad; delete el.__plRadTag; delete el.__plVar;
   });
   panes = [];
   PANE.clear();

@@ -276,7 +276,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v117");
+    const m = await import("./onboarding.js?v=pl-v118");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -919,8 +919,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v117";
-const GLASS_V = "?v=pl-v117";
+const GLASS_CSS = "glass.css?v=pl-v118";
+const GLASS_V = "?v=pl-v118";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1189,6 +1189,7 @@ const markNav = p => {
   const end = go => {
     if (id === null) return; id = null;
     const i = hot; nbs[hot]?.classList.remove("hot"); hot = -1; bar.classList.remove("drag");
+    ind.style.transition = "";   // the spring is back: the lens flies from wherever the thumb let go
     const p = nbs[i]?.dataset.p;
     if (go && p && p !== curPage) setPage(p); else markNav(curPage);   // setPage marks the nav itself; same tab or cancel snaps back
     if (go) ate = true;
@@ -1197,6 +1198,9 @@ const markNav = p => {
     if (e.button || id !== null) return;
     id = e.pointerId; try { bar.setPointerCapture(id) } catch (_) { }
     left = bar.getBoundingClientRect().left;   // measured once: a layout read on every move is what made the lens trail the thumb
+    // the finger owns the lens, so the spring is switched off inline rather than by swapping the rule: a state
+    // that rewrites `transition` leaves the release with no transition to start from, which is the jitter
+    ind.style.transition = "none";
     bar.classList.add("drag"); at(e);
   });
   bar.addEventListener("pointermove", e => { if (e.pointerId === id) at(e) });
@@ -1205,27 +1209,34 @@ const markNav = p => {
   // the release already navigated: swallow the click that follows it (keyboard clicks have no pointer and still go through)
   bar.addEventListener("click", e => { if (ate) { ate = false; e.stopPropagation() } }, true);
 })();
+let pageSeq = 0;   // the newest tap owns the page: a slow module must never land over a newer choice
 async function setPage(p) {
+  const my = ++pageSeq;
   selOff();                       // a selection belongs to the feed it was made in
   const app = $("#app");
+  // the tab marks itself before anything is fetched. It used to wait for the end of this function, so a first
+  // visit to Shop or Tools held the lens still for a whole module download and then flew it — that gap is the
+  // lag and the bounce people saw when tapping quickly.
+  markNav(p);
   // leaving Share hangs up: an open socket and an open data channel to a stranger is not something to leave running
   // a tool left open would keep its history entry after the page changes, so back would close a tool nobody is
   // looking at. Close it the same way the gesture would.
   if (curPage === "tools" && p !== "tools") { try { toolsMod?.back?.() } catch (_) { } }
   if (curPage === "share" && p !== "share") { try { shareMod?.stop?.() } catch (_) { } shareMod = null; shareReady = false; const g = $("#pgshare"); if (g) g.innerHTML = "" }
   if (p === "share" && !shareReady) {
-    const m = await run(() => import("./share.js"), "Couldn\u2019t load Share"); if (!m) return;
+    const m = await run(() => import("./share.js"), "Couldn\u2019t load Share"); if (my !== pageSeq) return; if (!m) return;
     shareMod = m.mount($("#pgshare"), { api, toast, prefill: sharePrefill, prefillKey: sharePrefillKey }); sharePrefill = ""; sharePrefillKey = ""; shareReady = true;
   }
   if (p === "tools" && !toolsReady) {
-    const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (!m) return;
+    const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (my !== pageSeq) return; if (!m) return;
     toolsMod = m;
     m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat"), pushLayer, popLayer }); toolsReady = true;
   }
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v117"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v118"), "Couldn\u2019t load To-Do");
+      if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1235,7 +1246,7 @@ async function setPage(p) {
   if (p === "shop" && !shopMod) {
     if (shopLoading) return; // a second tap while the module is still loading
     shopLoading = true;
-    const m = await run(() => import("./store.js"), "Couldn\u2019t load shop"); shopLoading = false; if (!m) return;
+    const m = await run(() => import("./store.js"), "Couldn\u2019t load shop"); shopLoading = false; if (my !== pageSeq) return; if (!m) return;
     m.mount($("#pgshop .pgbody")); shopMod = m;
     const cb = $(".cartb"), bd = $(".cbadge"), bar = $(".cartbar"), bn = $(".cbn"), bt = $(".cbt");
     const paint = () => {
@@ -1248,9 +1259,9 @@ async function setPage(p) {
     };
     m.onChange(paint); paint();
   }
+  if (my !== pageSeq) return;   // a newer tap arrived while a module was loading: it owns the page now
   app.dataset.page = p;
   pageSlide(curPage, p); curPage = p;
-  markNav(p);
   glassRefresh();   // the scroller changed: the glass has a new backdrop to refract
   // a page is a place, not an overlay: give it one history entry so the phone's back gesture returns
   // to chat instead of leaving the app (which is the one thing the layers list exists to prevent)
