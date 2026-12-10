@@ -24,7 +24,8 @@
 <noscript><link rel="stylesheet" href="app.css?v=pl-v117"></noscript>
 <style>
 /* The boot screen. Inline and dependency-free on purpose: it has to paint before a single other file arrives. */
-html,body{margin:0;background:#F5F6F8}
+/* var(--bg, …): the fallback paints before app.css; after it, the app's own palette (Android tint, AMOLED) wins */
+html,body{margin:0;background:var(--bg,#F5F6F8)}
 #boot{position:fixed;inset:0;z-index:99;display:grid;place-items:center;background:#F5F6F8;color:#14171C;
   font:400 14px/1.4 "Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;transition:opacity .26s ease}
 #boot[data-done]{opacity:0;pointer-events:none}
@@ -37,17 +38,18 @@ html,body{margin:0;background:#F5F6F8}
 .boot-tip{font-size:12.5px;color:#5B6270;text-align:center;min-height:1.4em}
 @keyframes bfill{0%{width:6%}35%{width:48%}65%{width:68%}100%{width:88%}}
 @keyframes bbreathe{0%,100%{opacity:.5;transform:scale(.97)}50%{opacity:.95;transform:scale(1.02)}}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) html,:root:not([data-theme="light"]) body{background:#0F1115}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) body{background:var(--bg,#0F1115)}
  :root:not([data-theme="light"]) #boot{background:#0F1115;color:#ECEEF2}
  :root:not([data-theme="light"]) .boot-tip{color:#8A91A0}
  :root:not([data-theme="light"]) .boot-bar{background:rgba(140,150,180,.2)}
  :root:not([data-theme="light"]) .boot-bar i{background:#6C86FF}}
-:root[data-theme="dark"] html,:root[data-theme="dark"] body{background:#0F1115}
+:root[data-theme="dark"] body{background:var(--bg,#0F1115)}
 :root[data-theme="dark"] #boot{background:#0F1115;color:#ECEEF2}
 :root[data-theme="dark"] .boot-tip{color:#8A91A0}
 :root[data-theme="dark"] .boot-bar{background:rgba(140,150,180,.2)}
 :root[data-theme="dark"] .boot-bar i{background:#6C86FF}
-:root.amoled #boot{background:#000}
+@media (prefers-color-scheme:dark){:root.amoled:not([data-theme="light"]) #boot{background:#000}}
+:root.amoled[data-theme="dark"] #boot{background:#000}
 @media (prefers-reduced-motion:reduce){.boot-bar i{animation:none;width:62%}.boot-mark{animation:none}}
 </style></head><body>
 <div id="boot" role="status" aria-live="polite" aria-label="Loading PrintLoop">
