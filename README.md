@@ -46,7 +46,7 @@ slide-to-take handle is a button, so Enter takes the run without a drag.
 the title. Every tour class that could collide — card, pill, row, ib, top, code, dock — is now `ob-*`, and the tour
 paints the same at 320px as at 430px.
 
-**Version.** 5.26.0 everywhere, cache key `pl-v116`.
+**Version.** 5.26.0 everywhere, cache key `pl-v117`.
 
 ## What's new in 5.25.0
 
@@ -103,7 +103,7 @@ still works everywhere — it just stops paying for itself up front.
 cannot switch it off. `background_color` is now the dark app background, so the splash and the boot screen are one
 continuous surface instead of a flash of white.
 
-**Version.** 5.24.0 everywhere, cache key `pl-v115`.
+**Version.** 5.24.0 everywhere, cache key `pl-v114`.
 
 ## What's new in 5.23.0
 

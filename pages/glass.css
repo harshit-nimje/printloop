@@ -243,7 +243,7 @@ html.lg #toast{color:var(--ink);font-weight:600;border-radius:99px}
   html.lg .navpill:has(.nb:active),html.lg .runpair:has(:active),html.lg .pill:active,html.lg .scard:active{transform:none}
 }
 
-/* ---------- pl-v115: a clearer dock, and a lens that sticks to the thumb ---------- */
+/* ---------- pl-v117: a clearer dock, and a lens that sticks to the thumb ---------- */
 /* the tab bar and the dock pills: thinner veil, more light bent through, a stronger edge */
 html.lg{--g-dock:rgba(255,255,255,.3)}
 @media (prefers-color-scheme:dark){html.lg:not([data-theme="light"]){--g-dock:rgba(255,255,255,.05)}}
