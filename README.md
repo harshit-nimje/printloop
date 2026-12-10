@@ -43,7 +43,7 @@ came to zero and the sheet refused to open. Now `bill()` returns the runner's li
 `billed()` — the machine's number — itemised per job. Checkout no longer opens on a job you carry, because there is
 nobody to pay in the app and no Received button to press when you are the runner yourself.
 
-**Version.** 5.29.0 everywhere, cache key `pl-v119`.
+**Version.** 5.29.0 everywhere, cache key `pl-v120`.
 
 ## What's new in 5.28.0
 
