@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.18.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.18.2-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-144%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,22 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.18.2
+
+**The share target needs Chrome, and now the app says so.** On Android a `share_target` is compiled into the
+**WebAPK** that a browser mints at install time, as intent filters in its `AndroidManifest.xml`. Only browsers
+with a trusted minting server make one — Chrome uses Google's, Samsung Internet uses Samsung's on Samsung
+hardware. **Brave, Edge and Opera install a browser-badged shortcut instead, and a shortcut never appears in
+the share sheet.** That is Brave's long-standing WebAPK gap, not anything this app can work around.
+
+So `?diag` names the browser and answers the question directly: `Share target: no — Brave installs a shortcut,
+and only a WebAPK reaches the share sheet. Install from Chrome.` Everything else in the report was already
+green on a Brave install — manifest 200, `application/manifest+json`, `share_target present`, POST,
+`/share`, `multipart/form-data`, 11 accepted types, service worker controlling — which is exactly why the
+report needed to name the browser rather than leave it at "Chrome/158".
+
+**Version.** 5.18.2 everywhere, cache key `pl-v106`.
 
 ## What's new in 5.18.1
 
