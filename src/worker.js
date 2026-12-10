@@ -5,7 +5,7 @@ import { createJob, editJob } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "5.22.1";
+const VER = "5.23.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -69,7 +69,19 @@ const cost = j => costOf(row(j));
 // `_done` is when the last payer paid. It travels inside the pays JSON so an existing
 // database needs no schema change; it is stripped before anything leaves the server.
 const paysOf = r => { try { const p = JSON.parse(r.pays || "{}"), d = +p._done || null; delete p._done; return [p, d] } catch { return [{}, null] } };
-const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, edited: r.edited || null, vis: r.vis || null, upi: r.status === "printed" && r.runner !== me && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
+// jobs.pp arrived in 5.23. The worker deploys on merge, the SQL is run by hand, and a missing column would fail
+// every insert and every take in between — so the worker adds it itself, once per isolate, and remembers.
+let PP_READY = false;
+async function ensurePp(env) {
+  if (PP_READY) return true;
+  try {
+    const cols = await env.DB.prepare("PRAGMA table_info(jobs)").all();
+    if (!(cols.results || []).some(c => c.name === "pp")) await env.DB.prepare("ALTER TABLE jobs ADD COLUMN pp INTEGER").run();
+    PP_READY = true;
+  } catch (_) { /* a race with another isolate, or a read-only replica: try again on the next request */ }
+  return PP_READY;
+}
+const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), pp: r.pp ?? null, amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, edited: r.edited || null, vis: r.vis || null, upi: r.status === "printed" && r.runner !== me && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
 /* ---- code email: try each free sender in turn, so one provider's daily cap (Brevo 300, Gmail ~500, Mailjet 200) isn't the app's.
    A sender without its secrets is skipped. ---- */
 const SENDERS = [
@@ -162,6 +174,7 @@ export default {
     const J = (o, s = 200, extra = {}) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...cors, ...extra } });
     try {
       const p = url.pathname, ip = req.headers.get("cf-connecting-ip") || "0", now = Date.now();
+      if (p.startsWith("/api/")) await ensurePp(env);   // 5.23's jobs.pp, added before anything reads it
       const hub = name => env.HUB.get(env.HUB.idFromName(name));
       // a socket only reaches a tab that is open; the push fan-out is what reaches a phone in a pocket.
       // Both hang off this one helper so no call site has to remember to do either.
@@ -933,4 +946,5 @@ const CEW = t => `COALESCE((SELECT CAST(value AS INTEGER) FROM json_each(${t}.wa
 // (pages+1)/2 is integer ceil in SQLite, so a 9-page two-side job is 5 sheets, the same 5 the app shows.
 const SH = t => `(CASE ${t}.two WHEN 1 THEN (${t}.pages+1)/2 ELSE ${t}.pages END)`;
 const PP = t => `(CASE ${t}.colour WHEN 1 THEN (CASE ${t}.two WHEN 1 THEN ${RC2} ELSE ${RC} END) ELSE (CASE ${t}.two WHEN 1 THEN ${RB2} ELSE ${RB} END) END)`;
-const CE = t => `(${SH(t)}*${PP(t)}*(${t}.copies+COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${t}.wants)),0)-${CEW(t)}))`;
+// a posted job carries its own price (pp); the live rates only price rows that predate the column
+const CE = t => `(COALESCE(${t}.pp, ${SH(t)}*${PP(t)})*(${t}.copies+COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${t}.wants)),0)-${CEW(t)}))`;

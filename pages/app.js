@@ -1,5 +1,5 @@
 import { startScan } from "./scan.js";
-import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, unit, sheets, rate, due, bucket, ice, kind, left, stale, goneAt, pushState } from "./core.js";
+import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState } from "./core.js";
 import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 import { createWrites } from "./opt.js";
 if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
@@ -504,7 +504,7 @@ function menuSheet(id) {
     isOrder(j) ? null : sec("The print",
       row("Pages", `${j.pages} \u00d7 ${copies} ${copies === 1 ? "copy" : "copies"} = ${j.pages * copies} sides`),
       row("Ink", j.colour ? "Colour" : "B&W"),
-      row("Sides", `${j.two ? "Two-sided" : "One side"} \u00b7 ${sheets(j)} sheet${sheets(j) === 1 ? "" : "s"} \u00d7 Rs ${rate(j)}`),
+      row("Sides", `${j.two ? "Two-sided" : "One side"} \u00b7 ${sheets(j)} sheet${sheets(j) === 1 ? "" : "s"} \u00d7 Rs ${rateOf(j)}`),
       row("Copies", joinedTxt || "none"),
       row("Due", due(j)[0]),
       row("Visible to", j.vis === "self" ? "Only you" : j.batch ? "Batch " + j.batch : "Whole class")),
@@ -827,8 +827,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v112";
-const GLASS_V = "?v=pl-v112";
+const GLASS_CSS = "glass.css?v=pl-v113";
+const GLASS_V = "?v=pl-v113";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1126,7 +1126,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v112"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v113"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1400,6 +1400,8 @@ const rerenderPay = () => (sh.open && xp ? xeroxSheet() : renderPay());
 // Paying the xerox is the same payment as any other: a bill, an app, and a way out when the bill is wrong.
 function xeroxSheet() {
   const sum = myRun().reduce((a, j) => a + cost(j), 0), kept = upiApp();
+  // a zero bill has no payment in it: the button is disabled for this, and the sheet refuses it too
+  if (!sum) return toast("Nothing to pay the xerox yet");
   if (!xp || xp.b.total !== sum) xp = { who: "Xerox", upi: XEROX_UPI, b: { total: sum }, amtx: String(sum), tn: "PrintLoop xerox run", ask: !kept, remember: !!kept, fix: false };
   const T$ = "Rs " + amtOf(xp), bill$ = "Rs " + sum;
   open([
