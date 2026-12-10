@@ -308,3 +308,25 @@ test("the feed says when it was cut at 300 instead of dropping prints silently",
   const s = await st();
   assert.equal(s.truncated, true); assert.equal(s.jobs.length, 300);
 });
+
+test("checkout: the amount is prefilled but editable, and the UPI app is a choice you keep", () => {
+  const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../pages/app.css", import.meta.url), "utf8");
+  // the field starts at the bill and is what the deep link is built from
+  assert.match(app, /amtx: String\(b\.total\)/, "the amount field is not prefilled from the bill");
+  assert.match(app, /const amtOf = p =>/, "no editable-amount resolver");
+  assert.match(app, /am=\$\{amtOf\(p\)\.toFixed\(2\)\}/, "the UPI link still uses the bill, not the edited amount");
+  assert.match(app, /"data-act": "amtreset"/, "an edited amount cannot be put back");
+  assert.match(css, /\.amtrow input\{/, "the amount field has no layout");
+  // money stays the server's: the client posts the mode and nothing else
+  assert.match(app, /post\(p\.id, "paid", \{ mode: p\.mode \}\)/, "the client now sends its own amount");
+  assert.ok(!/post\(p\.id, "paid", \{[^}]*amt/.test(app), "the client sends an amount");
+  // the app chooser: the generic intent is still there for "Any UPI app"
+  assert.match(app, /\["Any UPI app", "upi:\/\/pay"\]/, "the generic intent is gone");
+  assert.match(app, /"data-act": "upiremember", "data-v": v/, "no Just once / Always toggle");
+  assert.match(app, /"data-act": "upiapps"/, "a kept app cannot be changed");
+  // "Always" is written on the tap, at the one moment the chosen app is known, never on a render
+  assert.match(app, /if \(p\.remember && t\.dataset\.scheme\) setUpiApp\(t\.dataset\.scheme\)/, "Always never persists");
+  // and the xerox link reads the same key, so one run does not ask twice
+  assert.match(app, /const xeroxUpi = am => `\$\{upiApp\(\) \|\|/, "the xerox link ignores the kept app");
+});
