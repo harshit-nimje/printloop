@@ -26,10 +26,11 @@ export async function createJob(env, me, o) {
 
   const id = o.id || hex(6);
   if (o.buf) await env.FILES.put("f:" + id, o.buf, { expirationTtl: o.ttl, metadata: { type: o.type } });
-  await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created,batch) VALUES(?,?,?,?,?,?,?,?,?,?,'open',?,?,?)")
-    .bind(id, o.gid, me.id, o.name, pages, o.due, colour ? 1 : 0, o.two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.buf ? 1 : 0, o.now, o.batch || null).run();
-  // ping() broadcasts to the group's sockets *and* sends the push; an automation used to do only the first
-  if (o.ping) { const ev = { k: "new", id, owner: me.id, actor: me.id }; if (o.batch) ev.b = o.batch; await o.ping(o.gid, ev) }
+  await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created,batch,vis) VALUES(?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?)")
+    .bind(id, o.gid, me.id, o.name, pages, o.due, colour ? 1 : 0, o.two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.buf ? 1 : 0, o.now, o.batch || null, o.vis || null).run();
+  // ping() broadcasts to the group's sockets *and* sends the push; an automation used to do only the first.
+  // A private print rings nobody: its whole point is that the class is not disturbed by it.
+  if (o.ping && o.vis !== "self") { const ev = { k: "new", id, owner: me.id, actor: me.id }; if (o.batch) ev.b = o.batch; await o.ping(o.gid, ev) }
   return { id, cost };
 }
 
@@ -58,7 +59,8 @@ export async function editJob(env, me, o) {
   if (o.buf) await env.FILES.put("f:" + j.id, o.buf, { expirationTtl: o.ttl, metadata: { type: o.type } });
   await env.DB.prepare("UPDATE jobs SET file=?,pages=?,colour=?,two=?,copies=?,note=?,due=?,hasfile=?,edited=? WHERE id=? AND status='open'")
     .bind(o.name || j.file, pages, colour ? 1 : 0, two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.due, o.buf ? 1 : j.hasfile, o.now, j.id).run();
-  if (o.ping) await o.ping(o.gid, { k: "edit", id: j.id, owner: j.owner, actor: me.id, file: o.name || j.file, b: j.batch || null });
+  // a private print rings nobody, on an edit exactly as on a post: that is the whole promise of vis=self
+  if (o.ping && j.vis !== "self") await o.ping(o.gid, { k: "edit", id: j.id, owner: j.owner, actor: me.id, file: o.name || j.file, b: j.batch || null });
   return { id: j.id, cost };
 }
 

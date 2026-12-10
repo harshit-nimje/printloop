@@ -40,6 +40,65 @@ async function api(p, o = {}) {
 }
 const run = async (f, msg, silent) => { try { return await f() } catch (e) { if (!silent) toast(msg || e.message); return null } };
 
+/* ---------- share diagnostics ----------
+   A share target is invisible when it is wrong: Chrome lists nothing and says nothing. ?diag reports what this
+   phone can actually see, so the next report is a fact instead of a guess. Nothing here is secret. */
+async function diagSheet() {
+  const rows = [], add = (k, v) => rows.push(h("div", { class: "mrow" }, h("span", null, k), h("b", null, String(v))));
+  const link = document.querySelector('link[rel="manifest"]')?.href || "";
+  add("Manifest", link ? link.replace(location.origin, "") : "(no <link rel=manifest>)");
+  try {
+    if (!link) throw new Error("no manifest link");
+    const r = await fetch(link, { cache: "no-store" });
+    add("Fetch", r.status);
+    add("Content-type", r.headers.get("content-type") || "(none)");
+    const m = await r.json().catch(() => null);
+    const st = m && m.share_target;
+    add("share_target", st ? "present" : "MISSING");
+    if (st) {
+      add("method", st.method || "GET");
+      add("action", st.action || "(none)");
+      add("enctype", st.enctype || "(none)");
+      add("accept", ((st.params && st.params.files && st.params.files[0] && st.params.files[0].accept) || []).length + " types");
+    }
+    add("App name", (m && m.name) || "?");
+  } catch (_) { add("Manifest", "fetch failed") }
+  // Which browser this is decides everything: only a browser that mints a WebAPK can put an app in the share
+  // sheet. Chrome does (Google's minting server), Samsung Internet does on Samsung hardware. Brave, Edge and
+  // Opera install a browser-badged shortcut instead, and a shortcut never receives a share.
+  const ua = navigator.userAgent;
+  const brave = !!navigator.brave, edge = /Edg\//.test(ua), samsung = /SamsungBrowser/.test(ua), ff = /Firefox/.test(ua);
+  const name = brave ? "Brave" : samsung ? "Samsung Internet" : edge ? "Edge" : ff ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : "another browser";
+  const apk = brave || edge || ff;   // these install a shortcut, not a WebAPK
+  add("Browser", name + " \u00b7 " + (ua.match(/Chrome\/[\d.]+/) || ["?"])[0]);
+  add("Installed", matchMedia("(display-mode: standalone)").matches ? "yes (app)" : "no (browser tab)");
+  add("SW control", navigator.serviceWorker?.controller ? "yes" : "no");
+  add("Share target", apk
+    ? "no \u2014 " + name + " installs a shortcut, and only a WebAPK reaches the share sheet. Install from Chrome."
+    : "yes, once installed from Chrome");
+  open([
+    h("h2", null, "Share diagnostics"),
+    h("div", { class: "sub" }, "What this phone can see. If the share sheet has no PrintLoop, screenshot this."),
+    h("div", { class: "msec", style: "margin-top:12px" }, h("div", { class: "mlist" }, ...rows)),
+  ]);
+}
+
+/* ---------- what is waiting on you ----------
+   A print that is printed and unpaid, or money to collect, is a thing the other person is waiting on and this
+   one has forgotten. Said once per entry into the chat, not per render: a nudge that repeats is a nudge that
+   gets ignored. */
+let nudgeT = 0;
+function nudge() {
+  clearTimeout(nudgeT);
+  if (!me || !jobs.length) return;
+  const owe = jobs.filter(j => j.status === "printed" && (j.owner === me.id || j.wants?.[me.id]) && !j.pays?.[me.id]);
+  const coll = jobs.filter(j => j.status === "printed" && j.runner === me.id && payers(j).some(u => !j.pays?.[u]));
+  const bits = [];
+  if (owe.length) bits.push(`Rs ${owe.reduce((s, j) => s + bill(j, me.id).total, 0)} to pay for ${pl(owe.length, "print")}`);
+  if (coll.length) bits.push(`Rs ${coll.reduce((s, j) => s + payers(j).filter(u => !j.pays?.[u]).reduce((t, u) => t + bill(j, u).total, 0), 0)} to collect`);
+  if (bits.length) toast(bits.join(" \u00b7 "));
+}
+
 /* ---------- optimistic writes ----------
    A tap moves the screen, the request goes out behind it, and a refusal puts the old screen back with the
    reason. Two round trips used to sit in front of every paint — the write, then a full /api/state — and on
@@ -143,6 +202,8 @@ async function boot() {
   // in the fragment too, so a scanned link is end to end — a fragment is never sent to the server.
   const sm = /^#share=(\d{6})(?:&k=([\w-]+))?$/.exec(location.hash);
   if (sm) { sharePrefill = sm[1]; sharePrefillKey = sm[2] || ""; try { history.replaceState(null, "", location.pathname + location.search) } catch (_) { } setPage("share") }
+  if (/[?&]diag\b/.test(location.search)) diagSheet();   // ?diag: what this phone can see about the share target
+  if (await takeShared()) return true;              // a file shared from another app opens the sheet with it
   if (window.__demo) toast("Demo mode \u00b7 fake data, resets on reload"); return true;
 }
 async function start() {
@@ -309,7 +370,7 @@ function chipsV(j) {
   return h("div", { class: "chips" },
     head,
     leaseChip(j),
-    j.batch ? h("span", { class: "chip acc" }, "Batch " + j.batch) : null,
+    j.vis === "self" ? h("span", { class: "chip acc" }, "Only you") : j.batch ? h("span", { class: "chip acc" }, "Batch " + j.batch) : null,
     j.run && runs.some(x => x.id === j.run) ? h("span", { class: "chip" }, "In " + nm((runs.find(x => x.id === j.run) || {}).runner) + "\u2019s run") : null,
     h("span", { class: "spec" }, `${j.colour ? "Colour" : "B&W"} \u00b7 ${j.two ? "2-sided" : "1-sided"} \u00b7 ${pl(T(j), "copy")}`));
 }
@@ -406,10 +467,21 @@ function syncSel() {
 
 // the menu itself: the file, then what it asks of the shop, then what it costs, then the actions
 const EDIT_WINDOW = 10 * 60000;   // mirrors src/jobs.js: a print can be corrected for ten minutes
+const PENCIL = h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M4 20h4L20 8l-4-4L4 16z" }), h("path", { d: "M14 6l4 4" }));
+// a title, not a file name: 50 characters, and the extension stays so the preview still knows what it is
+function renameSheet() {
+  if (!draft?.file) return;
+  open([
+    h("h2", null, "Rename"),
+    h("input", { type: "text", id: "rn", maxlength: "50", value: draft.file.replace(/\.[a-z0-9]{1,6}$/i, ""), "aria-label": "File name", autocomplete: "off" }),
+    h("div", { class: "sub", style: "margin-top:8px" }, "Up to 50 characters. The file itself is not changed, and the extension is kept."),
+    h("button", { class: "big", "data-act": "renamesave", style: "margin-top:16px" }, "Save name"),
+  ]);
+}
 const CHEV = h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.5, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M9 6l6 6-6 6" }));
 function menuSheet(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
-  const mine = j.owner === me.id, seen = seenLine(j), owes = mine ? 0 : bill(j, me.id).total;
+  const mine = j.owner === me.id, seen = j.vis === "self" ? null : seenLine(j), owes = mine ? 0 : bill(j, me.id).total;
   const settled = j.status === "paid" && j.amt != null;   // a paid row carries the total that was actually settled
   const copies = T(j), extras = copies - 1, joined = Object.keys(j.wants || {}).length;
   const joinedTxt = [extras > 0 ? `${extras} yours` : "", joined ? `${joined} classmate${joined === 1 ? "" : "s"}` : ""].filter(Boolean).join(" \u00b7 ");
@@ -426,7 +498,7 @@ function menuSheet(id) {
   open([
     h("div", { class: "mhead" },
       fileIco(isOrder(j) ? "Shop order" : j.file),
-      h("div", null,
+      h("div", { class: "grow" },
         h("div", { class: "fn", title: j.file }, j.file),
         h("div", { class: "sub" }, `${mine ? "You posted this" : nm(j.owner)} \u00b7 ${st}`))),
     isOrder(j) ? null : sec("The print",
@@ -435,7 +507,7 @@ function menuSheet(id) {
       row("Sides", j.two ? "Two-sided" : "One side"),
       row("Copies", joinedTxt || "none"),
       row("Due", due(j)[0]),
-      row("Visible to", j.batch ? "Batch " + j.batch : "Whole class")),
+      row("Visible to", j.vis === "self" ? "Only you" : j.batch ? "Batch " + j.batch : "Whole class")),
     sec("Money",
       row(settled ? "Paid" : "Xerox bill", "Rs " + (settled ? j.amt : billed(j))),
       owes > 0 ? row("You pay", "Rs " + owes) : null),
@@ -504,11 +576,23 @@ function cardV(j) {
         h("div", { class: "row" }, ...actionV(j)))));
 }
 const clock = ts => new Date(ts).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+// The chat opens at its bottom, like any chat, and stays pinned there while data and layout settle,
+// until the person scrolls it themselves.
+let feedStick = true;
+const feedBottom = () => { if (!feedStick) return; feedEl.scrollTop = feedEl.scrollHeight; requestAnimationFrame(() => { if (feedStick) feedEl.scrollTop = feedEl.scrollHeight }) };
+["touchstart", "wheel"].forEach(ev => feedEl.addEventListener(ev, () => { feedStick = false }, { passive: true }));
+feedEl.addEventListener("keydown", () => { feedStick = false });
+// the dock, the run pin and the fonts arrive after the first paint and shrink the feed: keep the bottom in view
+if (window.ResizeObserver) new ResizeObserver(feedBottom).observe(feedEl);
 function syncFeed() {
   const items = []; let last = "";
   // other people's stale prints fold away like finished ones; your own stay up top so you can act on them
+  // three folds, tightening with age: overdue (12h past due), archive (a week old and still open, whoever owns
+  // it), completed (paid). Nothing that old should be pushing a live print down the screen.
+  const WEEK = 7 * 864e5;
   const old = j => stale(j) && j.owner !== me.id;
-  const live = jobs.filter(j => j.status !== "paid" && !old(j)), done = jobs.filter(j => j.status === "paid"), quiet = jobs.filter(old);
+  const ancient = j => j.status === "open" && (j.created || 0) < Date.now() - WEEK;
+  const live = jobs.filter(j => j.status !== "paid" && !old(j) && !ancient(j)), done = jobs.filter(j => j.status === "paid"), quiet = jobs.filter(j => old(j) && !ancient(j)), arch = jobs.filter(ancient);
   for (const j of live.slice().sort((a, b) => a.due - b.due)) {
     const b = bucket(j); if (b !== last) { items.push({ k: "s:" + b, v: h("div", { class: "sep" }, b) }); last = b }
     items.push({ k: "j:" + j.id, v: cardV(j) });
@@ -520,9 +604,14 @@ function syncFeed() {
   if (quiet.length) items.push({ k: "s:stale", v: h("details", { class: "cmp" },
     h("summary", null, h("span", null, "Overdue"), h("em", null, String(quiet.length))),
     h("div", { class: "cmpl" }, ...quiet.sort((a, b) => a.due - b.due).map(j => cardV(j)))) });
+  // a week old and still open is not a print anyone is going to act on: it lives here until it is swept
+  if (arch.length) items.push({ k: "s:arch", v: h("details", { class: "cmp" },
+    h("summary", null, h("span", null, "Archive"), h("em", null, String(arch.length))),
+    h("div", { class: "cmpl" }, ...arch.sort((a, b) => b.created - a.created).map(j => cardV(j)))) });
   if (cut) items.push({ k: "s:cut", v: h("div", { class: "sep" }, "Showing the first 300 prints") });
   if (!items.length) items.push({ k: "s:empty", v: h("div", { class: "empty" }, h("div", null, "No prints queued."), h("div", null, "Add one.")) });
   list(feedEl, items);
+  feedBottom();
   syncSel();
   if (seenObs) for (const c of feedEl.querySelectorAll(".line1[data-jid]")) if (!seenSent.has(c.dataset.jid)) seenObs.observe(c);
 }
@@ -642,12 +731,19 @@ function addSheet() {
   const o = (k, v, l) => h("button", { class: "opt" + (d[k] === v ? " on" : ""), "data-act": "set", "data-k": k, "data-v": v }, l);
   open([
     h("h2", null, d.editId ? "Edit print" : "Add print"),
-    h("label", { class: "drop" },
+    // three targets, no label semantics to argue with: the eye previews, the pencil renames, everything else
+    // is "change the file" and opens the picker
+    h("div", { class: "drop", "data-act": "pick", tabindex: "0", "aria-label": d.file ? "Change file" : "Choose a file" },
       d.file ? fileIco(d.file) : h("div", { class: "ico" }, "+"),
-      h("div", { class: "grow" }, h("div", { class: "fn" }, d.file || "Choose file"),
+      h("div", { class: "grow" },
+        h("div", { class: "fnrow" },
+          h("div", { class: "fn" }, d.file || "Choose file"),
+          d.file ? h("button", { class: "pen", "data-act": "rename", "aria-label": "Rename " + d.file, title: "Rename" }, PENCIL) : null),
         h("div", { class: "sub" }, !d.file ? `PDF, Word, Excel, slides or image \u00b7 up to ${Math.round(L.maxFile / 1048576)} MB` : d.counting ? "Reading pages\u2026" : d.pages === 1 ? "1 page" : d.pages + " pages")),
-      h("input", { type: "file", id: "fi", accept: ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.rtf,.txt,.md,.csv,image/*", hidden: true })),
-    d.fileObj ? h("button", { class: "act ghost", style: "align-self:flex-start", "data-act": "pvdraft" }, "Preview file") : null,
+      // the eye sits at the far right and is the only part of this box that previews: everywhere else is the
+      // label, so a tap still opens the picker to change the file
+      d.fileObj ? h("button", { class: "ib", "data-act": "pvdraft", "aria-label": "Preview " + d.file, title: "Preview" }, EYE) : null),
+    h("input", { type: "file", id: "fi", accept: ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.rtf,.txt,.md,.csv,image/*", hidden: true }),
     h("div", { class: "lbl" }, "Needed by"), h("div", { class: "opts" }, o("due", 1, "1 hour"), o("due", 4, "Today"), o("due", 24, "Tomorrow")),
     h("div", { class: "lbl" }, "Print"), h("div", { class: "opts" }, o("colour", false, "B&W"), o("colour", true, "Colour"), o("two", true, "2-sided"), o("two", false, "1-sided")),
     // only a PDF can be counted here; anything else is priced on the pages its owner states
@@ -655,10 +751,11 @@ function addSheet() {
     h("div", { class: "lbl" }, "Copies"), stepperV(d.copies, "dc"),
     // who sees it sits with the other print choices, above the free-text note: it changes the price the
     // class pays, and a note typed after it reads like a caption for the decision above it
-    me.batch && !d.editId ? [h("div", { class: "lbl" }, "Who sees it"),
+    !d.editId ? [h("div", { class: "lbl" }, "Who sees it"),
       h("div", { class: "opts" },
-        h("button", { class: "opt" + (d.batch == null ? " on" : ""), "data-act": "vis", "data-v": "" }, "Whole class"),
-        h("button", { class: "opt" + (d.batch === me.batch ? " on" : ""), "data-act": "vis", "data-v": me.batch }, "Batch " + me.batch))] : null,
+        h("button", { class: "opt" + (!d.vis && d.batch == null ? " on" : ""), "data-act": "vis", "data-v": "" }, "Whole class"),
+        me.batch ? h("button", { class: "opt" + (!d.vis && d.batch === me.batch ? " on" : ""), "data-act": "vis", "data-v": me.batch }, "Batch " + me.batch) : null,
+        h("button", { class: "opt" + (d.vis === "self" ? " on" : ""), "data-act": "vis", "data-self": "1" }, "Only me"))] : null,
     h("div", { class: "lbl" }, "Note (optional)"),
     h("input", { type: "text", id: "nt", maxlength: "120", placeholder: "Stapled, pages 3\u20135 only\u2026", "aria-label": "Note", value: d.note }),
     // joining a run happens from the run card; announcing happens from the dock
@@ -739,8 +836,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v101";
-const GLASS_V = "?v=pl-v101";
+const GLASS_CSS = "glass.css?v=pl-v110";
+const GLASS_V = "?v=pl-v110";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -872,6 +969,25 @@ function syncPin() {
 async function countPages(f) {
   if (!/pdf$/i.test(f.name)) return 1;
   try { return clamp(await (await import("./tools.js")).pdfPages(f), 1, L.maxPages) } catch (_) { return 1 }
+}
+// A file shared into the app from Android's share sheet. The service worker parked it in its own cache and sent
+// the page to /?shared=<key>; this reads it, starts a print with it, and clears both. Safari has no share target,
+// so on iOS this branch simply never runs.
+async function takeShared() {
+  const m = /[?&]shared=([\w-]+)/.exec(location.search);
+  if (!m || !("caches" in window)) return false;
+  const key = "/share-item/" + m[1];
+  try {
+    const c = await caches.open("pl-share"), hit = await c.match(key);
+    try { history.replaceState(null, "", location.pathname) } catch (_) { }   // the key is single use
+    if (!hit) return false;
+    const blob = await hit.blob(), name = decodeURIComponent(hit.headers.get("x-pl-name") || "shared");
+    await c.delete(key);
+    if (blob.size > L.maxFile) { toast("That file is over " + Math.round(L.maxFile / 1048576) + " MB"); return true }
+    draft = null;                                    // a share always starts a new print, never an edit
+    await startDraft(new File([blob], name, { type: blob.type || "application/octet-stream" }));
+    return true;
+  } catch (_) { return false }
 }
 async function startDraft(f) {
   draft = { file: f.name, fileObj: f, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: /pdf$/i.test(f.name), run: draft?.run || "" };
@@ -1019,7 +1135,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v101"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v110"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1045,10 +1161,11 @@ async function setPage(p) {
   app.dataset.page = p;
   pageSlide(curPage, p); curPage = p;
   markNav(p);
+  if (p === "chat") feedBottom();   // a hidden feed has no height, so the pin is applied again when it shows
   glassRefresh();   // the scroller changed: the glass has a new backdrop to refract
   // a page is a place, not an overlay: give it one history entry so the phone's back gesture returns
   // to chat instead of leaving the app (which is the one thing the layers list exists to prevent)
-  if (p === "chat") popLayer("page");
+  if (p === "chat") { popLayer("page"); nudgeT = setTimeout(nudge, 450) }   // after the first refresh has landed
   else if (!layers.some(l => l.id === "page")) pushLayer("page", () => setPage("chat"));
 }
 const showPay = () => { payEl.classList.add("on"); pushLayer("pay", () => { pay = null; payEl.classList.remove("on") }) };
@@ -1084,12 +1201,18 @@ function runV() {
             : h("div", { class: "warn" }, "File expired. Ask " + nm(j.owner) + " to repost.")))),
       J.length ? null : h("div", { class: "empty", style: "padding:24px" }, "Nothing in your run.")),
     h("div", { class: "bar" },
-      // two halves: send the files to the shop PC, or settle with the xerox in one tap
+      // once the PC is paired the left half becomes the transfer's status and the right half sends it again
+      // from scratch — the pairing that was live is dropped first, so nothing stale rides the second attempt
       h("div", { class: "two" },
         h("button", { class: "big", "data-act": "share", disabled: !paper || finishing }, live ? "Sending status" : "Send to PC"),
-        sum > 0
-          ? h("a", { class: "big ghost", href: xeroxUpi(sum), title: `Pay the xerox Rs ${sum} to ${XEROX_UPI}` }, "Pay for Xerox")
-          : h("button", { class: "big ghost", disabled: true, title: "Nothing to pay yet" }, "Pay for Xerox")),
+        live
+          ? h("button", { class: "big ghost", "data-act": "resend", disabled: finishing }, "Send again")
+          : sum > 0
+            ? h("a", { class: "big ghost", href: xeroxUpi(sum), title: `Pay the xerox Rs ${sum} to ${XEROX_UPI}` }, "Pay for Xerox")
+            : h("button", { class: "big ghost", disabled: true, title: "Nothing to pay yet" }, "Pay for Xerox")),
+      live && sum > 0
+        ? h("a", { class: "big ghost", href: xeroxUpi(sum), title: `Pay the xerox Rs ${sum} to ${XEROX_UPI}` }, "Pay for Xerox")
+        : null,
       finishing
         ? h("div", { class: "slide busy", role: "status", "aria-live": "polite" },
             h("span", { class: "slt" }, "Finishing\u2026"),
@@ -1177,15 +1300,26 @@ function pvShell(v) {
       v.url ? h("a", { class: "ib", href: v.url, download: v.name || "file", "aria-label": "Download", title: "Download" }, DL) : null),
     h("div", { class: "pvbody" + (pvDoc(v.node) ? " doc" : ""), id: "pvb" },
       v.loading ? h("div", { class: "spin" }) : null,
-      v.error ? h("div", { class: "warn" }, v.error) : null),
-    v.note ? h("div", { class: "pvnote" }, h("span", null, v.note), v.url ? h("a", { class: "pvbtn", href: v.url, download: v.name }, "Download") : null) : null));
+      v.error ? h("div", { class: "warn" }, v.error) : null,
+      // a failed fetch is often the network, not the file: offer the retry before the download
+      v.retry ? h("button", { class: "act ghost", style: "margin-top:12px", "data-act": "pvretry", "data-id": v.retry }, "Try again") : null),
+    // the compatibility layer: whatever could not be drawn, the browser itself can still open or save
+    v.note ? h("div", { class: "pvnote" }, h("span", null, v.note),
+      v.url && !v.node ? h("a", { class: "pvbtn", href: v.url, target: "_blank", rel: "noopener" }, "Open") : null,
+      v.url ? h("a", { class: "pvbtn", href: v.url, download: v.name }, "Download") : null) : null));
   if (!pvEl.open) { pvEl.tabIndex = -1; pvEl.showModal(); pvEl.focus({ preventScroll: true }); pushLayer("pv", () => { if (pvEl.open) pvEl.close() }) }
   if (v.node) pvEl.querySelector("#pvb").appendChild(v.node);
 }
 async function pvPaint(seq, v) {
   if (seq !== pvSeq) return;
   const k = kind(v.name);
-  if (k === "img") { const node = document.createElement("img"); node.src = v.url; node.alt = v.name; return pvShell({ ...v, node }) }
+  if (k === "img") {
+    const node = document.createElement("img");
+    node.alt = v.name; node.src = v.url;
+    // HEIC, CMYK JPEG and a few phone formats decode on one browser and not another
+    node.onerror = () => { if (seq === pvSeq) pvShell({ ...v, node: null, note: "This image can\u2019t be drawn here. Open or save it instead." }) };
+    return pvShell({ ...v, node });
+  }
   pvShell({ ...v, loading: true });
   let node = null, note = null;
   try {
@@ -1194,6 +1328,13 @@ async function pvPaint(seq, v) {
     node = await mod.render(v);
   } catch (e) { note = e.message || "Couldn\u2019t read this file." }
   if (seq !== pvSeq) return;
+  // compatibility layer: pdf.js can fail on a malformed or encrypted file, and the browser's own viewer can
+  // still often show it. A frozen frame beats "cannot be shown".
+  if (!node && k === "pdf" && v.url) {
+    node = h("object", { class: "pvpdf", data: v.url, type: "application/pdf", "aria-label": v.name },
+      h("p", { class: "sub", style: "padding:16px" }, "This browser can\u2019t show the PDF inline. Open or save it instead."));
+    note = null;
+  }
   pvShell({ ...v, node, note: note || (node ? null : "This format can\u2019t be shown in the browser.") });
 }
 async function previewJob(id) {
@@ -1209,7 +1350,7 @@ async function previewJob(id) {
     // keep the last three previews; a phone holding ten 20 MB scans will lose the tab
     while (pvCache.size > 3) { const [k, v] = pvCache.entries().next().value; URL.revokeObjectURL(v.url); pvCache.delete(k) }
     await pvPaint(seq, { name: j.file, pages: j.pages, url, blob });
-  } catch (e) { if (seq === pvSeq) pvShell({ name: j.file, error: e.message || "Couldn\u2019t open the file" }) }
+  } catch (e) { if (seq === pvSeq) pvShell({ name: j.file, pages: j.pages, error: e.message || "Couldn\u2019t open the file", retry: id }) }
 }
 function previewFile(f, pages) {
   const seq = ++pvSeq;
@@ -1222,25 +1363,55 @@ pvEl.addEventListener("close", () => { pvSeq++; popLayer("pv"); if (pvLocal) { U
 
 /* ---------- checkout: bill -> UPI or cash -> receipt. Trust based: PrintLoop never touches the money ---------- */
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-const UPI_APPS = IOS ? [["GPay", "gpay://upi/pay"], ["PhonePe", "phonepe://pay"], ["Paytm", "paytmmp://pay"]] : [["UPI", "upi://pay"]];
-const upiUrl = (p, s) => `${s}?pa=${encodeURIComponent(p.upi)}&pn=${encodeURIComponent(p.who)}&am=${p.b.total}.00&cu=INR&tn=PrintLoop`;
+// UPI deep links. A named scheme opens that one app; `upi://pay` is the generic intent that asks the phone
+// which app to use. iOS has no generic intent, so there the three named apps are the only way in.
+const UPI_APPS = [["GPay", "gpay://upi/pay"], ["PhonePe", "phonepe://pay"], ["Paytm", "paytmmp://pay"]].concat(IOS ? [] : [["Any UPI app", "upi://pay"]]);
+// "Always" keeps the app you tapped in the checkout, so the next payment is one tap and no chooser. "Just
+// once" leaves nothing behind. The xerox button reads the same key: one run, one app, one question.
+const UPI_APP_KEY = "pl-upi-app";
+const upiApp = () => { try { return localStorage.getItem(UPI_APP_KEY) || "" } catch (_) { return "" } };
+const setUpiApp = s => { try { s ? localStorage.setItem(UPI_APP_KEY, s) : localStorage.removeItem(UPI_APP_KEY) } catch (_) { } };
+const upiAppName = s => (UPI_APPS.find(a => a[1] === s) || ["UPI", "upi://pay"])[0];
+// The amount is prefilled from the bill and stays editable: the bill is a suggestion when the runner quoted
+// something else. `amtx` is the raw field, so a half-typed "1" never becomes the amount sent to the app.
+const amtOf = p => { const n = parseFloat(p.amtx); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : p.b.total };
+const upiUrl = (p, s) => `${s}?pa=${encodeURIComponent(p.upi)}&pn=${encodeURIComponent(p.who)}&am=${amtOf(p).toFixed(2)}&cu=INR&tn=PrintLoop`;
 // The shop's own UPI id, fixed for the class. The runner fronts the whole run, so paying the xerox should be
 // one tap from the run page, not a QR code and a wait for everyone to settle first.
 const XEROX_UPI = "Q631060516@ybl";
-const xeroxUpi = am => `${IOS ? "gpay://upi/pay" : "upi://pay"}?pa=${encodeURIComponent(XEROX_UPI)}&pn=${encodeURIComponent("Xerox")}&am=${am}.00&cu=INR&tn=${encodeURIComponent("PrintLoop xerox run")}`;
+const xeroxUpi = am => `${upiApp() || (IOS ? "gpay://upi/pay" : "upi://pay")}?pa=${encodeURIComponent(XEROX_UPI)}&pn=${encodeURIComponent("Xerox")}&am=${am}.00&cu=INR&tn=${encodeURIComponent("PrintLoop xerox run")}`;
 function openPay(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
   // never open checkout on your own carried job: there is nobody to pay but the xerox, and you already did
   if (j.runner === me.id && j.owner !== me.id) return toast("You carried this one \u00b7 your copies are paid at the xerox");
-  pay = { id, step: "pick", mode: "", b: bill(j, me.id), file: j.file, pages: j.pages, who: nm(j.runner), upi: j.upi || "", left: false, busy: false, t: 0 };
+  const b = bill(j, me.id), kept = upiApp();
+  pay = { id, step: "pick", mode: "", b, amtx: String(b.total), ask: !kept, remember: !!kept, file: j.file, pages: j.pages, who: nm(j.runner), upi: j.upi || "", left: false, busy: false, t: 0 };
   payEl.dataset.step = "pick";
   renderPay(); showPay();
   setTimeout(() => payEl.querySelector(".ib")?.focus(), 60);
 }
 const payStep = s => { pay.step = s; payEl.dataset.step = s; setTimeout(() => payEl.querySelector(`.bar[data-s="${s}"] .big:not([disabled])`)?.focus(), 60) };
 function unlock() { if (pay?.step !== "upi") return; const k = $("#ok"), m = $("#okh"); if (k) k.disabled = false; if (m) m.textContent = "Back from your UPI app? Confirm only if the payment went through." }
+// Android picks the app here, in the sheet, because the phone's own chooser cannot be told "always" from a
+// link that leaves the page. A remembered app collapses this to one button; Change app opens the list again.
+function upiPay(p, T$) {
+  const btn = ([n, s]) => h("a", { class: "big", "data-act": "upi", "data-scheme": s, href: upiUrl(p, s) }, n);
+  if (IOS) return h("div", null, h("div", { class: "sub center" }, `Pay ${T$} with UPI via`), h("div", { class: "two" }, ...UPI_APPS.map(btn)));
+  const kept = upiApp();
+  if (kept && !p.ask) return h("div", null,
+    h("a", { class: "big", "data-act": "upi", "data-scheme": kept, href: upiUrl(p, kept) }, `Pay ${T$} with ${upiAppName(kept)}`),
+    h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "upiapps" }, "Change app"));
+  return h("div", null,
+    h("div", { class: "sub center" }, `Pay ${T$} with`),
+    h("div", { class: "two" }, ...UPI_APPS.slice(0, 2).map(btn)),
+    h("div", { class: "two", style: "margin-top:8px" }, ...UPI_APPS.slice(2).map(btn)),
+    h("div", { class: "opts", style: "margin-top:10px", role: "group", "aria-label": "Remember this UPI app" },
+      [["once", "Just once"], ["always", "Always"]].map(([v, n]) =>
+        h("button", { class: "opt" + (p.remember === (v === "always") ? " on" : ""), "data-act": "upiremember", "data-v": v, "aria-pressed": String(p.remember === (v === "always")) }, n))),
+    h("div", { class: "sub" }, p.remember ? "That app opens straight from now on." : "You are asked again next time."));
+}
 function renderPay() {
-  const p = pay, rs = n => "Rs " + n, T$ = rs(p.b.total);
+  const p = pay, rs = n => "Rs " + n, bill$ = rs(p.b.total), T$ = rs(amtOf(p));
   mountAll(payEl, [
     h("header", { class: "top" },
       h("button", { class: "ib", "data-act": "pclose", "aria-label": "Close" }, BACK),
@@ -1257,15 +1428,19 @@ function renderPay() {
       h("div", { class: "bill" },
         h("div", { class: "lbl", style: "margin:0 0 4px" }, "Bill details"),
         ...p.b.ls.map(l => h("div", { class: "bl" }, h("span", null, l.t, l.d ? h("small", null, l.d) : null), h("b", null, rs(l.a)))),
-        h("div", { class: "bl tot" }, h("span", null, "To pay"), h("b", null, T$))),
+        h("div", { class: "bl tot" }, h("span", null, "To pay"), h("b", null, bill$))),
       h("div", { class: "sub center", "data-s": "pick" }, `Trust based: you pay ${p.who} directly. PrintLoop never touches the money.`)),
     h("div", { class: "bar", "data-s": "pick" },
       h("div", { class: "cartrow" }, h("span", null, "To pay", h("small", null, ` \u00b7 ${p.b.ls.length} item${p.b.ls.length === 1 ? "" : "s"}`)), h("span", null, T$)),
-      p.upi
-        ? h("div", null, IOS ? h("div", { class: "sub center" }, `Pay ${T$} with UPI via`) : null,
-          h("div", { class: "two" }, ...UPI_APPS.map(([n, s]) => h("a", { class: "big", "data-act": "upi", href: upiUrl(p, s) }, IOS ? n : `Pay ${T$} with UPI`))))
-        : h("div", { class: "warn" }, `${p.who} hasn\u2019t set a UPI ID. Pay cash.`),
-      h("button", { class: "big ghost", "data-act": "cash" }, "Pay cash")),
+      h("div", { class: "amtrow" },
+        h("label", { for: "payamt" }, "You pay"),
+        h("input", { id: "payamt", type: "text", inputmode: "decimal", autocomplete: "off", "aria-label": `Amount to pay ${p.who}`, value: p.amtx, oninput: e => { pay.amtx = e.target.value; renderPay() } }),
+        amtOf(p) === p.b.total ? null : h("button", { class: "act", "data-act": "amtreset" }, "Reset")),
+      amtOf(p) === p.b.total
+        ? h("div", { class: "sub" }, `Bill is ${bill$} \u00b7 edit it if ${p.who} quoted something else.`)
+        : h("div", { class: "sub" }, `Bill is ${bill$} \u00b7 PrintLoop still records the bill, not this amount.`),
+      p.upi ? upiPay(p, T$) : h("div", { class: "warn" }, `${p.who} hasn\u2019t set a UPI ID. Pay cash.`),
+      h("button", { class: "big ghost", "data-act": "cash" }, `Pay ${T$} in cash`)),
     h("div", { class: "bar", "data-s": "upi" },
       h("div", { class: "sub center", id: "okh", role: "status" }, "Finish in your UPI app and enter your UPI PIN there. PrintLoop never sees it."),
       h("button", { class: "big green", id: "ok", "data-act": "sure", disabled: true }, "Payment done"),
@@ -1334,20 +1509,39 @@ document.addEventListener("click", async e => {
   if (a === "close") return close();
   if (a === "pvclose") return pvEl.close();
   if (a === "pv") return previewJob(id);
+  if (a === "pvretry") { pvCache.delete(id); return previewJob(id); }   // a stale blob must not answer the retry
+  if (a === "resend") {
+    // everything the last attempt left behind goes: the socket, the claimed code, the file list it sent
+    if (drop?.ws) { try { drop.ws.close() } catch (_) { } }
+    drop = null; pairC = null;
+    await refresh();          // a print taken since the last send must be in this one
+    sync();
+    return pairSheet();
+  }
   if (a === "seen") return seenSheet(id);
   if (a === "dl") return saveJob(id);
   if (a === "edit1") {
     const j = jobs.find(x => x.id === id); if (!j) return;
     // the sheet's due chips are 1/4/24 hours, so the print's own deadline maps back to the nearest of them
     const hrs = Math.max(1, Math.round((j.due - Date.now()) / 36e5));
-    draft = { editId: id, file: j.file, fileObj: null, pages: j.pages, due: hrs <= 2 ? 1 : hrs <= 12 ? 4 : 24, colour: !!j.colour, two: !!j.two, copies: j.copies, note: j.note || "", busy: false, counting: false, run: "", batch: j.batch ?? null };
+    draft = { editId: id, file: j.file, fileObj: null, pages: j.pages, due: hrs <= 2 ? 1 : hrs <= 12 ? 4 : 24, colour: !!j.colour, two: !!j.two, copies: j.copies, note: j.note || "", busy: false, counting: false, run: "", batch: j.batch ?? null, vis: j.vis ?? null };
     close(); return addSheet();
   }
   if (a === "sel1") return selStart(id);
   if (a === "selx") return selOff();
   if (a === "seldl") return saveSel();
   if (a === "selrun") return runSel();
+  if (a === "pick") return $("#fi")?.click();
   if (a === "pvdraft") return draft?.fileObj ? previewFile(draft.fileObj, draft.pages) : null;
+  if (a === "rename") return renameSheet();
+  if (a === "renamesave") {
+    const v = ($("#rn")?.value || "").trim().slice(0, 50);
+    if (!v) return toast("Give the file a name");
+    // a title without its extension would lose the preview: the reader picks the drawer from the name
+    const ext = (String(draft.file).match(/\.[a-z0-9]{1,6}$/i) || [""])[0];
+    draft.file = !ext || /\.[a-z0-9]{1,6}$/i.test(v) ? v : (v + ext).slice(0, 60);
+    close(); return addSheet();
+  }
   if (a === "theme") {
     const r = document.documentElement;
     r.dataset.theme = getComputedStyle(r).colorScheme === "dark" ? "light" : "dark";
@@ -1417,7 +1611,7 @@ document.addEventListener("click", async e => {
     jobs = jobs.map(j => j.id === tmp ? { ...j, id: d.id, amt: d.amt } : j);
     m.clear(); sync(); askPush(); return toast(`Sent to the group \u00b7 Rs ${d.amt}`);
   }
-  if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "", batch: null }; return addSheet() }
+  if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "", batch: null, vis: null }; return addSheet() }
   if (a === "run" || a === "more") {
     if (a === "run" && myRun().length) return showRun()
     picks.clear(); return pickSheet();
@@ -1425,7 +1619,13 @@ document.addEventListener("click", async e => {
   if (a === "back") return hideRun();
   if (a === "runset") { draft.note = $("#nt").value; draft.run = t.dataset.v; return addSheet() }
   if (a === "runnew") { runMin = 30; return runNewSheet() }
-  if (a === "vis") { draft.note = $("#nt").value; draft.batch = t.dataset.v === "" ? null : +t.dataset.v; return addSheet() }
+  if (a === "vis") {
+    draft.note = $("#nt").value;
+    // "only me" is its own axis, not a batch: a private print has no batch and rides no run
+    if (t.dataset.self) { draft.vis = "self"; draft.batch = null; draft.run = "" }
+    else { draft.vis = null; draft.batch = t.dataset.v === "" ? null : +t.dataset.v }
+    return addSheet();
+  }
   if (a === "pincycle") {
     const open = openRuns(), i = open.findIndex(r => r.id === pinId);
     if (open.length < 2) return;
@@ -1478,7 +1678,7 @@ document.addEventListener("click", async e => {
   }
   if (a === "runjoin") {
     if (!runs.some(r => r.id === id)) return toast("That run is gone");
-    draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: id, batch: null };
+    draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: id, batch: null, vis: null };
     return addSheet();
   }
   if (a === "runstart") {
@@ -1504,7 +1704,7 @@ document.addEventListener("click", async e => {
     draft.note = $("#nt").value.trim(); draft.busy = true; addSheet();
     const fd = new FormData();
     // a run and a batch are not part of an edit: the print already sits where it sits
-    fd.append("meta", JSON.stringify({ file: draft.file, pages: draft.pages, dueH: draft.due, colour: draft.colour, two: draft.two, copies: draft.copies, note: draft.note, ...(ed ? {} : { run: draft.run || "", batch: draft.batch ?? "" }) }));
+    fd.append("meta", JSON.stringify({ file: draft.file, pages: draft.pages, dueH: draft.due, colour: draft.colour, two: draft.two, copies: draft.copies, note: draft.note, ...(ed ? {} : { run: draft.vis === "self" ? "" : (draft.run || ""), batch: draft.vis === "self" ? "" : (draft.batch ?? ""), vis: draft.vis || "" }) }));
     if (draft.fileObj) fd.append("file", draft.fileObj);
     // an edit moves the card first and puts it back if the server refuses, like every other tap in the app
     const d = ed
@@ -1514,6 +1714,7 @@ document.addEventListener("click", async e => {
       }, () => api("/api/jobs/" + ed, { method: "PATCH", body: fd }), "Couldn\u2019t save the edit")
       : await run(() => api("/api/jobs", { method: "POST", body: fd }));
     if (!d) { draft.busy = false; return addSheet() }
+    if (ed) pvCache.delete(ed);      // the bytes under this id just changed: the cached blob is the old file
     close(); await refresh(); toast(ed ? "Print updated" : "Posted to group");
     // the first thing they will want to hear about is this print being accepted: ask now, from a tap they made
     if (!ed && pushNow() === "ask") askPush();
@@ -1558,7 +1759,13 @@ document.addEventListener("click", async e => {
   if (a === "pay") return openPay(id);
   if (a === "pclose") return hidePay();
   if (a === "upi") {
-    const p = pay; p.mode = "upi"; p.left = false; payStep("upi");
+    const p = pay; p.mode = "upi"; p.left = false;
+    // the toggle only promises something if the tap keeps it: "Always" is written here, at the one moment the
+    // chosen app is known, and never on a render
+    if (p.remember && t.dataset.scheme) setUpiApp(t.dataset.scheme);
+    // coming back from here lands on the collapsed one-button state, not the list you just chose from
+    p.ask = false;
+    payStep("upi");
     const k = $("#ok"); if (k) k.disabled = true;
     clearTimeout(p.t);
     p.t = setTimeout(() => {
@@ -1567,6 +1774,9 @@ document.addEventListener("click", async e => {
     }, 8000);
     return;
   }
+  if (a === "upiapps") { pay.ask = true; return renderPay() }
+  if (a === "upiremember") { pay.remember = t.dataset.v === "always"; if (!pay.remember) setUpiApp(""); return renderPay() }
+  if (a === "amtreset") { pay.amtx = String(pay.b.total); return renderPay() }
   if (a === "cash") { pay.mode = "cash"; return payStep("cash") }
   if (a === "sure") return payStep("sure");
   if (a === "again") { clearTimeout(pay.t); return payStep("pick") }
@@ -1629,7 +1839,7 @@ document.addEventListener("pointercancel", slideEnd);
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !sh.open && !pvEl.open && pay) payEl.querySelector('[data-act="pclose"]')?.click();
   if (e.target.id === "kn" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); finishRun() }
-  if (e.target.dataset?.act === "board" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.target.click() }
+  if (["board", "pick"].includes(e.target.dataset?.act) && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.target.click() }
 });
 document.addEventListener("change", async e => {
   if (e.target.id === "fi" && e.target.files[0]) {

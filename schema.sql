@@ -5,7 +5,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS users_g ON users(google_sub);
 CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, uid TEXT, exp INTEGER);
 CREATE TABLE IF NOT EXISTS groups(id TEXT PRIMARY KEY, name TEXT);
 CREATE TABLE IF NOT EXISTS roster(email TEXT PRIMARY KEY, gid TEXT, batch INTEGER);
-CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, gid TEXT, owner TEXT, file TEXT, pages INTEGER, due INTEGER, colour INTEGER, two INTEGER, copies INTEGER, note TEXT, status TEXT, runner TEXT, sent INTEGER DEFAULT 0, wants TEXT DEFAULT '{}', pays TEXT DEFAULT '{}', amt INTEGER, hasfile INTEGER DEFAULT 0, lease INTEGER, run_id TEXT, created INTEGER, batch INTEGER, edited INTEGER);
+CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, gid TEXT, owner TEXT, file TEXT, pages INTEGER, due INTEGER, colour INTEGER, two INTEGER, copies INTEGER, note TEXT, status TEXT, runner TEXT, sent INTEGER DEFAULT 0, wants TEXT DEFAULT '{}', pays TEXT DEFAULT '{}', amt INTEGER, hasfile INTEGER DEFAULT 0, lease INTEGER, run_id TEXT, created INTEGER, batch INTEGER, edited INTEGER, vis TEXT);
 CREATE INDEX IF NOT EXISTS jobs_g ON jobs(gid, status);
 CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, gid TEXT, runner TEXT, starts INTEGER, note TEXT, status TEXT DEFAULT 'open', created INTEGER);
 CREATE INDEX IF NOT EXISTS runs_g ON runs(gid, status, starts);

@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.14.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-137%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.21.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-146%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,192 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.21.0
+
+**The dock is a place you drag through, not five buttons you hit.** Touching the tab bar swells the selection
+lens (about 1.3x, clear glass, stronger rim and shadow), and it follows the finger across all five tabs with
+the tab under it highlighted. Lifting navigates there; releasing on the current tab, or cancelling, snaps back.
+A plain tap still works.
+
+The lens now moves with `translate`/`scale` driven by `--x`, set in `markNav()` and by the drag, which replaces
+the per-page transform rules. Refraction shows only with Liquid Glass on; without it the lens is a
+blur-and-brightness glass.
+
+**Version.** 5.21.0 everywhere, cache key `pl-v110`.
+
+## What's new in 5.20.1
+
+**The chat opens at its bottom.** Opening PrintLoop showed the top of the feed. It now scrolls to its bottom
+on open and stays pinned while data, the dock and the fonts settle: a `ResizeObserver` on `#feed` re-pins after
+every `syncFeed()`, and the pin is applied again when Chat comes back from another tab. It lets go the first
+time the person scrolls — touch, wheel or keys.
+
+**Version.** 5.20.1 everywhere, cache key `pl-v109`.
+
+## What's new in 5.20.0
+
+The checkout asked you to pay, but not on your terms. Two fixes, both in `pages/app.js`.
+
+**The UPI app is a choice you keep.** Android's own chooser cannot remember anything for a link that leaves
+the page, so the sheet carries the list itself now: GPay, PhonePe, Paytm, or the generic intent. **Always**
+stores the app you tapped under `pl-upi-app` and the next checkout is one button — **Change app** opens the
+list again, **Just once** clears the key. The xerox button reads the same key, so one run stays one app.
+
+**The amount is prefilled, not fixed.** `am` was the bill total and nothing else. The field now starts at the
+bill and takes any amount, which is what you need when the runner quoted something else: the deep link, the
+"To pay" line, the cash button and the confirmation all follow the field. What the server records does not —
+`paid` still posts `{ mode }` alone and the worker computes the amount, so an edited figure cannot move a
+tally. The bill is the truth; the field is what you hand over.
+
+**Version.** 5.20.0 everywhere, cache key `pl-v108`.
+
+## What's new in 5.19.0
+
+An audit pass over the whole repo. Six defects, one of them a privacy leak.
+
+**Two modules were missing from the app shell.** `share.js` and `jsqr.js` are loaded on demand, and the guard
+only checked *static* imports — so the Share page and the QR scanner have not worked offline for four
+releases. Both are in `S` now, and the test scans on-demand imports across every page module too.
+
+**Editing a private print rang the whole class.** `editJob` pinged the group on every edit; `vis='self'` skips
+that on a post but not on an edit, so correcting a private print sent a notification with its file name. It
+skips it now, on both.
+
+**The leaderboard counted private prints.** "Nobody else sees it" was true of the file and the feed but not of
+the tally. The query leaves them out now: not the file, not the amount, not the count.
+
+**One bad file in the precache emptied the whole shell.** `cache.addAll()` rejects as a unit, and the rejection
+was swallowed — so a single 404 left *nothing* cached and the app blank offline. Each file is added on its own
+now, and a missing one costs that file and nothing else.
+
+**The file box claimed `role="button"` around two real buttons**, which that role cannot contain. The role is
+gone; it keeps `tabindex` and its label, and Enter and Space still work. The rename pencil was a 26px tap
+target and is 32px now.
+
+**A share nobody opened sat in the cache for ever.** Entries carry a timestamp and are pruned on activation
+after a day.
+
+**Version.** 5.19.0 everywhere, cache key `pl-v107`.
+
+## What's new in 5.18.2
+
+**The share target needs Chrome, and now the app says so.** On Android a `share_target` is compiled into the
+**WebAPK** that a browser mints at install time, as intent filters in its `AndroidManifest.xml`. Only browsers
+with a trusted minting server make one — Chrome uses Google's, Samsung Internet uses Samsung's on Samsung
+hardware. **Brave, Edge and Opera install a browser-badged shortcut instead, and a shortcut never appears in
+the share sheet.** That is Brave's long-standing WebAPK gap, not anything this app can work around.
+
+So `?diag` names the browser and answers the question directly: `Share target: no — Brave installs a shortcut,
+and only a WebAPK reaches the share sheet. Install from Chrome.` Everything else in the report was already
+green on a Brave install — manifest 200, `application/manifest+json`, `share_target present`, POST,
+`/share`, `multipart/form-data`, 11 accepted types, service worker controlling — which is exactly why the
+report needed to name the browser rather than leave it at "Chrome/158".
+
+**Version.** 5.18.2 everywhere, cache key `pl-v106`.
+
+## What's new in 5.18.1
+
+**A share target is invisible when it is wrong**, which is the worst kind of bug: Chrome lists nothing and
+says nothing. Open the app with `?diag` and it reports what this phone can actually see — the manifest URL and
+the status it was fetched with, its content-type, whether `share_target` is in it, its method and action and
+how many file types it accepts, whether the page is running as the installed app, and whether the service
+worker controls it. Nothing there is secret, and a screenshot of it settles the question.
+
+**The manifest is served as a manifest.** `pages/_headers` sets `Content-Type: application/manifest+json` on
+`/manifest.webmanifest`. A manifest served as `text/plain` is not read at all, and the share target lives in
+it — so this is one header that decides the whole feature rather than something to leave to the host's guess.
+
+**Version.** 5.18.1 everywhere, cache key `pl-v105`.
+
+## What's new in 5.18.0
+
+**The menu's file tile is a square again.** `.mhead>div{flex:1}` matched *every* child div of the header —
+including the icon — so the icon flexed to fill the row and the name lost the space. The text side is
+`.mhead>.grow` now and the icon is `flex:none`: a 38px square, and the name gets the width.
+
+**The file box has three unambiguous targets.** It is no longer a `<label>`, which is what made one tap
+arguable between the picker and the buttons inside it. The eye previews, the pencil renames, and everything
+else is a `data-act="pick"` box that opens the file input. Enter and Space work on it too.
+
+**Share to PrintLoop (Android).** The manifest declares a `share_target` with `method: POST`, and the service
+worker is its action: it parks the shared file in a `pl-share` cache and sends the page to `/?shared=<key>`,
+where boot picks it up, starts a draft with it and opens the Add a print sheet. Share a PDF, image, Word,
+Excel, slides or text file from any app and PrintLoop appears in the share sheet — once it is installed to the
+home screen, which is the requirement the platform puts on it.
+
+**iOS cannot do this.** Safari does not implement `share_target`; there is no manifest key, no worker hook and
+no extension-free path to appear in the iOS share sheet. The branch simply never runs there.
+
+**Version.** 5.18.0 everywhere, cache key `pl-v104`.
+
+## What's new in 5.17.0
+
+**Send again.** Once the shop PC is paired the run bar's left half becomes the transfer's status and the right
+half sends it again — from nothing. The live socket closes, the claimed code and the file list go, the run is
+re-read (a print taken since the last send has to be in the next one) and the pairing starts over. Pay for
+Xerox moves to its own row while a transfer is live, so it never disappears.
+
+**A week is the line for a print nobody is acting on.** The feed already folded paid prints and prints 12h
+past due; anything still open after a week now folds into **Archive**, whoever owns it, instead of pushing a
+live print down the screen.
+
+**A nudge on entering the chat.** A print that is printed and unpaid, or money to collect, is a thing someone
+else is waiting on and this person has forgotten. Entering the chat says it once — `Rs 21 to pay for 2 prints ·
+Rs 30 to collect` — and says nothing when there is nothing. Once per entry, not per render: a nudge that
+repeats is a nudge that gets ignored.
+
+**The sheet, tightened.** The eye sits at the far right of the file box and is the only part of it that
+previews; everywhere else is still the label, so a tap opens the picker to change the file. The explanatory
+line under *Only me* is gone. And the card menu's file tile is a 38px square now — it is a label that says
+what kind of file this is, and the name gets the width.
+
+**Version.** 5.17.0 everywhere, cache key `pl-v103`.
+
+## What's new in 5.16.0
+
+**Editing was broken by a missing word.** `access-control-allow-methods` listed `GET,POST,PUT,DELETE,OPTIONS`
+— no `PATCH`. So the browser refused the edit at the preflight, before a byte left the phone, `fetch`
+rejected, and the sheet said "No connection" on a perfectly good network. The list has `PATCH` now, and a test
+asserts every method the app uses is in it.
+
+**The file box does more in less space.** The preview is an eye inside the box, on its left, instead of a row
+underneath — and the file name has a pencil beside it that opens a 50-character title. The extension is kept,
+because the reader picks the drawer from the name, so a renamed print still previews.
+
+**The menu's tile is square.** It was the card's portrait tile; in the menu it is a label, not a row.
+
+**The Views value hugs the chevron.** Three children under `space-between` had centred the value between the
+label and the arrow; it is pinned against the arrow now.
+
+**Previewing has a way out of every failure.** A fetch that fails offers *Try again* and refetches instead of
+re-serving the cached blob. An image that cannot decode says so instead of showing nothing. A PDF the bundled
+reader cannot draw falls back to the browser's own viewer. Anything undrawable gets *Open* and *Download*
+beside the note. And an edit now drops the preview cache for that print, because the bytes under the id just
+changed and the cache was still serving the old file.
+
+**Version.** 5.16.0 everywhere, cache key `pl-v102`.
+
+## What's new in 5.15.0
+
+**Only me.** The Add a print sheet offers three visibilities now: the whole class, your batch, or *Only me*. A
+private print is real and priced, and nobody else ever sees it — not the feed, not a preview, not a download,
+not a seen list, and it rings no notification. The point is printing something for yourself on your own run
+without telling the class about it.
+
+**One gate, both forms.** `sees()` answers for a row in JS and `SEES` answers for a query in SQL, and both
+learned about `vis` together — a privacy rule only one of them knows is worse than none, because the feed
+would hide a print that the file route still served. `seesParams()` supplies the five placeholders, and a test
+fails if the two ever drift apart.
+
+**It cannot ride a shared run.** A runner who cannot see a print cannot carry it, so a private print takes no
+batch, joins no announced run, and is carried by its owner or not at all. Posting one with `run` set drops the
+run rather than half-attaching it.
+
+**The column adds itself.** `vis` arrived after the table shipped and the worker adds it on first use, the
+same lazy ensure as `seen` and `edited`; `migrate-v5.15.sql` exists for anyone who prefers to run it by hand.
+
+**Version.** 5.15.0 everywhere, cache key `pl-v101`.
 
 ## What's new in 5.14.0
 

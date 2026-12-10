@@ -1,15 +1,52 @@
 // App shell cached, network preferred for pages. API calls (other origin) are never cached.
-const C = "pl-v101";
-const S = ["./", "index.html", "app.css", "fonts/instrument-sans-latin.woff2", "app.js", "opt.js", "ui.js", "core.js", "tools.js", "shop.js", "scan.js", "qr.js", "store.js", "preview.js", "demo.js", "config.js", "todo.js", "todo.css", "glass.css", "glass.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
+const C = "pl-v110";
+const S = ["./", "index.html", "app.css", "fonts/instrument-sans-latin.woff2", "app.js", "opt.js", "ui.js", "core.js", "tools.js", "shop.js", "scan.js", "qr.js", "store.js", "preview.js", "demo.js", "config.js", "share.js", "jsqr.js", "todo.js", "todo.css", "glass.css", "glass.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => e.waitUntil(
-  caches.open(C).then(c => c.addAll(S)).catch(() => { }).then(() => self.skipWaiting())));
+  // one file at a time: addAll() rejects as a unit, so a single 404 used to leave the whole shell empty and the
+  // app blank offline. A missing file now costs that file and nothing else.
+  caches.open(C).then(c => Promise.all(S.map(u => c.add(u).catch(() => { })))).then(() => self.skipWaiting())));
 
-self.addEventListener("activate", e => e.waitUntil(
-  caches.keys().then(k => Promise.all(k.filter(x => x !== C).map(x => caches.delete(x)))).then(() => self.clients.claim())));
+self.addEventListener("activate", e => e.waitUntil((async () => {
+  const keys = await caches.keys();
+  await Promise.all(keys.filter(x => x !== C && x !== SHARE).map(x => caches.delete(x)));
+  // a share the app was never opened to collect (a redirect that died, a sign-in that took too long) must not
+  // sit in the cache for ever
+  try {
+    const c = await caches.open(SHARE);
+    for (const req of await c.keys()) {
+      const r = await c.match(req), ts = +(r && r.headers.get("x-pl-ts") || 0);
+      if (!ts || Date.now() - ts > 864e5) await c.delete(req);
+    }
+  } catch (_) { }
+  await self.clients.claim();
+})()));
 
+// ---------- Share to PrintLoop ----------
+// Android/Chrome only: the share sheet POSTs the file here (manifest.share_target), and Safari has no share
+// target at all. The file is parked in its own cache and the page is sent to /?shared=<key>, which is where the
+// Add a print sheet picks it up. A share with no file (just a link) still opens the app.
+const SHARE = "pl-share", SHARE_ITEM = "/share-item/";
 self.addEventListener("fetch", e => {
   const r = e.request, u = new URL(r.url);
+  if (r.method === "POST" && u.origin === location.origin && u.pathname === "/share") {
+    e.respondWith((async () => {
+      const go = to => new Response(null, { status: 303, headers: { location: to } });
+      try {
+        const f = await r.formData(), file = f.get("file");
+        if (!file || typeof file === "string") return go("/");
+        const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+        const c = await caches.open(SHARE);
+        await c.put(SHARE_ITEM + id, new Response(file, { headers: {
+          "content-type": file.type || "application/octet-stream",
+          "x-pl-name": encodeURIComponent(file.name || "shared"),
+          "x-pl-ts": String(Date.now()),
+        } }));
+        return go("/?shared=" + id);
+      } catch (_) { return go("/") }
+    })());
+    return;
+  }
   if (r.method !== "GET" || u.origin !== location.origin) return;
   // a navigation must be fresh when the network is there, and must still open offline
   if (r.mode === "navigate") {

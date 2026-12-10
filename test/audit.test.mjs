@@ -2,7 +2,7 @@
 // that no longer writes a row per request, and the caps a To-Do automation now inherits.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { hasSqlite, makeEnv, req, json, PDF } from "./harness.mjs";
 
 const skip = hasSqlite ? false : "run `npm i -D better-sqlite3` to test the backend";
@@ -131,6 +131,14 @@ test("every module the page imports is in the app shell", () => {
   const imports = [...read("pages/app.js").matchAll(/from "\.\/([^"]+)"/g)].map(m => m[1]);
   assert.ok(imports.length >= 3, "the import scan found nothing, so it proves nothing");
   assert.deepEqual(imports.filter(f => !shell.includes(f)), [], "imported but not in the app shell");
+  // A static import is only half of it. share.js and jsqr.js were loaded on demand and were missing from the
+  // shell for four releases: the Share page and the QR scanner simply did not work offline.
+  const lazy = new Set();
+  for (const f of readdirSync(new URL("../pages", import.meta.url)).filter(n => n.endsWith(".js"))) {
+    for (const m of read("pages/" + f).matchAll(/import\(\s*"\.\/([a-z0-9._-]+\.js)/g)) lazy.add(m[1]);
+  }
+  assert.ok(lazy.size >= 4, "the on-demand import scan found almost nothing, so it proves nothing");
+  assert.deepEqual([...lazy].filter(f => !shell.includes(f)), [], "loaded on demand but not in the app shell");
 });
 
 test("the card menu: long press opens it, and the seen line left the card", () => {
@@ -157,6 +165,72 @@ test("the card menu: long press opens it, and the seen line left the card", () =
   assert.match(app, /const selOpen = \(\) => \[\.\.\.sel\]\.filter\(id => jobs\.find\(j => j\.id === id\)\?\.status === "open"\)/, "the run button would carry non-open prints");
   // and it wears the glass material like every other floating bar
   assert.match(read("pages/glass.css"), /html\.lg \.navpill,html\.lg \.cartbar,html\.lg #selbar/, "#selbar is not glass");
+});
+
+test("the file box has three targets, and the icon cannot be stretched", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), css = read("pages/app.css");
+  // `.mhead>div` also matched the icon, which then flexed to fill the row: the text side is named now
+  assert.ok(!/\.mhead>div\{/.test(css), "the menu header still sizes every child div");
+  assert.match(css, /\.mhead>\.grow\{flex:1/, "the text side is not the grow column");
+  // eye previews, pencil renames, everything else picks a file — and the box is not a label any more, so no
+  // click can be claimed by two of them
+  assert.match(app, /h\("div", \{ class: "drop", "data-act": "pick", tabindex: "0"/, "the box is not an explicit pick target");
+  // and it must not claim role=button: two real buttons live inside it, which that role cannot contain
+  assert.ok(!/class: "drop"[^}]*role: "button"/.test(app), "the file box wraps buttons in role=button");
+  assert.ok(!/h\("label", \{ class: "drop"/.test(app), "the file box is still a label");
+  assert.match(app, /if \(a === "pick"\) return \$\("#fi"\)\?\.click\(\)/, "pick does not open the file input");
+});
+
+test("share to PrintLoop: manifest, worker and hand-off agree", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const man = JSON.parse(read("pages/manifest.webmanifest"));
+  const st = man.share_target || {};
+  assert.equal(st.method, "POST", "a share target that carries a file must POST");
+  assert.equal(st.enctype, "multipart/form-data");
+  assert.ok(String(st.action).includes("share"), "the action is not the path the worker handles");
+  assert.ok((st.params?.files || []).length, "no file is declared in the share target");
+  const accept = st.params.files[0].accept || [];
+  for (const t of ["application/pdf", "image/*"]) assert.ok(accept.includes(t), `${t} cannot be shared in`);
+  // the service worker is the action target: it must park the file and hand the page a key
+  const sw = read("pages/sw.js");
+  assert.match(sw, /if \(r\.method === "POST" && u\.origin === location\.origin && u\.pathname === "\/share"\)/, "the worker does not answer the share POST");
+  assert.match(sw, /go\("\/\?shared=" \+ id\)/, "the worker never hands the page a key");
+  assert.ok(!/x !== C\)/.test(sw), "the activate cleanup would delete a share waiting in its cache");
+  // and the page picks it up and starts a print with it
+  assert.match(read("pages/app.js"), /async function takeShared\(\)/, "nothing reads a shared file");
+  assert.match(read("pages/app.js"), /await startDraft\(new File\(\[blob\], name/, "the shared file never becomes a print");
+});
+
+test("the feed folds old prints away, and the bar can send again", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js");
+  // a print a week old and still open belongs in the archive, not in front of a live one
+  assert.match(app, /const ancient = j => j\.status === "open" && \(j\.created \|\| 0\) < Date\.now\(\) - WEEK/, "no archive fold");
+  assert.match(app, /k: "s:arch"/, "the archive fold is never rendered");
+  // the second send starts from nothing: the old socket, the claimed code and the sent list all go
+  assert.match(app, /if \(a === "resend"\)/, "no Send again action");
+  assert.match(app, /drop = null; pairC = null;\s*\n\s*await refresh\(\);/, "Send again does not drop the live pairing");
+  assert.match(app, /live\s*\? h\("button", \{ class: "big ghost", "data-act": "resend"/, "the bar does not offer Send again while live");
+  // and a person is reminded what is waiting on them each time they walk into the chat
+  assert.match(app, /nudgeT = setTimeout\(nudge, 450\)/, "the chat entry does not nudge");
+  assert.match(app, /function nudge\(\)/, "no nudge at all");
+});
+
+test("private prints are gated in both forms, not just one", () => {
+  // sees() answers for a row in JS and SEES answers for a query in SQL. A privacy rule that only one of them
+  // knows is worse than none: the feed would hide a print that the file route still served.
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const w = read("src/worker.js");
+  assert.match(w, /const sees = \(j, me\) => j\.vis === "self"/, "sees() does not know about vis");
+  assert.match(w, /const SEES = "\(\(j\.vis='self'/, "the SQL gate does not know about vis");
+  // and the parameters have to match the placeholders, or every read of the feed throws
+  const frag = w.match(/const SEES = "([^"]+)"/)?.[1] || "";
+  const slots = (frag.match(/\?/g) || []).length;
+  const given = (w.match(/const seesParams = me => \[([^\]]+)\]/)?.[1] || "").split(",").filter(x => x.trim()).length;
+  assert.equal(given, slots, `SEES wants ${slots} parameters and seesParams supplies ${given}`);
+  // a private print rings nobody: the ping is skipped for it
+  assert.match(read("src/jobs.js"), /if \(o\.ping && o\.vis !== "self"\)/, "a private print still notifies the class");
 });
 
 test("the edit window is one number, on both sides", () => {
@@ -233,4 +307,26 @@ test("the feed says when it was cut at 300 instead of dropping prints silently",
   for (let i = 0; i < 301; i++) ins.run("cut" + i, Date.now() + 1e6 + i, Date.now());
   const s = await st();
   assert.equal(s.truncated, true); assert.equal(s.jobs.length, 300);
+});
+
+test("checkout: the amount is prefilled but editable, and the UPI app is a choice you keep", () => {
+  const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../pages/app.css", import.meta.url), "utf8");
+  // the field starts at the bill and is what the deep link is built from
+  assert.match(app, /amtx: String\(b\.total\)/, "the amount field is not prefilled from the bill");
+  assert.match(app, /const amtOf = p =>/, "no editable-amount resolver");
+  assert.match(app, /am=\$\{amtOf\(p\)\.toFixed\(2\)\}/, "the UPI link still uses the bill, not the edited amount");
+  assert.match(app, /"data-act": "amtreset"/, "an edited amount cannot be put back");
+  assert.match(css, /\.amtrow input\{/, "the amount field has no layout");
+  // money stays the server's: the client posts the mode and nothing else
+  assert.match(app, /post\(p\.id, "paid", \{ mode: p\.mode \}\)/, "the client now sends its own amount");
+  assert.ok(!/post\(p\.id, "paid", \{[^}]*amt/.test(app), "the client sends an amount");
+  // the app chooser: the generic intent is still there for "Any UPI app"
+  assert.match(app, /\["Any UPI app", "upi:\/\/pay"\]/, "the generic intent is gone");
+  assert.match(app, /"data-act": "upiremember", "data-v": v/, "no Just once / Always toggle");
+  assert.match(app, /"data-act": "upiapps"/, "a kept app cannot be changed");
+  // "Always" is written on the tap, at the one moment the chosen app is known, never on a render
+  assert.match(app, /if \(p\.remember && t\.dataset\.scheme\) setUpiApp\(t\.dataset\.scheme\)/, "Always never persists");
+  // and the xerox link reads the same key, so one run does not ask twice
+  assert.match(app, /const xeroxUpi = am => `\$\{upiApp\(\) \|\|/, "the xerox link ignores the kept app");
 });

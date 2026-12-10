@@ -5,7 +5,7 @@ import { createJob, editJob } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "5.14.0";
+const VER = "5.21.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -69,7 +69,7 @@ const cost = j => costOf(row(j));
 // `_done` is when the last payer paid. It travels inside the pays JSON so an existing
 // database needs no schema change; it is stripped before anything leaves the server.
 const paysOf = r => { try { const p = JSON.parse(r.pays || "{}"), d = +p._done || null; delete p._done; return [p, d] } catch { return [{}, null] } };
-const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, edited: r.edited || null, upi: r.status === "printed" && r.runner !== me && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
+const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, edited: r.edited || null, vis: r.vis || null, upi: r.status === "printed" && r.runner !== me && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
 /* ---- code email: try each free sender in turn, so one provider's daily cap (Brevo 300, Gmail ~500, Mailjet 200) isn't the app's.
    A sender without its secrets is skipped. ---- */
 const SENDERS = [
@@ -96,12 +96,22 @@ async function sendCode(env, to, code) {
 const meOut = u => ({ id: u.id, email: u.email, name: u.name, upi: u.upi, branch: u.branch, yr: u.yr, sec: u.sec, gid: u.gid, batch: u.batch || null });
 const BATCHES = [1, 2, 3], CHANGE_GAP = 30 * 864e5; // one class/batch change request a month
 const batchOf = v => BATCHES.includes(+v) ? +v : null;
-// a batch-only print is seen by its batch, plus whoever owns or carries it
-const sees = (j, me) => !j.batch || j.batch === me.batch || j.owner === me.id || j.runner === me.id;
-const SEES = "(j.batch IS NULL OR j.batch=? OR j.owner=? OR j.runner=?)";
+// Who sees a print. A private one (vis='self') is only ever its owner's or its runner's — nobody else's feed,
+// preview, download or "seen" list ever mentions it. A batch print is its batch's, plus owner and runner. The
+// rest is the whole class. Both forms live here because every read goes through one of them.
+const sees = (j, me) => j.vis === "self"
+  ? j.owner === me.id || j.runner === me.id
+  : (!j.batch || j.batch === me.batch || j.owner === me.id || j.runner === me.id);
+const SEES = "((j.vis='self' AND (j.owner=? OR j.runner=?)) OR (COALESCE(j.vis,'')<>'self' AND (j.batch IS NULL OR j.batch=? OR j.owner=? OR j.runner=?)))";
+const seesParams = me => [me.id, me.id, me.batch || 0, me.id, me.id];
 // who has had a print on their screen: one row per classmate per print. The table makes itself, so nobody runs a migration.
 // `edited` arrived after the table shipped. Same lazy ensure as the seen table: a deploy must not need a manual
 // migration step on a database that already has rows, and a second run has to be harmless.
+// `vis` arrived after the table shipped, the same lazy way `edited` did
+let visTbl = null;
+const visCol = env => visTbl ??= env.DB.prepare("ALTER TABLE jobs ADD COLUMN vis TEXT").run()
+  .catch(e => { visTbl = null; if (!/duplicate column/i.test(String(e && e.message || ""))) throw e })
+  .then(() => true);
 let editedTbl = null;
 const editedCol = env => editedTbl ??= env.DB.prepare("ALTER TABLE jobs ADD COLUMN edited INTEGER").run()
   .catch(e => { editedTbl = null; if (!/duplicate column/i.test(String(e && e.message || ""))) throw e })
@@ -147,7 +157,7 @@ export default {
     const allow = (env.ALLOW_ORIGIN || "*").split(",").map(s => s.trim()).filter(Boolean);
     const ro = req.headers.get("origin") || "";
     const origin = allow.includes("*") ? "*" : (allow.includes(ro) ? ro : allow[0] || "*");
-    const cors = { "access-control-allow-origin": origin, "access-control-allow-headers": "authorization,content-type", "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS", "access-control-max-age": "86400", "vary": "origin" };
+    const cors = { "access-control-allow-origin": origin, "access-control-allow-headers": "authorization,content-type", "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS", "access-control-max-age": "86400", "vary": "origin" };
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const J = (o, s = 200, extra = {}) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...cors, ...extra } });
     try {
@@ -539,8 +549,9 @@ export default {
         // claims that outlived their lease go back to the group before anyone reads the feed
         if (maySweep(env)) try { await sweep(env, now, ctx) } catch (e) { console.error("sweep", e && e.message) }
         const g = await env.DB.prepare("SELECT * FROM groups WHERE id=?").bind(gid).first();
+        await visCol(env);   // before any query that reads j.vis
         const ms = await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all();
-        const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND (j.status!='paid' OR j.owner=? OR j.runner=?) AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, me.id, me.id, me.batch || 0, me.id, me.id).all();
+        const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND (j.status!='paid' OR j.owner=? OR j.runner=?) AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, me.id, me.id, ...seesParams(me)).all();
         // one row over the cap says the feed was cut, without a second COUNT: a silent cut looks like prints never posted
         const truncated = js.results.length > 300;
         // a finished run is only worth showing for a day; the row stays for the leaderboard
@@ -564,7 +575,9 @@ export default {
       // hides other people's finished jobs — a leaderboard built from it would be wrong.
       if (p === "/api/leaderboard") {
         const since = now - 30 * 864e5;
-        const js = (await env.DB.prepare("SELECT owner,runner,pages,copies,wants,pays,status FROM jobs WHERE gid=? AND created>?").bind(gid, since).all()).results;
+        // a private print is left out here too: the leaderboard is the class's view, and vis=self promises the class
+        // never learns the print exists — not the file, not the amount, not even the count
+        const js = (await env.DB.prepare("SELECT owner,runner,pages,copies,wants,pays,status FROM jobs WHERE gid=? AND created>? AND COALESCE(vis,'')<>'self'").bind(gid, since).all()).results;
         const ms = (await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all()).results;
         const st = new Map(ms.map(m => [m.id, { id: m.id, name: m.name || "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }]));
         const get = id => { if (!st.has(id)) st.set(id, { id, name: "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }); return st.get(id) };
@@ -611,12 +624,17 @@ export default {
         const pages = Math.min(500, Math.max(1, m.pages | 0, real)), copies = Math.min(50, Math.max(1, m.copies | 0));
         // every cap a print has — the Rs 200 one, the hourly one, ten active — lives in createJob, so the
         // To-Do automations get exactly the same rules instead of none
+        // only me: the print is real, it is priced, and nobody else ever sees it — not the feed, not a
+        // preview, not a notification. It also cannot ride a shared run: a runner who cannot see it cannot
+        // carry it, so a private print is carried by its own owner or not at all.
+        const vis = m.vis === "self" ? "self" : null;
+        if (vis) await visCol(env);
         const made = await createJob(env, me, {
-          id, gid, name, pages, copies, colour: !!m.colour, two: !!m.two, due,
-          note: String(m.note || ""), batch, type, buf, ttl: ttl(due, now), now, limit, ping,
+          id, gid, name, pages, copies, colour: !!m.colour, two: !!m.two, due, vis,
+          note: String(m.note || ""), batch: vis ? null : batch, type, buf, ttl: ttl(due, now), now, limit, ping,
         });
         if (made.error) return J({ error: made.error }, made.status);
-        await attachRun(env, gid, id, m, now, batch);
+        if (!vis) await attachRun(env, gid, id, m, now, batch);
         return J({ id });
       }
       // edit a print: metadata, or a new file, inside the first ten minutes and only while nobody has it
@@ -698,9 +716,9 @@ export default {
       if (p === "/api/seen" && req.method === "POST") {
         const ids = [...new Set(((await req.json().catch(() => ({}))).ids || []).slice(0, 100).map(String))].filter(x => /^\w+$/.test(x));
         if (!ids.length || await limit("seen:" + me.id, 300, 3600000)) return J({ ok: true }); // a lost "seen" is harmless
-        await seenDB(env);
+        await seenDB(env); await visCol(env);
         await env.DB.prepare(`INSERT OR IGNORE INTO seen(jid,uid,ts) SELECT j.id,?,? FROM jobs j WHERE j.id IN (SELECT value FROM json_each(?)) AND j.gid=? AND j.owner!=? AND ${SEES}`)
-          .bind(me.id, now, JSON.stringify(ids), gid, me.id, me.batch || 0, me.id, me.id).run();
+          .bind(me.id, now, JSON.stringify(ids), gid, me.id, ...seesParams(me)).run();
         return J({ ok: true });
       }
       // only the print's owner gets the list: who saw it and when, and who it reaches that has not yet
