@@ -440,4 +440,7 @@ test("the first-run tour is wired, themed by the app, and namespaced", () => {
   assert.match(sw, /"onboarding\.js"/, "onboarding.js is not in the service worker's list");
   // and it can never block sign-in
   assert.match(app, /catch \(_\) \{ return false \}/, "a failed tour import is not caught");
+  // retakeable from Profile, not only on the first day
+  assert.match(app, /"data-act": "tour"/, "Profile has no row that reruns the tour");
+  assert.match(app, /if \(a === "tour"\) return tour\(true, true\)/, "the Profile row is not wired to a forced tour");
 });

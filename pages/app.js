@@ -271,15 +271,17 @@ async function boot() {
 }
 // The first-run tour, lazily imported: a phone that has already signed in never downloads it, and it can
 // never block sign-in — a failed import just falls through to the auth screen. `look` is the signed-in
-// ?onboarding case, which closes back into the app instead of into a sign-in screen.
-async function tour(look) {
+// ?onboarding case, which closes back into the app instead of into a sign-in screen; `force` is Profile's
+// Retake, which must run even though this device has already finished the tour.
+async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v116");
-    return m.maybe({
+    const m = await import("./onboarding.js?v=pl-v117");
+    const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
-    });
+    };
+    return force ? m.start(opts) : m.maybe(opts);
   } catch (_) { return false }
 }
 async function start() {
@@ -917,8 +919,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v116";
-const GLASS_V = "?v=pl-v116";
+const GLASS_CSS = "glass.css?v=pl-v117";
+const GLASS_V = "?v=pl-v117";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -989,6 +991,12 @@ function profileV(d) {
         h("button", { class: "opt" + (document.documentElement.classList.contains("amoled") === !!v ? " on" : ""), "data-act": "amoled", "data-v": v }, n))),
       h("div", { class: "sub", style: "margin-top:8px" }, "Pure black saves battery on AMOLED screens.")),
     glassCard(),
+    // the tour, on demand: it is the only place the whole product is explained in one go
+    h("div", { class: "pcard" }, h("h3", null, "The tour"),
+      h("div", { class: "prow" }, h("span", null, "Show me around again"),
+        h("button", { class: "act ghost", "data-act": "tour" }, "Retake")),
+      h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
+        "Posting a file, taking a run, the shop PC and paying the runner \u2014 the eight screens from your first day.")),
     h("button", { class: "big ghost", "data-act": "logout" }, "Sign out"),
     // the version the server is actually running, not one written into the page: they used to disagree
     h("div", { class: "pver" }, "PrintLoop " + (cfg?.ver || "")));
@@ -1171,9 +1179,9 @@ const markNav = p => {
 // Touch the tab bar: the lens swells and follows the finger across every tab; lifting drops it on the tab under it.
 (() => {
   const bar = $(".navpill"), ind = $(".ind"), nbs = [...bar.querySelectorAll(".nb")];
-  let id = null, hot = -1, ate = false;
+  let id = null, hot = -1, ate = false, left = 0;
   const at = e => {
-    const w = ind.offsetWidth, x = Math.max(0, Math.min(4 * w, e.clientX - bar.getBoundingClientRect().left - ind.offsetLeft - w / 2));
+    const w = ind.offsetWidth, x = Math.max(0, Math.min(4 * w, e.clientX - left - ind.offsetLeft - w / 2));
     bar.style.setProperty("--x", x + "px");
     const i = Math.round(x / w);
     if (i !== hot) { nbs[hot]?.classList.remove("hot"); nbs[i].classList.add("hot"); hot = i }
@@ -1188,6 +1196,7 @@ const markNav = p => {
   bar.addEventListener("pointerdown", e => {
     if (e.button || id !== null) return;
     id = e.pointerId; try { bar.setPointerCapture(id) } catch (_) { }
+    left = bar.getBoundingClientRect().left;   // measured once: a layout read on every move is what made the lens trail the thumb
     bar.classList.add("drag"); at(e);
   });
   bar.addEventListener("pointermove", e => { if (e.pointerId === id) at(e) });
@@ -1216,7 +1225,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v116"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v117"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1655,6 +1664,7 @@ document.addEventListener("click", async e => {
     tint(); themeName(); glassRefresh(); return;
   }
   if (a === "glass") return glassSet(t.getAttribute("aria-checked") !== "true");
+  if (a === "tour") return tour(true, true);   // forced: this device has already seen it, and asked again
   if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); return }
   if (a === "seed") { document.documentElement.style.setProperty("--seed", t.dataset.v); try { localStorage.setItem("pl-seed", t.dataset.v) } catch (_) { } tint(); renderProfile(); return }
   if (a === "otp" || a === "otp2") {

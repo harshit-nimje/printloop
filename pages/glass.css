@@ -242,3 +242,25 @@ html.lg #toast{color:var(--ink);font-weight:600;border-radius:99px}
   html.lg .cartbar,html.lg #sheet[open],html.lg #pgtodo .sheet.on,html.lg #toast:popover-open,html.lg .pinwrap.on .pin,html.lg #auth.on>div{animation:none}
   html.lg .navpill:has(.nb:active),html.lg .runpair:has(:active),html.lg .pill:active,html.lg .scard:active{transform:none}
 }
+
+/* ---------- pl-v115: a clearer dock, and a lens that sticks to the thumb ---------- */
+/* the tab bar and the dock pills: thinner veil, more light bent through, a stronger edge */
+html.lg{--g-dock:rgba(255,255,255,.3)}
+@media (prefers-color-scheme:dark){html.lg:not([data-theme="light"]){--g-dock:rgba(255,255,255,.05)}}
+html.lg[data-theme="dark"]{--g-dock:rgba(255,255,255,.05)}
+html.lg .navpill,html.lg .dock .runpair{background:var(--g-shine),var(--g-dock)}
+html.lg-svg .navpill.pl-glass.pl-glass,html.lg-svg .dock .runpair.pl-glass.pl-glass{
+  background-color:rgba(255,255,255,.04);
+  -webkit-backdrop-filter:blur(.8px) var(--pl-f) saturate(1.8) brightness(1.08);
+  backdrop-filter:blur(.8px) var(--pl-f) saturate(1.8) brightness(1.08)}
+/* no engine (Safari, Firefox): a real frosted blur instead of a flat tint */
+html.lg:not(.lg-svg) .navpill,html.lg:not(.lg-svg) .dock .runpair{
+  -webkit-backdrop-filter:blur(16px) saturate(1.8);backdrop-filter:blur(16px) saturate(1.8)}
+/* Dragging: the lens used to ease toward the finger (.09s) and re-run the displacement filter each frame, so it
+   trailed behind. Now it moves 1:1 with no easing and no per-frame filter: swelling, rim and shadow carry the glass look. */
+html.lg .navpill.drag .ind,html.lg-svg .navpill.drag .ind.pl-glass.pl-glass{
+  transition:scale .35s var(--spring),box-shadow .3s;
+  will-change:translate,scale;
+  background-color:rgba(255,255,255,.16);
+  -webkit-backdrop-filter:saturate(1.7) brightness(1.12);backdrop-filter:saturate(1.7) brightness(1.12);
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.75),inset 0 0 0 1.5px rgba(255,255,255,.55),0 12px 28px -6px rgba(0,0,0,.45)}

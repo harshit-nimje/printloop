@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.26.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.27.0-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-155%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,25 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.27.0
+
+**The dock glass is clearer, and the lens keeps up with the thumb.** From #86, by someonevro: the tab bar and the
+Run pill drop to a thinner veil with more light bent through them and a stronger edge, browsers without the
+displacement engine get a real 16px frosted blur instead of a flat tint, and the tab lens no longer trails the
+finger — it eased toward it on a `.09s` transition, re-ran the displacement filter every frame and re-measured the
+bar on every move. It now moves 1:1, measures the bar once on pointerdown, and carries the glass look on its swell,
+rim and shadow alone.
+
+**The tour can be retaken.** Profile → The tour → Retake runs all eight screens again on a device that has already
+finished them, and closes back into the app instead of into a sign-in screen. It is the one place the whole product
+is explained in a single pass, so it should not be a once-in-a-lifetime event.
+
+**Everything in 5.25 and 5.26 lands with it.** The pop that lands once and the map that is never built mid-motion
+(#84), and the first-run tour that prices itself from `core.js` (#85), on one branch: #86 measured the dock rect on
+every pointer move, which is the same per-frame work 5.25 took out of the overlays.
+
+**Version.** 5.27.0 everywhere, cache key `pl-v117`.
 
 ## What's new in 5.26.0
 
@@ -103,7 +122,7 @@ still works everywhere — it just stops paying for itself up front.
 cannot switch it off. `background_color` is now the dark app background, so the splash and the boot screen are one
 continuous surface instead of a flash of white.
 
-**Version.** 5.24.0 everywhere, cache key `pl-v114`.
+**Version.** 5.24.0 everywhere, cache key `pl-v115`.
 
 ## What's new in 5.23.0
 
