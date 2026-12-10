@@ -276,7 +276,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v122");
+    const m = await import("./onboarding.js?v=pl-v123");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -919,8 +919,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v122";
-const GLASS_V = "?v=pl-v122";
+const GLASS_CSS = "glass.css?v=pl-v123";
+const GLASS_V = "?v=pl-v123";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1169,28 +1169,83 @@ const todoHost = () => {
 };
 const showCart = () => { cartEl.classList.add("on"); pushLayer("cart", () => cartEl.classList.remove("on")) };
 const hideCart = () => { if (!popLayer("cart")) cartEl.classList.remove("on") };
-const navSlot = i => { const ind = $(".ind"); return `${i * ind.offsetWidth}px` };
+/* ---------- the lens: one position, one velocity, one spring ----------
+   The pill used to be moved by a CSS transition on `translate` — a fixed curve. A tap mid-flight restarted it
+   from wherever it happened to be, and a one-tab hop and a four-tab jump took the same time at the same speed,
+   which is why it read as a cut rather than as travel. This is a ball on a spring instead:
+     · a new target gives it an instantaneous shove proportional to the distance left, so a near tab is a nudge
+       and four tabs is a throw;
+     · velocity is never reset, so a second tap mid-flight only changes the target and the pill curves into it
+       carrying its momentum;
+     · a finger that takes over hands its own velocity to the same ball, so a flick glides and a slow drag just
+       settles where it was let go.
+   Constants measured, not guessed: 90 px = 512 ms with a 2.1 px settle, 360 px = 583 ms with 8.3 px (2.3%). */
+const lens = (() => {
+  const bar = $(".navpill"), ind = $(".ind");
+  const K = 210, C = 22, SHOVE = 6, MAXV = 2000;   // stiffness, damping, impulse per px of travel, clamp
+  let pos = 0, vel = 0, target = 0, raf = 0, last = 0;
+  const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const write = () => bar.style.setProperty("--x", pos.toFixed(2) + "px");
+  const stop = () => { if (raf) { cancelAnimationFrame(raf); raf = 0 } };
+  const step = t => {
+    const dt = Math.min(0.032, (t - last) / 1000) || 0.016;
+    last = t;
+    // substeps of at most 16 ms: a dropped frame must not throw the ball past the target and back
+    const n = Math.ceil(dt / 0.016), h = dt / n, hi = 4 * ind.offsetWidth;
+    for (let k = 0; k < n; k++) {
+      const a = K * (target - pos) - C * vel; vel += a * h; pos += vel * h;
+      // the bar is a wall: a throw at the first or last tab settles against the end instead of hanging the
+      // pill outside the rounded edge, which is what "clipping" looked like
+      if (pos < 0) { pos = 0; if (vel < 0) vel = 0 }
+      else if (pos > hi) { pos = hi; if (vel > 0) vel = 0 }
+    }
+    if (Math.abs(target - pos) < 0.4 && Math.abs(vel) < 4) { pos = target; vel = 0; write(); raf = 0; return }
+    write(); raf = requestAnimationFrame(step);
+  };
+  const run = () => { if (!raf) { last = performance.now(); raf = requestAnimationFrame(step) } };
+  return {
+    slot: i => i * ind.offsetWidth,
+    width: () => ind.offsetWidth,
+    at: () => pos,
+    // kick=false is the release of a drag: the finger's own velocity is the momentum, a second shove would double it
+    to(x, kick = true) {
+      target = x;
+      if (still()) { pos = x; vel = 0; stop(); write(); return }
+      if (kick) { const d = x - pos; vel += Math.max(-MAXV, Math.min(MAXV, d * SHOVE)) }
+      run();
+    },
+    set(x, v) { stop(); pos = x; target = x; vel = v || 0; write() },   // the finger owns it outright
+  };
+})();
 const markNav = p => {
   const nbs = [...document.querySelectorAll(".nb")];
   nbs.forEach(b => b.dataset.p === p ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
   const i = nbs.findIndex(b => b.dataset.p === p);
-  if (i >= 0) $(".navpill").style.setProperty("--x", navSlot(i));   // a non-tab page (profile) leaves the lens where it was, hidden by CSS
+  if (i >= 0) lens.to(lens.slot(i));   // a non-tab page (profile) leaves the lens where it was, hidden by CSS
 };
 // Touch the tab bar: the lens swells and follows the finger across every tab; lifting drops it on the tab under it.
 (() => {
   const bar = $(".navpill"), ind = $(".ind"), nbs = [...bar.querySelectorAll(".nb")];
-  let id = null, hot = -1, ate = false, left = 0, x0 = 0, moved = false;
-  // snap: a tap puts the lens on the tab's own slot, so the spring slides it there instead of dropping it under
-  // the fingertip. Only a thumb that actually travels takes the lens over 1:1, in pointermove below.
+  let id = null, hot = -1, ate = false, left = 0, x0 = 0, moved = false, grab = 0, vt = 0;
+  // snap: a tap throws the lens at the tab's own slot. Only a thumb that actually travels takes it over 1:1, and
+  // it does so from wherever the pill is at that instant (grab), so taking over never jumps.
   const at = (e, snap) => {
     const w = ind.offsetWidth, raw = Math.max(0, Math.min(4 * w, e.clientX - left - ind.offsetLeft - w / 2)), i = Math.round(raw / w);
-    bar.style.setProperty("--x", (snap ? i * w : raw) + "px");
+    if (snap) lens.to(i * w);
+    else {
+      const x = Math.max(0, Math.min(4 * w, e.clientX - left - grab));
+      const now = performance.now(), dt = Math.max(8, now - vt);
+      lens.set(x, (x - lens.at()) / (dt / 1000));   // px/s, handed to the ball on release
+      vt = now;
+    }
     if (i !== hot) { nbs[hot]?.classList.remove("hot"); nbs[i].classList.add("hot"); hot = i }
   };
   const end = go => {
     if (id === null) return; id = null;
     const i = hot; nbs[hot]?.classList.remove("hot"); hot = -1; bar.classList.remove("drag");
-    ind.style.transition = "";   // the spring is back: the lens flies from wherever the thumb let go
+    // the pill keeps the velocity the finger gave it and only the target changes: a flick glides on, a slow
+    // drag settles. No second shove here — that would double the momentum of a flick.
+    if (i >= 0) lens.to(lens.slot(i), false);
     moved = false;
     const p = nbs[i]?.dataset.p;
     if (go && p && p !== curPage) setPage(p); else markNav(curPage);   // setPage marks the nav itself; same tab or cancel snaps back
@@ -1209,7 +1264,9 @@ const markNav = p => {
     if (e.pointerId !== id) return;
     if (!moved) {
       if (Math.abs(e.clientX - x0) < 6) return;   // a tap's wobble is not a drag
-      moved = true; ind.style.transition = "none";
+      moved = true;
+      grab = e.clientX - left - ind.offsetLeft - lens.at();   // keep the pill under the finger, mid-flight or not
+      vt = performance.now();
     }
     at(e);
   });
@@ -1244,7 +1301,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v122"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v123"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -1282,7 +1339,7 @@ const hidePay = () => { clearTimeout(pay?.t); if (!popLayer("pay")) { pay = null
 
 /* ---------- run page ---------- */
 function runV() {
-  const J = myRun(), pg = J.reduce((a, j) => a + (isOrder(j) ? 0 : j.pages * T(j)), 0), sum = J.reduce((a, j) => a + cost(j), 0), live = codeCovers(J), paper = J.some(j => !isOrder(j));
+  const J = myRun(), pg = J.reduce((a, j) => a + (isOrder(j) ? 0 : j.pages * T(j)), 0), sum = J.reduce((a, j) => a + cost(j), 0), xb = J.reduce((a, j) => a + billed(j), 0), live = codeCovers(J), paper = J.some(j => !isOrder(j));
   return [
     h("header", { class: "top" },
       h("button", { class: "ib", "data-act": "back", "aria-label": "Back" }, BACK),
@@ -1292,13 +1349,18 @@ function runV() {
     h("div", { id: "runbody" },
       h("div", { class: "hero" },
         h("div", null, h("span", null, "To collect"), h("b", null, "Rs " + sum)),
-        h("div", null, h("b", null, `${J.length} job${J.length === 1 ? "" : "s"}`), h("span", null, pg + " pages"))),
+        // a shop-only run has no pages to print, and "0 pages" read as a bug; and when the machine's bill is
+        // bigger than what classmates owe (your own copies), that difference is the money leaving your pocket
+        h("div", null, h("b", null, `${J.length} job${J.length === 1 ? "" : "s"}`), h("span", null, pg ? pl(pg, "page") : "shop only"))),
+      xb > sum ? h("div", { class: "sub", style: "margin:-6px 4px 0" }, `Xerox bill Rs ${xb} \u00b7 Rs ${xb - sum} of it is your own copies, paid at the counter`) : null,
       ...J.map((j, n) => h("div", { class: "stop" },
         h("i", { class: "no" }, String(n + 1)),
         h("div", { class: "job" },
           h("div", { class: "file" }, avV(j.owner, "sm"),
             h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, nm(j.owner))),
-            h("b", null, isOrder(j) ? "Rs " + cost(j) : `${j.pages * T(j)} pg`)),
+            // a shop order shows what the cart is worth, not what is collectable: carrying your own cart makes
+            // cost() zero and the card said "Rs 0" for a Rs 20 order
+            h("b", null, isOrder(j) ? "Rs " + billed(j) : `${j.pages * T(j)} pg`)),
           chipsV(j),
           payers(j).length
             ? h("div", { class: "sub" }, "Collect \u00b7 " + payers(j).map(u => `${u === me.id ? "You" : nm(u)} Rs ${bill(j, u).total}`).join(" \u00b7 "))

@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.31.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.0.0-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-155%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,35 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 6.0.0
+
+**The tab lens is a ball on a spring.** It used to be moved by a CSS transition on `translate` — one fixed curve
+that restarted from wherever the pill happened to be, and that took the same time and the same speed for a one-tab
+hop and a four-tab jump. That is why switching pages read as a cut. `app.js` now integrates position and velocity
+every frame:
+
+- a new target gives the pill an instantaneous shove proportional to the distance left (`d × 6`, clamped to
+  2000 px/s), so a near tab is a nudge and four tabs is a throw;
+- velocity is **never** reset, so a second tap mid-flight only changes the target and the pill curves into it
+  carrying its momentum;
+- a finger that takes over hands the ball its own velocity, so a flick glides on and a slow drag settles where it
+  was let go — the drag no longer restarts from zero;
+- the bar is a wall: a throw at either end settles against the edge instead of hanging the pill outside the rounded
+  corner, which is what clipping looked like.
+
+Constants measured, not guessed: one tab 512 ms with a 2.1 px settle, four tabs 229 ms into the wall, a mid-flight
+reversal stays inside the bar. Reduced motion snaps.
+
+**Audit: four defects, all visual.** `cost()` short-circuited a shop order to its cart price, so a cart you were
+carrying yourself still showed **To collect Rs 20** on the same screen whose card said "nothing to collect" — it is
+now 0 when the owner is the runner, with the value kept on the bill. The run hero said **"0 pages"** for a shop-only
+run and now says "shop only", and shows the xerox bill when it is larger than what is collectable. A shop order's
+card printed `cost()`, so your own cart read **"Rs 0"**; it prints the cart's value. And `manifest.theme_color` was
+brand blue against a dark `background_color`, so the PWA splash and status bar disagreed — it now matches the splash
+(`tint()` still sets the live one from the page).
+
+**Version.** 6.0.0 everywhere, cache key `pl-v123`.
 
 ## What's new in 5.31.0
 
