@@ -183,10 +183,56 @@ const authProfile = () => authShow([
   h("div", { class: "sub" }, "Runner pay-outs go to your UPI ID. Only classmates see your name."),
 ]);
 
+/* ---------- first paint: the saved copy now, the server's answer in a moment ---------- */
+// The last state this device saw, in Cache Storage. It is a snapshot, so it is labelled as one under the header
+// and replaced by the first reply from /api/state; a copy older than a day is not shown at all.
+const SCACHE = "pl-state", SURL = "/api/state";
+// Cache Storage can be slow to open, and in private mode it can fail or hang outright: it must never be able to
+// hold the first paint, so every read is raced against a short clock and a miss is just a miss.
+const within = (p, ms, fb) => Promise.race([p, new Promise(r => setTimeout(() => r(fb), ms))]);
+const stateCache = {
+  async get() { try { const c = await caches.open(SCACHE), r = await c.match(SURL); return r ? { d: await r.json(), ts: +r.headers.get("x-pl-ts") || 0 } : null } catch (_) { return null } },
+  async put(d) { try { const c = await caches.open(SCACHE); await c.put(SURL, new Response(JSON.stringify(d), { headers: { "content-type": "application/json", "x-pl-ts": String(Date.now()) } })) } catch (_) { } },
+  async drop() { try { await caches.delete(SCACHE) } catch (_) { } },
+};
+const applyState = d => { me = d.me; group = d.group; members = d.members; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || []; authEl.classList.remove("on"); sync() };
+// The boot screen leaves only when there is something to look at AND the stylesheet has applied, so the app is
+// never revealed half-dressed. The timer is the floor: a stylesheet that never fires onload cannot trap anyone.
+let cssOk = false, painted = false, bootGone = false;
+function reveal() {
+  if (bootGone || !cssOk || !painted) return;
+  bootGone = true; window.plBootDone = true;
+  try { window.plBootTipStop && window.plBootTipStop() } catch (_) { }
+  const b = $("#boot"); if (!b) return;
+  b.dataset.done = "1"; setTimeout(() => b.remove(), 320);
+}
+// app.css is loaded with media="print" and flipped to all on load, so "has it applied yet" is a question this
+// module can answer itself: the inline onload may have fired before this module even ran.
+const cssApplied = () => { try { return [...document.styleSheets].some(s => /app\.css/.test(s.href || "") && s.media.mediaText !== "print") } catch (_) { return false } };
+window.plCssReady = () => { cssOk = true; reveal() };
+cssOk = cssApplied();
+try { document.querySelector('link[rel="stylesheet"][href*="app.css"]')?.addEventListener("load", () => { cssOk = true; reveal() }) } catch (_) { }
+setTimeout(() => { cssOk = true; reveal() }, 1600);
+// The saved-copy strip: only while a cached feed is on screen and the network has not answered.
+function savedChip(on, ts) {
+  const el = $("#saved"), t = $("#savedtxt");
+  if (!el) return;
+  el.hidden = !on; el.classList.toggle("on", !!on);
+  if (on && t) { const age = ts ? Date.now() - ts : 0; t.textContent = age > 120000 ? `Saved copy from ${ago(ts)} \u00b7 updating` : "Saved copy \u00b7 updating" }
+}
+// No saved copy (a first open, or a new phone): the shape of the feed, so the wait has a floor plan.
+function skeletonFeed() {
+  list(feedEl, Array.from({ length: 5 }, (_, i) => ({ k: "sk" + i, v: h("div", { class: "skcard", "aria-hidden": "true" },
+    h("div", { class: "skrow" },
+      h("div", { class: "skav skel" }),
+      h("div", { style: "flex:1" }, h("div", { class: "skl skel", style: "width:62%" }), h("div", { class: "skl skel", style: "width:36%;margin-top:9px" }))),
+    h("div", { class: "skl skel", style: "width:86%" }),
+    h("div", { class: "skl skel", style: "width:48%" })) })));
+}
 function logout() {
   if (token) fetch(API + "/api/logout", { method: "POST", headers: { Authorization: "Bearer " + token } }).catch(() => { }); // end the session on the server too
   try { localStorage.removeItem("pl-token"); Object.keys(localStorage).filter(k => k.startsWith("pl_todo_cache") || k.startsWith("pl_gd")).forEach(k => localStorage.removeItem(k)) } catch (_) { } // a shared phone keeps no one's To-Do, and no one's Drive grant
-  token = ""; me = null; online = true; pairC = null; stopScan();
+  token = ""; me = null; online = true; pairC = null; stopScan(); stateCache.drop();   // the saved copy is one person's feed
   if (ws) { ws.onclose = null; ws.close(); ws = null }
   layers.splice(0).forEach(l => l.close()); // drop every open overlay without fighting history
   runEl.classList.remove("on"); payEl.classList.remove("on"); pay = null; close(); toolsReady = false; toolsMod = null; toolsEl.innerHTML = ""; shopMod?.clear(); $("#app").dataset.page = "chat"; markNav("chat");
@@ -194,10 +240,27 @@ function logout() {
   cfg?.auth === "google" ? authStart() : authEmail();
 }
 async function boot() {
-  cfg = cfg || await api("/api/config"); setLimits(cfg.limits); let d;
-  try { d = await api("/api/state") } catch (e) { if (/profile/i.test(e.message)) { pf = {}; authProfile(); return true } throw e }
-  me = d.me; group = d.group; members = d.members; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || [];
-  authEl.classList.remove("on"); sync(); connect(); askPush(true);
+  // Both requests start together and the first one on screen wins: the saved copy from last time, or the
+  // server's answer. Neither waits for the other, so a slow cache cannot delay a fast network.
+  const netP = api("/api/state").then(d => ({ d }), e => ({ e }));
+  const savedP = token ? within(stateCache.get(), 1500, null) : Promise.resolve(null);
+  const first = await Promise.race([netP, savedP.then(s => ({ s }))]);
+  let saved = null;
+  if (first.s && first.s.d && first.s.d.me && Date.now() - first.s.ts < 864e5) {
+    saved = first.s; applyState(saved.d); savedChip(true, saved.ts);
+  }
+  painted = true; reveal();
+  const r = await netP;
+  if (r.e) {
+    if (/profile/i.test(r.e.message)) { pf = {}; authProfile(); return true }
+    // the network is gone, but this phone still has the last feed it saw: keep it, label it, and say so
+    if (!saved) { const s = await savedP; if (s && s.d && s.d.me && Date.now() - s.ts < 864e5) { saved = s; applyState(s.d) } }
+    if (saved) { savedChip(true, saved.ts); toast("Offline \u00b7 showing the saved copy"); return true }
+    throw r.e;
+  }
+  cfg = cfg || await api("/api/config");
+  if (cfg) setLimits(cfg.limits);
+  applyState(r.d); stateCache.put(r.d); savedChip(false); connect(); askPush(true);
   // a QR from another device: open Share with the code already typed, then drop it from the URL. The key rides
   // in the fragment too, so a scanned link is end to end — a fragment is never sent to the server.
   const sm = /^#share=(\d{6})(?:&k=([\w-]+))?$/.exec(location.hash);
@@ -208,10 +271,17 @@ async function boot() {
 }
 async function start() {
   if (!cfg) cfg = await run(() => api("/api/config"), 0, true);
-  if (!cfg) return token ? authRetry() : authStart("Couldn\u2019t reach the server. Check your connection.");
+  if (!cfg) {
+    // No config, but this phone has a feed saved from last time: show it. Limits fall back to the built-in
+    // defaults, and boot() will say it is offline. A retry screen is the worse answer when we have the data.
+    const saved = token ? await within(stateCache.get(), 700, null) : null;
+    if (saved && saved.d && saved.d.me) return run(boot, 0, true);
+    painted = true; reveal(); return token ? authRetry() : authStart("Couldn\u2019t reach the server. Check your connection.");
+  }
   setLimits(cfg.limits);
-  if (!token) return cfg.auth === "google" ? authStart() : authEmail();
+  if (!token) { painted = true; reveal(); return cfg.auth === "google" ? authStart() : authEmail() }
   const ok = await run(boot); if (!ok && token) authRetry();
+  painted = true; reveal();
 }
 // Google sends the browser back with a one-time code in the hash; swap it for a session and wipe the URL
 async function finishLogin(h) {
@@ -827,8 +897,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v113";
-const GLASS_V = "?v=pl-v113";
+const GLASS_CSS = "glass.css?v=pl-v114";
+const GLASS_V = "?v=pl-v114";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1126,7 +1196,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v113"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v114"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1908,6 +1978,9 @@ try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js"
 
 (async () => {
   if (location.hash === "#shop") return toShop(true);
+  // signed in: draw the shape of the feed before asking the server anything. The saved copy replaces it a
+  // moment later and the real answer after that, so the boot screen never covers a round trip.
+  if (token) { skeletonFeed(); painted = true; reveal() }
   const h = new URLSearchParams(location.hash.slice(1));
   if ((h.has("login") || h.has("autherr")) && await finishLogin(h)) return;
   // back from connecting Google Drive (todo.js sent this tab there): wipe the hash, say how it went, reopen To-Do

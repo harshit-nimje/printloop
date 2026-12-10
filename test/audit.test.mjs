@@ -360,3 +360,40 @@ test("prices are per sheet, four of them, and no runner fee exists anywhere", ()
   assert.match(worker, /COALESCE\(\$\{t\}\.pp, \$\{SH\(t\)\}\*\$\{PP\(t\)\}\)/, "the cap SQL ignores the frozen price");
   assert.match(readFileSync(new URL("../migrate-v5.23.sql", import.meta.url), "utf8"), /ALTER TABLE jobs ADD COLUMN pp INTEGER/, "no migration for pp");
 });
+
+test("first paint: a boot screen before anything else, and a saved copy that beats the network", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const html = read("pages/index.html"), app = read("pages/app.js"), sw = read("pages/sw.js"), mf = read("pages/manifest.webmanifest");
+  // the boot screen is markup plus an inline style, so it paints on the first packet instead of after app.css
+  assert.match(html, /<div id="boot"/, "no boot screen");
+  assert.match(html, /\.boot-bar i\{/, "no progress bar");
+  assert.match(html, /id="boot-tip"/, "no tip line");
+  assert.match(html, /Still loading/, "a spinner that lies: nothing admits a slow connection");
+  assert.match(html, /#boot\{position:fixed;inset:0;z-index:99/, "the boot screen is not a full-screen layer");
+  // app.css must not block that paint, and the page must still have a stylesheet without JavaScript
+  assert.match(html, /rel="stylesheet" href="app\.css\?v=pl-v\d+" media="print" onload="this\.media='all';window\.plCssReady/, "app.css is render-blocking again");
+  assert.match(html, /<noscript><link rel="stylesheet" href="app\.css/, "no stylesheet without JavaScript");
+  // the four static imports are preloaded in parallel instead of discovered one round trip at a time
+  for (const f of ["core.js", "ui.js", "opt.js", "scan.js"]) assert.ok(html.includes(`<link rel="modulepreload" href="${f}">`), `${f} is not preloaded`);
+  // the reveal waits for the stylesheet and for content, and never hangs on either
+  assert.match(app, /if \(bootGone \|\| !cssOk \|\| !painted\) return;/, "the reveal has no gate");
+  assert.match(app, /setTimeout\(\(\) => \{ cssOk = true; reveal\(\) \}, 1600\)/, "a stylesheet that never fires onload traps the boot screen");
+  // the saved copy: read before the network, written after it, dropped with the session
+  assert.match(app, /const stateCache = \{/, "no saved copy");
+  // the saved copy and the server race, and neither waits for the other
+  assert.match(app, /const netP = api\("\/api\/state"\)\.then/, "the state request is not started before the cache is read");
+  assert.match(app, /const savedP = token \? within\(stateCache\.get\(\), 1500, null\)/, "the saved copy has no bounded read");
+  assert.match(app, /const first = await Promise\.race\(\[netP, savedP\.then\(s => \(\{ s \}\)\)\]\)/, "the two are serialised instead of raced");
+  assert.match(app, /applyState\(r\.d\); stateCache\.put\(r\.d\); savedChip\(false\)/, "the saved copy is never refreshed");
+  assert.match(app, /if \(!saved\) \{ const s = await savedP;/, "an offline open gives up on the cache it already has");
+  assert.match(app, /stopScan\(\); stateCache\.drop\(\)/, "the saved copy outlives the session");
+  assert.match(app, /toast\("Offline \\u00b7 showing the saved copy"\)/, "an offline open replaces a usable feed with a retry screen");
+  assert.match(app, /function skeletonFeed\(\)/, "no skeleton for a first open");
+  // the worker downloads the shell first and the optional modules after
+  assert.match(sw, /const CORE = \[/, "no core list");
+  assert.match(sw, /CORE\.map\(u => c\.add/, "install still pulls the whole shell");
+  assert.match(sw, /REST\.map\(u => c\.add/, "the optional modules are never warmed");
+  assert.ok(!/install[\s\S]{0,200}S\.map\(u => c\.add/.test(sw), "install still walks the whole shell");
+  // the splash Chrome draws cannot be removed, so it is the same colour as the boot screen
+  assert.match(mf, /"background_color": "#0F1115"/, "the splash flashes a different colour than the boot screen");
+});

@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.23.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-152%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.24.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-153%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,36 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.24.0
+
+**The first open has a face now.** A cold start on a 50 kB/s link showed an empty black feed for seconds. `index.html`
+carries a boot screen — mark, name, progress bar, a rotating tip — in its own inline style, so it paints on the first
+packet instead of waiting for `app.css`. The stylesheet is no longer render-blocking (`media="print"` + `plCssReady`),
+and the shell is revealed only when the sheet has applied *and* there is something to look at. A sheet that never
+fires `onload` cannot trap anyone: a 1.6 s floor reveals anyway, and after 12 s the tip admits the connection is slow
+instead of spinning.
+
+**The saved copy races the network.** The last `/api/state` lives in Cache Storage. `boot()` starts the request and
+the cache read together and paints whichever lands first, so a slow cache never delays a fast network and a slow
+network never hides a feed this phone already had. While a saved copy is on screen a strip under the header says
+`Saved copy · updating`, and it clears when the real answer lands. If the request fails — or `/api/config` cannot be
+reached at all — the saved feed stays, with a toast instead of a retry screen. A copy older than a day is not used,
+and logging out drops it.
+
+**No saved copy means a skeleton.** A first open, or a new phone, gets five skeleton cards drawn before the first
+round trip, so the boot screen is never what a signed-in open waits on.
+
+**The shell downloads first, the rest after.** `sw.js` precached all 25 files at install, so ~600 kB of Share,
+To-Do, Tools and the QR scanner competed with the shell on the same slow link. Install now takes the 13 files the
+first paint needs and warms the rest in `activate`, after the app is interactive. Nothing left the shell, so offline
+still works everywhere — it just stops paying for itself up front.
+
+**The splash is the boot screen.** Chrome generates its own splash from `background_color` + icon, and a web app
+cannot switch it off. `background_color` is now the dark app background, so the splash and the boot screen are one
+continuous surface instead of a flash of white.
+
+**Version.** 5.24.0 everywhere, cache key `pl-v114`.
 
 ## What's new in 5.23.0
 

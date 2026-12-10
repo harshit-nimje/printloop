@@ -10,10 +10,73 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="PrintLoop">
-<script>try{var q=/[?&]lg=([01])/.exec(location.search);if(q)localStorage.setItem("pl-lg",q[1]);if(localStorage.getItem("pl-lg")==="1"){document.documentElement.classList.add("lg");var l=document.createElement("link");l.rel="stylesheet";l.href="glass.css?v=pl-v113";document.head.appendChild(l)}}catch(_){}</script>
+<script>try{var q=/[?&]lg=([01])/.exec(location.search);if(q)localStorage.setItem("pl-lg",q[1]);if(localStorage.getItem("pl-lg")==="1"){document.documentElement.classList.add("lg");var l=document.createElement("link");l.rel="stylesheet";l.href="glass.css?v=pl-v114";document.head.appendChild(l)}}catch(_){}</script>
 <script>try{var d=document.documentElement,t=localStorage.getItem("pl-t");if(t)d.dataset.theme=t;if(localStorage.getItem("pl-amoled"))d.classList.add("amoled");if(/Android/i.test(navigator.userAgent)){d.classList.add("md");var c=localStorage.getItem("pl-seed");if(c)d.style.setProperty("--seed",c)}}catch(_){}</script>
 <link rel="preload" href="fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="app.css?v=pl-v113"></head><body>
+<!-- the four modules app.js imports statically: preloaded here so the fetch is parallel, not a waterfall of one -->
+<link rel="modulepreload" href="core.js">
+<link rel="modulepreload" href="ui.js">
+<link rel="modulepreload" href="opt.js">
+<link rel="modulepreload" href="scan.js">
+<!-- app.css is not render-blocking: the boot screen below paints on the first packet, and the shell is revealed
+     only once this sheet has actually applied (see plCssReady in app.js) -->
+<link rel="stylesheet" href="app.css?v=pl-v114" media="print" onload="this.media='all';window.plCssReady&&window.plCssReady()">
+<noscript><link rel="stylesheet" href="app.css?v=pl-v114"></noscript>
+<style>
+/* The boot screen. Inline and dependency-free on purpose: it has to paint before a single other file arrives. */
+html,body{margin:0;background:#F5F6F8}
+#boot{position:fixed;inset:0;z-index:99;display:grid;place-items:center;background:#F5F6F8;color:#14171C;
+  font:400 14px/1.4 "Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;transition:opacity .26s ease}
+#boot[data-done]{opacity:0;pointer-events:none}
+.boot-in{display:flex;flex-direction:column;align-items:center;gap:14px;width:min(260px,70vw)}
+.boot-mark{opacity:.8;animation:bbreathe 2.6s ease-in-out infinite}
+.boot-name{font-size:17px;font-weight:600;letter-spacing:.2px}
+.boot-bar{width:100%;height:4px;border-radius:99px;background:rgba(120,132,160,.22);overflow:hidden}
+.boot-bar i{display:block;height:100%;width:4%;border-radius:99px;background:#2447F5;animation:bfill 7s cubic-bezier(.15,.7,.2,1) forwards}
+#boot[data-done] .boot-bar i{animation:none;width:100%;transition:width .18s ease}
+.boot-tip{font-size:12.5px;color:#5B6270;text-align:center;min-height:1.4em}
+@keyframes bfill{0%{width:6%}35%{width:48%}65%{width:68%}100%{width:88%}}
+@keyframes bbreathe{0%,100%{opacity:.5;transform:scale(.97)}50%{opacity:.95;transform:scale(1.02)}}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) html,:root:not([data-theme="light"]) body{background:#0F1115}
+ :root:not([data-theme="light"]) #boot{background:#0F1115;color:#ECEEF2}
+ :root:not([data-theme="light"]) .boot-tip{color:#8A91A0}
+ :root:not([data-theme="light"]) .boot-bar{background:rgba(140,150,180,.2)}
+ :root:not([data-theme="light"]) .boot-bar i{background:#6C86FF}}
+:root[data-theme="dark"] html,:root[data-theme="dark"] body{background:#0F1115}
+:root[data-theme="dark"] #boot{background:#0F1115;color:#ECEEF2}
+:root[data-theme="dark"] .boot-tip{color:#8A91A0}
+:root[data-theme="dark"] .boot-bar{background:rgba(140,150,180,.2)}
+:root[data-theme="dark"] .boot-bar i{background:#6C86FF}
+:root.amoled #boot{background:#000}
+@media (prefers-reduced-motion:reduce){.boot-bar i{animation:none;width:62%}.boot-mark{animation:none}}
+</style></head><body>
+<div id="boot" role="status" aria-live="polite" aria-label="Loading PrintLoop">
+  <div class="boot-in">
+    <svg class="boot-mark" width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.6 12.2h5.8M9.6 15.6h5.8"/></svg>
+    <div class="boot-name">PrintLoop</div>
+    <div class="boot-bar"><i></i></div>
+    <div class="boot-tip" id="boot-tip">Waking the xerox…</div>
+  </div>
+</div>
+<script>
+/* tips, and a way out if the app never arrives: a spinner that lies is worse than one that admits it */
+(function(){
+  var t=document.getElementById("boot-tip"), i=0, id=0;
+  var tips=["Tip: +1 a print before the runner leaves.",
+            "Tip: two-side saves a sheet and a rupee.",
+            "Tip: the UPI note carries the bill, so an edited amount shows both numbers.",
+            "Tip: long-press a card for the full details.",
+            "Tip: the shop PC prints the whole run in one go.",
+            "Tip: your file is only visible to your class.",
+            "Tip: carrying a print earns nothing now — you just pay the xerox."];
+  setTimeout(function(){
+    t.textContent=tips[0]; i=1;
+    id=setInterval(function(){ t.textContent=tips[i++%tips.length] },1900);
+    window.plBootTipStop=function(){ clearInterval(id) };
+  },1300);
+  setTimeout(function(){ if(!window.plBootDone) t.textContent="Still loading… this connection is slow. Hang on." },12000);
+})();
+</script>
 <div id="app" data-page="chat">
   <header class="top">
     <button class="av" id="hav" data-act="me" aria-label="Profile and UPI ID"></button>
@@ -25,6 +88,7 @@
     <button class="act ghost" id="pcbtn" data-act="shoppc" hidden>Shop PC</button>
     <button class="ib" data-act="theme" aria-label="Switch theme"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
   </header>
+  <div id="saved" hidden role="status" aria-live="polite"><span class="sdot"></span><span id="savedtxt">Saved copy</span></div>
   <div class="pinwrap" id="pinwrap" role="region" aria-label="Xerox runs"><div class="pinclip"><div class="pin" id="pin"></div></div></div>
   <main id="feed" aria-live="polite" aria-relevant="additions text"></main>
   <button class="cartbar" data-act="sendorder" hidden aria-label="Send the cart to the group">
@@ -66,5 +130,5 @@
 <dialog id="pv" aria-label="Document preview"></dialog>
 <div id="toast" popover="manual" role="status"></div>
 <script src="config.js"></script>
-<script type="module" src="app.js?v=pl-v113"></script>
+<script type="module" src="app.js?v=pl-v114"></script>
 </body></html>
