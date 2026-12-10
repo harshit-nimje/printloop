@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-6.0.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.0.1-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-155%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,22 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 6.0.1
+
+**Paper size, without a new row.** A print can be A4 (the default) or A3. The control is a chip on the page-count
+line inside the file box — `4 pages · A4 ▾` — that opens the app's own two-item menu *over* the sheet, so the add
+sheet keeps the height it had and Send does not move. A native `<select>` would have handed the list to the OS and
+broken the look, which is why it is drawn here.
+
+**A3 is a price, not a label.** An A3 sheet is two A4 sheets of paper, so it is billed at twice the sheet rate — in
+`core.js` `rate()`, which the worker imports, so the Rs 200 cap, the frozen copy price (`pp`) and every bill agree
+by construction. The cap SQL repeats the rule (`CASE size WHEN 'A3' THEN 2 ELSE 1 END`) because it prices rows in
+the database. The column is added lazily (`sizeCol`) the way `vis` and `edited` are, so an un-migrated database
+keeps working and a job posted as A3 creates it on the way in; `migrate-v6.1.sql` is there for a database you would
+rather migrate on purpose. The card says `B&W · 2-sided · A3 · 2 copies` in the spec line it already had.
+
+**Version.** 6.0.1 everywhere, cache key `pl-v124`.
 
 ## What's new in 6.0.0
 

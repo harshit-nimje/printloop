@@ -5,7 +5,7 @@ import { createJob, editJob } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "6.0.0";
+const VER = "6.0.1";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -81,7 +81,7 @@ async function ensurePp(env) {
   } catch (_) { /* a race with another isolate, or a read-only replica: try again on the next request */ }
   return PP_READY;
 }
-const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), pp: r.pp ?? null, amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, edited: r.edited || null, vis: r.vis || null, upi: r.status === "printed" && r.runner !== me && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
+const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, size: r.size || null, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), pp: r.pp ?? null, amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, edited: r.edited || null, vis: r.vis || null, upi: r.status === "printed" && r.runner !== me && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
 /* ---- code email: try each free sender in turn, so one provider's daily cap (Brevo 300, Gmail ~500, Mailjet 200) isn't the app's.
    A sender without its secrets is skipped. ---- */
 const SENDERS = [
@@ -123,6 +123,10 @@ const seesParams = me => [me.id, me.id, me.batch || 0, me.id, me.id];
 let visTbl = null;
 const visCol = env => visTbl ??= env.DB.prepare("ALTER TABLE jobs ADD COLUMN vis TEXT").run()
   .catch(e => { visTbl = null; if (!/duplicate column/i.test(String(e && e.message || ""))) throw e })
+  .then(() => true);
+let sizeTbl = null;
+const sizeCol = env => sizeTbl ??= env.DB.prepare("ALTER TABLE jobs ADD COLUMN size TEXT").run()
+  .catch(e => { sizeTbl = null; if (!/duplicate column/i.test(String(e && e.message || ""))) throw e })
   .then(() => true);
 let editedTbl = null;
 const editedCol = env => editedTbl ??= env.DB.prepare("ALTER TABLE jobs ADD COLUMN edited INTEGER").run()
@@ -642,8 +646,10 @@ export default {
         // carry it, so a private print is carried by its own owner or not at all.
         const vis = m.vis === "self" ? "self" : null;
         if (vis) await visCol(env);
+        const size = m.size === "A3" ? "A3" : null;
+        if (size) await sizeCol(env);
         const made = await createJob(env, me, {
-          id, gid, name, pages, copies, colour: !!m.colour, two: !!m.two, due, vis,
+          id, gid, name, pages, copies, colour: !!m.colour, two: !!m.two, size, due, vis,
           note: String(m.note || ""), batch: vis ? null : batch, type, buf, ttl: ttl(due, now), now, limit, ping,
         });
         if (made.error) return J({ error: made.error }, made.status);
@@ -667,8 +673,8 @@ export default {
           if (!type) return J({ error: "That file type isn't supported. Use a PDF, Office file, text file or image." }, 415);
         }
         const due = now + Math.min(72, Math.max(1, +meta.dueH || 4)) * 36e5;
-        await editedCol(env);
-        const r = await editJob(env, me, { id: ed[1], gid, pages: meta.pages, copies: meta.copies, colour: meta.colour, two: meta.two, note: meta.note, name, due, buf, type, ttl: ttl(due, now), now, ping });
+        await editedCol(env); await sizeCol(env);
+        const r = await editJob(env, me, { id: ed[1], gid, pages: meta.pages, copies: meta.copies, colour: meta.colour, two: meta.two, size: meta.size === "A3" ? "A3" : null, note: meta.note, name, due, buf, type, ttl: ttl(due, now), now, ping });
         if (r.error) return J({ error: r.error }, r.status);
         return J({ id: r.id, cost: r.cost });
       }
@@ -841,6 +847,7 @@ async function actOn(env, gid, me, id, act, b) {
     // nothing is owed either way. The cap still counts the paper.
     if (j.status !== "open") return { error: "Someone already took it", code: 409 };
     // cap + claim in one statement: two runners can't both slip under Rs 200
+    await sizeCol(env);   // the cap SQL prices an A3 sheet, and this is the query that reads it
     r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=?,lease=? WHERE id=? AND gid=? AND status='open' AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(COALESCE(t.amt, ${CE("t")})),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
       .bind(me.id, Date.now() + LEASE_TAKE, id, gid, j.copies, j.wants || "{}", cost(j), me.id).run();
     if (!r.meta.changes) {
@@ -945,6 +952,6 @@ const CEW = t => `COALESCE((SELECT CAST(value AS INTEGER) FROM json_each(${t}.wa
 // The cap SQL must price a job exactly like core.js bill(): per sheet, one side or two, and no runner fee.
 // (pages+1)/2 is integer ceil in SQLite, so a 9-page two-side job is 5 sheets, the same 5 the app shows.
 const SH = t => `(CASE ${t}.two WHEN 1 THEN (${t}.pages+1)/2 ELSE ${t}.pages END)`;
-const PP = t => `(CASE ${t}.colour WHEN 1 THEN (CASE ${t}.two WHEN 1 THEN ${RC2} ELSE ${RC} END) ELSE (CASE ${t}.two WHEN 1 THEN ${RB2} ELSE ${RB} END) END)`;
+const PP = t => `((CASE ${t}.colour WHEN 1 THEN (CASE ${t}.two WHEN 1 THEN ${RC2} ELSE ${RC} END) ELSE (CASE ${t}.two WHEN 1 THEN ${RB2} ELSE ${RB} END) END) * (CASE ${t}.size WHEN 'A3' THEN 2 ELSE 1 END))`;
 // a posted job carries its own price (pp); the live rates only price rows that predate the column
 const CE = t => `(COALESCE(${t}.pp, ${SH(t)}*${PP(t)})*(${t}.copies+COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${t}.wants)),0)-${CEW(t)}))`;

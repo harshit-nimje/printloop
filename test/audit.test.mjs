@@ -508,3 +508,21 @@ test("the xerox bill is the machine's bill, your own print included", () => {
   assert.match(core, /if \(u === j\.runner\) return \{ ls, total: 0, xerox: true \}/, "the runner's bill is empty again");
   assert.match(app, /if \(j\.runner === me\.id\) return toast\(/, "checkout still opens on a job you carry");
 });
+
+test("paper size is a chip on the page count, and A3 is priced by the server", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), core = read("pages/core.js"), jobs = read("src/jobs.js"),
+    worker = read("src/worker.js"), css = read("pages/app.css");
+  // the control hangs off the page count instead of taking a row: the add sheet is the tallest thing in the app
+  assert.match(app, /function paperV\(d\)/, "there is no paper dropdown");
+  assert.match(app, /d\.file \? paperV\(d\) : null/, "the chip is not on the page-count line");
+  assert.match(app, /"data-act": "paperset", "data-v": v/, "the menu has no options");
+  assert.match(css, /\.papermenu\{position:absolute/, "the menu would push the sheet down instead of opening over it");
+  assert.match(app, /\$\{j\.size === "A3" \? " \\u00b7 A3" : ""\}/, "the card never says a print is A3");
+  // A3 is a price, not a label: the rule lives in core.js, which the worker imports, and the cap SQL repeats it
+  assert.match(core, /return j\.size === "A3" \? r \* 2 : r;/, "A3 is not priced");
+  assert.match(jobs, /size = o\.size === "A3" \? "A3" : null/, "the job writer drops the size");
+  assert.match(worker, /const sizeCol = env =>/, "the column is not added lazily");
+  assert.match(worker, /\(CASE \$\{t\}\.size WHEN 'A3' THEN 2 ELSE 1 END\)/, "the Rs 200 cap SQL does not price A3");
+  assert.match(worker, /const size = m\.size === "A3" \? "A3" : null/, "a posted print cannot carry a size");
+});

@@ -1,5 +1,5 @@
 import test from "node:test"; import assert from "node:assert/strict";
-import { cost, billed, bill, payers, T, sheets, rate, ppOf, rateOf, due, bucket, parseRange, setLimits, L, pushState } from "../pages/core.js";
+import { cost, billed, bill, payers, T, sheets, rate, unit, ppOf, rateOf, due, bucket, parseRange, setLimits, L, pushState } from "../pages/core.js";
 const j = (o = {}) => ({ owner: "o", pages: 10, copies: 1, wants: {}, colour: false, due: 0, ...o });
 // rates are per sheet: Rs 3 B&W one side, Rs 5 B&W two side, Rs 6 colour one side, Rs 12 colour two side,
 // and no runner fee anywhere. A copy costs what the print costs.
@@ -133,4 +133,16 @@ test("a shop order you carry yourself is worth money and owes you nothing", () =
   const carried = { ...own, id: "s2", owner: "x" };
   assert.equal(cost(carried), 20, "carrying someone else's cart collects the whole amount");
   assert.equal(billed(carried), 20);
+});
+
+test("A3 is two A4 sheets of paper, priced as one sheet at twice the rate", () => {
+  const a4 = j({ pages: 10, copies: 1 });
+  const a3 = j({ pages: 10, copies: 1, size: "A3" });
+  assert.equal(billed(a4), 30, "10 B&W A4 sheets at Rs 3");
+  assert.equal(billed(a3), 60, "the same job on A3 is twice the paper");
+  assert.equal(sheets(a3), 10, "one page is still one side of one sheet");
+  assert.equal(unit(a3), 60, "and the frozen copy price doubles with it");
+  assert.equal(billed(j({ pages: 10, two: true, size: "A3" })), 5 * 10, "two-side A3: 5 sheets at Rs 5 x 2");
+  assert.equal(billed(j({ pages: 10, colour: true, size: "A3" })), 10 * 12, "colour A3: 10 sheets at Rs 6 x 2");
+  assert.equal(bill(a3, "o").total, 60, "and the bill follows the rate");
 });
