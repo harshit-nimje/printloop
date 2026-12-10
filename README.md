@@ -50,7 +50,7 @@ still works everywhere — it just stops paying for itself up front.
 cannot switch it off. `background_color` is now the dark app background, so the splash and the boot screen are one
 continuous surface instead of a flash of white.
 
-**Version.** 5.24.0 everywhere, cache key `pl-v114`.
+**Version.** 5.24.0 everywhere, cache key `pl-v115`.
 
 ## What's new in 5.23.0
 

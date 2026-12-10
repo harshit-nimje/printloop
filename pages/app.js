@@ -897,8 +897,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v114";
-const GLASS_V = "?v=pl-v114";
+const GLASS_CSS = "glass.css?v=pl-v115";
+const GLASS_V = "?v=pl-v115";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1151,9 +1151,9 @@ const markNav = p => {
 // Touch the tab bar: the lens swells and follows the finger across every tab; lifting drops it on the tab under it.
 (() => {
   const bar = $(".navpill"), ind = $(".ind"), nbs = [...bar.querySelectorAll(".nb")];
-  let id = null, hot = -1, ate = false;
+  let id = null, hot = -1, ate = false, left = 0;
   const at = e => {
-    const w = ind.offsetWidth, x = Math.max(0, Math.min(4 * w, e.clientX - bar.getBoundingClientRect().left - ind.offsetLeft - w / 2));
+    const w = ind.offsetWidth, x = Math.max(0, Math.min(4 * w, e.clientX - left - ind.offsetLeft - w / 2));
     bar.style.setProperty("--x", x + "px");
     const i = Math.round(x / w);
     if (i !== hot) { nbs[hot]?.classList.remove("hot"); nbs[i].classList.add("hot"); hot = i }
@@ -1168,6 +1168,7 @@ const markNav = p => {
   bar.addEventListener("pointerdown", e => {
     if (e.button || id !== null) return;
     id = e.pointerId; try { bar.setPointerCapture(id) } catch (_) { }
+    left = bar.getBoundingClientRect().left;   // measured once: a layout read on every move is what made the lens trail the thumb
     bar.classList.add("drag"); at(e);
   });
   bar.addEventListener("pointermove", e => { if (e.pointerId === id) at(e) });
@@ -1196,7 +1197,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v114"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v115"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
