@@ -48,7 +48,7 @@ target and is 32px now.
 **A share nobody opened sat in the cache for ever.** Entries carry a timestamp and are pruned on activation
 after a day.
 
-**Version.** 5.19.0 everywhere, cache key `pl-v107`.
+**Version.** 5.19.0 everywhere, cache key `pl-v108`.
 
 ## What's new in 5.18.2
 
