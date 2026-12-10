@@ -131,12 +131,10 @@ export function swipeDown(el, close) {
     const t = e.touches[0]; dy = t.clientY - y0;
     if (!drag && (dy <= 0 || Math.abs(t.clientX - x0) > dy)) { y0 = null; return } // an upward or sideways move is the sheet's own
     drag = true; e.preventDefault();
-    el.classList.add("pl-drag");   // the engine's filter comes off while the finger owns the sheet
     el.style.transition = "none"; el.style.transform = `translateY(${Math.max(0, dy)}px)`;
   }, { passive: false });
   const end = e => {
     y0 = null; if (!drag) return; drag = false;
-    el.classList.remove("pl-drag");
     el.style.transition = "transform .16s ease-out"; el.style.transform = ""; // .16s matches closeSheet; back up, or on down from where the finger let go
     el.addEventListener("transitionend", () => { el.style.transition = "" }, { once: true });
     if (e.type === "touchend" && (dy > 90 || dy / Math.max(1, e.timeStamp - t0) > 0.6)) close();

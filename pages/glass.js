@@ -77,9 +77,9 @@ const lite = (() => {
     const m = navigator.deviceMemory, c = navigator.hardwareConcurrency;
     const save = navigator.connection && navigator.connection.saveData;
     const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || "");
-    // 4 GB or less is the budget tier on any platform; a 4-core phone is the same tier even when it reports
-    // more memory. A 4-core laptop keeps the full fringe, because a desktop can afford three passes.
-    return !!(save || (m && m <= 4) || (mobile && c && c <= 4));
+    // 5.30 — the tier is for phones that cannot draw the full effect at all, not for anything mid-range: a 4 GB
+    // phone with four cores gets the same glass as a desktop. Save-Data is the explicit opt-in.
+    return !!(save || (m && m <= 2) || (mobile && c && c <= 2));
   } catch (_) { return false }
 })();
 if (lite) cfg.dispersion = 0;
@@ -264,51 +264,15 @@ function ensureFilter(w, h, radius, v) {
 
 /* ----------------------------------------------------------------- panes */
 
-// every pane the last scan found, so a transition/animation listener can answer in O(1) whether an event has
-// anything to do with glass at all
-const PANE = new Set();
-
-// is this surface (or one of the four boxes above it) moving right now? A transition on a PARENT is the case
-// that matters: .pinwrap grows its grid row, so the pin inside reports a new size on every frame it is open.
-function busy(el) {
-  if (!el || !el.getAnimations) return false;
-  for (let n = el, i = 0; n && n.nodeType === 1 && i < 4; n = n.parentElement, i++) {
-    try { if (n.getAnimations().some(a => a.playState === "running")) return true } catch (_) { }
-  }
-  return false;
-}
-
-// While it moves, a pane runs with the engine's filter off (glass.css: .pl-anim). Re-filtering a backdrop on
-// every frame of a pop is what made the pops stutter. The fill and the rim are untouched, so nothing changes
-// colour when the motion stops — only the lip starts to bend.
-function syncAnim(el) {
-  if (!PANE.has(el)) return;
-  const b = busy(el);
-  el.classList.toggle("pl-anim", b);
-  if (b) setTimeout(() => syncAnim(el), 16);
-  else scanNow();
-}
-
-// A pane that is mid-motion gets no map yet: this waits for it to land, then asks for one scan. Bounded, so a
-// surface that never settles cannot keep a loop alive. Timers, not requestAnimationFrame: a tab the compositor
-// has stopped drawing still gets its glass when it comes back.
-function watch(el) {
-  if (el.__plWatch) return;
-  let n = 0;
-  const step = () => {
-    el.__plWatch = (!on || ++n > 120 || !busy(el)) ? 0 : setTimeout(step, 16);
-    if (!el.__plWatch) scanNow();
-  };
-  el.__plWatch = setTimeout(step, 16);
-}
-
 function paint(el) {
   // Sizes come from the ResizeObserver, not from the DOM. Reading the box here cost three layout reads per
   // pane per scan, and 5.11 put a pane on every overlay, so the feed's own updates were forcing the page to
   // lay itself out again to answer a question the observer had already answered.
   let w, h;
   const box = el.__plBox;
-  if (box) { w = box[0]; h = box[1] }
+  // trust the observer's box only when it has one: a dialog that was closed when it was last observed reports
+  // 0x0, and a scan that lands before the observer catches up would otherwise skip the pane for a whole frame
+  if (box && box[0] >= 4 && box[1] >= 4) { w = box[0]; h = box[1] }
   else { const r = el.getBoundingClientRect(); w = Math.round(el.offsetWidth || r.width); h = Math.round(el.offsetHeight || r.height) }
   if (w < 4 || h < 4) return;
   const tag = w + "x" + h;
@@ -319,13 +283,11 @@ function paint(el) {
     el.__plRadTag = tag;
   }
   const rad = el.__plRad;
-  // 5.25 — a surface that is arriving, leaving or growing reports a NEW size every frame, and a build is a
-  // canvas loop plus two PNG encodes that the next frame throws away. Mid-motion the pane runs on its fill
-  // alone and the glass arrives when the motion stops. A size already in the cache costs nothing, so the
-  // second open of the same sheet is glass from the first frame.
+  // 5.30 — a pane is glass on its first paint, mid-animation or not. 5.25 waited for the motion to stop, which
+  // saved a build and meant the sheet arrived without its bend and gained it a beat later: an unrender, on the
+  // one surface people watch most. The build is cheap now (the flat middle is skipped before the SDF), so it
+  // happens immediately and the material never changes.
   const v = el.__plVar !== undefined ? el.__plVar : (el.__plVar = el.matches(".navpill .ind") ? "lens" : "");
-  if (busy(el) && Date.now() - (el.__plWait || (el.__plWait = Date.now())) < 1500 && !mapCache.has(keyFor(w, h, rad, v))) { watch(el); return }
-  el.__plWait = 0;
   el.__plSize = tag;
   const f = ensureFilter(w, h, rad, v);
   el.style.setProperty("--pl-f", "url(#" + f.id + ")");
@@ -348,7 +310,6 @@ function scan() {
     paint(el);
   }));
   panes = [...seen];
-  PANE.clear(); panes.forEach(p => PANE.add(p));
   // drop filters no pane points at any more
   const live = new Set(panes.map(p => (p.style.getPropertyValue("--pl-f").match(/#([^)]+)/) || [])[1]).filter(Boolean));
   [...defs.children].forEach(c => { if (!live.has(c.id)) { c.remove() } });
@@ -366,11 +327,6 @@ function soon() { if (pend) return; pend = setTimeout(() => { pend = 0; scan() }
 // unlike requestAnimationFrame it still arrives in a tab the compositor has stopped drawing.
 let nowQ = 0;
 function scanNow() { if (nowQ) return; nowQ = setTimeout(() => { nowQ = 0; scan() }, 0) }
-
-// A transition or animation starting on a pane means its backdrop is about to be re-filtered on every frame
-// of that motion: .pl-anim takes the filter off for the duration and the paint waits for the landing.
-const animH = e => syncAnim(e.target);
-const ANIM = ["animationstart", "animationend", "animationcancel", "transitionrun", "transitionend", "transitioncancel"];
 
 /* ------------------------------------------------------------- lifecycle */
 
@@ -394,19 +350,22 @@ export function enable() {
     guard.textContent = "html.lg-svg .dock,html.lg-svg .nav{background:none!important;box-shadow:none!important;border:0!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}";
     document.head.appendChild(guard);
     ro = new ResizeObserver(entries => {
+      let fresh = false;
       for (const e of entries) {
         const b = e.borderBoxSize ? (e.borderBoxSize[0] || e.borderBoxSize) : null;
         if (b) e.target.__plBox = [Math.round(b.inlineSize), Math.round(b.blockSize)];
+        // a pane that has never been painted and now has a box is arriving (a sheet opening, a toast): it gets
+        // its glass on this frame, not 90 ms later. One that is already glass and merely resized can wait.
+        if (!e.target.classList.contains("pl-glass") && b && b.inlineSize >= 4 && b.blockSize >= 4) fresh = true;
         e.target.__plSize = null;
       }
-      soon();
+      fresh ? scanNow() : soon();
     });
     // panes come and go (the cart bar, the page headers, the run pill): rescan on structure changes
     mo = new MutationObserver(soon);
     mo.observe(document.getElementById("app") || document.body, { childList: true, subtree: true });
     addEventListener("resize", soon, { passive: true });
     addEventListener("hashchange", soon);
-    ANIM.forEach(t => document.addEventListener(t, animH, true));
     document.documentElement.classList.toggle("lg-lite", lite);
     scan();
     return Promise.resolve(true);
@@ -423,18 +382,15 @@ export function disable() {
   removeEventListener("resize", soon);
   removeEventListener("hashchange", soon);
   document.documentElement.classList.remove("lg-lite");
-  ANIM.forEach(t => document.removeEventListener(t, animH, true));
   clearTimeout(pend); pend = 0;
   clearTimeout(nowQ); nowQ = 0;
   panes.forEach(el => {
-    el.classList.remove("pl-glass", "pl-anim");
-    if (el.__plWatch) { clearTimeout(el.__plWatch); el.__plWatch = 0 }
+    el.classList.remove("pl-glass");
     el.style.removeProperty("--pl-f"); el.style.removeProperty("--pl-shade");
     el.classList.remove("pl-lens");
     delete el.__plSize; delete el.__plObs; delete el.__plBox; delete el.__plRad; delete el.__plRadTag; delete el.__plVar;
   });
   panes = [];
-  PANE.clear();
   filters.clear();
   document.documentElement.classList.remove("lg-svg");
   if (guard && guard.parentNode) guard.parentNode.removeChild(guard);
