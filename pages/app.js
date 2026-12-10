@@ -406,6 +406,17 @@ function syncSel() {
 
 // the menu itself: the file, then what it asks of the shop, then what it costs, then the actions
 const EDIT_WINDOW = 10 * 60000;   // mirrors src/jobs.js: a print can be corrected for ten minutes
+const PENCIL = h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M4 20h4L20 8l-4-4L4 16z" }), h("path", { d: "M14 6l4 4" }));
+// a title, not a file name: 50 characters, and the extension stays so the preview still knows what it is
+function renameSheet() {
+  if (!draft?.file) return;
+  open([
+    h("h2", null, "Rename"),
+    h("input", { type: "text", id: "rn", maxlength: "50", value: draft.file.replace(/\.[a-z0-9]{1,6}$/i, ""), "aria-label": "File name", autocomplete: "off" }),
+    h("div", { class: "sub", style: "margin-top:8px" }, "Up to 50 characters. The file itself is not changed, and the extension is kept."),
+    h("button", { class: "big", "data-act": "renamesave", style: "margin-top:16px" }, "Save name"),
+  ]);
+}
 const CHEV = h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.5, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M9 6l6 6-6 6" }));
 function menuSheet(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
@@ -643,11 +654,16 @@ function addSheet() {
   open([
     h("h2", null, d.editId ? "Edit print" : "Add print"),
     h("label", { class: "drop" },
+      // the preview and the rename live inside the box: they are about the file, and a separate row for them
+      // pushed every choice below the fold
+      d.fileObj ? h("button", { class: "ib", "data-act": "pvdraft", "aria-label": "Preview " + d.file, title: "Preview" }, EYE) : null,
       d.file ? fileIco(d.file) : h("div", { class: "ico" }, "+"),
-      h("div", { class: "grow" }, h("div", { class: "fn" }, d.file || "Choose file"),
+      h("div", { class: "grow" },
+        h("div", { class: "fnrow" },
+          h("div", { class: "fn" }, d.file || "Choose file"),
+          d.file ? h("button", { class: "pen", "data-act": "rename", "aria-label": "Rename " + d.file, title: "Rename" }, PENCIL) : null),
         h("div", { class: "sub" }, !d.file ? `PDF, Word, Excel, slides or image \u00b7 up to ${Math.round(L.maxFile / 1048576)} MB` : d.counting ? "Reading pages\u2026" : d.pages === 1 ? "1 page" : d.pages + " pages")),
       h("input", { type: "file", id: "fi", accept: ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.rtf,.txt,.md,.csv,image/*", hidden: true })),
-    d.fileObj ? h("button", { class: "act ghost", style: "align-self:flex-start", "data-act": "pvdraft" }, "Preview file") : null,
     h("div", { class: "lbl" }, "Needed by"), h("div", { class: "opts" }, o("due", 1, "1 hour"), o("due", 4, "Today"), o("due", 24, "Tomorrow")),
     h("div", { class: "lbl" }, "Print"), h("div", { class: "opts" }, o("colour", false, "B&W"), o("colour", true, "Colour"), o("two", true, "2-sided"), o("two", false, "1-sided")),
     // only a PDF can be counted here; anything else is priced on the pages its owner states
@@ -741,8 +757,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v101";
-const GLASS_V = "?v=pl-v101";
+const GLASS_CSS = "glass.css?v=pl-v102";
+const GLASS_V = "?v=pl-v102";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -987,7 +1003,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v101"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v102"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1145,15 +1161,26 @@ function pvShell(v) {
       v.url ? h("a", { class: "ib", href: v.url, download: v.name || "file", "aria-label": "Download", title: "Download" }, DL) : null),
     h("div", { class: "pvbody" + (pvDoc(v.node) ? " doc" : ""), id: "pvb" },
       v.loading ? h("div", { class: "spin" }) : null,
-      v.error ? h("div", { class: "warn" }, v.error) : null),
-    v.note ? h("div", { class: "pvnote" }, h("span", null, v.note), v.url ? h("a", { class: "pvbtn", href: v.url, download: v.name }, "Download") : null) : null));
+      v.error ? h("div", { class: "warn" }, v.error) : null,
+      // a failed fetch is often the network, not the file: offer the retry before the download
+      v.retry ? h("button", { class: "act ghost", style: "margin-top:12px", "data-act": "pvretry", "data-id": v.retry }, "Try again") : null),
+    // the compatibility layer: whatever could not be drawn, the browser itself can still open or save
+    v.note ? h("div", { class: "pvnote" }, h("span", null, v.note),
+      v.url && !v.node ? h("a", { class: "pvbtn", href: v.url, target: "_blank", rel: "noopener" }, "Open") : null,
+      v.url ? h("a", { class: "pvbtn", href: v.url, download: v.name }, "Download") : null) : null));
   if (!pvEl.open) { pvEl.tabIndex = -1; pvEl.showModal(); pvEl.focus({ preventScroll: true }); pushLayer("pv", () => { if (pvEl.open) pvEl.close() }) }
   if (v.node) pvEl.querySelector("#pvb").appendChild(v.node);
 }
 async function pvPaint(seq, v) {
   if (seq !== pvSeq) return;
   const k = kind(v.name);
-  if (k === "img") { const node = document.createElement("img"); node.src = v.url; node.alt = v.name; return pvShell({ ...v, node }) }
+  if (k === "img") {
+    const node = document.createElement("img");
+    node.alt = v.name; node.src = v.url;
+    // HEIC, CMYK JPEG and a few phone formats decode on one browser and not another
+    node.onerror = () => { if (seq === pvSeq) pvShell({ ...v, node: null, note: "This image can\u2019t be drawn here. Open or save it instead." }) };
+    return pvShell({ ...v, node });
+  }
   pvShell({ ...v, loading: true });
   let node = null, note = null;
   try {
@@ -1162,6 +1189,13 @@ async function pvPaint(seq, v) {
     node = await mod.render(v);
   } catch (e) { note = e.message || "Couldn\u2019t read this file." }
   if (seq !== pvSeq) return;
+  // compatibility layer: pdf.js can fail on a malformed or encrypted file, and the browser's own viewer can
+  // still often show it. A frozen frame beats "cannot be shown".
+  if (!node && k === "pdf" && v.url) {
+    node = h("object", { class: "pvpdf", data: v.url, type: "application/pdf", "aria-label": v.name },
+      h("p", { class: "sub", style: "padding:16px" }, "This browser can\u2019t show the PDF inline. Open or save it instead."));
+    note = null;
+  }
   pvShell({ ...v, node, note: note || (node ? null : "This format can\u2019t be shown in the browser.") });
 }
 async function previewJob(id) {
@@ -1177,7 +1211,7 @@ async function previewJob(id) {
     // keep the last three previews; a phone holding ten 20 MB scans will lose the tab
     while (pvCache.size > 3) { const [k, v] = pvCache.entries().next().value; URL.revokeObjectURL(v.url); pvCache.delete(k) }
     await pvPaint(seq, { name: j.file, pages: j.pages, url, blob });
-  } catch (e) { if (seq === pvSeq) pvShell({ name: j.file, error: e.message || "Couldn\u2019t open the file" }) }
+  } catch (e) { if (seq === pvSeq) pvShell({ name: j.file, pages: j.pages, error: e.message || "Couldn\u2019t open the file", retry: id }) }
 }
 function previewFile(f, pages) {
   const seq = ++pvSeq;
@@ -1302,6 +1336,7 @@ document.addEventListener("click", async e => {
   if (a === "close") return close();
   if (a === "pvclose") return pvEl.close();
   if (a === "pv") return previewJob(id);
+  if (a === "pvretry") { pvCache.delete(id); return previewJob(id); }   // a stale blob must not answer the retry
   if (a === "seen") return seenSheet(id);
   if (a === "dl") return saveJob(id);
   if (a === "edit1") {
@@ -1315,7 +1350,18 @@ document.addEventListener("click", async e => {
   if (a === "selx") return selOff();
   if (a === "seldl") return saveSel();
   if (a === "selrun") return runSel();
+  // these two live inside the file <label>: without this the tap would also open the file picker
+  if (a === "pvdraft" || a === "rename") e.preventDefault();
   if (a === "pvdraft") return draft?.fileObj ? previewFile(draft.fileObj, draft.pages) : null;
+  if (a === "rename") return renameSheet();
+  if (a === "renamesave") {
+    const v = ($("#rn")?.value || "").trim().slice(0, 50);
+    if (!v) return toast("Give the file a name");
+    // a title without its extension would lose the preview: the reader picks the drawer from the name
+    const ext = (String(draft.file).match(/\.[a-z0-9]{1,6}$/i) || [""])[0];
+    draft.file = !ext || /\.[a-z0-9]{1,6}$/i.test(v) ? v : (v + ext).slice(0, 60);
+    close(); return addSheet();
+  }
   if (a === "theme") {
     const r = document.documentElement;
     r.dataset.theme = getComputedStyle(r).colorScheme === "dark" ? "light" : "dark";
@@ -1488,6 +1534,7 @@ document.addEventListener("click", async e => {
       }, () => api("/api/jobs/" + ed, { method: "PATCH", body: fd }), "Couldn\u2019t save the edit")
       : await run(() => api("/api/jobs", { method: "POST", body: fd }));
     if (!d) { draft.busy = false; return addSheet() }
+    if (ed) pvCache.delete(ed);      // the bytes under this id just changed: the cached blob is the old file
     close(); await refresh(); toast(ed ? "Print updated" : "Posted to group");
     // the first thing they will want to hear about is this print being accepted: ask now, from a tap they made
     if (!ed && pushNow() === "ask") askPush();
