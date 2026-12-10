@@ -62,9 +62,19 @@ async function diagSheet() {
     }
     add("App name", (m && m.name) || "?");
   } catch (_) { add("Manifest", "fetch failed") }
+  // Which browser this is decides everything: only a browser that mints a WebAPK can put an app in the share
+  // sheet. Chrome does (Google's minting server), Samsung Internet does on Samsung hardware. Brave, Edge and
+  // Opera install a browser-badged shortcut instead, and a shortcut never receives a share.
+  const ua = navigator.userAgent;
+  const brave = !!navigator.brave, edge = /Edg\//.test(ua), samsung = /SamsungBrowser/.test(ua), ff = /Firefox/.test(ua);
+  const name = brave ? "Brave" : samsung ? "Samsung Internet" : edge ? "Edge" : ff ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : "another browser";
+  const apk = brave || edge || ff;   // these install a shortcut, not a WebAPK
+  add("Browser", name + " \u00b7 " + (ua.match(/Chrome\/[\d.]+/) || ["?"])[0]);
   add("Installed", matchMedia("(display-mode: standalone)").matches ? "yes (app)" : "no (browser tab)");
   add("SW control", navigator.serviceWorker?.controller ? "yes" : "no");
-  add("Chrome", (navigator.userAgent.match(/Chrome\/[\d.]+/) || ["?"])[0]);
+  add("Share target", apk
+    ? "no \u2014 " + name + " installs a shortcut, and only a WebAPK reaches the share sheet. Install from Chrome."
+    : "yes, once installed from Chrome");
   open([
     h("h2", null, "Share diagnostics"),
     h("div", { class: "sub" }, "What this phone can see. If the share sheet has no PrintLoop, screenshot this."),
@@ -816,8 +826,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v105";
-const GLASS_V = "?v=pl-v105";
+const GLASS_CSS = "glass.css?v=pl-v106";
+const GLASS_V = "?v=pl-v106";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1081,7 +1091,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v105"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v106"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
