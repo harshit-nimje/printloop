@@ -1,14 +1,18 @@
 // Pure helpers + shared rules. Importable by app, shop, tools, tests — and by the worker, so the price rules exist once.
 export const API = (globalThis.PL && globalThis.PL.API) || "", WSB = API.replace(/^http/, "ws");
-// Rs per page. RB is a B&W original off the machine, XR is a B&W xerox copy of one, RC is a colour page —
-// and a colour copy of a colour page is priced at the colour rate, because that is what the shop charges.
-const DEF = { RB: 3, RC: 5, XR: 2, FEE: 3, CAP: 200, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: 20 * 1024 * 1024 };
+// Rs per sheet, and the shop quotes four prices: a sheet printed one side or two, in B&W or colour. A
+// two-side job puts two pages on one sheet, so it is charged per sheet, not per page — 10 pages two-side B&W
+// is 5 sheets at Rs 5. A copy of a page costs what printing it costs: there is no second, cheaper copy rate.
+const DEF = { RB: 3, RB2: 5, RC: 6, RC2: 12, CAP: 200, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: 20 * 1024 * 1024 };
 export const L = { ...DEF }; // overwritten by /api/config -> limits
 export const setLimits = c => { for (const k in DEF) if (c && Number.isFinite(c[k])) L[k] = c[k] };
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const T = j => j.copies + Object.values(j.wants || {}).reduce((a, b) => a + b, 0);
-// Original = print rate. Every extra copy (owner extras + classmates' +1) = xerox, per page (one side = one page).
-export const rate = j => j.colour ? L.RC : L.RB, cr = j => j.colour ? L.RC : L.XR, unit = j => j.pages * cr(j);
+// Original = print rate. Every extra copy (owner extras + classmates' +1) costs the same as the print, so
+// one number prices the whole job: sheets × Rs a sheet.
+export const sheets = j => j.two ? Math.ceil(j.pages / 2) : j.pages;
+export const rate = j => j.colour ? (j.two ? L.RC2 : L.RC) : (j.two ? L.RB2 : L.RB);
+export const unit = j => sheets(j) * rate(j);
 // Who owes the runner money: the owner, plus every classmate who asked for +1 copies. The runner is never
 // on this list — they are standing at the xerox, so their own extra copies are paid there and then, not to
 // themselves. Without this, carrying a job you had also asked a copy of meant paying your own UPI.
@@ -37,18 +41,16 @@ export const bill = (j, u) => {
   // carrying the job means you hand the xerox the money for your own copies: nobody owes anybody here.
   // Same line covers carrying your own print — there is no one to pay.
   if (u === j.runner) return { ls: [], total: 0 };
-  const o = u === j.owner, n = o ? j.copies - 1 : j.wants?.[u] || 0, ls = [];
-  if (o) ls.push({ t: "Print", d: `${j.pages} pg × Rs ${rate(j)}`, a: j.pages * rate(j) });
-  if (n) ls.push({ t: o ? "Extra copies · xerox" : "+1 copies · xerox", d: `${n} × ${j.pages} pg × Rs ${cr(j)}`, a: n * unit(j) });
-  if (o) ls.push({ t: "Runner fee", d: "", a: L.FEE });
+  const o = u === j.owner, n = o ? j.copies - 1 : j.wants?.[u] || 0, ls = [], sh = sheets(j), r = rate(j), sides = j.two ? "two-side" : "one side";
+  if (o) ls.push({ t: "Print", d: `${sh} sheet${sh === 1 ? "" : "s"} × Rs ${r} · ${sides}`, a: sh * r });
+  if (n) ls.push({ t: o ? "Extra copies · xerox" : "+1 copies · xerox", d: `${n} × ${sh} sheet${sh === 1 ? "" : "s"} × Rs ${r}`, a: n * sh * r });
   return { ls, total: ls.reduce((s, l) => s + l.a, 0) };
 };
 export const cost = j => isShop(j) ? j.amt : payers(j).reduce((s, u) => s + bill(j, u).total, 0);
-// What the xerox charges for a print, whoever carries it: every page at its rate, and no runner fee, because
-// the fee is what a runner earns and there is no runner when you carry your own. cost() is the money that
-// changes hands between classmates and it is 0 in exactly that case, so the two are not the same number.
-export const billed = j => isShop(j) ? j.amt
-  : j.pages * rate(j) + (j.copies - 1) * unit(j) + Object.values(j.wants || {}).reduce((s, n) => s + n * unit(j), 0);
+// What the xerox charges for a print, whoever carries it: every sheet at its rate, and no runner fee, because
+// there is no runner fee any more — carrying a print earns nothing, it just settles your own copies at the
+// machine. cost() is the money that changes hands between classmates and it is 0 when you carry your own.
+export const billed = j => isShop(j) ? j.amt : sheets(j) * rate(j) * T(j);
 const M = 60000;
 export const due = (j, now = Date.now()) => { const d = j.due - now; if (d < 0) return ["Overdue", "urgent"]; if (d < 60 * M) return ["Due in " + Math.max(1, Math.round(d / M)) + "m", "urgent"]; if (d < 864e5) return ["Due in " + Math.round(d / 36e5) + "h", "due"]; if (d < 2 * 864e5) return ["Due tomorrow", "due"]; return ["Due in " + Math.round(d / 864e5) + "d", "due"] };
 // minutes left on a runner's claim, or null when the job is not on a clock

@@ -128,7 +128,7 @@ test('automation: the Rs 200 cap applies, and nothing is posted', { skip }, asyn
   const e = env();
   const [s, f] = await kvFile(e, A, 'notes.pdf', new Uint8Array([0x25, 0x50, 0x44, 0x46, 10]), { 'content-type': 'application/pdf' });
   assert.equal(s, 200);
-  // 1 page in colour x 50 copies = Rs 403, over the Rs 200 a runner may front
+  // 1 page in colour x 50 copies = Rs 300, over the Rs 200 a runner may front
   await go(e, A, 'POST', '/items', { id: 'rule00000009', kind: 'rule', title: 'x', due: Date.now() - 1000, meta: { trigger: 'at', fileId: f.id, copies: 50, colour: 1 } });
   const [, out] = await go(e, A, 'POST', '/rules/rule00000009/fire');
   assert.equal(out.state, 'fail');

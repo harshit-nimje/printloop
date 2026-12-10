@@ -27,16 +27,16 @@ const prof = { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec
 test("a print a runner could never carry is refused at post time", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", prof);
-  // 120 B&W pages: 120 x Rs 3 + Rs 3 = Rs 363, over the Rs 200 a runner may front
+  // 120 B&W pages two side: 60 sheets x Rs 5 = Rs 300, over the Rs 200 a runner may front
   const r = await postJob(api, a, { pages: 120 });
   assert.equal(r.status, 400, JSON.stringify(r));
   assert.match(r.error, /200/);
   assert.equal(api.db.prepare("SELECT COUNT(*) n FROM jobs").get().n, 0, "nothing is stored");
   assert.equal(api.kv.size, 0, "and no file is written to KV");
 
-  // the edge at Rs 3 a page: 65 pages = 198 fits, 66 = 201 does not
-  assert.equal((await postJob(api, a, { pages: 65 })).status, 200);
-  assert.equal((await postJob(api, a, { pages: 66 })).status, 400);
+  // the edge at Rs 5 a two-side sheet: 79 pages = 40 sheets = Rs 200 fits, 81 pages = 41 sheets = Rs 205 does not
+  assert.equal((await postJob(api, a, { pages: 79 })).status, 200);
+  assert.equal((await postJob(api, a, { pages: 81 })).status, 400);
 });
 
 test("a shop order keeps its own cap and is unaffected", { skip }, async () => {
@@ -318,6 +318,18 @@ test("checkout: the amount is prefilled but editable, and the UPI app is a choic
   assert.match(app, /am=\$\{amtOf\(p\)\.toFixed\(2\)\}/, "the UPI link still uses the bill, not the edited amount");
   assert.match(app, /"data-act": "amtreset"/, "an edited amount cannot be put back");
   assert.match(css, /\.amtrow input\{/, "the amount field has no layout");
+  // the field is behind a quiet link, not on the payment: Fix wrong pricing? opens it, in both payments
+  assert.match(app, /"data-act": "fixprice"/, "no way to correct a wrong bill");
+  assert.match(app, /p\.fix \? amountRow\(p\) : null/, "the editor is on the payment instead of behind the link");
+  assert.match(app, /h\("button", \{ class: "linkish"/, "the way in is not the quiet link");
+  assert.match(css, /\.linkish\{/, "the link is not styled");
+  // the edited amount travels in the UPI note, with the original price beside it
+  assert.match(app, /const noteOf = p => amtOf\(p\) === p\.b\.total \? p\.tn : `\$\{p\.tn\} .* of Rs \$\{p\.b\.total\}`/, "the note does not carry the original price");
+  assert.match(app, /tn=\$\{encodeURIComponent\(noteOf\(p\)\)\}/, "the note never reaches the link");
+  // the xerox is the same payment: its own sheet, its own editor, the same chooser
+  assert.match(app, /function xeroxSheet\(\)/, "the xerox has no payment sheet");
+  assert.match(app, /"data-act": "xpay"/, "Pay for Xerox still leaves the app");
+  assert.match(app, /upiPay\(xp, T\$, "xupi"\)/, "the xerox does not share the chooser");
   // money stays the server's: the client posts the mode and nothing else
   assert.match(app, /post\(p\.id, "paid", \{ mode: p\.mode \}\)/, "the client now sends its own amount");
   assert.ok(!/post\(p\.id, "paid", \{[^}]*amt/.test(app), "the client sends an amount");
@@ -327,6 +339,19 @@ test("checkout: the amount is prefilled but editable, and the UPI app is a choic
   assert.match(app, /"data-act": "upiapps"/, "a kept app cannot be changed");
   // "Always" is written on the tap, at the one moment the chosen app is known, never on a render
   assert.match(app, /if \(p\.remember && t\.dataset\.scheme\) setUpiApp\(t\.dataset\.scheme\)/, "Always never persists");
-  // and the xerox link reads the same key, so one run does not ask twice
-  assert.match(app, /const xeroxUpi = am => `\$\{upiApp\(\) \|\|/, "the xerox link ignores the kept app");
+  assert.match(app, /if \(xp\?\.remember && t\.dataset\.scheme\) setUpiApp\(t\.dataset\.scheme\)/, "the xerox sheet never persists");
+});
+
+test("prices are per sheet, four of them, and no runner fee exists anywhere", () => {
+  const core = readFileSync(new URL("../pages/core.js", import.meta.url), "utf8");
+  const worker = readFileSync(new URL("../src/worker.js", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
+  assert.match(core, /const DEF = \{ RB: 3, RB2: 5, RC: 6, RC2: 12, CAP: 200/, "the four sheet prices are not the defaults");
+  assert.ok(!/FEE/.test(core), "a runner fee is still defined");
+  assert.ok(!/Runner fee/.test(core + app), "a runner fee is still shown");
+  assert.match(core, /export const sheets = j => j\.two \? Math\.ceil\(j\.pages \/ 2\) : j\.pages/, "two-side is not half the sheets");
+  // the cap SQL must price the same way as the app, sides and all, or the two disagree at the edge
+  assert.match(worker, /const SH = t => `\(CASE \$\{t\}\.two WHEN 1 THEN \(\$\{t\}\.pages\+1\)\/2 ELSE \$\{t\}\.pages END\)`/, "the cap SQL has no sheet count");
+  assert.match(worker, /const CE = t => `\(\$\{SH\(t\)\}\*\$\{PP\(t\)\}\*/, "the cap SQL still prices per page");
+  assert.ok(!/\$\{FEE\}/.test(worker), "the cap SQL still adds a fee");
 });

@@ -47,7 +47,7 @@ function simulate(id) {
 const seenOf = j => Object.keys(members).filter(u => u !== ME.id).slice(0, [...j.id].reduce((n, c) => n + c.charCodeAt(0), 0) % 4);
 async function route(p, o = {}) {
   const m = o.method || "GET", b = typeof o.body === "string" ? JSON.parse(o.body) : o.body; await new Promise(r => after(120, r));
-  if (p === "/api/config") return R({ branches: ["COMP", "IT", "EXTC", "MECH", "AIDS"], years: ["FE", "SE", "TE", "BE"], divs: ["A", "B", "C", "D"], limits: { RB: 2, RC: 8, XR: 2, FEE: 3, CAP: 200, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: 20971520 } });
+  if (p === "/api/config") return R({ branches: ["COMP", "IT", "EXTC", "MECH", "AIDS"], years: ["FE", "SE", "TE", "BE"], divs: ["A", "B", "C", "D"], limits: { RB: 3, RB2: 5, RC: 6, RC2: 12, CAP: 200, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: 20971520 } });
   if (p === "/api/ws-ticket") return R({ ticket: "demo" });
   if (p === "/api/health") return R({ ok: true, demo: true });
   if (p === "/api/jobs/batch") { // same shape as the worker: run a single act over many ids

@@ -1,5 +1,5 @@
 import { startScan } from "./scan.js";
-import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, unit, due, bucket, ice, kind, left, stale, goneAt, pushState } from "./core.js";
+import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, unit, sheets, rate, due, bucket, ice, kind, left, stale, goneAt, pushState } from "./core.js";
 import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 import { createWrites } from "./opt.js";
 if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
@@ -503,8 +503,8 @@ function menuSheet(id) {
         h("div", { class: "sub" }, `${mine ? "You posted this" : nm(j.owner)} \u00b7 ${st}`))),
     isOrder(j) ? null : sec("The print",
       row("Pages", `${j.pages} \u00d7 ${copies} ${copies === 1 ? "copy" : "copies"} = ${j.pages * copies} sides`),
-      row("Ink", j.colour ? `Colour \u00b7 Rs ${L.RC}/page` : `B&W \u00b7 Rs ${L.RB}/page`),
-      row("Sides", j.two ? "Two-sided" : "One side"),
+      row("Ink", j.colour ? "Colour" : "B&W"),
+      row("Sides", `${j.two ? "Two-sided" : "One side"} \u00b7 ${sheets(j)} sheet${sheets(j) === 1 ? "" : "s"} \u00d7 Rs ${rate(j)}`),
       row("Copies", joinedTxt || "none"),
       row("Due", due(j)[0]),
       row("Visible to", j.vis === "self" ? "Only you" : j.batch ? "Batch " + j.batch : "Whole class")),
@@ -836,8 +836,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v110";
-const GLASS_V = "?v=pl-v110";
+const GLASS_CSS = "glass.css?v=pl-v111";
+const GLASS_V = "?v=pl-v111";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1135,7 +1135,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v110"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v111"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1208,10 +1208,10 @@ function runV() {
         live
           ? h("button", { class: "big ghost", "data-act": "resend", disabled: finishing }, "Send again")
           : sum > 0
-            ? h("a", { class: "big ghost", href: xeroxUpi(sum), title: `Pay the xerox Rs ${sum} to ${XEROX_UPI}` }, "Pay for Xerox")
+            ? h("button", { class: "big ghost", "data-act": "xpay" }, "Pay for Xerox")
             : h("button", { class: "big ghost", disabled: true, title: "Nothing to pay yet" }, "Pay for Xerox")),
       live && sum > 0
-        ? h("a", { class: "big ghost", href: xeroxUpi(sum), title: `Pay the xerox Rs ${sum} to ${XEROX_UPI}` }, "Pay for Xerox")
+        ? h("button", { class: "big ghost", "data-act": "xpay" }, "Pay for Xerox")
         : null,
       finishing
         ? h("div", { class: "slide busy", role: "status", "aria-live": "polite" },
@@ -1375,17 +1375,20 @@ const upiAppName = s => (UPI_APPS.find(a => a[1] === s) || ["UPI", "upi://pay"])
 // The amount is prefilled from the bill and stays editable: the bill is a suggestion when the runner quoted
 // something else. `amtx` is the raw field, so a half-typed "1" never becomes the amount sent to the app.
 const amtOf = p => { const n = parseFloat(p.amtx); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : p.b.total };
-const upiUrl = (p, s) => `${s}?pa=${encodeURIComponent(p.upi)}&pn=${encodeURIComponent(p.who)}&am=${amtOf(p).toFixed(2)}&cu=INR&tn=PrintLoop`;
+// When the amount was edited, the note says so and repeats the bill, so the receiver's UPI app shows both
+// numbers before they accept. Nothing else about the payment changes.
+const noteOf = p => amtOf(p) === p.b.total ? p.tn : `${p.tn} \u00b7 Rs ${amtOf(p)} of Rs ${p.b.total}`;
+const upiUrl = (p, s) => `${s}?pa=${encodeURIComponent(p.upi)}&pn=${encodeURIComponent(p.who)}&am=${amtOf(p).toFixed(2)}&cu=INR&tn=${encodeURIComponent(noteOf(p))}`;
 // The shop's own UPI id, fixed for the class. The runner fronts the whole run, so paying the xerox should be
 // one tap from the run page, not a QR code and a wait for everyone to settle first.
 const XEROX_UPI = "Q631060516@ybl";
-const xeroxUpi = am => `${upiApp() || (IOS ? "gpay://upi/pay" : "upi://pay")}?pa=${encodeURIComponent(XEROX_UPI)}&pn=${encodeURIComponent("Xerox")}&am=${am}.00&cu=INR&tn=${encodeURIComponent("PrintLoop xerox run")}`;
+let xp = null;   // the xerox sheet's payment, shaped like `pay` so one chooser and one editor serve both
 function openPay(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
   // never open checkout on your own carried job: there is nobody to pay but the xerox, and you already did
   if (j.runner === me.id && j.owner !== me.id) return toast("You carried this one \u00b7 your copies are paid at the xerox");
   const b = bill(j, me.id), kept = upiApp();
-  pay = { id, step: "pick", mode: "", b, amtx: String(b.total), ask: !kept, remember: !!kept, file: j.file, pages: j.pages, who: nm(j.runner), upi: j.upi || "", left: false, busy: false, t: 0 };
+  pay = { id, step: "pick", mode: "", b, amtx: String(b.total), tn: "PrintLoop", ask: !kept, remember: !!kept, fix: false, file: j.file, pages: j.pages, who: nm(j.runner), upi: j.upi || "", left: false, busy: false, t: 0 };
   payEl.dataset.step = "pick";
   renderPay(); showPay();
   setTimeout(() => payEl.querySelector(".ib")?.focus(), 60);
@@ -1394,8 +1397,33 @@ const payStep = s => { pay.step = s; payEl.dataset.step = s; setTimeout(() => pa
 function unlock() { if (pay?.step !== "upi") return; const k = $("#ok"), m = $("#okh"); if (k) k.disabled = false; if (m) m.textContent = "Back from your UPI app? Confirm only if the payment went through." }
 // Android picks the app here, in the sheet, because the phone's own chooser cannot be told "always" from a
 // link that leaves the page. A remembered app collapses this to one button; Change app opens the list again.
-function upiPay(p, T$) {
-  const btn = ([n, s]) => h("a", { class: "big", "data-act": "upi", "data-scheme": s, href: upiUrl(p, s) }, n);
+// The bill is right almost always, so the field is not on the payment: it sits behind a quiet link, and the
+// amount it holds is prefilled either way. Same row in the checkout and in the xerox sheet.
+function amountRow(p) {
+  return h("div", { class: "amtrow" },
+    h("label", { for: "payamt" }, "You pay"),
+    h("input", { id: "payamt", type: "text", inputmode: "decimal", autocomplete: "off", "aria-label": `Amount to pay ${p.who}`, value: p.amtx, oninput: e => { p.amtx = e.target.value; rerenderPay() } }),
+    amtOf(p) === p.b.total ? null : h("button", { class: "act", "data-act": "amtreset" }, "Reset"));
+}
+const activePay = () => (sh.open && xp ? xp : pay);
+const rerenderPay = () => (sh.open && xp ? xeroxSheet() : renderPay());
+// Paying the xerox is the same payment as any other: a bill, an app, and a way out when the bill is wrong.
+function xeroxSheet() {
+  const sum = myRun().reduce((a, j) => a + cost(j), 0), kept = upiApp();
+  if (!xp || xp.b.total !== sum) xp = { who: "Xerox", upi: XEROX_UPI, b: { total: sum }, amtx: String(sum), tn: "PrintLoop xerox run", ask: !kept, remember: !!kept, fix: false };
+  const T$ = "Rs " + amtOf(xp), bill$ = "Rs " + sum;
+  open([
+    h("h2", null, "Pay the xerox"),
+    h("div", { class: "sub" }, `${bill$} to ${XEROX_UPI} \u00b7 you front the whole run`),
+    xp.fix ? amountRow(xp) : null,
+    xp.fix ? h("div", { class: "sub" }, `Bill is ${bill$} \u00b7 the UPI note tells the xerox this is an edited amount.`) : null,
+    upiPay(xp, T$, "xupi"),
+    h("button", { class: "linkish", "data-act": "fixprice" }, xp.fix ? "Hide the amount" : "Fix wrong pricing?"),
+    h("button", { class: "big ghost", "data-act": "xclose" }, "Done"),
+  ]);
+}
+function upiPay(p, T$, act = "upi") {
+  const btn = ([n, s]) => h("a", { class: "big", "data-act": act, "data-scheme": s, href: upiUrl(p, s) }, n);
   if (IOS) return h("div", null, h("div", { class: "sub center" }, `Pay ${T$} with UPI via`), h("div", { class: "two" }, ...UPI_APPS.map(btn)));
   const kept = upiApp();
   if (kept && !p.ask) return h("div", null,
@@ -1432,15 +1460,11 @@ function renderPay() {
       h("div", { class: "sub center", "data-s": "pick" }, `Trust based: you pay ${p.who} directly. PrintLoop never touches the money.`)),
     h("div", { class: "bar", "data-s": "pick" },
       h("div", { class: "cartrow" }, h("span", null, "To pay", h("small", null, ` \u00b7 ${p.b.ls.length} item${p.b.ls.length === 1 ? "" : "s"}`)), h("span", null, T$)),
-      h("div", { class: "amtrow" },
-        h("label", { for: "payamt" }, "You pay"),
-        h("input", { id: "payamt", type: "text", inputmode: "decimal", autocomplete: "off", "aria-label": `Amount to pay ${p.who}`, value: p.amtx, oninput: e => { pay.amtx = e.target.value; renderPay() } }),
-        amtOf(p) === p.b.total ? null : h("button", { class: "act", "data-act": "amtreset" }, "Reset")),
-      amtOf(p) === p.b.total
-        ? h("div", { class: "sub" }, `Bill is ${bill$} \u00b7 edit it if ${p.who} quoted something else.`)
-        : h("div", { class: "sub" }, `Bill is ${bill$} \u00b7 PrintLoop still records the bill, not this amount.`),
+      p.fix ? amountRow(p) : null,
+      p.fix ? h("div", { class: "sub" }, `Bill is ${bill$} \u00b7 the UPI note tells ${p.who} this is an edited amount. PrintLoop records the bill.`) : null,
       p.upi ? upiPay(p, T$) : h("div", { class: "warn" }, `${p.who} hasn\u2019t set a UPI ID. Pay cash.`),
-      h("button", { class: "big ghost", "data-act": "cash" }, `Pay ${T$} in cash`)),
+      h("button", { class: "big ghost", "data-act": "cash" }, `Pay ${T$} in cash`),
+      h("button", { class: "linkish", "data-act": "fixprice" }, p.fix ? "Hide the amount" : "Fix wrong pricing?")),
     h("div", { class: "bar", "data-s": "upi" },
       h("div", { class: "sub center", id: "okh", role: "status" }, "Finish in your UPI app and enter your UPI PIN there. PrintLoop never sees it."),
       h("button", { class: "big green", id: "ok", "data-act": "sure", disabled: true }, "Payment done"),
@@ -1774,9 +1798,14 @@ document.addEventListener("click", async e => {
     }, 8000);
     return;
   }
-  if (a === "upiapps") { pay.ask = true; return renderPay() }
-  if (a === "upiremember") { pay.remember = t.dataset.v === "always"; if (!pay.remember) setUpiApp(""); return renderPay() }
-  if (a === "amtreset") { pay.amtx = String(pay.b.total); return renderPay() }
+  if (a === "xpay") return xeroxSheet();
+  if (a === "xclose") return closeSheet();
+  if (a === "xupi") { if (xp?.remember && t.dataset.scheme) setUpiApp(t.dataset.scheme); return closeSheet() }
+  // the editor, the app list and the toggle all act on whichever payment is on screen
+  if (a === "fixprice") { const p = activePay(); if (!p) return; p.fix = !p.fix; return rerenderPay() }
+  if (a === "amtreset") { const p = activePay(); if (!p) return; p.amtx = String(p.b.total); return rerenderPay() }
+  if (a === "upiapps") { const p = activePay(); if (!p) return; p.ask = true; return rerenderPay() }
+  if (a === "upiremember") { const p = activePay(); if (!p) return; p.remember = t.dataset.v === "always"; if (!p.remember) setUpiApp(""); return rerenderPay() }
   if (a === "cash") { pay.mode = "cash"; return payStep("cash") }
   if (a === "sure") return payStep("sure");
   if (a === "again") { clearTimeout(pay.t); return payStep("pick") }
