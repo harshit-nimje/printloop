@@ -1214,3 +1214,40 @@ test("a private print is not counted in the leaderboard either", { skip }, async
   assert.equal(me.sent, 1, "only the public print is counted");
   assert.equal(me.sentPages, 4);
 });
+
+// a PDF with n real page objects, enough for pdfPages() to count
+const pdfOf = n => new TextEncoder().encode("%PDF-1.4\n" + Array.from({ length: n }, (_, i) => `${i + 3} 0 obj << /Type /Page >> endobj\n`).join(""));
+
+test("an edit cannot price a PDF below the pages it holds", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", prof("Aarav", 1));
+  const { id } = await postJob(api, a, { pages: 12, bytes: pdfOf(12) });
+  // only the numbers change: the stored file still holds 12 pages
+  let r = await editReq(api, a, id, { pages: 1 });
+  assert.equal(r.status, 200, JSON.stringify(r));
+  let st = await json(await req(api, api.ctx, "/api/state", { token: a }));
+  assert.equal(st.jobs.find(x => x.id === id).pages, 12);
+  // a new file is counted the same way
+  r = await editReq(api, a, id, { pages: 1, bytes: pdfOf(20) });
+  assert.equal(r.status, 200, JSON.stringify(r));
+  st = await json(await req(api, api.ctx, "/api/state", { token: a }));
+  assert.equal(st.jobs.find(x => x.id === id).pages, 20);
+});
+
+test("live news of a private print reaches only its owner's and runner's sockets", { skip }, async () => {
+  const api = await load(), calls = [];
+  api.env.HUB = { idFromName: n => n, get: n => ({ fetch: async (u, o) => { calls.push([String(u.url || u), o?.body || ""]); return new Response("ok") } }) };
+  const a = await signup(api, "a@student.sfit.ac.in", prof("Aarav", 1));
+  const { id } = await postJob(api, a, { name: "secret.pdf", vis: "self" });
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: a, body: {} })).status, 200);
+  const hits = calls.filter(([u, b]) => u.includes("/ping") && b.includes("secret.pdf"));
+  assert.ok(hits.length, "the take is announced");
+  for (const [u] of hits) assert.match(u, /\/ping\?u=/, "and only to named users: " + u);
+
+  const { Hub } = await import("../src/worker.js");
+  const got = [], sock = tag => ({ tag, send: () => got.push(tag) });
+  const socks = [sock("ua"), sock("ub"), sock("b1")];
+  const hub = new Hub({ getWebSockets: t => t ? socks.filter(s => s.tag === t) : socks });
+  await hub.fetch(new Request("https://h/ping?u=a", { method: "POST", body: "{}" }));
+  assert.deepEqual(got, ["ua"]);
+});

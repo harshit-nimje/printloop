@@ -69,8 +69,21 @@ export async function pushTo(env, uids, msg) {
   let safe = msg;
   try { if (JSON.stringify(msg).length > MAX_PAYLOAD) safe = { ...msg, body: String(msg.body || "").slice(0, 200) } } catch { return 0 }
   const out = await Promise.all(subs.map(async s => {
+    const fail = async () => {
+      await env.DB.prepare("UPDATE push_sub SET fails=COALESCE(fails,0)+1 WHERE endpoint=?").bind(s.endpoint).run();
+      await env.DB.prepare("DELETE FROM push_sub WHERE endpoint=? AND fails>=?").bind(s.endpoint, DROP_AFTER).run();
+    };
+    let payload;
+    // this device's keys cannot seal, and never will: count it like a refusal, or a reminder for this row rings
+    // every minute for 12 h. (A bad VAPID key is the server's fault, not the device's, so it is not counted.)
+    try { payload = await seal(safe, s.p256dh, s.auth) }
+    catch (e) {
+      console.error("push keys", e && e.message);
+      await fail().catch(() => 0);
+      return 0;
+    }
     try {
-      const [auth, payload] = await Promise.all([vapidHeader(env, s.endpoint), seal(safe, s.p256dh, s.auth)]);
+      const auth = await vapidHeader(env, s.endpoint);
       const r = await fetch(s.endpoint, {
         method: "POST",
         headers: { authorization: auth, "content-encoding": "aes128gcm", "content-type": "application/octet-stream", ttl: String(TTL), urgency: msg.urgent ? "high" : "normal" },
@@ -80,8 +93,7 @@ export async function pushTo(env, uids, msg) {
       // 404/410 is the browser saying this device is gone (app uninstalled, site data cleared): forget it now
       if (r.status === 404 || r.status === 410) { await env.DB.prepare("DELETE FROM push_sub WHERE endpoint=?").bind(s.endpoint).run(); return 0 }
       console.error("push", r.status, s.endpoint.slice(0, 60), (await r.text().catch(() => "")).slice(0, 120));
-      await env.DB.prepare("UPDATE push_sub SET fails=COALESCE(fails,0)+1 WHERE endpoint=?").bind(s.endpoint).run();
-      await env.DB.prepare("DELETE FROM push_sub WHERE endpoint=? AND fails>=?").bind(s.endpoint, DROP_AFTER).run();
+      await fail();
       return 0;
     } catch (e) { console.error("push", e && e.message); return 0 }
   }));

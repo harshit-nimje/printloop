@@ -333,10 +333,18 @@ async function refresh() {
   applied = s; me = d.me; group = d.group; members = d.members; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || []; sync();
 }
 const kick = () => { clearTimeout(rt); rt = setTimeout(refresh, 260) };
+// one socket at a time: an "online" event or a retry timer landing while a ticket is in flight used to open a
+// second one, and every event then toasted twice
+let wsBusy = false;
 async function connect() {
-  if (ws || !token) return;
+  if (ws || wsBusy || !token) return;
+  wsBusy = true;
   let t = "";
-  try { t = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { online = false; syncHead(); return setTimeout(connect, backoff()) }
+  const who = token;
+  try { t = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { wsBusy = false; online = false; syncHead(); return setTimeout(connect, backoff()) }
+  wsBusy = false;
+  if (ws) return;
+  if (token !== who) return connect();   // signed out, or in as someone else, while the ticket was coming: that ticket is theirs
   ws = new WebSocket(WSB + "/ws/g?t=" + encodeURIComponent(t));
   ws.onopen = () => { wsTries = 0; online = true; syncHead() };
   ws.onmessage = e => { let ev; try { ev = JSON.parse(e.data) } catch (_) { return } kick(); notify(ev) };
