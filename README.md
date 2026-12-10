@@ -42,7 +42,7 @@ joined counted in, so editing is not a way to walk a print past what a runner ma
 the same lazy ensure the `seen` table uses — and `migrate-v5.14.sql` exists for anyone who prefers to run it
 by hand.
 
-**Version.** 5.14.0 everywhere, cache key `pl-v100`.
+**Version.** 5.14.0 everywhere, cache key `pl-v101`.
 
 ## What's new in 5.13.1
 
