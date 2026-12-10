@@ -10,11 +10,11 @@ const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toStr
 
 // returns { id, cost } or { error, status, why } — `why` is a short code the To-Do UI can translate
 export async function createJob(env, me, o) {
-  const pages = Math.max(1, o.pages | 0), copies = Math.max(1, o.copies | 0), colour = !!o.colour;
+  const pages = Math.max(1, o.pages | 0), copies = Math.max(1, o.copies | 0), colour = !!o.colour, two = !!o.two;
 
   // 1. a runner may front at most Rs CAP. A print above it can never be taken, so it must never be posted:
   //    the owner would wait with no explanation and the job would be swept three days after its due time.
-  const cost = costOf({ owner: me.id, pages, copies, colour, wants: {} });
+  const cost = costOf({ owner: me.id, pages, copies, colour, two, wants: {} });
   if (cost > L.CAP) return { error: `That print costs Rs ${cost} and a runner can only front Rs ${L.CAP}. Fewer pages or copies.`, status: 400, why: "cap" };
 
   // 2. one person cannot flood the feed
@@ -52,7 +52,7 @@ export async function editJob(env, me, o) {
   // what a runner would have to front for it now, with the classmates who already joined counted in
   let wants = {};
   try { wants = JSON.parse(j.wants || "{}") || {} } catch (_) { }
-  const cost = costOf({ owner: j.owner, pages, copies, colour, wants });
+  const cost = costOf({ owner: j.owner, pages, copies, colour, two, wants });
   if (cost > L.CAP) return { error: `That print costs Rs ${cost} and a runner can only front Rs ${L.CAP}. Fewer pages or copies.`, status: 400, why: "cap" };
 
   // a new file replaces the old one in place: same key, so every reader (preview, the shop PC) gets the new bytes

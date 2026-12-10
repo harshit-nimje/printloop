@@ -5,12 +5,12 @@ import { createJob, editJob } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "5.21.0";
+const VER = "5.22.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
 const DOMAIN = /^[a-z0-9._-]+@student\.sfit\.ac\.in$/, UPI = /^[\w.\-]{2,}@[\w.]{2,}$/;
-const { RB, RC, XR, FEE, CAP } = L, MAXFILE = 20 * 1024 * 1024;
+const { RB, RB2, RC, RC2, CAP } = L, MAXFILE = 20 * 1024 * 1024;
 // a file lives as long as its job can: until KEEP after the due time, plus an hour of slack for the hourly cron
 const ttl = (due, now) => Math.ceil((due + KEEP - now) / 1000) + 3600;
 // a claim is a loan, not a deed: the runner has this long to finish, and after that the job goes back
@@ -178,7 +178,7 @@ export default {
       const wsTk = tk.startsWith("wt_");
       if (tk && (!wsTk || p.startsWith("/ws/"))) me = await env.DB.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.hash=? AND s.exp>?").bind(await sha(wsTk ? "ws:" + tk : tk), now).first();
 
-      if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", google: env.GOOGLE_DRIVE_CLIENT_ID || env.GOOGLE_CLIENT_ID || null, branches: BRANCHES, years: YEARS, divs: DIVS, batches: BATCHES, push: pushReady(env) ? env.VAPID_PUBLIC : null, limits: { RB, RC, XR, FEE, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
+      if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", google: env.GOOGLE_DRIVE_CLIENT_ID || env.GOOGLE_CLIENT_ID || null, branches: BRANCHES, years: YEARS, divs: DIVS, batches: BATCHES, push: pushReady(env) ? env.VAPID_PUBLIC : null, limits: { RB, RB2, RC, RC2, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
       if (p === "/api/health") {
         const out = { ok: true, ver: VER, time: now };
         try { await env.DB.prepare("SELECT 1 x").first(); out.d1 = true } catch { out.d1 = false; out.ok = false }
@@ -929,4 +929,8 @@ const maySweep = env => { const gap = env.SWEEP_GAP_MS == null ? 20000 : Number(
 // server-side copy of the price of one job row, same formula as pages/core.js bill(). The runner's own +1
 // copies are money they hand the xerox, not a bill, so they come out of the sum (and out of the Rs 200 cap).
 const CEW = t => `COALESCE((SELECT CAST(value AS INTEGER) FROM json_each(${t}.wants) WHERE key=${t}.runner),0)`;
-const CE = t => `(${t}.pages*(CASE ${t}.colour WHEN 1 THEN ${RC} ELSE ${RB} END)+(${t}.copies-1+COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${t}.wants)),0)-${CEW(t)})*${t}.pages*(CASE ${t}.colour WHEN 1 THEN ${RC} ELSE ${XR} END)+${FEE})`;
+// The cap SQL must price a job exactly like core.js bill(): per sheet, one side or two, and no runner fee.
+// (pages+1)/2 is integer ceil in SQLite, so a 9-page two-side job is 5 sheets, the same 5 the app shows.
+const SH = t => `(CASE ${t}.two WHEN 1 THEN (${t}.pages+1)/2 ELSE ${t}.pages END)`;
+const PP = t => `(CASE ${t}.colour WHEN 1 THEN (CASE ${t}.two WHEN 1 THEN ${RC2} ELSE ${RC} END) ELSE (CASE ${t}.two WHEN 1 THEN ${RB2} ELSE ${RB} END) END)`;
+const CE = t => `(${SH(t)}*${PP(t)}*(${t}.copies+COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${t}.wants)),0)-${CEW(t)}))`;
