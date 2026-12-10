@@ -576,14 +576,6 @@ function cardV(j) {
         h("div", { class: "row" }, ...actionV(j)))));
 }
 const clock = ts => new Date(ts).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
-// The chat opens at its bottom, like any chat, and stays pinned there while data and layout settle,
-// until the person scrolls it themselves.
-let feedStick = true;
-const feedBottom = () => { if (!feedStick) return; feedEl.scrollTop = feedEl.scrollHeight; requestAnimationFrame(() => { if (feedStick) feedEl.scrollTop = feedEl.scrollHeight }) };
-["touchstart", "wheel"].forEach(ev => feedEl.addEventListener(ev, () => { feedStick = false }, { passive: true }));
-feedEl.addEventListener("keydown", () => { feedStick = false });
-// the dock, the run pin and the fonts arrive after the first paint and shrink the feed: keep the bottom in view
-if (window.ResizeObserver) new ResizeObserver(feedBottom).observe(feedEl);
 function syncFeed() {
   const items = []; let last = "";
   // other people's stale prints fold away like finished ones; your own stay up top so you can act on them
@@ -611,7 +603,6 @@ function syncFeed() {
   if (cut) items.push({ k: "s:cut", v: h("div", { class: "sep" }, "Showing the first 300 prints") });
   if (!items.length) items.push({ k: "s:empty", v: h("div", { class: "empty" }, h("div", null, "No prints queued."), h("div", null, "Add one.")) });
   list(feedEl, items);
-  feedBottom();
   syncSel();
   if (seenObs) for (const c of feedEl.querySelectorAll(".line1[data-jid]")) if (!seenSent.has(c.dataset.jid)) seenObs.observe(c);
 }
@@ -836,8 +827,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v111";
-const GLASS_V = "?v=pl-v111";
+const GLASS_CSS = "glass.css?v=pl-v112";
+const GLASS_V = "?v=pl-v112";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1135,7 +1126,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v111"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v112"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1161,7 +1152,6 @@ async function setPage(p) {
   app.dataset.page = p;
   pageSlide(curPage, p); curPage = p;
   markNav(p);
-  if (p === "chat") feedBottom();   // a hidden feed has no height, so the pin is applied again when it shows
   glassRefresh();   // the scroller changed: the glass has a new backdrop to refract
   // a page is a place, not an overlay: give it one history entry so the phone's back gesture returns
   // to chat instead of leaving the app (which is the one thing the layers list exists to prevent)
