@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.17.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-142%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.18.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-144%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,27 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.18.0
+
+**The menu's file tile is a square again.** `.mhead>div{flex:1}` matched *every* child div of the header —
+including the icon — so the icon flexed to fill the row and the name lost the space. The text side is
+`.mhead>.grow` now and the icon is `flex:none`: a 38px square, and the name gets the width.
+
+**The file box has three unambiguous targets.** It is no longer a `<label>`, which is what made one tap
+arguable between the picker and the buttons inside it. The eye previews, the pencil renames, and everything
+else is a `data-act="pick"` box that opens the file input. Enter and Space work on it too.
+
+**Share to PrintLoop (Android).** The manifest declares a `share_target` with `method: POST`, and the service
+worker is its action: it parks the shared file in a `pl-share` cache and sends the page to `/?shared=<key>`,
+where boot picks it up, starts a draft with it and opens the Add a print sheet. Share a PDF, image, Word,
+Excel, slides or text file from any app and PrintLoop appears in the share sheet — once it is installed to the
+home screen, which is the requirement the platform puts on it.
+
+**iOS cannot do this.** Safari does not implement `share_target`; there is no manifest key, no worker hook and
+no extension-free path to appear in the iOS share sheet. The branch simply never runs there.
+
+**Version.** 5.18.0 everywhere, cache key `pl-v104`.
 
 ## What's new in 5.17.0
 

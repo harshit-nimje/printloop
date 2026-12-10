@@ -159,6 +159,39 @@ test("the card menu: long press opens it, and the seen line left the card", () =
   assert.match(read("pages/glass.css"), /html\.lg \.navpill,html\.lg \.cartbar,html\.lg #selbar/, "#selbar is not glass");
 });
 
+test("the file box has three targets, and the icon cannot be stretched", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), css = read("pages/app.css");
+  // `.mhead>div` also matched the icon, which then flexed to fill the row: the text side is named now
+  assert.ok(!/\.mhead>div\{/.test(css), "the menu header still sizes every child div");
+  assert.match(css, /\.mhead>\.grow\{flex:1/, "the text side is not the grow column");
+  // eye previews, pencil renames, everything else picks a file — and the box is not a label any more, so no
+  // click can be claimed by two of them
+  assert.match(app, /h\("div", \{ class: "drop", "data-act": "pick", role: "button"/, "the box is not an explicit pick target");
+  assert.ok(!/h\("label", \{ class: "drop"/.test(app), "the file box is still a label");
+  assert.match(app, /if \(a === "pick"\) return \$\("#fi"\)\?\.click\(\)/, "pick does not open the file input");
+});
+
+test("share to PrintLoop: manifest, worker and hand-off agree", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const man = JSON.parse(read("pages/manifest.webmanifest"));
+  const st = man.share_target || {};
+  assert.equal(st.method, "POST", "a share target that carries a file must POST");
+  assert.equal(st.enctype, "multipart/form-data");
+  assert.ok(String(st.action).includes("share"), "the action is not the path the worker handles");
+  assert.ok((st.params?.files || []).length, "no file is declared in the share target");
+  const accept = st.params.files[0].accept || [];
+  for (const t of ["application/pdf", "image/*"]) assert.ok(accept.includes(t), `${t} cannot be shared in`);
+  // the service worker is the action target: it must park the file and hand the page a key
+  const sw = read("pages/sw.js");
+  assert.match(sw, /if \(r\.method === "POST" && u\.origin === location\.origin && u\.pathname === "\/share"\)/, "the worker does not answer the share POST");
+  assert.match(sw, /go\("\/\?shared=" \+ id\)/, "the worker never hands the page a key");
+  assert.ok(!/x !== C\)/.test(sw), "the activate cleanup would delete a share waiting in its cache");
+  // and the page picks it up and starts a print with it
+  assert.match(read("pages/app.js"), /async function takeShared\(\)/, "nothing reads a shared file");
+  assert.match(read("pages/app.js"), /await startDraft\(new File\(\[blob\], name/, "the shared file never becomes a print");
+});
+
 test("the feed folds old prints away, and the bar can send again", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const app = read("pages/app.js");

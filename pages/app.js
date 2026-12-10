@@ -159,6 +159,7 @@ async function boot() {
   // in the fragment too, so a scanned link is end to end — a fragment is never sent to the server.
   const sm = /^#share=(\d{6})(?:&k=([\w-]+))?$/.exec(location.hash);
   if (sm) { sharePrefill = sm[1]; sharePrefillKey = sm[2] || ""; try { history.replaceState(null, "", location.pathname + location.search) } catch (_) { } setPage("share") }
+  if (await takeShared()) return true;              // a file shared from another app opens the sheet with it
   if (window.__demo) toast("Demo mode \u00b7 fake data, resets on reload"); return true;
 }
 async function start() {
@@ -453,7 +454,7 @@ function menuSheet(id) {
   open([
     h("div", { class: "mhead" },
       fileIco(isOrder(j) ? "Shop order" : j.file),
-      h("div", null,
+      h("div", { class: "grow" },
         h("div", { class: "fn", title: j.file }, j.file),
         h("div", { class: "sub" }, `${mine ? "You posted this" : nm(j.owner)} \u00b7 ${st}`))),
     isOrder(j) ? null : sec("The print",
@@ -677,7 +678,9 @@ function addSheet() {
   const o = (k, v, l) => h("button", { class: "opt" + (d[k] === v ? " on" : ""), "data-act": "set", "data-k": k, "data-v": v }, l);
   open([
     h("h2", null, d.editId ? "Edit print" : "Add print"),
-    h("label", { class: "drop" },
+    // three targets, no label semantics to argue with: the eye previews, the pencil renames, everything else
+    // is "change the file" and opens the picker
+    h("div", { class: "drop", "data-act": "pick", role: "button", tabindex: "0", "aria-label": d.file ? "Change file" : "Choose a file" },
       d.file ? fileIco(d.file) : h("div", { class: "ico" }, "+"),
       h("div", { class: "grow" },
         h("div", { class: "fnrow" },
@@ -686,8 +689,8 @@ function addSheet() {
         h("div", { class: "sub" }, !d.file ? `PDF, Word, Excel, slides or image \u00b7 up to ${Math.round(L.maxFile / 1048576)} MB` : d.counting ? "Reading pages\u2026" : d.pages === 1 ? "1 page" : d.pages + " pages")),
       // the eye sits at the far right and is the only part of this box that previews: everywhere else is the
       // label, so a tap still opens the picker to change the file
-      d.fileObj ? h("button", { class: "ib", "data-act": "pvdraft", "aria-label": "Preview " + d.file, title: "Preview" }, EYE) : null,
-      h("input", { type: "file", id: "fi", accept: ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.rtf,.txt,.md,.csv,image/*", hidden: true })),
+      d.fileObj ? h("button", { class: "ib", "data-act": "pvdraft", "aria-label": "Preview " + d.file, title: "Preview" }, EYE) : null),
+    h("input", { type: "file", id: "fi", accept: ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.rtf,.txt,.md,.csv,image/*", hidden: true }),
     h("div", { class: "lbl" }, "Needed by"), h("div", { class: "opts" }, o("due", 1, "1 hour"), o("due", 4, "Today"), o("due", 24, "Tomorrow")),
     h("div", { class: "lbl" }, "Print"), h("div", { class: "opts" }, o("colour", false, "B&W"), o("colour", true, "Colour"), o("two", true, "2-sided"), o("two", false, "1-sided")),
     // only a PDF can be counted here; anything else is priced on the pages its owner states
@@ -780,8 +783,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v103";
-const GLASS_V = "?v=pl-v103";
+const GLASS_CSS = "glass.css?v=pl-v104";
+const GLASS_V = "?v=pl-v104";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -914,6 +917,25 @@ async function countPages(f) {
   if (!/pdf$/i.test(f.name)) return 1;
   try { return clamp(await (await import("./tools.js")).pdfPages(f), 1, L.maxPages) } catch (_) { return 1 }
 }
+// A file shared into the app from Android's share sheet. The service worker parked it in its own cache and sent
+// the page to /?shared=<key>; this reads it, starts a print with it, and clears both. Safari has no share target,
+// so on iOS this branch simply never runs.
+async function takeShared() {
+  const m = /[?&]shared=([\w-]+)/.exec(location.search);
+  if (!m || !("caches" in window)) return false;
+  const key = "/share-item/" + m[1];
+  try {
+    const c = await caches.open("pl-share"), hit = await c.match(key);
+    try { history.replaceState(null, "", location.pathname) } catch (_) { }   // the key is single use
+    if (!hit) return false;
+    const blob = await hit.blob(), name = decodeURIComponent(hit.headers.get("x-pl-name") || "shared");
+    await c.delete(key);
+    if (blob.size > L.maxFile) { toast("That file is over " + Math.round(L.maxFile / 1048576) + " MB"); return true }
+    draft = null;                                    // a share always starts a new print, never an edit
+    await startDraft(new File([blob], name, { type: blob.type || "application/octet-stream" }));
+    return true;
+  } catch (_) { return false }
+}
 async function startDraft(f) {
   draft = { file: f.name, fileObj: f, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: /pdf$/i.test(f.name), run: draft?.run || "" };
   addSheet();
@@ -1026,7 +1048,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v103"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v104"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1387,8 +1409,7 @@ document.addEventListener("click", async e => {
   if (a === "selx") return selOff();
   if (a === "seldl") return saveSel();
   if (a === "selrun") return runSel();
-  // these two live inside the file <label>: without this the tap would also open the file picker
-  if (a === "pvdraft" || a === "rename") e.preventDefault();
+  if (a === "pick") return $("#fi")?.click();
   if (a === "pvdraft") return draft?.fileObj ? previewFile(draft.fileObj, draft.pages) : null;
   if (a === "rename") return renameSheet();
   if (a === "renamesave") {
@@ -1687,7 +1708,7 @@ document.addEventListener("pointercancel", slideEnd);
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !sh.open && !pvEl.open && pay) payEl.querySelector('[data-act="pclose"]')?.click();
   if (e.target.id === "kn" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); finishRun() }
-  if (e.target.dataset?.act === "board" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.target.click() }
+  if (["board", "pick"].includes(e.target.dataset?.act) && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.target.click() }
 });
 document.addEventListener("change", async e => {
   if (e.target.id === "fi" && e.target.files[0]) {
