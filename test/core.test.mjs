@@ -121,3 +121,16 @@ test("a settled print is billed as a print, and a paid shop order keeps its cart
   const order = j({ status: "paid", amt: 40, file: "Shop order", pages: 1 });
   assert.equal(cost(order), 40); assert.equal(bill(order, "o").total, 40);
 });
+
+test("a shop order you carry yourself is worth money and owes you nothing", () => {
+  const own = { id: "s1", owner: "o", runner: "o", amt: 20, file: "Shop order", status: "taken" };
+  assert.equal(billed(own), 20, "the cart is still Rs 20 at the counter");
+  assert.equal(cost(own), 0, "nobody owes anybody");
+  const b = bill(own, "o");
+  assert.equal(b.total, 0, "and nothing is collectable");
+  assert.equal(b.xerox, true, "it is settled at the machine");
+  assert.deepEqual(b.ls.map(l => l.a), [20], "with the value on the bill");
+  const carried = { ...own, id: "s2", owner: "x" };
+  assert.equal(cost(carried), 20, "carrying someone else's cart collects the whole amount");
+  assert.equal(billed(carried), 20);
+});

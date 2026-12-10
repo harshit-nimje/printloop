@@ -454,13 +454,19 @@ test("the first-run tour is wired, themed by the app, and namespaced", () => {
   assert.match(app, /if \(a === "tour"\) return tour\(true, true\)/, "the Profile row is not wired to a forced tour");
 });
 
-test("the tab lens is one transition, one page owner, and cheap where it must be", () => {
+test("the tab lens is a ball on a spring, one page owner, and cheap where it must be", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const app = read("pages/app.js"), css = read("pages/glass.css"), js = read("pages/glass.js");
-  // a drag must not rewrite the transition list: that is what left the release with nothing to animate from
-  assert.ok(!/\.navpill\.drag \.ind\{[^}]*transition:translate/.test(css), "the drag still swaps the translate transition");
-  assert.match(app, /ind\.style\.transition = "none"/, "the drag does not switch the spring off inline");
-  assert.match(app, /ind\.style\.transition = ""/, "the release does not put the spring back");
+  const app = read("pages/app.js"), css = read("pages/glass.css"), js = read("pages/glass.js"), base = read("pages/app.css");
+  // 6.0: position and velocity are integrated, not transitioned. A CSS transition restarts from wherever it is
+  // on every retarget and takes the same time for one tab as for four — that is the cut this replaced.
+  assert.match(app, /const K = 210, C = 22, SHOVE = 6, MAXV = 2000/, "the spring constants are gone");
+  assert.match(app, /vel \+= Math\.max\(-MAXV, Math\.min\(MAXV, d \* SHOVE\)\)/, "a new target no longer gives the pill a shove");
+  assert.match(app, /const a = K \* \(target - pos\) - C \* vel/, "the integrator is gone");
+  assert.match(app, /if \(pos < 0\) \{ pos = 0; if \(vel < 0\) vel = 0 \}/, "the pill can leave the bar and clip again");
+  assert.match(app, /lens\.to\(lens\.slot\(i\), false\)/, "a release adds a second shove on top of the finger's momentum");
+  assert.match(app, /matchMedia\("\(prefers-reduced-motion: reduce\)"\)\.matches/, "reduced motion is ignored by the spring");
+  assert.ok(!/transition:translate/.test(css + base), "a CSS transition still owns the pill's translate");
+  assert.match(base + css, /will-change:translate/, "the pill is not kept on the compositor");
   // the newest tap owns the page, and no await may outlive it
   assert.match(app, /const my = \+\+pageSeq/, "setPage has no sequence number");
   assert.match(app, /\/\/ the tab marks itself[\s\S]{0,600}?markNav\(p\);/, "the tab is not marked before the first await");

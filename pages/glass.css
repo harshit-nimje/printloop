@@ -132,7 +132,8 @@ html.lg .navpill{height:62px;padding:5px}
 html.lg .ind{top:5px;left:5px;height:calc(100% - 10px);
   background:var(--g-lens);
   box-shadow:inset 0 1px 0 var(--g-hi),inset 0 0 0 1px var(--g-rim),0 2px 8px -2px rgba(20,23,28,.18);
-  transition:translate .55s var(--spring),scale .4s var(--spring),opacity .25s,box-shadow .3s}
+  will-change:translate;   /* the spring in app.js writes translate every frame: keep it on the compositor */
+  transition:scale .4s var(--spring),opacity .25s,box-shadow .3s}
 html.lg .nb{color:color-mix(in srgb,var(--ink) 62%,transparent)}
 html.lg .nb[aria-current=page]{color:var(--accent)}
 /* pressing a tab squeezes the whole bar a touch, the way a real button gives */

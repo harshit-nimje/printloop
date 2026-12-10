@@ -45,7 +45,13 @@ const isShop = j => !!j.amt && (j.status !== "paid" || j.file === "Shop order");
 export const bill = (j, u) => {
   // a shop order has one price for the whole cart, so it is one line — never pages × rate.
   // `amt` also holds the settled total of a paid print, which must not take this branch
-  if (isShop(j)) return { ls: [{ t: "Shop order", d: "", a: j.amt }], total: j.amt };
+  // a shop order is one line for the whole cart, and carrying your own means you settle it at the counter:
+  // the value is shown, nothing is owed between classmates (6.0 — the run page used to promise "To collect"
+  // the full amount on a cart you were carrying yourself, on the same screen that said "nothing to collect")
+  if (isShop(j)) {
+    const ls = [{ t: "Shop order", d: "", a: j.amt }];
+    return u === j.runner ? { ls, total: 0, xerox: true } : { ls, total: j.amt };
+  }
   const o = u === j.owner, n = o ? j.copies - 1 : j.wants?.[u] || 0, ls = [], sh = sheets(j), r = rateOf(j), pp = ppOf(j), sides = j.two ? "two-side" : "one side";
   if (o) ls.push({ t: "Print", d: `${sh} sheet${sh === 1 ? "" : "s"} × Rs ${r} · ${sides}`, a: pp });
   if (n) ls.push({ t: o ? "Extra copies · xerox" : "+1 copies · xerox", d: `${n} × ${sh} sheet${sh === 1 ? "" : "s"} × Rs ${r}`, a: n * pp });
@@ -54,7 +60,7 @@ export const bill = (j, u) => {
   if (u === j.runner) return { ls, total: 0, xerox: true };
   return { ls, total: ls.reduce((s, l) => s + l.a, 0) };
 };
-export const cost = j => isShop(j) ? j.amt : payers(j).reduce((s, u) => s + bill(j, u).total, 0);
+export const cost = j => isShop(j) ? (j.runner === j.owner ? 0 : j.amt) : payers(j).reduce((s, u) => s + bill(j, u).total, 0);
 // What the xerox charges for a print, whoever carries it: every sheet at its rate, and no runner fee, because
 // there is no runner fee any more — carrying a print earns nothing, it just settles your own copies at the
 // machine. cost() is the money that changes hands between classmates and it is 0 when you carry your own.
