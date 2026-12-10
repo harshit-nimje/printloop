@@ -159,6 +159,21 @@ test("the card menu: long press opens it, and the seen line left the card", () =
   assert.match(read("pages/glass.css"), /html\.lg \.navpill,html\.lg \.cartbar,html\.lg #selbar/, "#selbar is not glass");
 });
 
+test("the feed folds old prints away, and the bar can send again", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js");
+  // a print a week old and still open belongs in the archive, not in front of a live one
+  assert.match(app, /const ancient = j => j\.status === "open" && \(j\.created \|\| 0\) < Date\.now\(\) - WEEK/, "no archive fold");
+  assert.match(app, /k: "s:arch"/, "the archive fold is never rendered");
+  // the second send starts from nothing: the old socket, the claimed code and the sent list all go
+  assert.match(app, /if \(a === "resend"\)/, "no Send again action");
+  assert.match(app, /drop = null; pairC = null;\s*\n\s*await refresh\(\);/, "Send again does not drop the live pairing");
+  assert.match(app, /live\s*\? h\("button", \{ class: "big ghost", "data-act": "resend"/, "the bar does not offer Send again while live");
+  // and a person is reminded what is waiting on them each time they walk into the chat
+  assert.match(app, /nudgeT = setTimeout\(nudge, 450\)/, "the chat entry does not nudge");
+  assert.match(app, /function nudge\(\)/, "no nudge at all");
+});
+
 test("private prints are gated in both forms, not just one", () => {
   // sees() answers for a row in JS and SEES answers for a query in SQL. A privacy rule that only one of them
   // knows is worse than none: the feed would hide a print that the file route still served.

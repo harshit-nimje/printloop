@@ -40,6 +40,22 @@ async function api(p, o = {}) {
 }
 const run = async (f, msg, silent) => { try { return await f() } catch (e) { if (!silent) toast(msg || e.message); return null } };
 
+/* ---------- what is waiting on you ----------
+   A print that is printed and unpaid, or money to collect, is a thing the other person is waiting on and this
+   one has forgotten. Said once per entry into the chat, not per render: a nudge that repeats is a nudge that
+   gets ignored. */
+let nudgeT = 0;
+function nudge() {
+  clearTimeout(nudgeT);
+  if (!me || !jobs.length) return;
+  const owe = jobs.filter(j => j.status === "printed" && (j.owner === me.id || j.wants?.[me.id]) && !j.pays?.[me.id]);
+  const coll = jobs.filter(j => j.status === "printed" && j.runner === me.id && payers(j).some(u => !j.pays?.[u]));
+  const bits = [];
+  if (owe.length) bits.push(`Rs ${owe.reduce((s, j) => s + bill(j, me.id).total, 0)} to pay for ${pl(owe.length, "print")}`);
+  if (coll.length) bits.push(`Rs ${coll.reduce((s, j) => s + payers(j).filter(u => !j.pays?.[u]).reduce((t, u) => t + bill(j, u).total, 0), 0)} to collect`);
+  if (bits.length) toast(bits.join(" \u00b7 "));
+}
+
 /* ---------- optimistic writes ----------
    A tap moves the screen, the request goes out behind it, and a refusal puts the old screen back with the
    reason. Two round trips used to sit in front of every paint — the write, then a full /api/state — and on
@@ -518,8 +534,12 @@ const clock = ts => new Date(ts).toLocaleTimeString("en-IN", { hour: "numeric", 
 function syncFeed() {
   const items = []; let last = "";
   // other people's stale prints fold away like finished ones; your own stay up top so you can act on them
+  // three folds, tightening with age: overdue (12h past due), archive (a week old and still open, whoever owns
+  // it), completed (paid). Nothing that old should be pushing a live print down the screen.
+  const WEEK = 7 * 864e5;
   const old = j => stale(j) && j.owner !== me.id;
-  const live = jobs.filter(j => j.status !== "paid" && !old(j)), done = jobs.filter(j => j.status === "paid"), quiet = jobs.filter(old);
+  const ancient = j => j.status === "open" && (j.created || 0) < Date.now() - WEEK;
+  const live = jobs.filter(j => j.status !== "paid" && !old(j) && !ancient(j)), done = jobs.filter(j => j.status === "paid"), quiet = jobs.filter(j => old(j) && !ancient(j)), arch = jobs.filter(ancient);
   for (const j of live.slice().sort((a, b) => a.due - b.due)) {
     const b = bucket(j); if (b !== last) { items.push({ k: "s:" + b, v: h("div", { class: "sep" }, b) }); last = b }
     items.push({ k: "j:" + j.id, v: cardV(j) });
@@ -531,6 +551,10 @@ function syncFeed() {
   if (quiet.length) items.push({ k: "s:stale", v: h("details", { class: "cmp" },
     h("summary", null, h("span", null, "Overdue"), h("em", null, String(quiet.length))),
     h("div", { class: "cmpl" }, ...quiet.sort((a, b) => a.due - b.due).map(j => cardV(j)))) });
+  // a week old and still open is not a print anyone is going to act on: it lives here until it is swept
+  if (arch.length) items.push({ k: "s:arch", v: h("details", { class: "cmp" },
+    h("summary", null, h("span", null, "Archive"), h("em", null, String(arch.length))),
+    h("div", { class: "cmpl" }, ...arch.sort((a, b) => b.created - a.created).map(j => cardV(j)))) });
   if (cut) items.push({ k: "s:cut", v: h("div", { class: "sep" }, "Showing the first 300 prints") });
   if (!items.length) items.push({ k: "s:empty", v: h("div", { class: "empty" }, h("div", null, "No prints queued."), h("div", null, "Add one.")) });
   list(feedEl, items);
@@ -654,15 +678,15 @@ function addSheet() {
   open([
     h("h2", null, d.editId ? "Edit print" : "Add print"),
     h("label", { class: "drop" },
-      // the preview and the rename live inside the box: they are about the file, and a separate row for them
-      // pushed every choice below the fold
-      d.fileObj ? h("button", { class: "ib", "data-act": "pvdraft", "aria-label": "Preview " + d.file, title: "Preview" }, EYE) : null,
       d.file ? fileIco(d.file) : h("div", { class: "ico" }, "+"),
       h("div", { class: "grow" },
         h("div", { class: "fnrow" },
           h("div", { class: "fn" }, d.file || "Choose file"),
           d.file ? h("button", { class: "pen", "data-act": "rename", "aria-label": "Rename " + d.file, title: "Rename" }, PENCIL) : null),
         h("div", { class: "sub" }, !d.file ? `PDF, Word, Excel, slides or image \u00b7 up to ${Math.round(L.maxFile / 1048576)} MB` : d.counting ? "Reading pages\u2026" : d.pages === 1 ? "1 page" : d.pages + " pages")),
+      // the eye sits at the far right and is the only part of this box that previews: everywhere else is the
+      // label, so a tap still opens the picker to change the file
+      d.fileObj ? h("button", { class: "ib", "data-act": "pvdraft", "aria-label": "Preview " + d.file, title: "Preview" }, EYE) : null,
       h("input", { type: "file", id: "fi", accept: ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.rtf,.txt,.md,.csv,image/*", hidden: true })),
     h("div", { class: "lbl" }, "Needed by"), h("div", { class: "opts" }, o("due", 1, "1 hour"), o("due", 4, "Today"), o("due", 24, "Tomorrow")),
     h("div", { class: "lbl" }, "Print"), h("div", { class: "opts" }, o("colour", false, "B&W"), o("colour", true, "Colour"), o("two", true, "2-sided"), o("two", false, "1-sided")),
@@ -675,8 +699,7 @@ function addSheet() {
       h("div", { class: "opts" },
         h("button", { class: "opt" + (!d.vis && d.batch == null ? " on" : ""), "data-act": "vis", "data-v": "" }, "Whole class"),
         me.batch ? h("button", { class: "opt" + (!d.vis && d.batch === me.batch ? " on" : ""), "data-act": "vis", "data-v": me.batch }, "Batch " + me.batch) : null,
-        h("button", { class: "opt" + (d.vis === "self" ? " on" : ""), "data-act": "vis", "data-self": "1" }, "Only me")),
-      d.vis === "self" ? h("div", { class: "sub", style: "margin-top:-4px" }, "Nobody else sees it. Print it yourself on your own run \u2014 it rings no one.") : null] : null,
+        h("button", { class: "opt" + (d.vis === "self" ? " on" : ""), "data-act": "vis", "data-self": "1" }, "Only me"))] : null,
     h("div", { class: "lbl" }, "Note (optional)"),
     h("input", { type: "text", id: "nt", maxlength: "120", placeholder: "Stapled, pages 3\u20135 only\u2026", "aria-label": "Note", value: d.note }),
     // joining a run happens from the run card; announcing happens from the dock
@@ -757,8 +780,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v102";
-const GLASS_V = "?v=pl-v102";
+const GLASS_CSS = "glass.css?v=pl-v103";
+const GLASS_V = "?v=pl-v103";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1003,7 +1026,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v102"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v103"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1032,7 +1055,7 @@ async function setPage(p) {
   glassRefresh();   // the scroller changed: the glass has a new backdrop to refract
   // a page is a place, not an overlay: give it one history entry so the phone's back gesture returns
   // to chat instead of leaving the app (which is the one thing the layers list exists to prevent)
-  if (p === "chat") popLayer("page");
+  if (p === "chat") { popLayer("page"); nudgeT = setTimeout(nudge, 450) }   // after the first refresh has landed
   else if (!layers.some(l => l.id === "page")) pushLayer("page", () => setPage("chat"));
 }
 const showPay = () => { payEl.classList.add("on"); pushLayer("pay", () => { pay = null; payEl.classList.remove("on") }) };
@@ -1068,12 +1091,18 @@ function runV() {
             : h("div", { class: "warn" }, "File expired. Ask " + nm(j.owner) + " to repost.")))),
       J.length ? null : h("div", { class: "empty", style: "padding:24px" }, "Nothing in your run.")),
     h("div", { class: "bar" },
-      // two halves: send the files to the shop PC, or settle with the xerox in one tap
+      // once the PC is paired the left half becomes the transfer's status and the right half sends it again
+      // from scratch — the pairing that was live is dropped first, so nothing stale rides the second attempt
       h("div", { class: "two" },
         h("button", { class: "big", "data-act": "share", disabled: !paper || finishing }, live ? "Sending status" : "Send to PC"),
-        sum > 0
-          ? h("a", { class: "big ghost", href: xeroxUpi(sum), title: `Pay the xerox Rs ${sum} to ${XEROX_UPI}` }, "Pay for Xerox")
-          : h("button", { class: "big ghost", disabled: true, title: "Nothing to pay yet" }, "Pay for Xerox")),
+        live
+          ? h("button", { class: "big ghost", "data-act": "resend", disabled: finishing }, "Send again")
+          : sum > 0
+            ? h("a", { class: "big ghost", href: xeroxUpi(sum), title: `Pay the xerox Rs ${sum} to ${XEROX_UPI}` }, "Pay for Xerox")
+            : h("button", { class: "big ghost", disabled: true, title: "Nothing to pay yet" }, "Pay for Xerox")),
+      live && sum > 0
+        ? h("a", { class: "big ghost", href: xeroxUpi(sum), title: `Pay the xerox Rs ${sum} to ${XEROX_UPI}` }, "Pay for Xerox")
+        : null,
       finishing
         ? h("div", { class: "slide busy", role: "status", "aria-live": "polite" },
             h("span", { class: "slt" }, "Finishing\u2026"),
@@ -1337,6 +1366,14 @@ document.addEventListener("click", async e => {
   if (a === "pvclose") return pvEl.close();
   if (a === "pv") return previewJob(id);
   if (a === "pvretry") { pvCache.delete(id); return previewJob(id); }   // a stale blob must not answer the retry
+  if (a === "resend") {
+    // everything the last attempt left behind goes: the socket, the claimed code, the file list it sent
+    if (drop?.ws) { try { drop.ws.close() } catch (_) { } }
+    drop = null; pairC = null;
+    await refresh();          // a print taken since the last send must be in this one
+    sync();
+    return pairSheet();
+  }
   if (a === "seen") return seenSheet(id);
   if (a === "dl") return saveJob(id);
   if (a === "edit1") {
