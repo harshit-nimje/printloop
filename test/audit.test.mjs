@@ -286,18 +286,25 @@ test("the glass engine sits on overlays, never on a wrapper, and the pop exists"
   assert.ok(rm.includes("#sheet[open]") && rm.includes("animation:none"), "the pop ignores reduced motion");
 });
 
-test("a pop is one curve, and no map is rebuilt while a surface moves", () => {
+test("a pop is one curve, and the glass never switches itself off", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const css = read("pages/glass.css"), js = read("pages/glass.js");
-  // the overshoot lives in the curve now, not in the keyframes: an overshooting curve over keyframes that
-  // also bounce is what the pops looked like
+  const css = read("pages/glass.css"), js = read("pages/glass.js"), ui = read("pages/ui.js");
+  // the overshoot lives in the curve, not in the keyframes: an overshooting curve over keyframes that also
+  // bounce is what the pops looked like
   const pop = css.slice(css.indexOf("@keyframes lgpop{"), css.indexOf("@keyframes lgsheetpop{"));
   assert.equal((pop.match(/%\{/g) || []).length, 0, "the pop still has mid-keyframes");
   assert.ok(/--pop:cubic-bezier/.test(css), "the pop curve is gone");
-  // a pane must not carry its backdrop filter while it moves, or the browser re-filters it every frame
-  assert.match(css, /\.pl-glass\.pl-anim\{[^}]*backdrop-filter:none/, "a moving pane still filters its backdrop");
-  // and the map must not be built while it moves, nor walked over the flat middle
-  assert.ok(/if \(busy\(el\) &&[^\n]*!mapCache\.has\(keyFor\(w, h, rad, v\)\)\)/.test(js), "a moving pane still builds its map");
+  // 5.30: no state may strip a pane's backdrop filter. 5.25 did it while a surface moved, 5.28 while a scroller
+  // moved, and both read as the glass blinking out under the finger.
+  assert.ok(!/pl-anim/.test(css), "the moving-pane filter strip is back in the stylesheet");
+  assert.ok(!/pl-anim/.test(js), "the engine still toggles a filter-stripping class");
+  assert.ok(!/pl-glass\.pl-drag\{[^}]*backdrop-filter:none/.test(css), "a dragged sheet still loses its glass");
+  assert.ok(!/pl-drag/.test(ui), "the sheet still announces a state that paints nothing");
+  assert.ok(!/lg-scroll/.test(css) && !/lg-scroll/.test(js), "the scroll tier is back");
+  // and no paint waits for the motion to stop: a pane is glass on its first frame
+  assert.ok(!/busy\(el\)/.test(js), "a pane still waits for the motion before it gets its map");
+  assert.ok(!/__plWatch|__plWait/.test(js), "the deferred-paint bookkeeping is back");
+  // the build stays cheap, so painting immediately is affordable
   assert.ok(/\(qx > qy \? qx : qy\) < r - bev\) continue/.test(js), "the flat middle is still walked pixel by pixel");
   assert.ok(/Uint32Array\(mimg\.data\.buffer\)\.fill/.test(js), "the map is not pre-filled neutral");
 });
@@ -460,12 +467,11 @@ test("the tab lens is one transition, one page owner, and cheap where it must be
   // the lens has its own optics and keeps them while it moves
   assert.match(js, /const LENS = \{ thickness: 30, bevel: 12/, "the lens has no optics of its own");
   assert.match(js, /el\.__plVar = el\.matches\("\.navpill \.ind"\) \? "lens" : ""/, "the lens is not painted with the lens variant");
-  assert.match(css, /\.pl-glass\.pl-anim\.pl-lens\{[^}]*backdrop-filter:[^}]*var\(--pl-f\)/, "a moving lens loses its fringe");
+  // the lens keeps its optics unconditionally now: there is no state left that strips it (see the test above)
+  assert.match(css, /\.pl-glass\.pl-lens\{[^}]*backdrop-filter:[^}]*var\(--pl-f\)/, "the lens has no optics of its own");
   // and the cheap tier that is left (the scroll tier was removed in 5.29: it read as a render glitch)
   assert.match(js, /classList\.toggle\("lg-lite", lite\)/, "a lite phone is not marked");
   assert.match(js, /const LIST = lite \? SEL\.filter/, "a lite phone still pays for the header buttons");
-  // the moving-pane rule must outrank .navpill and .dock .runpair, which carry their own filters
-  assert.match(css, /\.pl-glass\.pl-anim\{-webkit-backdrop-filter:none!important/, "a moving pane still re-filters its backdrop");
 });
 
 test("the glass stays on while the page moves, and the pops do not bounce", () => {

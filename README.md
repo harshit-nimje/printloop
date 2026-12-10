@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.29.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.30.0-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-155%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,33 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.30.0
+
+**The glass is constant. Nothing switches it off.** Three releases in a row each stripped the backdrop filter to
+save frames, and each one read as a render glitch rather than as a cheaper glass:
+
+- 5.25 took it off any pane with a running transition (`.pl-anim`);
+- 5.28 took it off every pane while a scroller moved (`.lg-scroll`);
+- 5.11 took it off a sheet while a finger dragged it (`.pl-drag`).
+
+All three are gone, along with the class toggling in `ui.js` and the deferred paint that made a sheet arrive without
+its bend and gain it a beat later. A pane is glass on its first frame and stays glass through every state. The
+cheap-phone tier is a smaller filter (one dispersion pass, 1.5× maps), never a filter that turns itself off — and it
+now starts at 2 GB or Save-Data, so a 4 GB phone gets the same glass as a desktop.
+
+**A pane that has just appeared gets its glass on that frame.** The ResizeObserver's box is trusted only when it has
+one: a dialog that was closed when it was last observed reports 0×0, and a scan landing before the observer caught up
+would skip the pane for a frame. A fresh pane now paints on the frame it appears instead of after the 90 ms scan
+debounce.
+
+**A tap slides the lens instead of dropping it.** From #90, by someonevro: pointerdown snapped the lens to the
+fingertip, so a tap was a jump. It now springs to the tapped tab's own slot while it swells, and only a thumb that
+travels more than 6 px takes it over 1:1. Their patch set the transition inline on pointerdown; that is dropped here —
+`.ind` already carries the spring, and the drag switches it off the moment the thumb moves, so there is one curve in
+one place.
+
+**Version.** 5.30.0 everywhere, cache key `pl-v121`.
 
 ## What's new in 5.29.0
 
