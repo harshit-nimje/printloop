@@ -159,6 +159,22 @@ test("the card menu: long press opens it, and the seen line left the card", () =
   assert.match(read("pages/glass.css"), /html\.lg \.navpill,html\.lg \.cartbar,html\.lg #selbar/, "#selbar is not glass");
 });
 
+test("private prints are gated in both forms, not just one", () => {
+  // sees() answers for a row in JS and SEES answers for a query in SQL. A privacy rule that only one of them
+  // knows is worse than none: the feed would hide a print that the file route still served.
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const w = read("src/worker.js");
+  assert.match(w, /const sees = \(j, me\) => j\.vis === "self"/, "sees() does not know about vis");
+  assert.match(w, /const SEES = "\(\(j\.vis='self'/, "the SQL gate does not know about vis");
+  // and the parameters have to match the placeholders, or every read of the feed throws
+  const frag = w.match(/const SEES = "([^"]+)"/)?.[1] || "";
+  const slots = (frag.match(/\?/g) || []).length;
+  const given = (w.match(/const seesParams = me => \[([^\]]+)\]/)?.[1] || "").split(",").filter(x => x.trim()).length;
+  assert.equal(given, slots, `SEES wants ${slots} parameters and seesParams supplies ${given}`);
+  // a private print rings nobody: the ping is skipped for it
+  assert.match(read("src/jobs.js"), /if \(o\.ping && o\.vis !== "self"\)/, "a private print still notifies the class");
+});
+
 test("the edit window is one number, on both sides", () => {
   // the menu decides whether to offer Edit, and the server decides whether to accept it. If those two ever
   // disagree, the button is offered and then refused — the worst of both.

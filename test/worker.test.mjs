@@ -43,9 +43,9 @@ async function editReq(api, token, id, { name = "notes.pdf", pages = 4, copies =
   return json(await req(api, api.ctx, `/api/jobs/${id}`, { method: "PATCH", token, body: fd, raw: true }));
 }
 
-async function postJob(api, token, { name = "notes.pdf", pages = 4, copies = 1, colour = false, bytes = PDF(), run = "" } = {}) {
+async function postJob(api, token, { name = "notes.pdf", pages = 4, copies = 1, colour = false, bytes = PDF(), run = "", vis = "" } = {}) {
   const fd = new FormData();
-  fd.append("meta", JSON.stringify({ file: name, pages, dueH: 4, colour, two: true, copies, note: "", run }));
+  fd.append("meta", JSON.stringify({ file: name, pages, dueH: 4, colour, two: true, copies, note: "", run, vis }));
   fd.append("file", new Blob([bytes], { type: "application/pdf" }), name);
   const r = await req(api, api.ctx, "/api/jobs", { method: "POST", token, body: fd, raw: true });
   return json(r);
@@ -1115,4 +1115,50 @@ test("an edit can replace the file itself, in place", { skip }, async () => {
   const j = st.jobs.find(x => x.id === id);
   assert.equal(j.file, "new.pdf");
   assert.equal(j.hasfile, true, "a replacement keeps the print printable");
+});
+
+test("a private print is only ever its owner's", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+
+  const made = await postJob(api, a, { name: "mine.pdf", pages: 4, vis: "self" });
+  assert.equal(made.status, 200, JSON.stringify(made));
+  assert.ok(made.id, "the create route answers with an id");
+
+  // the owner sees it, and the row says why nobody else will
+  const sa = await json(await req(api, api.ctx, "/api/state", { token: a }));
+  assert.equal(sa.jobs.find(j => j.id === made.id).vis, "self");
+
+  // nobody else does: not the feed, not the file, not the claim
+  const sb = await json(await req(api, api.ctx, "/api/state", { token: b }));
+  assert.ok(!sb.jobs.find(j => j.id === made.id), "a private print is not in another student's feed");
+  assert.equal((await req(api, api.ctx, `/api/jobs/${made.id}/file`, { token: b })).status, 404, "nor is its file");
+  assert.equal((await req(api, api.ctx, `/api/jobs/${made.id}/take`, { method: "POST", token: b, body: {} })).status, 404, "nor can it be claimed");
+  assert.equal((await json(await req(api, api.ctx, `/api/jobs/${made.id}/seen`, { token: b }))).status, 404, "nor its seen list");
+
+  // and it works normally for its owner: carry it, print it, it settles itself because nobody owes anybody
+  assert.equal((await req(api, api.ctx, `/api/jobs/${made.id}/take`, { method: "POST", token: a, body: {} })).status, 200);
+  assert.equal((await req(api, api.ctx, `/api/jobs/${made.id}/printed`, { method: "POST", token: a, body: {} })).status, 200);
+  const row = api.db.prepare("SELECT status,amt FROM jobs WHERE id=?").get(made.id);
+  assert.equal(row.status, "paid");
+  assert.equal(row.amt, 0, "nothing changes hands on your own print");
+});
+
+test("a private print rides no run and takes no batch", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id: rid } = await json(await req(api, api.ctx, "/api/runs", { method: "POST", token: a, body: { starts: Date.now() + 30 * 60000, note: "" } }));
+  assert.ok(rid, "the run was announced");
+
+  // a runner who cannot see a print cannot carry it, so a private one never joins a shared run
+  const { id } = await postJob(api, a, { name: "solo.pdf", vis: "self", run: rid });
+  const row = api.db.prepare("SELECT run_id,batch,vis FROM jobs WHERE id=?").get(id);
+  assert.equal(row.vis, "self");
+  assert.equal(row.run_id, null, "it did not join the run");
+  assert.equal(row.batch, null, "and it has no batch: private is its own axis");
+
+  // the run's own totals do not count it, because it is not in the run
+  const st = await json(await req(api, api.ctx, "/api/state", { token: a }));
+  assert.equal(st.runs.find(r => r.id === rid).n, 0);
 });
