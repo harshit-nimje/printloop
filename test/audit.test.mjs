@@ -344,11 +344,12 @@ test("checkout: the amount is prefilled but editable, and the UPI app is a choic
   assert.match(app, /am=\$\{amtOf\(p\)\.toFixed\(2\)\}/, "the UPI link still uses the bill, not the edited amount");
   assert.match(app, /"data-act": "amtreset"/, "an edited amount cannot be put back");
   assert.match(css, /\.amtrow input\{/, "the amount field has no layout");
-  // the field is behind a quiet link, not on the payment: Fix wrong pricing? opens it, in both payments
-  assert.match(app, /"data-act": "fixprice"/, "no way to correct a wrong bill");
-  assert.match(app, /p\.fix \? amountRow\(p\) : null/, "the editor is on the payment instead of behind the link");
-  assert.match(app, /h\("button", \{ class: "linkish"/, "the way in is not the quiet link");
-  assert.match(css, /\.linkish\{/, "the link is not styled");
+  // 5.31: the amount is a field on the payment, always. It used to sit behind a "Fix wrong pricing?" link,
+  // which is a hidden door to the one control that has to be visible when the bill is wrong.
+  assert.match(app, /^    amountRow\(xp\),$/m, "the xerox payment has no amount field on screen");
+  assert.match(app, /^      amountRow\(p\),$/m, "the checkout has no amount field on screen");
+  assert.ok(!/fixprice/.test(app), "the Fix wrong pricing link is back");
+  assert.ok(!/p\.fix \?/.test(app), "the amount is behind a toggle again");
   // the edited amount travels in the UPI note, with the original price beside it
   assert.match(app, /const noteOf = p => amtOf\(p\) === p\.b\.total \? p\.tn : `\$\{p\.tn\} .* of Rs \$\{p\.b\.total\}`/, "the note does not carry the original price");
   assert.match(app, /tn=\$\{encodeURIComponent\(noteOf\(p\)\)\}/, "the note never reaches the link");
@@ -360,13 +361,14 @@ test("checkout: the amount is prefilled but editable, and the UPI app is a choic
   // money stays the server's: the client posts the mode and nothing else
   assert.match(app, /post\(p\.id, "paid", \{ mode: p\.mode \}\)/, "the client now sends its own amount");
   assert.ok(!/post\(p\.id, "paid", \{[^}]*amt/.test(app), "the client sends an amount");
-  // the app chooser: the generic intent is still there for "Any UPI app"
-  assert.match(app, /\["Any UPI app", "upi:\/\/pay"\]/, "the generic intent is gone");
-  assert.match(app, /"data-act": "upiremember", "data-v": v/, "no Just once / Always toggle");
-  assert.match(app, /"data-act": "upiapps"/, "a kept app cannot be changed");
-  // "Always" is written on the tap, at the one moment the chosen app is known, never on a render
-  assert.match(app, /if \(p\.remember && t\.dataset\.scheme\) setUpiApp\(t\.dataset\.scheme\)/, "Always never persists");
-  assert.match(app, /if \(xp\?\.remember && t\.dataset\.scheme\) setUpiApp\(t\.dataset\.scheme\)/, "the xerox sheet never persists");
+  // 5.31: one standard intent, and the phone's own chooser. No app grid, no remembered app, no once/always —
+  // the system sheet lists the apps that are actually installed and asks the question itself.
+  assert.match(app, /const UPI_INTENT = "upi:\/\/pay"/, "the standard UPI intent is gone");
+  assert.match(app, /href: upiUrl\(p, UPI_INTENT\)/, "the payment link no longer uses the standard intent");
+  assert.ok(!/UPI_APPS/.test(app), "the hardcoded app grid is back");
+  assert.ok(!/gpay:\/\/|phonepe:\/\/|paytmmp:\/\//.test(app), "a named app scheme is back");
+  assert.ok(!/pl-upi-app|setUpiApp|upiAppName/.test(app), "the remembered-app storage is back");
+  assert.ok(!/upiremember|upiapps|Just once|Always/.test(app), "the proprietary once/always toggle is back");
 });
 
 test("prices are per sheet, four of them, and no runner fee exists anywhere", () => {
