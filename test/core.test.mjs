@@ -1,5 +1,5 @@
 import test from "node:test"; import assert from "node:assert/strict";
-import { cost, billed, bill, payers, T, sheets, rate, due, bucket, parseRange, setLimits, L, pushState } from "../pages/core.js";
+import { cost, billed, bill, payers, T, sheets, rate, ppOf, rateOf, due, bucket, parseRange, setLimits, L, pushState } from "../pages/core.js";
 const j = (o = {}) => ({ owner: "o", pages: 10, copies: 1, wants: {}, colour: false, due: 0, ...o });
 // rates are per sheet: Rs 3 B&W one side, Rs 5 B&W two side, Rs 6 colour one side, Rs 12 colour two side,
 // and no runner fee anywhere. A copy costs what the print costs.
@@ -13,6 +13,17 @@ test("two-side is charged per sheet: 10 pages = 5 sheets", () => {
   assert.equal(cost(j({ two: true })), 25, "5 sheets x Rs 5");
   assert.equal(cost(j({ two: true, pages: 10, copies: 2 })), 50);
   assert.equal(cost(j({ two: true, colour: true })), 60, "5 sheets x Rs 12");
+});
+test("a print bills at the price it was posted at, not today's", () => {
+  // pp is the price of one copy, frozen on the row: a later price change is for new prints only
+  const x = j({ pp: 40, copies: 2 });
+  assert.equal(ppOf(x), 40);
+  assert.equal(rateOf(x), 4, "40 for 10 sheets is Rs 4 a sheet, whatever the rate list says now");
+  assert.equal(bill(x, "o").total, 80, "the print and its extra copy, both at the frozen price");
+  assert.equal(billed(x), 80);
+  // a row from before the column falls back to the live rates
+  assert.equal(ppOf(j()), 30);
+  assert.equal(ppOf(j({ pp: null })), 30);
 });
 test("no runner fee is charged to anyone", () => {
   const b = bill(j({ copies: 3 }), "o");

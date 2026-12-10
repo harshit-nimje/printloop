@@ -182,6 +182,33 @@ test("take is atomic: no double-claim, and the Rs 200 cap holds", { skip }, asyn
   assert.equal((await req(api, api.ctx, `/api/jobs/${grow}/take`, { method: "POST", token: b, body: {} })).status, 200, "so it can still be taken");
 });
 
+test("the worker adds jobs.pp itself, so it can deploy before the SQL is run", { skip }, async () => {
+  const { env, db, ctx } = makeEnv();
+  db.exec("ALTER TABLE jobs DROP COLUMN pp");
+  assert.equal(db.prepare("PRAGMA table_info(jobs)").all().some(c => c.name === "pp"), false, "the column is gone");
+  // a fresh module instance: the migrate-once flag is per isolate
+  const w = (await import("../src/worker.js?ppmigrate=1")).default;
+  const r = await w.fetch(new Request("https://pl.test/api/health", { headers: { origin: "https://printloop.pages.dev" } }), env, ctx);
+  assert.equal(r.status, 200);
+  assert.equal(db.prepare("PRAGMA table_info(jobs)").all().some(c => c.name === "pp"), true, "the column came back on the first API request");
+});
+
+test("a print carries the price it was posted at, and the cap prices off it", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id } = await postJob(api, a, { pages: 4 });            // two side, 2 sheets x Rs 5
+  assert.equal(api.db.prepare("SELECT pp FROM jobs WHERE id=?").get(id).pp, 10, "the price of one copy is frozen on the row");
+  const seen = (await json(await req(api, api.ctx, "/api/state", { token: b }))).jobs.find(x => x.id === id);
+  assert.equal(seen.pp, 10, "and it reaches the client, which bills from it");
+
+  // the SQL reads pp first: rewrite it and the runner's cap follows, so a job cannot be priced two ways
+  api.db.prepare("UPDATE jobs SET pp=? WHERE id=?").run(250, id);
+  const taken = await json(await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} }));
+  assert.equal(taken.status, 409, "Rs 250 is over the cap the SQL computed from pp");
+  assert.match(taken.error, /Run cap/);
+});
+
 test("a runner never pays themselves, and the job still completes", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });

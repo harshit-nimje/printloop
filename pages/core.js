@@ -13,6 +13,11 @@ export const T = j => j.copies + Object.values(j.wants || {}).reduce((a, b) => a
 export const sheets = j => j.two ? Math.ceil(j.pages / 2) : j.pages;
 export const rate = j => j.colour ? (j.two ? L.RC2 : L.RC) : (j.two ? L.RB2 : L.RB);
 export const unit = j => sheets(j) * rate(j);
+// One copy's price, frozen when the print is posted (`pp` on the row). A price change is for new prints; a job
+// somebody already agreed to pay for keeps the number it was posted at, or two payers on one job would be
+// charged from two different price lists. Rows from before the column fall back to today's rates.
+export const ppOf = j => Number.isFinite(j.pp) && j.pp > 0 ? j.pp : unit(j);
+export const rateOf = j => Math.round(ppOf(j) / sheets(j));   // per sheet, for the label only
 // Who owes the runner money: the owner, plus every classmate who asked for +1 copies. The runner is never
 // on this list — they are standing at the xerox, so their own extra copies are paid there and then, not to
 // themselves. Without this, carrying a job you had also asked a copy of meant paying your own UPI.
@@ -41,16 +46,16 @@ export const bill = (j, u) => {
   // carrying the job means you hand the xerox the money for your own copies: nobody owes anybody here.
   // Same line covers carrying your own print — there is no one to pay.
   if (u === j.runner) return { ls: [], total: 0 };
-  const o = u === j.owner, n = o ? j.copies - 1 : j.wants?.[u] || 0, ls = [], sh = sheets(j), r = rate(j), sides = j.two ? "two-side" : "one side";
-  if (o) ls.push({ t: "Print", d: `${sh} sheet${sh === 1 ? "" : "s"} × Rs ${r} · ${sides}`, a: sh * r });
-  if (n) ls.push({ t: o ? "Extra copies · xerox" : "+1 copies · xerox", d: `${n} × ${sh} sheet${sh === 1 ? "" : "s"} × Rs ${r}`, a: n * sh * r });
+  const o = u === j.owner, n = o ? j.copies - 1 : j.wants?.[u] || 0, ls = [], sh = sheets(j), r = rateOf(j), pp = ppOf(j), sides = j.two ? "two-side" : "one side";
+  if (o) ls.push({ t: "Print", d: `${sh} sheet${sh === 1 ? "" : "s"} × Rs ${r} · ${sides}`, a: pp });
+  if (n) ls.push({ t: o ? "Extra copies · xerox" : "+1 copies · xerox", d: `${n} × ${sh} sheet${sh === 1 ? "" : "s"} × Rs ${r}`, a: n * pp });
   return { ls, total: ls.reduce((s, l) => s + l.a, 0) };
 };
 export const cost = j => isShop(j) ? j.amt : payers(j).reduce((s, u) => s + bill(j, u).total, 0);
 // What the xerox charges for a print, whoever carries it: every sheet at its rate, and no runner fee, because
 // there is no runner fee any more — carrying a print earns nothing, it just settles your own copies at the
 // machine. cost() is the money that changes hands between classmates and it is 0 when you carry your own.
-export const billed = j => isShop(j) ? j.amt : sheets(j) * rate(j) * T(j);
+export const billed = j => isShop(j) ? j.amt : ppOf(j) * T(j);
 const M = 60000;
 export const due = (j, now = Date.now()) => { const d = j.due - now; if (d < 0) return ["Overdue", "urgent"]; if (d < 60 * M) return ["Due in " + Math.max(1, Math.round(d / M)) + "m", "urgent"]; if (d < 864e5) return ["Due in " + Math.round(d / 36e5) + "h", "due"]; if (d < 2 * 864e5) return ["Due tomorrow", "due"]; return ["Due in " + Math.round(d / 864e5) + "d", "due"] };
 // minutes left on a runner's claim, or null when the job is not on a clock

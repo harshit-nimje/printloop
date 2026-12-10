@@ -328,6 +328,7 @@ test("checkout: the amount is prefilled but editable, and the UPI app is a choic
   assert.match(app, /tn=\$\{encodeURIComponent\(noteOf\(p\)\)\}/, "the note never reaches the link");
   // the xerox is the same payment: its own sheet, its own editor, the same chooser
   assert.match(app, /function xeroxSheet\(\)/, "the xerox has no payment sheet");
+  assert.match(app, /if \(!sum\) return toast\(/, "the xerox sheet will happily build an am=0.00 link");
   assert.match(app, /"data-act": "xpay"/, "Pay for Xerox still leaves the app");
   assert.match(app, /upiPay\(xp, T\$, "xupi"\)/, "the xerox does not share the chooser");
   // money stays the server's: the client posts the mode and nothing else
@@ -352,6 +353,10 @@ test("prices are per sheet, four of them, and no runner fee exists anywhere", ()
   assert.match(core, /export const sheets = j => j\.two \? Math\.ceil\(j\.pages \/ 2\) : j\.pages/, "two-side is not half the sheets");
   // the cap SQL must price the same way as the app, sides and all, or the two disagree at the edge
   assert.match(worker, /const SH = t => `\(CASE \$\{t\}\.two WHEN 1 THEN \(\$\{t\}\.pages\+1\)\/2 ELSE \$\{t\}\.pages END\)`/, "the cap SQL has no sheet count");
-  assert.match(worker, /const CE = t => `\(\$\{SH\(t\)\}\*\$\{PP\(t\)\}\*/, "the cap SQL still prices per page");
+  assert.match(worker, /const CE = t => `\(COALESCE\(\$\{t\}\.pp, \$\{SH\(t\)\}\*\$\{PP\(t\)\}\)\*/, "the cap SQL still prices per page");
   assert.ok(!/\$\{FEE\}/.test(worker), "the cap SQL still adds a fee");
+  // a job carries the price it was posted at; the live rates only price rows from before that column
+  assert.match(core, /export const ppOf = j => Number\.isFinite\(j\.pp\)/, "no frozen price on the row");
+  assert.match(worker, /COALESCE\(\$\{t\}\.pp, \$\{SH\(t\)\}\*\$\{PP\(t\)\}\)/, "the cap SQL ignores the frozen price");
+  assert.match(readFileSync(new URL("../migrate-v5.23.sql", import.meta.url), "utf8"), /ALTER TABLE jobs ADD COLUMN pp INTEGER/, "no migration for pp");
 });

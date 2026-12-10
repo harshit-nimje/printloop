@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.22.1-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-149%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.23.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-152%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,23 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.23.0
+
+**A print keeps the price it was posted at.** 5.22.0 changed the price list under jobs that were already live: a
+print taken before the deploy and paid after it mixed two lists, and the settled total was the sum of both. Every
+job now carries `pp`, the price of one copy, frozen in `createJob` and re-frozen on an edit. `bill()`, `billed()`
+and the worker's cap SQL all read it — `COALESCE(t.pp, sheets × rate)` for rows from before the column, so old
+prints price exactly as they did.
+
+**The column adds itself.** The worker deploys on merge and the SQL is run by hand, so `ensurePp()` adds
+`jobs.pp` on the first API request of an isolate and remembers it. `migrate-v5.23.sql` is there for a database you
+would rather prepare ahead of the deploy; a missing column no longer breaks a post or a take in between.
+
+**Small fixes.** The xerox sheet refuses a zero bill instead of building an `am=0.00` link — the button was
+already disabled for it, and now the sheet says so too. The demo's stale Rs 11 order is Rs 10.
+
+**Version.** 5.23.0 everywhere, cache key `pl-v113`.
 
 ## What's new in 5.22.1
 
