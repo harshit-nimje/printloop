@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.28.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.29.0-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-155%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,29 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.29.0
+
+**The glass stays on while the page moves.** 5.28 switched every pane's backdrop filter off while a scroller was
+moving, to save frames on cheap phones. It was a bad trade: the dock went flat under the thumb and popped back the
+instant the finger stopped, which reads as a render glitch rather than as glass. The scroll tier is gone. What
+remains is a cheaper filter on a phone that needs one (`lite`: one dispersion pass, smaller maps, the four header
+buttons left as tinted discs) — not a filter that switches itself off mid-gesture.
+
+**Pops decelerate instead of bouncing.** `--pop` was `cubic-bezier(.22,1.12,.32,1)`, a curve with a ~2% overshoot
+on top of keyframes that already carried one. An overlay now arrives on `cubic-bezier(.2,.8,.2,1)` — the app's own
+ease-out — and stops where it lands. The cart bar stopped springing in for the same reason. Press feedback keeps its
+spring: a button that gives under a finger should feel like one.
+
+**Your own print shows up on the bill.** Carrying your own print used to come back from `bill()` as an empty list
+with a total of 0, which read as "this print costs nothing" on the one screen meant to say what the machine will
+ask for — and `Pay the xerox` summed `cost()`, which is what classmates owe you, so a run of only your own prints
+came to zero and the sheet refused to open. Now `bill()` returns the runner's lines with their real amounts and
+`total: 0, xerox: true`: the value is on the bill, nothing is charged in the app, and the run's xerox sheet bills
+`billed()` — the machine's number — itemised per job. Checkout no longer opens on a job you carry, because there is
+nobody to pay in the app and no Received button to press when you are the runner yourself.
+
+**Version.** 5.29.0 everywhere, cache key `pl-v119`.
 
 ## What's new in 5.28.0
 

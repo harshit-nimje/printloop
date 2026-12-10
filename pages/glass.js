@@ -369,17 +369,6 @@ function scanNow() { if (nowQ) return; nowQ = setTimeout(() => { nowQ = 0; scan(
 
 // A transition or animation starting on a pane means its backdrop is about to be re-filtered on every frame
 // of that motion: .pl-anim takes the filter off for the duration and the paint waits for the landing.
-/* While a scroller moves, the page behind every pane is new on every frame, so each pane would re-filter it on
-   every frame — the one cost a fixed dock over a feed cannot avoid while scrolling. The fill is untouched (the
-   veil stays put), only the bend pauses, and it comes back 160 ms after the last scroll event. */
-let scrollT = 0;
-function onScroll() {
-  const r = document.documentElement;
-  if (!r.classList.contains("lg-scroll")) r.classList.add("lg-scroll");
-  clearTimeout(scrollT);
-  scrollT = setTimeout(() => r.classList.remove("lg-scroll"), 160);
-}
-
 const animH = e => syncAnim(e.target);
 const ANIM = ["animationstart", "animationend", "animationcancel", "transitionrun", "transitionend", "transitioncancel"];
 
@@ -417,7 +406,6 @@ export function enable() {
     mo.observe(document.getElementById("app") || document.body, { childList: true, subtree: true });
     addEventListener("resize", soon, { passive: true });
     addEventListener("hashchange", soon);
-    addEventListener("scroll", onScroll, { passive: true, capture: true });
     ANIM.forEach(t => document.addEventListener(t, animH, true));
     document.documentElement.classList.toggle("lg-lite", lite);
     scan();
@@ -434,9 +422,7 @@ export function disable() {
   if (mo) { try { mo.disconnect() } catch (_) { } mo = null }
   removeEventListener("resize", soon);
   removeEventListener("hashchange", soon);
-  removeEventListener("scroll", onScroll, true);
-  clearTimeout(scrollT);
-  document.documentElement.classList.remove("lg-lite", "lg-scroll");
+  document.documentElement.classList.remove("lg-lite");
   ANIM.forEach(t => document.removeEventListener(t, animH, true));
   clearTimeout(pend); pend = 0;
   clearTimeout(nowQ); nowQ = 0;

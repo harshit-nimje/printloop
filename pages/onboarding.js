@@ -25,7 +25,7 @@ import { h, mk } from "./ui.js";
 import { ITEMS, unit, sheets, rate } from "./core.js";
 
 const CSS = `
-.plob{--ob-pop:var(--pop,cubic-bezier(.22,1.12,.32,1));--ob-ease:var(--ease,cubic-bezier(.2,.8,.2,1));
+.plob{--ob-pop:var(--pop,cubic-bezier(.2,.8,.2,1));--ob-ease:var(--ease,cubic-bezier(.2,.8,.2,1));
   --ob-card:var(--surface,#fff);--ob-line:var(--line,#E4E7EC);--ob-mut:var(--muted,#5B6270);
   --ob-chip:var(--chip,#EFF1F4);--ob-ac:var(--accent,#2447F5);--ob-on:var(--on,#fff);
   position:fixed;inset:0;z-index:900;display:flex;flex-direction:column;gap:14px;

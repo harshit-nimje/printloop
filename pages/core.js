@@ -38,17 +38,20 @@ export const ITEMS = [
 
 // amt on a live row is a cart price; on a paid row it is the settled total, unless the row is a shop order
 const isShop = j => !!j.amt && (j.status !== "paid" || j.file === "Shop order");
-// what one person owes the runner: owner = print + extra copies + runner fee, +1 classmate = xerox copies only
+// what one person owes the runner: owner = print + extra copies, +1 classmate = xerox copies only.
+// The runner owes nobody, but their copies are not free: the xerox still charges for them, so the value is
+// shown and the total is 0 (5.29). Carrying your own print used to come back as an empty bill, which read as
+// "this print costs nothing" on the one screen that is meant to say what the machine will ask for.
 export const bill = (j, u) => {
   // a shop order has one price for the whole cart, so it is one line — never pages × rate.
   // `amt` also holds the settled total of a paid print, which must not take this branch
   if (isShop(j)) return { ls: [{ t: "Shop order", d: "", a: j.amt }], total: j.amt };
-  // carrying the job means you hand the xerox the money for your own copies: nobody owes anybody here.
-  // Same line covers carrying your own print — there is no one to pay.
-  if (u === j.runner) return { ls: [], total: 0 };
   const o = u === j.owner, n = o ? j.copies - 1 : j.wants?.[u] || 0, ls = [], sh = sheets(j), r = rateOf(j), pp = ppOf(j), sides = j.two ? "two-side" : "one side";
   if (o) ls.push({ t: "Print", d: `${sh} sheet${sh === 1 ? "" : "s"} × Rs ${r} · ${sides}`, a: pp });
   if (n) ls.push({ t: o ? "Extra copies · xerox" : "+1 copies · xerox", d: `${n} × ${sh} sheet${sh === 1 ? "" : "s"} × Rs ${r}`, a: n * pp });
+  // carrying it means you settle these at the machine: the lines are the value, the total is what moves
+  // between classmates, and for the runner that is nothing
+  if (u === j.runner) return { ls, total: 0, xerox: true };
   return { ls, total: ls.reduce((s, l) => s + l.a, 0) };
 };
 export const cost = j => isShop(j) ? j.amt : payers(j).reduce((s, u) => s + bill(j, u).total, 0);
