@@ -270,8 +270,8 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .amtrow input{flex:1;min-width:0;width:auto;font-weight:600;font-variant-numeric:tabular-nums}
 .amtrow .act{flex:0 0 auto;background:var(--chip);color:var(--ink)}
 /* the way out when the bill is wrong: quiet, at the bottom, never in the way of paying */
-.linkish{background:none;border:0;color:var(--muted);font-size:12px;text-decoration:underline;text-underline-offset:2px;padding:8px 0 2px;align-self:center}
-.linkish:active{color:var(--ink)}
+/* 5.31: .linkish went with the "Fix wrong pricing?" link. The amount is a field on the payment now, so there is
+   no hidden door left to style. */
 .top,.dock,.bar,#feed,#runbody{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
 /* document preview */
 #pv{outline:none;position:fixed;inset:0;z-index:9;width:100%;max-width:100%;height:100dvh;max-height:100dvh;margin:0;border:0;padding:0;background:var(--bg);color:var(--ink);display:none;flex-direction:column}

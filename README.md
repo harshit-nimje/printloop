@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.30.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.31.0-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-155%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,23 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.31.0
+
+**Paying is one button, and the phone draws the chooser.** The checkout and the xerox sheet used to open their own
+grid of four UPI apps, with their own Just once / Always toggle and a remembered app in localStorage. That is a worse
+copy of a system dialog, and a list that goes stale the moment a student installs something else. Both now link to
+the standard `upi://pay` intent, so Android answers with its own sheet — the apps that are actually installed, and
+its own "just once / always" question. The named schemes (`gpay://`, `phonepe://`, `paytmmp://`), the app grid, the
+toggle and the `pl-upi-app` key are gone. iOS gets the same single link; its apps register `upi://` too.
+
+**The amount is on the payment, not behind a link.** "Fix wrong pricing?" was the only way to correct a bill, which
+is the wrong place to hide the one control that has to be visible when a bill is wrong. The field now sits on both
+payments, prefilled with the bill, and the note repeats the original price when it has been changed. A UPI intent
+carries a fixed `am`, so whether the app lets it be edited afterwards is the app's business — this is the place the
+app can offer it.
+
+**Version.** 5.31.0 everywhere, cache key `pl-v122`.
 
 ## What's new in 5.30.0
 
