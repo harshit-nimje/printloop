@@ -77,7 +77,8 @@ a{color:var(--accent)}
    The wrapper collapses on grid rows, so it slides open and shut instead of popping. */
 .pinwrap{display:grid;grid-template-rows:0fr;flex:none;visibility:hidden;transition:grid-template-rows .3s var(--ease),visibility 0s .3s}
 .pinwrap.on{grid-template-rows:1fr;visibility:visible;transition:grid-template-rows .3s var(--ease),visibility 0s}
-.pinclip{min-height:0;overflow:hidden}
+/* the clip only exists for the slide; its margin leaves room for the pill's shadow, which was cut flat at the bottom */
+.pinclip{min-height:0;overflow:hidden;overflow:clip;overflow-clip-margin:30px}
 .pin{display:flex;align-items:center;gap:10px;margin:8px 12px 2px;padding:6px 6px 6px 8px;border-radius:99px;
   background:var(--surface);border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));color:var(--ink);
   box-shadow:0 8px 18px -12px color-mix(in srgb,var(--accent) 70%,transparent);

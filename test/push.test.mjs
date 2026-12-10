@@ -64,3 +64,14 @@ test("an event nobody should be woken for sends nothing", async () => {
   assert.equal(await pushEvent(env, { k: "copies", id: "j1", owner: "u1" }), 0);
   assert.equal(seen.length, 0, "no database work for an event that is not in the list");
 });
+
+test("a device whose keys cannot seal counts as a failure, so it stops being retried", async () => {
+  const { env } = await vapidKeys();
+  const runs = [];
+  env.DB = { prepare: sql => ({ bind: (...a) => ({
+    all: async () => ({ results: [{ endpoint: "https://push.example/x", p256dh: "AAAA", auth: "AAAA", fails: 0 }] }),
+    run: async () => { runs.push(sql); return {} },
+  }) }) };
+  assert.equal(await pushTo(env, ["u1"], { title: "x" }), 0);
+  assert.ok(runs.some(q => /fails=COALESCE\(fails,0\)\+1/.test(q)), "the bad row's failure is counted");
+});

@@ -37,14 +37,20 @@ export class Hub {
     const u = new URL(req.url);
     if (u.pathname === "/count") return new Response(String(this.s.getWebSockets("d").length)); // sockets in this room, PC included
     // a batch-only print is news for that batch alone: its sockets carry a "b<n>" tag
-    if (u.pathname === "/ping") { const m = await req.text(), b = u.searchParams.get("b"); for (const w of this.s.getWebSockets(b ? "b" + b : undefined)) try { w.send(m) } catch { } return new Response("ok") }
+    // a private print is news for its owner and runner alone: every class socket also carries a "u<id>" tag
+    if (u.pathname === "/ping") {
+      const m = await req.text(), b = u.searchParams.get("b"), us = u.searchParams.get("u");
+      const ws = us != null ? us.split(",").filter(Boolean).flatMap(id => this.s.getWebSockets("u" + id)) : this.s.getWebSockets(b ? "b" + b : undefined);
+      for (const w of ws) try { w.send(m) } catch { }
+      return new Response("ok");
+    }
     if (req.headers.get("Upgrade") !== "websocket") return new Response("ws only", { status: 426 });
     const k = u.searchParams.get("k") === "d" ? "d" : "g";
     if (k === "d" && this.s.getWebSockets("d").length >= 2) return new Response("room full", { status: 409 });
     if (k === "g" && this.s.getWebSockets("g").length >= 500) return new Response("too many", { status: 503 });
     const [c, sv] = Object.values(new WebSocketPair());
     const others = this.s.getWebSockets("d");
-    this.s.acceptWebSocket(sv, k === "g" ? ["g", "b" + (u.searchParams.get("b") | 0)] : [k]);
+    this.s.acceptWebSocket(sv, k === "g" ? ["g", "b" + (u.searchParams.get("b") | 0), "u" + (u.searchParams.get("u") || "")] : [k]);
     if (k === "d" && others.length) { sv.send('{"t":"peer"}'); for (const w of others) try { w.send('{"t":"peer"}') } catch { } }
     return new Response(null, { status: 101, webSocket: c });
   }
@@ -134,6 +140,9 @@ const editedCol = env => editedTbl ??= env.DB.prepare("ALTER TABLE jobs ADD COLU
   .then(() => true);
 let seenTbl = null;
 const seenDB = env => seenTbl ??= env.DB.prepare("CREATE TABLE IF NOT EXISTS seen(jid TEXT NOT NULL, uid TEXT NOT NULL, ts INTEGER, PRIMARY KEY(jid, uid))").run().catch(e => { seenTbl = null; throw e });
+// who a socket event reaches: a private print its owner and runner, a batch print its batch, the rest the class
+const aud = (j, ...also) => j.vis === "self" ? { u: [...new Set([j.owner, j.runner, ...also].filter(Boolean))] } : { b: j.batch || null };
+const hubPing = (env, gid, ev) => env.HUB.get(env.HUB.idFromName("g:" + gid)).fetch("https://h/ping" + (ev.u ? "?u=" + ev.u.map(encodeURIComponent).join(",") : ev.b ? "?b=" + ev.b : ""), { method: "POST", body: JSON.stringify(ev) });
 const admins = env => String(env.ADMINS || "").toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
 
 
@@ -182,7 +191,7 @@ export default {
       const hub = name => env.HUB.get(env.HUB.idFromName(name));
       // a socket only reaches a tab that is open; the push fan-out is what reaches a phone in a pocket.
       // Both hang off this one helper so no call site has to remember to do either.
-      const ping = (gid, ev) => { ctx.waitUntil(hub("g:" + gid).fetch("https://h/ping" + (ev.b ? "?b=" + ev.b : ""), { method: "POST", body: JSON.stringify(ev) })); ctx.waitUntil(pushEvent(env, ev)); };
+      const ping = (gid, ev) => { ctx.waitUntil(hubPing(env, gid, ev)); ctx.waitUntil(pushEvent(env, ev)); };
       const recent = async (k, win) => (await env.DB.prepare("SELECT COUNT(*) n FROM rl WHERE k=? AND ts>?").bind(k, now - win).first()).n;
       // write first, then count: two requests at the same moment can't both slip under the limit
       const limit = async (k, max, win) => { await env.DB.prepare("INSERT INTO rl(k,ts) VALUES(?,?)").bind(k, now).run(); return await recent(k, win) > max };
@@ -435,7 +444,7 @@ export default {
         if (role === "pc" && !(await env.DB.prepare("UPDATE drops SET used=1 WHERE code=? AND used<1").bind(code).run()).meta.changes) return J({ error: "Code already used" }, 400);
         return hub("d:" + code).fetch(new Request("https://h/ws?k=d", req));
       }
-      if (p === "/ws/g") { if (!me?.gid) return J({ error: "Sign in" }, 401); return hub("g:" + me.gid).fetch(new Request("https://h/ws?k=g&b=" + (me.batch || 0), req)) }
+      if (p === "/ws/g") { if (!me?.gid) return J({ error: "Sign in" }, 401); return hub("g:" + me.gid).fetch(new Request("https://h/ws?k=g&b=" + (me.batch || 0) + "&u=" + encodeURIComponent(me.id), req)) }
 
       /* ---- Share: two devices, one code, bytes peer to peer ----
          Deliberately not the shop drops above. A different table, a different room ("s:" not "d:"), and no
@@ -672,9 +681,19 @@ export default {
           type = looks(buf, name);
           if (!type) return J({ error: "That file type isn't supported. Use a PDF, Office file, text file or image." }, 415);
         }
+        // the same floor the post route has: an edit must not price a PDF below the pages it holds, the new file's
+        // or, when only the numbers change, the one already stored
+        let real = 0;
+        if (buf) real = type === "application/pdf" && buf.byteLength <= 8 << 20 ? pdfPages(new Uint8Array(buf)) : 0;
+        else {
+          const old = await env.FILES.getWithMetadata("f:" + ed[1], "arrayBuffer");
+          if (old.value && old.metadata?.type === "application/pdf" && old.value.byteLength <= 8 << 20) real = pdfPages(new Uint8Array(old.value));
+        }
         const due = now + Math.min(72, Math.max(1, +meta.dueH || 4)) * 36e5;
+        // both rules at once: the size column must exist for an A3 edit, and an edit may not price a PDF below
+        // the pages it actually holds (a 40-page file edited down to 1 used to undercharge the runner)
         await editedCol(env); await sizeCol(env);
-        const r = await editJob(env, me, { id: ed[1], gid, pages: meta.pages, copies: meta.copies, colour: meta.colour, two: meta.two, size: meta.size === "A3" ? "A3" : null, note: meta.note, name, due, buf, type, ttl: ttl(due, now), now, ping });
+        const r = await editJob(env, me, { id: ed[1], gid, pages: Math.max(meta.pages | 0, real), copies: meta.copies, colour: meta.colour, two: meta.two, size: meta.size === "A3" ? "A3" : null, note: meta.note, name, due, buf, type, ttl: ttl(due, now), now, ping });
         if (r.error) return J({ error: r.error }, r.status);
         return J({ id: r.id, cost: r.cost });
       }
@@ -682,7 +701,7 @@ export default {
         if (await limit("drops:" + me.id, 30, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
         const body = await req.json().catch(() => ({})), pair = body.pair ?? null, ids = (body.ids || []).slice(0, 25);
         if (!ids.length) return J({ error: "No jobs in your run" }, 400);
-        const rs = (await env.DB.prepare(`SELECT id,owner,file,batch FROM jobs WHERE gid=? AND runner=? AND status='taken' AND id IN (${ids.map(() => "?").join(",")})`).bind(gid, me.id, ...ids).all()).results;
+        const rs = (await env.DB.prepare(`SELECT id,owner,runner,file,batch,vis FROM jobs WHERE gid=? AND runner=? AND status='taken' AND id IN (${ids.map(() => "?").join(",")})`).bind(gid, me.id, ...ids).all()).results;
         if (!rs.length) return J({ error: "No jobs in your run" }, 400);
         await env.DB.prepare("DELETE FROM drops WHERE exp<=?").bind(now).run();
         // the phone only ever adopts the code the shop PC shows; it never makes one of its own
@@ -699,7 +718,7 @@ export default {
         // the claim is a 30-minute loan, but the file is at the shop PC now: refresh it from this moment, or a
         // slow xerox queue sweeps the job back into the feed while it is already printed
         const lease = now + LEASE_SEND;
-        for (const r of rs) { await env.DB.prepare("UPDATE jobs SET sent=1, lease=? WHERE id=?").bind(lease, r.id).run(); ping(gid, { k: "printing", id: r.id, owner: r.owner, file: r.file, actor: me.id, b: r.batch }) }
+        for (const r of rs) { await env.DB.prepare("UPDATE jobs SET sent=1, lease=? WHERE id=?").bind(lease, r.id).run(); ping(gid, { k: "printing", id: r.id, owner: r.owner, file: r.file, actor: me.id, ...aud(r) }) }
         return J({ code, exp });
       }
       // file bytes: owner, runner, or any classmate (so the file can be previewed before it is accepted)
@@ -714,21 +733,21 @@ export default {
       // renew a stale print: due again in 24 h, and the file saved again so it lives until the new delete time
       if ((m = p.match(/^\/api\/jobs\/(\w+)\/renew$/)) && req.method === "POST") {
         if (await limit("rn:" + me.id, 20, 3600000)) return J({ error: "Slow down a little." }, 429); // each renew is a KV write
-        const j = await env.DB.prepare("SELECT id,file,hasfile,batch FROM jobs WHERE id=? AND gid=? AND owner=? AND status='open'").bind(m[1], gid, me.id).first();
+        const j = await env.DB.prepare("SELECT id,owner,file,hasfile,batch,vis FROM jobs WHERE id=? AND gid=? AND owner=? AND status='open'").bind(m[1], gid, me.id).first();
         if (!j) return J({ error: "Only your own open prints can be renewed" }, 409);
         const f = j.hasfile ? await env.FILES.getWithMetadata("f:" + j.id, "arrayBuffer") : null;
         if (f && !f.value) return J({ error: "The file has already expired. Post it again." }, 410); // posted before files lived this long
         const due = now + 24 * 36e5;
         if (f) await env.FILES.put("f:" + j.id, f.value, { expirationTtl: ttl(due, now), metadata: f.metadata });
         await env.DB.prepare("UPDATE jobs SET created=?,due=? WHERE id=? AND status='open'").bind(now, due, j.id).run();
-        ping(gid, { k: "renew", id: j.id, file: j.file, owner: me.id, actor: me.id, b: j.batch });
+        ping(gid, { k: "renew", id: j.id, file: j.file, owner: me.id, actor: me.id, ...aud(j) });
         return J({ ok: true, due, created: now });
       }
       if ((m = p.match(/^\/api\/jobs\/(\w+)$/)) && req.method === "DELETE") {
-        const was = await env.DB.prepare("SELECT batch FROM jobs WHERE id=? AND gid=?").bind(m[1], gid).first();
+        const was = await env.DB.prepare("SELECT owner,batch,vis FROM jobs WHERE id=? AND gid=?").bind(m[1], gid).first();
         const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND gid=? AND owner=? AND status='open'").bind(m[1], gid, me.id).run();
         if (!r.meta.changes) return J({ error: "Can't withdraw now" }, 409);
-        await env.FILES.delete("f:" + m[1]); ping(gid, { k: "gone", id: m[1], actor: me.id, b: was?.batch }); return J({ ok: true });
+        await env.FILES.delete("f:" + m[1]); ping(gid, { k: "gone", id: m[1], actor: me.id, ...aud(was || {}) }); return J({ ok: true });
       }
       // one call for a whole run: taking 6 jobs or finishing them is a single round trip, not six
       // the app reports the classmates' prints that were on screen; only prints this student can see are recorded
@@ -840,7 +859,7 @@ async function actOn(env, gid, me, id, act, b) {
   const j = await env.DB.prepare("SELECT * FROM jobs WHERE id=? AND gid=?").bind(id, gid).first();
   if (!j) return { error: "Not found", code: 404 };
   if (!sees(j, me)) return { error: "Not found", code: 404 }; // a batch-only print is invisible to the other batches
-  const ev = { k: act, id, file: j.file, owner: j.owner, runner: j.runner, actor: me.id, b: j.batch || null };
+  const ev = { k: act, id, file: j.file, owner: j.owner, runner: j.runner, actor: me.id, ...aud(j, me.id) };
   let r;
   if (act === "take") {
     // your own print is takeable: a classmate who runs to the xerox may as well carry their own pages, and
@@ -914,12 +933,12 @@ async function actOn(env, gid, me, id, act, b) {
 /* A claim is a loan. Every runner gets 30 minutes to finish; past that the job returns to the group
    instead of sitting locked. Printed jobs are never swept: the money owed has to stay with the runner. */
 async function sweep(env, now, ctx) {
-  const rs = (await env.DB.prepare("SELECT id,gid,owner,runner,file,batch FROM jobs WHERE status='taken' AND lease IS NOT NULL AND lease < ? LIMIT 50").bind(now).all()).results;
+  const rs = (await env.DB.prepare("SELECT id,gid,owner,runner,file,batch,vis FROM jobs WHERE status='taken' AND lease IS NOT NULL AND lease < ? LIMIT 50").bind(now).all()).results;
   for (const j of rs) {
     const r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL WHERE id=? AND status='taken' AND lease<?").bind(j.id, now).run();
     if (!r.meta.changes) continue;
-    const ev = { k: "expired", id: j.id, file: j.file, owner: j.owner, runner: j.runner, actor: j.runner };
-    try { ctx.waitUntil(env.HUB.get(env.HUB.idFromName("g:" + j.gid)).fetch("https://h/ping" + (j.batch ? "?b=" + j.batch : ""), { method: "POST", body: JSON.stringify(ev) })) } catch { }
+    const ev = { k: "expired", id: j.id, file: j.file, owner: j.owner, runner: j.runner, actor: j.runner, ...aud(j) };
+    try { ctx.waitUntil(hubPing(env, j.gid, ev)) } catch { }
     ctx.waitUntil(pushEvent(env, ev));
   }
   return rs.length;
@@ -927,13 +946,13 @@ async function sweep(env, now, ctx) {
 // hourly: an open print nobody took or renewed goes KEEP after its due time, and a paid job goes DONE_KEEP
 // after its last payment. Printed-but-unpaid jobs are never touched: that money is still owed.
 async function tidy(env, now, ctx) {
-  const rs = (await env.DB.prepare("SELECT id,gid,owner,file,hasfile,batch FROM jobs WHERE status='open' AND due < ? LIMIT 100").bind(now - KEEP).all()).results;
+  const rs = (await env.DB.prepare("SELECT id,gid,owner,file,hasfile,batch,vis FROM jobs WHERE status='open' AND due < ? LIMIT 100").bind(now - KEEP).all()).results;
   for (const j of rs) {
     const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND status='open' AND due < ?").bind(j.id, now - KEEP).run(); // not renewed in the meantime
     if (!r.meta.changes) continue;
     if (j.hasfile) await env.FILES.delete("f:" + j.id);
-    const ev = { k: "removed", id: j.id, file: j.file, owner: j.owner, actor: "" };
-    try { ctx.waitUntil(env.HUB.get(env.HUB.idFromName("g:" + j.gid)).fetch("https://h/ping" + (j.batch ? "?b=" + j.batch : ""), { method: "POST", body: JSON.stringify(ev) })) } catch { }
+    const ev = { k: "removed", id: j.id, file: j.file, owner: j.owner, actor: "", ...aud(j) };
+    try { ctx.waitUntil(hubPing(env, j.gid, ev)) } catch { }
     ctx.waitUntil(pushEvent(env, ev));
   }
   // the paid stamp lives inside the pays JSON (_done); a row without one falls back to when it was posted
