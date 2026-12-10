@@ -311,10 +311,18 @@ async function refresh() {
   applied = s; me = d.me; group = d.group; members = d.members; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || []; sync();
 }
 const kick = () => { clearTimeout(rt); rt = setTimeout(refresh, 260) };
+// one socket at a time: an "online" event or a retry timer landing while a ticket is in flight used to open a
+// second one, and every event then toasted twice
+let wsBusy = false;
 async function connect() {
-  if (ws || !token) return;
+  if (ws || wsBusy || !token) return;
+  wsBusy = true;
   let t = "";
-  try { t = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { online = false; syncHead(); return setTimeout(connect, backoff()) }
+  const who = token;
+  try { t = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { wsBusy = false; online = false; syncHead(); return setTimeout(connect, backoff()) }
+  wsBusy = false;
+  if (ws) return;
+  if (token !== who) return connect();   // signed out, or in as someone else, while the ticket was coming: that ticket is theirs
   ws = new WebSocket(WSB + "/ws/g?t=" + encodeURIComponent(t));
   ws.onopen = () => { wsTries = 0; online = true; syncHead() };
   ws.onmessage = e => { let ev; try { ev = JSON.parse(e.data) } catch (_) { return } kick(); notify(ev) };
@@ -897,8 +905,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v114";
-const GLASS_V = "?v=pl-v114";
+const GLASS_CSS = "glass.css?v=pl-v117";
+const GLASS_V = "?v=pl-v117";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1196,7 +1204,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v114"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v117"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
