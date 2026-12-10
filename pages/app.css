@@ -219,7 +219,7 @@ a.big{color:var(--on)}a.big.green{color:#fff}
 .drop .ib svg{width:18px;height:18px}
 .drop .fnrow{display:flex;align-items:center;gap:6px;min-width:0}
 .drop .fnrow .fn{min-width:0}
-.drop .pen{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;color:var(--muted);flex:none;background:var(--chip)}
+.drop .pen{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;color:var(--muted);flex:none;background:var(--chip)}
 .drop .pen svg{width:14px;height:14px}
 .drop .pen:active{background:var(--line)}
 .drop:active{background:var(--chip)}

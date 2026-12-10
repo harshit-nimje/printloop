@@ -5,7 +5,7 @@ import { createJob, editJob } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "5.18.2";
+const VER = "5.19.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -575,7 +575,9 @@ export default {
       // hides other people's finished jobs — a leaderboard built from it would be wrong.
       if (p === "/api/leaderboard") {
         const since = now - 30 * 864e5;
-        const js = (await env.DB.prepare("SELECT owner,runner,pages,copies,wants,pays,status FROM jobs WHERE gid=? AND created>?").bind(gid, since).all()).results;
+        // a private print is left out here too: the leaderboard is the class's view, and vis=self promises the class
+        // never learns the print exists — not the file, not the amount, not even the count
+        const js = (await env.DB.prepare("SELECT owner,runner,pages,copies,wants,pays,status FROM jobs WHERE gid=? AND created>? AND COALESCE(vis,'')<>'self'").bind(gid, since).all()).results;
         const ms = (await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all()).results;
         const st = new Map(ms.map(m => [m.id, { id: m.id, name: m.name || "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }]));
         const get = id => { if (!st.has(id)) st.set(id, { id, name: "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }); return st.get(id) };

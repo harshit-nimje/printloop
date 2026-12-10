@@ -59,7 +59,8 @@ export async function editJob(env, me, o) {
   if (o.buf) await env.FILES.put("f:" + j.id, o.buf, { expirationTtl: o.ttl, metadata: { type: o.type } });
   await env.DB.prepare("UPDATE jobs SET file=?,pages=?,colour=?,two=?,copies=?,note=?,due=?,hasfile=?,edited=? WHERE id=? AND status='open'")
     .bind(o.name || j.file, pages, colour ? 1 : 0, two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.due, o.buf ? 1 : j.hasfile, o.now, j.id).run();
-  if (o.ping) await o.ping(o.gid, { k: "edit", id: j.id, owner: j.owner, actor: me.id, file: o.name || j.file, b: j.batch || null });
+  // a private print rings nobody, on an edit exactly as on a post: that is the whole promise of vis=self
+  if (o.ping && j.vis !== "self") await o.ping(o.gid, { k: "edit", id: j.id, owner: j.owner, actor: me.id, file: o.name || j.file, b: j.batch || null });
   return { id: j.id, cost };
 }
 

@@ -48,6 +48,7 @@ async function diagSheet() {
   const link = document.querySelector('link[rel="manifest"]')?.href || "";
   add("Manifest", link ? link.replace(location.origin, "") : "(no <link rel=manifest>)");
   try {
+    if (!link) throw new Error("no manifest link");
     const r = await fetch(link, { cache: "no-store" });
     add("Fetch", r.status);
     add("Content-type", r.headers.get("content-type") || "(none)");
@@ -723,7 +724,7 @@ function addSheet() {
     h("h2", null, d.editId ? "Edit print" : "Add print"),
     // three targets, no label semantics to argue with: the eye previews, the pencil renames, everything else
     // is "change the file" and opens the picker
-    h("div", { class: "drop", "data-act": "pick", role: "button", tabindex: "0", "aria-label": d.file ? "Change file" : "Choose a file" },
+    h("div", { class: "drop", "data-act": "pick", tabindex: "0", "aria-label": d.file ? "Change file" : "Choose a file" },
       d.file ? fileIco(d.file) : h("div", { class: "ico" }, "+"),
       h("div", { class: "grow" },
         h("div", { class: "fnrow" },
@@ -826,8 +827,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v106";
-const GLASS_V = "?v=pl-v106";
+const GLASS_CSS = "glass.css?v=pl-v107";
+const GLASS_V = "?v=pl-v107";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1091,7 +1092,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v106"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v107"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
