@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.20.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.20.1-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-146%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,15 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.20.1
+
+**The chat opens at its bottom.** Opening PrintLoop showed the top of the feed. It now scrolls to its bottom
+on open and stays pinned while data, the dock and the fonts settle: a `ResizeObserver` on `#feed` re-pins after
+every `syncFeed()`, and the pin is applied again when Chat comes back from another tab. It lets go the first
+time the person scrolls — touch, wheel or keys.
+
+**Version.** 5.20.1 everywhere, cache key `pl-v109`.
 
 ## What's new in 5.20.0
 
@@ -65,7 +74,7 @@ target and is 32px now.
 **A share nobody opened sat in the cache for ever.** Entries carry a timestamp and are pruned on activation
 after a day.
 
-**Version.** 5.19.0 everywhere, cache key `pl-v108`.
+**Version.** 5.19.0 everywhere, cache key `pl-v107`.
 
 ## What's new in 5.18.2
 
