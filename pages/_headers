@@ -19,3 +19,8 @@
   Permissions-Policy: camera=(self), microphone=(), geolocation=()
   Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://printloop-api.harshitnimje08.workers.dev wss://printloop-api.harshitnimje08.workers.dev https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com; frame-src blob: https://accounts.google.com https://content.googleapis.com https://docs.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'
 */
+
+# A share target lives in the manifest, and a manifest served as text/plain is not read at all. This is the one
+# header that decides whether Chrome can see the share target, so it is set here rather than guessed.
+/manifest.webmanifest
+  Content-Type: application/manifest+json

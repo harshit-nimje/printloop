@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.18.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.18.1-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-144%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,20 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.18.1
+
+**A share target is invisible when it is wrong**, which is the worst kind of bug: Chrome lists nothing and
+says nothing. Open the app with `?diag` and it reports what this phone can actually see — the manifest URL and
+the status it was fetched with, its content-type, whether `share_target` is in it, its method and action and
+how many file types it accepts, whether the page is running as the installed app, and whether the service
+worker controls it. Nothing there is secret, and a screenshot of it settles the question.
+
+**The manifest is served as a manifest.** `pages/_headers` sets `Content-Type: application/manifest+json` on
+`/manifest.webmanifest`. A manifest served as `text/plain` is not read at all, and the share target lives in
+it — so this is one header that decides the whole feature rather than something to leave to the host's guess.
+
+**Version.** 5.18.1 everywhere, cache key `pl-v105`.
 
 ## What's new in 5.18.0
 

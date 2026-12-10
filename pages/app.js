@@ -40,6 +40,38 @@ async function api(p, o = {}) {
 }
 const run = async (f, msg, silent) => { try { return await f() } catch (e) { if (!silent) toast(msg || e.message); return null } };
 
+/* ---------- share diagnostics ----------
+   A share target is invisible when it is wrong: Chrome lists nothing and says nothing. ?diag reports what this
+   phone can actually see, so the next report is a fact instead of a guess. Nothing here is secret. */
+async function diagSheet() {
+  const rows = [], add = (k, v) => rows.push(h("div", { class: "mrow" }, h("span", null, k), h("b", null, String(v))));
+  const link = document.querySelector('link[rel="manifest"]')?.href || "";
+  add("Manifest", link ? link.replace(location.origin, "") : "(no <link rel=manifest>)");
+  try {
+    const r = await fetch(link, { cache: "no-store" });
+    add("Fetch", r.status);
+    add("Content-type", r.headers.get("content-type") || "(none)");
+    const m = await r.json().catch(() => null);
+    const st = m && m.share_target;
+    add("share_target", st ? "present" : "MISSING");
+    if (st) {
+      add("method", st.method || "GET");
+      add("action", st.action || "(none)");
+      add("enctype", st.enctype || "(none)");
+      add("accept", ((st.params && st.params.files && st.params.files[0] && st.params.files[0].accept) || []).length + " types");
+    }
+    add("App name", (m && m.name) || "?");
+  } catch (_) { add("Manifest", "fetch failed") }
+  add("Installed", matchMedia("(display-mode: standalone)").matches ? "yes (app)" : "no (browser tab)");
+  add("SW control", navigator.serviceWorker?.controller ? "yes" : "no");
+  add("Chrome", (navigator.userAgent.match(/Chrome\/[\d.]+/) || ["?"])[0]);
+  open([
+    h("h2", null, "Share diagnostics"),
+    h("div", { class: "sub" }, "What this phone can see. If the share sheet has no PrintLoop, screenshot this."),
+    h("div", { class: "msec", style: "margin-top:12px" }, h("div", { class: "mlist" }, ...rows)),
+  ]);
+}
+
 /* ---------- what is waiting on you ----------
    A print that is printed and unpaid, or money to collect, is a thing the other person is waiting on and this
    one has forgotten. Said once per entry into the chat, not per render: a nudge that repeats is a nudge that
@@ -159,6 +191,7 @@ async function boot() {
   // in the fragment too, so a scanned link is end to end — a fragment is never sent to the server.
   const sm = /^#share=(\d{6})(?:&k=([\w-]+))?$/.exec(location.hash);
   if (sm) { sharePrefill = sm[1]; sharePrefillKey = sm[2] || ""; try { history.replaceState(null, "", location.pathname + location.search) } catch (_) { } setPage("share") }
+  if (/[?&]diag\b/.test(location.search)) diagSheet();   // ?diag: what this phone can see about the share target
   if (await takeShared()) return true;              // a file shared from another app opens the sheet with it
   if (window.__demo) toast("Demo mode \u00b7 fake data, resets on reload"); return true;
 }
@@ -783,8 +816,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v104";
-const GLASS_V = "?v=pl-v104";
+const GLASS_CSS = "glass.css?v=pl-v105";
+const GLASS_V = "?v=pl-v105";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1048,7 +1081,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v104"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v105"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
