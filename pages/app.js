@@ -836,8 +836,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v109";
-const GLASS_V = "?v=pl-v109";
+const GLASS_CSS = "glass.css?v=pl-v110";
+const GLASS_V = "?v=pl-v110";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1080,7 +1080,41 @@ const todoHost = () => {
 };
 const showCart = () => { cartEl.classList.add("on"); pushLayer("cart", () => cartEl.classList.remove("on")) };
 const hideCart = () => { if (!popLayer("cart")) cartEl.classList.remove("on") };
-const markNav = p => document.querySelectorAll(".nb").forEach(b => b.dataset.p === p ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+const navSlot = i => { const ind = $(".ind"); return `${i * ind.offsetWidth}px` };
+const markNav = p => {
+  const nbs = [...document.querySelectorAll(".nb")];
+  nbs.forEach(b => b.dataset.p === p ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+  const i = nbs.findIndex(b => b.dataset.p === p);
+  if (i >= 0) $(".navpill").style.setProperty("--x", navSlot(i));   // a non-tab page (profile) leaves the lens where it was, hidden by CSS
+};
+// Touch the tab bar: the lens swells and follows the finger across every tab; lifting drops it on the tab under it.
+(() => {
+  const bar = $(".navpill"), ind = $(".ind"), nbs = [...bar.querySelectorAll(".nb")];
+  let id = null, hot = -1, ate = false;
+  const at = e => {
+    const w = ind.offsetWidth, x = Math.max(0, Math.min(4 * w, e.clientX - bar.getBoundingClientRect().left - ind.offsetLeft - w / 2));
+    bar.style.setProperty("--x", x + "px");
+    const i = Math.round(x / w);
+    if (i !== hot) { nbs[hot]?.classList.remove("hot"); nbs[i].classList.add("hot"); hot = i }
+  };
+  const end = go => {
+    if (id === null) return; id = null;
+    const i = hot; nbs[hot]?.classList.remove("hot"); hot = -1; bar.classList.remove("drag");
+    const p = nbs[i]?.dataset.p;
+    if (go && p && p !== curPage) setPage(p); else markNav(curPage);   // setPage marks the nav itself; same tab or cancel snaps back
+    if (go) ate = true;
+  };
+  bar.addEventListener("pointerdown", e => {
+    if (e.button || id !== null) return;
+    id = e.pointerId; try { bar.setPointerCapture(id) } catch (_) { }
+    bar.classList.add("drag"); at(e);
+  });
+  bar.addEventListener("pointermove", e => { if (e.pointerId === id) at(e) });
+  bar.addEventListener("pointerup", e => { if (e.pointerId === id) end(true) });
+  bar.addEventListener("pointercancel", e => { if (e.pointerId === id) end(false) });
+  // the release already navigated: swallow the click that follows it (keyboard clicks have no pointer and still go through)
+  bar.addEventListener("click", e => { if (ate) { ate = false; e.stopPropagation() } }, true);
+})();
 async function setPage(p) {
   selOff();                       // a selection belongs to the feed it was made in
   const app = $("#app");
@@ -1101,7 +1135,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v109"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v110"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;

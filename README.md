@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.20.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.21.0-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-146%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,19 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.21.0
+
+**The dock is a place you drag through, not five buttons you hit.** Touching the tab bar swells the selection
+lens (about 1.3x, clear glass, stronger rim and shadow), and it follows the finger across all five tabs with
+the tab under it highlighted. Lifting navigates there; releasing on the current tab, or cancelling, snaps back.
+A plain tap still works.
+
+The lens now moves with `translate`/`scale` driven by `--x`, set in `markNav()` and by the drag, which replaces
+the per-page transform rules. Refraction shows only with Liquid Glass on; without it the lens is a
+blur-and-brightness glass.
+
+**Version.** 5.21.0 everywhere, cache key `pl-v110`.
 
 ## What's new in 5.20.1
 
@@ -215,7 +228,7 @@ joined counted in, so editing is not a way to walk a print past what a runner ma
 the same lazy ensure the `seen` table uses — and `migrate-v5.14.sql` exists for anyone who prefers to run it
 by hand.
 
-**Version.** 5.14.0 everywhere, cache key `pl-v100`.
+**Version.** 5.14.0 everywhere, cache key `pl-v101`.
 
 ## What's new in 5.13.1
 

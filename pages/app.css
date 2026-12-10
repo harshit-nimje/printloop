@@ -316,13 +316,20 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 :root{--navh:calc(80px + env(safe-area-inset-bottom,0px))}
 .nav{margin-top:auto;display:flex;justify-content:center;align-items:flex-start;height:var(--navh);padding:8px 16px 0;flex:none;background:var(--bg)}
 .navpill{position:relative;display:grid;grid-template-columns:repeat(5,64px);padding:4px;height:60px;border-radius:99px;background:var(--surface);border:1px solid var(--line);box-shadow:0 8px 24px rgba(20,23,28,.08),0 1px 2px rgba(20,23,28,.06)}
-.ind{position:absolute;top:4px;left:4px;width:64px;height:calc(100% - 8px);border-radius:99px;background:color-mix(in srgb,var(--accent) 14%,transparent);transition:transform .5s cubic-bezier(.34,1.45,.5,1)}
-#app[data-page=shop] .ind{transform:translateX(100%)}
-#app[data-page=tools] .ind{transform:translateX(200%)}
-#app[data-page=share] .ind{transform:translateX(300%)}
-#app[data-page=todo] .ind{transform:translateX(400%)}
+/* the lens: --x is its left offset in px, set by markNav() and by the drag in app.js. `translate` and `scale` are separate
+   properties so the slide and the grow animate on their own curves. */
+.ind{position:absolute;top:4px;left:4px;width:64px;height:calc(100% - 8px);border-radius:99px;background:color-mix(in srgb,var(--accent) 14%,transparent);translate:var(--x,0px) 0;transform-origin:50% 50%;transition:translate .5s cubic-bezier(.34,1.45,.5,1),scale .4s cubic-bezier(.34,1.5,.5,1),opacity .25s,box-shadow .3s}
+/* finger down: the lens swells past the bar, turns to clear glass and follows the finger across every tab */
+.navpill{touch-action:none;-webkit-user-select:none;user-select:none}
+.navpill.drag .ind{scale:1.32 1.42;translate:var(--x,0px) 0;transition:translate .09s linear,scale .35s cubic-bezier(.34,1.5,.5,1),box-shadow .3s;
+  background:rgba(255,255,255,.2);-webkit-backdrop-filter:blur(2px) saturate(1.9) brightness(1.14);backdrop-filter:blur(2px) saturate(1.9) brightness(1.14);
+  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.75),inset 0 -1.5px 0 rgba(255,255,255,.3),inset 0 0 0 1px rgba(255,255,255,.45),0 10px 26px -6px rgba(20,23,28,.4)}
+.navpill.drag .nb{color:var(--muted)}
+.navpill.drag .nb.hot{color:var(--accent)}
+.navpill.drag .nb.hot svg{transform:translateY(-1px) scale(1.2)}
 /* a page that is not a dock tab has no tab to mark */
 #app[data-page=profile] .ind{opacity:0}
+#app[data-page=profile] .navpill.drag .ind{opacity:1}
 .nb{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border-radius:99px;color:var(--muted);font-size:10.5px;font-weight:600;letter-spacing:.01em;transition:color .2s}
 .nb svg{display:block;transition:transform .45s cubic-bezier(.34,1.8,.5,1)}
 .nb .f{fill:currentColor;fill-opacity:0;transition:fill-opacity .25s}
