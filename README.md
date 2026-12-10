@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.13.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.13.1-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-133%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,22 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.13.1
+
+**The card menu reads in the order a person does.** It opened with the filename as a 20px heading, so a
+generated name like `file_000000000095ec82108a6828c0180e1b38.png` was the loudest thing on the screen. It is a
+16px two-line clamp beside the same file tile the card uses now, with the owner and status under it.
+
+**Two lists instead of one table.** *The print* (pages × copies = sides, ink and its rate, sides, who joined,
+due, who can see it) and *Money* (the xerox bill or the settled total, and what you owe) are separate blocks
+with a small caps label each. Rows are a hairline apart on one surface, not banded strips.
+
+**One button rhythm.** Views is a row you can tap, in the same list language as the rest, instead of a pill
+floating between the table and the buttons. The actions are a column: *Open file* and *Select* as a two-up,
+*Save to this device* under them at the same height and radius.
+
+**Version.** 5.13.1 everywhere, cache key `pl-v99`.
 
 ## What's new in 5.13.0
 
