@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.16.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-141%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.17.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-142%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,29 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.17.0
+
+**Send again.** Once the shop PC is paired the run bar's left half becomes the transfer's status and the right
+half sends it again — from nothing. The live socket closes, the claimed code and the file list go, the run is
+re-read (a print taken since the last send has to be in the next one) and the pairing starts over. Pay for
+Xerox moves to its own row while a transfer is live, so it never disappears.
+
+**A week is the line for a print nobody is acting on.** The feed already folded paid prints and prints 12h
+past due; anything still open after a week now folds into **Archive**, whoever owns it, instead of pushing a
+live print down the screen.
+
+**A nudge on entering the chat.** A print that is printed and unpaid, or money to collect, is a thing someone
+else is waiting on and this person has forgotten. Entering the chat says it once — `Rs 21 to pay for 2 prints ·
+Rs 30 to collect` — and says nothing when there is nothing. Once per entry, not per render: a nudge that
+repeats is a nudge that gets ignored.
+
+**The sheet, tightened.** The eye sits at the far right of the file box and is the only part of it that
+previews; everywhere else is still the label, so a tap opens the picker to change the file. The explanatory
+line under *Only me* is gone. And the card menu's file tile is a 38px square now — it is a label that says
+what kind of file this is, and the name gets the width.
+
+**Version.** 5.17.0 everywhere, cache key `pl-v103`.
 
 ## What's new in 5.16.0
 
