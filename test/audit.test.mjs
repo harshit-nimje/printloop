@@ -2,7 +2,7 @@
 // that no longer writes a row per request, and the caps a To-Do automation now inherits.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { hasSqlite, makeEnv, req, json, PDF } from "./harness.mjs";
 
 const skip = hasSqlite ? false : "run `npm i -D better-sqlite3` to test the backend";
@@ -131,6 +131,14 @@ test("every module the page imports is in the app shell", () => {
   const imports = [...read("pages/app.js").matchAll(/from "\.\/([^"]+)"/g)].map(m => m[1]);
   assert.ok(imports.length >= 3, "the import scan found nothing, so it proves nothing");
   assert.deepEqual(imports.filter(f => !shell.includes(f)), [], "imported but not in the app shell");
+  // A static import is only half of it. share.js and jsqr.js were loaded on demand and were missing from the
+  // shell for four releases: the Share page and the QR scanner simply did not work offline.
+  const lazy = new Set();
+  for (const f of readdirSync(new URL("../pages", import.meta.url)).filter(n => n.endsWith(".js"))) {
+    for (const m of read("pages/" + f).matchAll(/import\(\s*"\.\/([a-z0-9._-]+\.js)/g)) lazy.add(m[1]);
+  }
+  assert.ok(lazy.size >= 4, "the on-demand import scan found almost nothing, so it proves nothing");
+  assert.deepEqual([...lazy].filter(f => !shell.includes(f)), [], "loaded on demand but not in the app shell");
 });
 
 test("the card menu: long press opens it, and the seen line left the card", () => {
@@ -167,7 +175,9 @@ test("the file box has three targets, and the icon cannot be stretched", () => {
   assert.match(css, /\.mhead>\.grow\{flex:1/, "the text side is not the grow column");
   // eye previews, pencil renames, everything else picks a file — and the box is not a label any more, so no
   // click can be claimed by two of them
-  assert.match(app, /h\("div", \{ class: "drop", "data-act": "pick", role: "button"/, "the box is not an explicit pick target");
+  assert.match(app, /h\("div", \{ class: "drop", "data-act": "pick", tabindex: "0"/, "the box is not an explicit pick target");
+  // and it must not claim role=button: two real buttons live inside it, which that role cannot contain
+  assert.ok(!/class: "drop"[^}]*role: "button"/.test(app), "the file box wraps buttons in role=button");
   assert.ok(!/h\("label", \{ class: "drop"/.test(app), "the file box is still a label");
   assert.match(app, /if \(a === "pick"\) return \$\("#fi"\)\?\.click\(\)/, "pick does not open the file input");
 });

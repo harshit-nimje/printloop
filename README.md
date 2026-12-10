@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.18.2-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-144%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.19.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-145%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,34 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.19.0
+
+An audit pass over the whole repo. Six defects, one of them a privacy leak.
+
+**Two modules were missing from the app shell.** `share.js` and `jsqr.js` are loaded on demand, and the guard
+only checked *static* imports — so the Share page and the QR scanner have not worked offline for four
+releases. Both are in `S` now, and the test scans on-demand imports across every page module too.
+
+**Editing a private print rang the whole class.** `editJob` pinged the group on every edit; `vis='self'` skips
+that on a post but not on an edit, so correcting a private print sent a notification with its file name. It
+skips it now, on both.
+
+**The leaderboard counted private prints.** "Nobody else sees it" was true of the file and the feed but not of
+the tally. The query leaves them out now: not the file, not the amount, not the count.
+
+**One bad file in the precache emptied the whole shell.** `cache.addAll()` rejects as a unit, and the rejection
+was swallowed — so a single 404 left *nothing* cached and the app blank offline. Each file is added on its own
+now, and a missing one costs that file and nothing else.
+
+**The file box claimed `role="button"` around two real buttons**, which that role cannot contain. The role is
+gone; it keeps `tabindex` and its label, and Enter and Space still work. The rename pencil was a 26px tap
+target and is 32px now.
+
+**A share nobody opened sat in the cache for ever.** Entries carry a timestamp and are pruned on activation
+after a day.
+
+**Version.** 5.19.0 everywhere, cache key `pl-v107`.
 
 ## What's new in 5.18.2
 

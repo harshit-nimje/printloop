@@ -1173,3 +1173,16 @@ test("the preflight allows every method the app actually uses", { skip }, async 
   for (const m of ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) assert.ok(allow.includes(m), `${m} is missing from the preflight`);
   assert.match(r.headers.get("access-control-allow-headers") || "", /authorization/i);
 });
+
+test("a private print is not counted in the leaderboard either", { skip }, async () => {
+  // vis=self promises the class never learns the print exists. A count is still a leak, so the leaderboard
+  // leaves it out — that is the difference between "hidden" and "hidden except the tally".
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  await postJob(api, a, { name: "public.pdf", pages: 4 });
+  await postJob(api, a, { name: "private.pdf", pages: 4, vis: "self" });
+  const lb = await json(await req(api, api.ctx, "/api/leaderboard", { token: a }));
+  const me = lb.rows.find(r => r.name === "Aarav");
+  assert.equal(me.sent, 1, "only the public print is counted");
+  assert.equal(me.sentPages, 4);
+});
