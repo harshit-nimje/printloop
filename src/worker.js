@@ -1,11 +1,11 @@
 // PrintLoop API v5.0: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
 import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP, STUN } from "../pages/core.js";
 import { handleTodo, runDueRules, runDueReminders } from "./todo.js";
-import { createJob } from "./jobs.js";
+import { createJob, editJob } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "5.13.1";
+const VER = "5.14.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -69,7 +69,7 @@ const cost = j => costOf(row(j));
 // `_done` is when the last payer paid. It travels inside the pays JSON so an existing
 // database needs no schema change; it is stripped before anything leaves the server.
 const paysOf = r => { try { const p = JSON.parse(r.pays || "{}"), d = +p._done || null; delete p._done; return [p, d] } catch { return [{}, null] } };
-const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, upi: r.status === "printed" && r.runner !== me && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
+const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, edited: r.edited || null, upi: r.status === "printed" && r.runner !== me && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
 /* ---- code email: try each free sender in turn, so one provider's daily cap (Brevo 300, Gmail ~500, Mailjet 200) isn't the app's.
    A sender without its secrets is skipped. ---- */
 const SENDERS = [
@@ -100,6 +100,12 @@ const batchOf = v => BATCHES.includes(+v) ? +v : null;
 const sees = (j, me) => !j.batch || j.batch === me.batch || j.owner === me.id || j.runner === me.id;
 const SEES = "(j.batch IS NULL OR j.batch=? OR j.owner=? OR j.runner=?)";
 // who has had a print on their screen: one row per classmate per print. The table makes itself, so nobody runs a migration.
+// `edited` arrived after the table shipped. Same lazy ensure as the seen table: a deploy must not need a manual
+// migration step on a database that already has rows, and a second run has to be harmless.
+let editedTbl = null;
+const editedCol = env => editedTbl ??= env.DB.prepare("ALTER TABLE jobs ADD COLUMN edited INTEGER").run()
+  .catch(e => { editedTbl = null; if (!/duplicate column/i.test(String(e && e.message || ""))) throw e })
+  .then(() => true);
 let seenTbl = null;
 const seenDB = env => seenTbl ??= env.DB.prepare("CREATE TABLE IF NOT EXISTS seen(jid TEXT NOT NULL, uid TEXT NOT NULL, ts INTEGER, PRIMARY KEY(jid, uid))").run().catch(e => { seenTbl = null; throw e });
 const admins = env => String(env.ADMINS || "").toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
@@ -612,6 +618,28 @@ export default {
         if (made.error) return J({ error: made.error }, made.status);
         await attachRun(env, gid, id, m, now, batch);
         return J({ id });
+      }
+      // edit a print: metadata, or a new file, inside the first ten minutes and only while nobody has it
+      const ed = p.match(/^\/api\/jobs\/(\w+)$/);
+      if (ed && req.method === "PATCH") {
+        if (await limit("ed:" + me.id, 20, 3600000)) return J({ error: "Slow down a little." }, 429);
+        const multipart = /multipart\/form-data/i.test(req.headers.get("content-type") || "");
+        const f = multipart ? await req.formData() : null;
+        const meta = f ? JSON.parse(f.get("meta") || "{}") : await req.json().catch(() => ({}));
+        const file = f ? f.get("file") : null;
+        let buf = null, type = null, name = String(meta.file || "").slice(0, 120);
+        if (file && typeof file !== "string") {
+          if (file.size > MAXFILE) return J({ error: "Pick a file under 20 MB" }, 400);
+          if (!file.size) return J({ error: "That file is empty" }, 400);
+          buf = await file.arrayBuffer(); name = String(meta.file || file.name).slice(0, 120);
+          type = looks(buf, name);
+          if (!type) return J({ error: "That file type isn't supported. Use a PDF, Office file, text file or image." }, 415);
+        }
+        const due = now + Math.min(72, Math.max(1, +meta.dueH || 4)) * 36e5;
+        await editedCol(env);
+        const r = await editJob(env, me, { id: ed[1], gid, pages: meta.pages, copies: meta.copies, colour: meta.colour, two: meta.two, note: meta.note, name, due, buf, type, ttl: ttl(due, now), now, ping });
+        if (r.error) return J({ error: r.error }, r.status);
+        return J({ id: r.id, cost: r.cost });
       }
       if (p === "/api/drops" && req.method === "POST") {
         if (await limit("drops:" + me.id, 30, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
