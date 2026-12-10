@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-6.0.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.1.0-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-155%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,30 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 6.1.0
+
+**Onboarding is a story, then a hand on the shoulder.** It was eight screens of mock-ups teaching a product that did
+not look like the product. Two halves now:
+
+- **The story, before sign-in — three screens.** *One xerox. Thirty of you* (the queue and the group chat that never
+  answers, drawn as the chat it is), *So we pooled it* (post → carried → paid, straight to the person; PrintLoop never
+  touches the money), *Your turn* (the real sign-in button).
+- **The guided hand, after sign-in — five callouts on the real app.** The feed, Add a print, Run, Shop and your avatar,
+  each spotlighted where it actually sits. The scrim is `pointer-events:none`, so the app stays tappable while it
+  explains; a step whose anchor is missing is skipped, so a re-skin cannot strand anyone. It runs once after the first
+  boot, and Profile → The tour → **Replay** brings it back.
+
+The copy is what the buttons do — including the shop PC: *its PC shows a six-digit code, your phone types it or scans
+the QR*.
+
+**And the audit fixes main was missing.** #88 landed on pl-v117 and never merged; all of it is in: an edit can no
+longer price a PDF below the pages it holds, live socket events for an Only-me print reach only its owner and runner,
+one live socket at a time, a push device that cannot seal counts as a failure, the boot screen stops hard-coding the
+body colour (the Material tint and AMOLED black now reach the page), the run pin's shadow is no longer clipped flat,
+and the glass Add-a-print pill keeps the accent at 84% instead of a washed-out 56%.
+
+**Version.** 6.1.0 everywhere, cache key `pl-v125`.
 
 ## What's new in 6.0.1
 
