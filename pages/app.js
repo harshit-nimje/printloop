@@ -276,7 +276,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v123");
+    const m = await import("./onboarding.js?v=pl-v124");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -464,7 +464,7 @@ function chipsV(j) {
     leaseChip(j),
     j.vis === "self" ? h("span", { class: "chip acc" }, "Only you") : j.batch ? h("span", { class: "chip acc" }, "Batch " + j.batch) : null,
     j.run && runs.some(x => x.id === j.run) ? h("span", { class: "chip" }, "In " + nm((runs.find(x => x.id === j.run) || {}).runner) + "\u2019s run") : null,
-    h("span", { class: "spec" }, `${j.colour ? "Colour" : "B&W"} \u00b7 ${j.two ? "2-sided" : "1-sided"} \u00b7 ${pl(T(j), "copy")}`));
+    h("span", { class: "spec" }, `${j.colour ? "Colour" : "B&W"} \u00b7 ${j.two ? "2-sided" : "1-sided"}${j.size === "A3" ? " \u00b7 A3" : ""} \u00b7 ${pl(T(j), "copy")}`));
 }
 // Who has had your print on screen. This used to be a line on every card; it is a row in the long-press menu
 // now, so a card stays one glance and the count still comes from /api/state.
@@ -808,6 +808,20 @@ const sdragEnd = () => {
 sh.addEventListener("pointerup", sdragEnd); sh.addEventListener("pointercancel", sdragEnd);
 swipeDown(sh, close);
 
+/* Paper size — a two-item dropdown for now (A4 is the default, A3 is the one addition). It hangs off the page
+   count in the file row instead of taking a row of its own: the add sheet is already the tallest thing in the
+   app, and the size is a property of the file, not a decision on its own. The menu is the app's own, drawn
+   over the sheet (a native <select> would hand the list to the OS and break the look). */
+function paperV(d) {
+  const cur = d.size === "A3" ? "A3" : "A4";
+  return h("span", { class: "papers" },
+    h("button", { class: "paper", type: "button", "data-act": "paper", "aria-haspopup": "listbox",
+      "aria-expanded": String(!!d.paperOpen), "aria-label": "Paper size, " + cur }, cur + " \u25be"),
+    d.paperOpen ? h("div", { class: "papermenu", role: "listbox", "aria-label": "Paper size" },
+      ...[["A4", "A4 \u00b7 usual"], ["A3", "A3 \u00b7 double the paper"]].map(([v, l]) =>
+        h("button", { class: "paperopt" + (v === cur ? " on" : ""), type: "button", role: "option",
+          "aria-selected": String(v === cur), "data-act": "paperset", "data-v": v }, l))) : null);
+}
 function addSheet() {
   const d = draft;
   if (!d) return;
@@ -822,7 +836,7 @@ function addSheet() {
         h("div", { class: "fnrow" },
           h("div", { class: "fn" }, d.file || "Choose file"),
           d.file ? h("button", { class: "pen", "data-act": "rename", "aria-label": "Rename " + d.file, title: "Rename" }, PENCIL) : null),
-        h("div", { class: "sub" }, !d.file ? `PDF, Word, Excel, slides or image \u00b7 up to ${Math.round(L.maxFile / 1048576)} MB` : d.counting ? "Reading pages\u2026" : d.pages === 1 ? "1 page" : d.pages + " pages")),
+        h("div", { class: "sub" }, !d.file ? `PDF, Word, Excel, slides or image \u00b7 up to ${Math.round(L.maxFile / 1048576)} MB` : d.counting ? "Reading pages\u2026" : [d.pages === 1 ? "1 page" : d.pages + " pages", d.file ? paperV(d) : null])),
       // the eye sits at the far right and is the only part of this box that previews: everywhere else is the
       // label, so a tap still opens the picker to change the file
       d.fileObj ? h("button", { class: "ib", "data-act": "pvdraft", "aria-label": "Preview " + d.file, title: "Preview" }, EYE) : null),
@@ -919,8 +933,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v123";
-const GLASS_V = "?v=pl-v123";
+const GLASS_CSS = "glass.css?v=pl-v124";
+const GLASS_V = "?v=pl-v124";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1079,7 +1093,7 @@ async function takeShared() {
   } catch (_) { return false }
 }
 async function startDraft(f) {
-  draft = { file: f.name, fileObj: f, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: /pdf$/i.test(f.name), run: draft?.run || "" };
+  draft = { file: f.name, fileObj: f, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", size: null, busy: false, counting: /pdf$/i.test(f.name), run: draft?.run || "" };
   addSheet();
   const d = draft, n = await countPages(f);
   if (draft === d) { d.pages = n; d.counting = false; if (sh.open) addSheet() }
@@ -1301,7 +1315,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v123"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v124"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -1719,7 +1733,7 @@ document.addEventListener("click", async e => {
     const j = jobs.find(x => x.id === id); if (!j) return;
     // the sheet's due chips are 1/4/24 hours, so the print's own deadline maps back to the nearest of them
     const hrs = Math.max(1, Math.round((j.due - Date.now()) / 36e5));
-    draft = { editId: id, file: j.file, fileObj: null, pages: j.pages, due: hrs <= 2 ? 1 : hrs <= 12 ? 4 : 24, colour: !!j.colour, two: !!j.two, copies: j.copies, note: j.note || "", busy: false, counting: false, run: "", batch: j.batch ?? null, vis: j.vis ?? null };
+    draft = { editId: id, file: j.file, fileObj: null, pages: j.pages, due: hrs <= 2 ? 1 : hrs <= 12 ? 4 : 24, colour: !!j.colour, two: !!j.two, size: j.size || null, copies: j.copies, note: j.note || "", busy: false, counting: false, run: "", batch: j.batch ?? null, vis: j.vis ?? null };
     close(); return addSheet();
   }
   if (a === "sel1") return selStart(id);
@@ -1893,6 +1907,8 @@ document.addEventListener("click", async e => {
     const d = await opt(() => { runs = runs.map(r => r.id === id ? { ...r, status: "done" } : r); jobs.forEach(j => { if (j.run === id) j.run = null }) }, () => api(`/api/runs/${id}/cancel`, { method: "POST" }), "Couldn’t cancel the run");
     return d ? toast("Run cancelled \u00b7 prints stay in the group") : null;
   }
+  if (a === "paper") { draft.note = $("#nt").value; draft.paperOpen = !draft.paperOpen; return addSheet() }
+  if (a === "paperset") { draft.note = $("#nt").value; draft.size = t.dataset.v === "A3" ? "A3" : null; draft.paperOpen = false; return addSheet() }
   if (a === "set") { draft.note = $("#nt").value; const v = t.dataset.v; draft[t.dataset.k] = t.dataset.k === "due" ? +v : v === "true"; return addSheet() }
   if (/^d[cp][+-]$/.test(a)) { draft.note = $("#nt").value; const k = a[1] === "c" ? "copies" : "pages"; draft[k] = clamp(draft[k] + (a[2] === "+" ? 1 : -1), 1, k === "copies" ? L.maxCopies : L.maxPages); return addSheet() }
   if (a === "send") {
@@ -1900,7 +1916,7 @@ document.addEventListener("click", async e => {
     draft.note = $("#nt").value.trim(); draft.busy = true; addSheet();
     const fd = new FormData();
     // a run and a batch are not part of an edit: the print already sits where it sits
-    fd.append("meta", JSON.stringify({ file: draft.file, pages: draft.pages, dueH: draft.due, colour: draft.colour, two: draft.two, copies: draft.copies, note: draft.note, ...(ed ? {} : { run: draft.vis === "self" ? "" : (draft.run || ""), batch: draft.vis === "self" ? "" : (draft.batch ?? ""), vis: draft.vis || "" }) }));
+    fd.append("meta", JSON.stringify({ file: draft.file, pages: draft.pages, dueH: draft.due, colour: draft.colour, two: draft.two, size: draft.size || "", copies: draft.copies, note: draft.note, ...(ed ? {} : { run: draft.vis === "self" ? "" : (draft.run || ""), batch: draft.vis === "self" ? "" : (draft.batch ?? ""), vis: draft.vis || "" }) }));
     if (draft.fileObj) fd.append("file", draft.fileObj);
     // an edit moves the card first and puts it back if the server refuses, like every other tap in the app
     const d = ed

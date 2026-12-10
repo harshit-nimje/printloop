@@ -10,13 +10,13 @@ const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toStr
 
 // returns { id, cost } or { error, status, why } — `why` is a short code the To-Do UI can translate
 export async function createJob(env, me, o) {
-  const pages = Math.max(1, o.pages | 0), copies = Math.max(1, o.copies | 0), colour = !!o.colour, two = !!o.two;
+  const pages = Math.max(1, o.pages | 0), copies = Math.max(1, o.copies | 0), colour = !!o.colour, two = !!o.two, size = o.size === "A3" ? "A3" : null;
 
   // 1. a runner may front at most Rs CAP. A print above it can never be taken, so it must never be posted:
   //    the owner would wait with no explanation and the job would be swept three days after its due time.
-  const cost = costOf({ owner: me.id, pages, copies, colour, two, wants: {} });
+  const cost = costOf({ owner: me.id, pages, copies, colour, two, size, wants: {} });
   // the price of one copy, frozen now: this is what the job bills at for the rest of its life
-  const pp = unitOf({ pages, colour, two });
+  const pp = unitOf({ pages, colour, two, size });
   if (cost > L.CAP) return { error: `That print costs Rs ${cost} and a runner can only front Rs ${L.CAP}. Fewer pages or copies.`, status: 400, why: "cap" };
 
   // 2. one person cannot flood the feed
@@ -28,8 +28,8 @@ export async function createJob(env, me, o) {
 
   const id = o.id || hex(6);
   if (o.buf) await env.FILES.put("f:" + id, o.buf, { expirationTtl: o.ttl, metadata: { type: o.type } });
-  await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created,batch,vis,pp) VALUES(?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?,?)")
-    .bind(id, o.gid, me.id, o.name, pages, o.due, colour ? 1 : 0, o.two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.buf ? 1 : 0, o.now, o.batch || null, o.vis || null, pp).run();
+  await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created,batch,vis,pp,size) VALUES(?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?,?,?)")
+    .bind(id, o.gid, me.id, o.name, pages, o.due, colour ? 1 : 0, o.two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.buf ? 1 : 0, o.now, o.batch || null, o.vis || null, pp, size).run();
   // ping() broadcasts to the group's sockets *and* sends the push; an automation used to do only the first.
   // A private print rings nobody: its whole point is that the class is not disturbed by it.
   if (o.ping && o.vis !== "self") { const ev = { k: "new", id, owner: me.id, actor: me.id }; if (o.batch) ev.b = o.batch; await o.ping(o.gid, ev) }
@@ -50,19 +50,19 @@ export async function editJob(env, me, o) {
   if (o.now - (j.created || 0) > EDIT_WINDOW) return { error: "A print can only be edited in the first 10 minutes.", status: 409, why: "window" };
 
   const pages = Math.min(500, Math.max(1, o.pages | 0)), copies = Math.min(50, Math.max(1, o.copies | 0));
-  const colour = !!o.colour, two = !!o.two;
+  const colour = !!o.colour, two = !!o.two, size = o.size === "A3" ? "A3" : null;
   // what a runner would have to front for it now, with the classmates who already joined counted in
   let wants = {};
   try { wants = JSON.parse(j.wants || "{}") || {} } catch (_) { }
-  const cost = costOf({ owner: j.owner, pages, copies, colour, two, wants });
+  const cost = costOf({ owner: j.owner, pages, copies, colour, two, size, wants });
   // an edit is a new print at today's prices, so the frozen price moves with it
-  const pp = unitOf({ pages, colour, two });
+  const pp = unitOf({ pages, colour, two, size });
   if (cost > L.CAP) return { error: `That print costs Rs ${cost} and a runner can only front Rs ${L.CAP}. Fewer pages or copies.`, status: 400, why: "cap" };
 
   // a new file replaces the old one in place: same key, so every reader (preview, the shop PC) gets the new bytes
   if (o.buf) await env.FILES.put("f:" + j.id, o.buf, { expirationTtl: o.ttl, metadata: { type: o.type } });
-  await env.DB.prepare("UPDATE jobs SET file=?,pages=?,colour=?,two=?,copies=?,note=?,due=?,hasfile=?,edited=?,pp=? WHERE id=? AND status='open'")
-    .bind(o.name || j.file, pages, colour ? 1 : 0, two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.due, o.buf ? 1 : j.hasfile, o.now, pp, j.id).run();
+  await env.DB.prepare("UPDATE jobs SET file=?,pages=?,colour=?,two=?,copies=?,note=?,due=?,hasfile=?,edited=?,pp=?,size=? WHERE id=? AND status='open'")
+    .bind(o.name || j.file, pages, colour ? 1 : 0, two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.due, o.buf ? 1 : j.hasfile, o.now, pp, size, j.id).run();
   // a private print rings nobody, on an edit exactly as on a post: that is the whole promise of vis=self
   if (o.ping && j.vis !== "self") await o.ping(o.gid, { k: "edit", id: j.id, owner: j.owner, actor: me.id, file: o.name || j.file, b: j.batch || null });
   return { id: j.id, cost };
