@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.14.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-137%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.15.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-140%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,27 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.15.0
+
+**Only me.** The Add a print sheet offers three visibilities now: the whole class, your batch, or *Only me*. A
+private print is real and priced, and nobody else ever sees it — not the feed, not a preview, not a download,
+not a seen list, and it rings no notification. The point is printing something for yourself on your own run
+without telling the class about it.
+
+**One gate, both forms.** `sees()` answers for a row in JS and `SEES` answers for a query in SQL, and both
+learned about `vis` together — a privacy rule only one of them knows is worse than none, because the feed
+would hide a print that the file route still served. `seesParams()` supplies the five placeholders, and a test
+fails if the two ever drift apart.
+
+**It cannot ride a shared run.** A runner who cannot see a print cannot carry it, so a private print takes no
+batch, joins no announced run, and is carried by its owner or not at all. Posting one with `run` set drops the
+run rather than half-attaching it.
+
+**The column adds itself.** `vis` arrived after the table shipped and the worker adds it on first use, the
+same lazy ensure as `seen` and `edited`; `migrate-v5.15.sql` exists for anyone who prefers to run it by hand.
+
+**Version.** 5.15.0 everywhere, cache key `pl-v101`.
 
 ## What's new in 5.14.0
 

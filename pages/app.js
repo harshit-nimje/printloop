@@ -309,7 +309,7 @@ function chipsV(j) {
   return h("div", { class: "chips" },
     head,
     leaseChip(j),
-    j.batch ? h("span", { class: "chip acc" }, "Batch " + j.batch) : null,
+    j.vis === "self" ? h("span", { class: "chip acc" }, "Only you") : j.batch ? h("span", { class: "chip acc" }, "Batch " + j.batch) : null,
     j.run && runs.some(x => x.id === j.run) ? h("span", { class: "chip" }, "In " + nm((runs.find(x => x.id === j.run) || {}).runner) + "\u2019s run") : null,
     h("span", { class: "spec" }, `${j.colour ? "Colour" : "B&W"} \u00b7 ${j.two ? "2-sided" : "1-sided"} \u00b7 ${pl(T(j), "copy")}`));
 }
@@ -409,7 +409,7 @@ const EDIT_WINDOW = 10 * 60000;   // mirrors src/jobs.js: a print can be correct
 const CHEV = h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.5, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M9 6l6 6-6 6" }));
 function menuSheet(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
-  const mine = j.owner === me.id, seen = seenLine(j), owes = mine ? 0 : bill(j, me.id).total;
+  const mine = j.owner === me.id, seen = j.vis === "self" ? null : seenLine(j), owes = mine ? 0 : bill(j, me.id).total;
   const settled = j.status === "paid" && j.amt != null;   // a paid row carries the total that was actually settled
   const copies = T(j), extras = copies - 1, joined = Object.keys(j.wants || {}).length;
   const joinedTxt = [extras > 0 ? `${extras} yours` : "", joined ? `${joined} classmate${joined === 1 ? "" : "s"}` : ""].filter(Boolean).join(" \u00b7 ");
@@ -435,7 +435,7 @@ function menuSheet(id) {
       row("Sides", j.two ? "Two-sided" : "One side"),
       row("Copies", joinedTxt || "none"),
       row("Due", due(j)[0]),
-      row("Visible to", j.batch ? "Batch " + j.batch : "Whole class")),
+      row("Visible to", j.vis === "self" ? "Only you" : j.batch ? "Batch " + j.batch : "Whole class")),
     sec("Money",
       row(settled ? "Paid" : "Xerox bill", "Rs " + (settled ? j.amt : billed(j))),
       owes > 0 ? row("You pay", "Rs " + owes) : null),
@@ -655,10 +655,12 @@ function addSheet() {
     h("div", { class: "lbl" }, "Copies"), stepperV(d.copies, "dc"),
     // who sees it sits with the other print choices, above the free-text note: it changes the price the
     // class pays, and a note typed after it reads like a caption for the decision above it
-    me.batch && !d.editId ? [h("div", { class: "lbl" }, "Who sees it"),
+    !d.editId ? [h("div", { class: "lbl" }, "Who sees it"),
       h("div", { class: "opts" },
-        h("button", { class: "opt" + (d.batch == null ? " on" : ""), "data-act": "vis", "data-v": "" }, "Whole class"),
-        h("button", { class: "opt" + (d.batch === me.batch ? " on" : ""), "data-act": "vis", "data-v": me.batch }, "Batch " + me.batch))] : null,
+        h("button", { class: "opt" + (!d.vis && d.batch == null ? " on" : ""), "data-act": "vis", "data-v": "" }, "Whole class"),
+        me.batch ? h("button", { class: "opt" + (!d.vis && d.batch === me.batch ? " on" : ""), "data-act": "vis", "data-v": me.batch }, "Batch " + me.batch) : null,
+        h("button", { class: "opt" + (d.vis === "self" ? " on" : ""), "data-act": "vis", "data-self": "1" }, "Only me")),
+      d.vis === "self" ? h("div", { class: "sub", style: "margin-top:-4px" }, "Nobody else sees it. Print it yourself on your own run \u2014 it rings no one.") : null] : null,
     h("div", { class: "lbl" }, "Note (optional)"),
     h("input", { type: "text", id: "nt", maxlength: "120", placeholder: "Stapled, pages 3\u20135 only\u2026", "aria-label": "Note", value: d.note }),
     // joining a run happens from the run card; announcing happens from the dock
@@ -739,8 +741,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v100";
-const GLASS_V = "?v=pl-v100";
+const GLASS_CSS = "glass.css?v=pl-v101";
+const GLASS_V = "?v=pl-v101";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -985,7 +987,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v100"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v101"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1306,7 +1308,7 @@ document.addEventListener("click", async e => {
     const j = jobs.find(x => x.id === id); if (!j) return;
     // the sheet's due chips are 1/4/24 hours, so the print's own deadline maps back to the nearest of them
     const hrs = Math.max(1, Math.round((j.due - Date.now()) / 36e5));
-    draft = { editId: id, file: j.file, fileObj: null, pages: j.pages, due: hrs <= 2 ? 1 : hrs <= 12 ? 4 : 24, colour: !!j.colour, two: !!j.two, copies: j.copies, note: j.note || "", busy: false, counting: false, run: "", batch: j.batch ?? null };
+    draft = { editId: id, file: j.file, fileObj: null, pages: j.pages, due: hrs <= 2 ? 1 : hrs <= 12 ? 4 : 24, colour: !!j.colour, two: !!j.two, copies: j.copies, note: j.note || "", busy: false, counting: false, run: "", batch: j.batch ?? null, vis: j.vis ?? null };
     close(); return addSheet();
   }
   if (a === "sel1") return selStart(id);
@@ -1383,7 +1385,7 @@ document.addEventListener("click", async e => {
     jobs = jobs.map(j => j.id === tmp ? { ...j, id: d.id, amt: d.amt } : j);
     m.clear(); sync(); askPush(); return toast(`Sent to the group \u00b7 Rs ${d.amt}`);
   }
-  if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "", batch: null }; return addSheet() }
+  if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "", batch: null, vis: null }; return addSheet() }
   if (a === "run" || a === "more") {
     if (a === "run" && myRun().length) return showRun()
     picks.clear(); return pickSheet();
@@ -1391,7 +1393,13 @@ document.addEventListener("click", async e => {
   if (a === "back") return hideRun();
   if (a === "runset") { draft.note = $("#nt").value; draft.run = t.dataset.v; return addSheet() }
   if (a === "runnew") { runMin = 30; return runNewSheet() }
-  if (a === "vis") { draft.note = $("#nt").value; draft.batch = t.dataset.v === "" ? null : +t.dataset.v; return addSheet() }
+  if (a === "vis") {
+    draft.note = $("#nt").value;
+    // "only me" is its own axis, not a batch: a private print has no batch and rides no run
+    if (t.dataset.self) { draft.vis = "self"; draft.batch = null; draft.run = "" }
+    else { draft.vis = null; draft.batch = t.dataset.v === "" ? null : +t.dataset.v }
+    return addSheet();
+  }
   if (a === "pincycle") {
     const open = openRuns(), i = open.findIndex(r => r.id === pinId);
     if (open.length < 2) return;
@@ -1444,7 +1452,7 @@ document.addEventListener("click", async e => {
   }
   if (a === "runjoin") {
     if (!runs.some(r => r.id === id)) return toast("That run is gone");
-    draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: id, batch: null };
+    draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: id, batch: null, vis: null };
     return addSheet();
   }
   if (a === "runstart") {
@@ -1470,7 +1478,7 @@ document.addEventListener("click", async e => {
     draft.note = $("#nt").value.trim(); draft.busy = true; addSheet();
     const fd = new FormData();
     // a run and a batch are not part of an edit: the print already sits where it sits
-    fd.append("meta", JSON.stringify({ file: draft.file, pages: draft.pages, dueH: draft.due, colour: draft.colour, two: draft.two, copies: draft.copies, note: draft.note, ...(ed ? {} : { run: draft.run || "", batch: draft.batch ?? "" }) }));
+    fd.append("meta", JSON.stringify({ file: draft.file, pages: draft.pages, dueH: draft.due, colour: draft.colour, two: draft.two, copies: draft.copies, note: draft.note, ...(ed ? {} : { run: draft.vis === "self" ? "" : (draft.run || ""), batch: draft.vis === "self" ? "" : (draft.batch ?? ""), vis: draft.vis || "" }) }));
     if (draft.fileObj) fd.append("file", draft.fileObj);
     // an edit moves the card first and puts it back if the server refuses, like every other tap in the app
     const d = ed

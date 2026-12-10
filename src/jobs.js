@@ -26,10 +26,11 @@ export async function createJob(env, me, o) {
 
   const id = o.id || hex(6);
   if (o.buf) await env.FILES.put("f:" + id, o.buf, { expirationTtl: o.ttl, metadata: { type: o.type } });
-  await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created,batch) VALUES(?,?,?,?,?,?,?,?,?,?,'open',?,?,?)")
-    .bind(id, o.gid, me.id, o.name, pages, o.due, colour ? 1 : 0, o.two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.buf ? 1 : 0, o.now, o.batch || null).run();
-  // ping() broadcasts to the group's sockets *and* sends the push; an automation used to do only the first
-  if (o.ping) { const ev = { k: "new", id, owner: me.id, actor: me.id }; if (o.batch) ev.b = o.batch; await o.ping(o.gid, ev) }
+  await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created,batch,vis) VALUES(?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?)")
+    .bind(id, o.gid, me.id, o.name, pages, o.due, colour ? 1 : 0, o.two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.buf ? 1 : 0, o.now, o.batch || null, o.vis || null).run();
+  // ping() broadcasts to the group's sockets *and* sends the push; an automation used to do only the first.
+  // A private print rings nobody: its whole point is that the class is not disturbed by it.
+  if (o.ping && o.vis !== "self") { const ev = { k: "new", id, owner: me.id, actor: me.id }; if (o.batch) ev.b = o.batch; await o.ping(o.gid, ev) }
   return { id, cost };
 }
 
