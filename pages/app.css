@@ -264,6 +264,11 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .ready{display:flex;gap:8px;align-items:center;background:var(--dbg);color:var(--done);border-radius:14px;padding:12px 16px;font-weight:600}
 #pay[data-step="done"] .ready{display:none}
 .cartrow{display:flex;justify-content:space-between;align-items:baseline;font-weight:600;font-size:18px;font-variant-numeric:tabular-nums}.cartrow small{font-weight:400;font-size:12px;color:var(--muted)}
+/* checkout amount: prefilled from the bill, still editable when the runner quoted something else */
+.amtrow{display:flex;align-items:center;gap:8px;margin-top:4px}
+.amtrow label{font-size:13px;color:var(--muted);white-space:nowrap}
+.amtrow input{flex:1;min-width:0;width:auto;font-weight:600;font-variant-numeric:tabular-nums}
+.amtrow .act{flex:0 0 auto;background:var(--chip);color:var(--ink)}
 .top,.dock,.bar,#feed,#runbody{padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
 /* document preview */
 #pv{outline:none;position:fixed;inset:0;z-index:9;width:100%;max-width:100%;height:100dvh;max-height:100dvh;margin:0;border:0;padding:0;background:var(--bg);color:var(--ink);display:none;flex-direction:column}
