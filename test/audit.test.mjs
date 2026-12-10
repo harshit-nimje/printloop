@@ -461,11 +461,36 @@ test("the tab lens is one transition, one page owner, and cheap where it must be
   assert.match(js, /const LENS = \{ thickness: 30, bevel: 12/, "the lens has no optics of its own");
   assert.match(js, /el\.__plVar = el\.matches\("\.navpill \.ind"\) \? "lens" : ""/, "the lens is not painted with the lens variant");
   assert.match(css, /\.pl-glass\.pl-anim\.pl-lens\{[^}]*backdrop-filter:[^}]*var\(--pl-f\)/, "a moving lens loses its fringe");
-  // and the two cheap tiers
-  assert.match(css, /\.lg-scroll \.pl-glass\{-webkit-backdrop-filter:none!important/, "scrolling does not pause the bend");
-  assert.match(js, /addEventListener\("scroll", onScroll/, "the engine does not watch for scroll");
+  // and the cheap tier that is left (the scroll tier was removed in 5.29: it read as a render glitch)
   assert.match(js, /classList\.toggle\("lg-lite", lite\)/, "a lite phone is not marked");
   assert.match(js, /const LIST = lite \? SEL\.filter/, "a lite phone still pays for the header buttons");
   // the moving-pane rule must outrank .navpill and .dock .runpair, which carry their own filters
   assert.match(css, /\.pl-glass\.pl-anim\{-webkit-backdrop-filter:none!important/, "a moving pane still re-filters its backdrop");
+});
+
+test("the glass stays on while the page moves, and the pops do not bounce", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const css = read("pages/glass.css"), js = read("pages/glass.js");
+  // 5.28 switched every pane's filter off while a scroller moved. It looked like a render glitch: the dock went
+  // flat under the thumb and popped back when the finger stopped. The tier is gone and must not come back.
+  assert.ok(!/lg-scroll/.test(css), "the scroll tier is back in the stylesheet");
+  assert.ok(!/lg-scroll/.test(js), "the engine is switching the glass off on scroll again");
+  assert.ok(!/addEventListener\("scroll", onScroll/.test(js), "the engine still watches for scroll");
+  // an overlay arrives on a plain decelerating curve: no overshoot in the bezier, no bounce in the keyframes
+  assert.match(css, /--pop:cubic-bezier\(\.2,\.8,\.2,1\)/, "the pop curve is not the plain ease-out");
+  const pop = css.slice(css.indexOf("@keyframes lgpop{"), css.indexOf("@keyframes lgsheetpop{"));
+  assert.equal((pop.match(/%\{/g) || []).length, 0, "the pop has mid-keyframes again");
+  assert.ok(!/cartbar\{animation:lgfloat [^}]*--spring/.test(css), "the cart bar still springs in");
+});
+
+test("the xerox bill is the machine's bill, your own print included", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), core = read("pages/core.js");
+  // cost() is what classmates owe you, so a run of only your own prints summed to zero and the sheet refused
+  assert.match(app, /const sum = J\.reduce\(\(a, j\) => a \+ billed\(j\), 0\)/, "the xerox sheet still bills cost()");
+  assert.match(app, /At the machine/, "the xerox sheet does not itemise the run");
+  assert.match(app, /Rs \$\{billed\(j\)\} at the xerox, nothing to collect/, "the run page hides what your own print costs");
+  // the runner is shown their lines and charged nothing
+  assert.match(core, /if \(u === j\.runner\) return \{ ls, total: 0, xerox: true \}/, "the runner's bill is empty again");
+  assert.match(app, /if \(j\.runner === me\.id\) return toast\(/, "checkout still opens on a job you carry");
 });

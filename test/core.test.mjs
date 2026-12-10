@@ -66,11 +66,28 @@ test("billed: what the xerox charges, with no runner fee in it", () => {
 test("everyone's bills add up to cost()", () => { const x = j({ copies: 2, wants: { a: 1, b: 2 }, colour: true }); assert.equal(payers(x).reduce((s, u) => s + bill(x, u).total, 0), cost(x)) });
 test("the runner never pays themselves: carrying a job you asked a copy of is free", () => {
   const x = j({ copies: 1, wants: { a: 1 }, runner: "a" });
-  assert.deepEqual(bill(x, "a"), { ls: [], total: 0 }, "no bill from yourself");
+  const b = bill(x, "a");
+  assert.equal(b.total, 0, "no bill from yourself");
+  assert.equal(b.xerox, true, "those copies are settled at the machine");
+  assert.deepEqual(b.ls.map(l => [l.t, l.a]), [["+1 copies \u00b7 xerox", 30]], "and their value is on the bill, not hidden");
   assert.deepEqual(payers(x), ["o"], "the runner is not a payer");
   assert.equal(cost(x), 30, "cost is what the owner owes: 10 sheets x Rs 3, no fee");
   assert.equal(payers(x).reduce((s, u) => s + bill(x, u).total, 0), cost(x), "and the bills still add up");
 });
+test("carrying your own print: the value is shown, nothing is charged, and the xerox still gets paid", () => {
+  const own = j({ pages: 10, copies: 1, runner: "o" });
+  const b = bill(own, "o");
+  assert.equal(b.total, 0, "nobody owes anybody");
+  assert.equal(b.xerox, true, "you settle it at the machine");
+  assert.deepEqual(b.ls.map(l => [l.t, l.a]), [["Print", 30]], "the print is on the bill at its full value");
+  assert.equal(billed(own), 30, "which is exactly what the xerox will ask for");
+  assert.equal(cost(own), 0, "and the group owes nothing");
+  // a carried print of someone else's: the runner fronts the machine and collects from the owner
+  const carried = j({ pages: 10, copies: 1, runner: "r" });
+  assert.equal(bill(carried, "r").total, 0, "the runner still owes nobody");
+  assert.equal(billed(carried), cost(carried), "and collects exactly what the machine charged");
+});
+
 test("a runner's own copies still count in T, so the pages printed stay honest", () => {
   const x = j({ copies: 1, wants: { a: 2, b: 1 }, runner: "a" });
   assert.equal(T(x), 4);

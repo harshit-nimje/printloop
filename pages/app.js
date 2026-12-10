@@ -276,7 +276,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v118");
+    const m = await import("./onboarding.js?v=pl-v119");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -919,8 +919,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v118";
-const GLASS_V = "?v=pl-v118";
+const GLASS_CSS = "glass.css?v=pl-v119";
+const GLASS_V = "?v=pl-v119";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1235,7 +1235,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v118"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v119"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -1293,7 +1293,7 @@ function runV() {
           chipsV(j),
           payers(j).length
             ? h("div", { class: "sub" }, "Collect \u00b7 " + payers(j).map(u => `${u === me.id ? "You" : nm(u)} Rs ${bill(j, u).total}`).join(" \u00b7 "))
-            : h("div", { class: "sub" }, j.owner === me.id ? "Yours \u00b7 you pay the xerox, nothing to collect" : "Nothing to collect"),
+            : h("div", { class: "sub" }, j.owner === me.id ? `Yours \u00b7 Rs ${billed(j)} at the xerox, nothing to collect` : "Nothing to collect"),
           j.note ? h("div", { class: "note" }, j.note) : null,
           j.hasfile
             ? h("button", { class: "act ghost", style: "align-self:flex-start", "data-act": "pv", "data-id": j.id }, "Preview file")
@@ -1485,8 +1485,9 @@ const XEROX_UPI = "Q631060516@ybl";
 let xp = null;   // the xerox sheet's payment, shaped like `pay` so one chooser and one editor serve both
 function openPay(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
-  // never open checkout on your own carried job: there is nobody to pay but the xerox, and you already did
-  if (j.runner === me.id && j.owner !== me.id) return toast("You carried this one \u00b7 your copies are paid at the xerox");
+  // never open checkout on a job you carry: there is nobody to pay but the xerox, and that is the run's
+  // "Pay the xerox" sheet, where your own copies are on the bill at their full value
+  if (j.runner === me.id) return toast(j.owner === me.id ? "Yours \u00b7 you pay the xerox from your run" : "You carried this one \u00b7 your copies are paid at the xerox");
   const b = bill(j, me.id), kept = upiApp();
   pay = { id, step: "pick", mode: "", b, amtx: String(b.total), tn: "PrintLoop", ask: !kept, remember: !!kept, fix: false, file: j.file, pages: j.pages, who: nm(j.runner), upi: j.upi || "", left: false, busy: false, t: 0 };
   payEl.dataset.step = "pick";
@@ -1509,7 +1510,11 @@ const activePay = () => (sh.open && xp ? xp : pay);
 const rerenderPay = () => (sh.open && xp ? xeroxSheet() : renderPay());
 // Paying the xerox is the same payment as any other: a bill, an app, and a way out when the bill is wrong.
 function xeroxSheet() {
-  const sum = myRun().reduce((a, j) => a + cost(j), 0), kept = upiApp();
+  const J = myRun(), kept = upiApp();
+  // 5.29 — the machine's bill, not the collect total. cost() is what classmates owe you, so a run of only
+  // your own prints summed to zero and the sheet refused to open: the xerox still wanted its money.
+  // billed() is what the xerox charges for the whole run, your own copies included.
+  const sum = J.reduce((a, j) => a + billed(j), 0);
   // a zero bill has no payment in it: the button is disabled for this, and the sheet refuses it too
   if (!sum) return toast("Nothing to pay the xerox yet");
   if (!xp || xp.b.total !== sum) xp = { who: "Xerox", upi: XEROX_UPI, b: { total: sum }, amtx: String(sum), tn: "PrintLoop xerox run", ask: !kept, remember: !!kept, fix: false };
@@ -1517,6 +1522,14 @@ function xeroxSheet() {
   open([
     h("h2", null, "Pay the xerox"),
     h("div", { class: "sub" }, `${bill$} to ${XEROX_UPI} \u00b7 you front the whole run`),
+    // every job in the run, itemised: your own print is here too, at its full value, because you pay for it
+    // at the counter — it is only the collect side that has nothing on it
+    J.length > 1 ? h("div", { class: "bill" },
+      h("div", { class: "lbl", style: "margin:0 0 4px" }, "At the machine"),
+      ...J.map(j => h("div", { class: "bl" },
+        h("span", null, j.file, h("small", null, isOrder(j) ? "shop order" : `${j.pages * T(j)} pages \u00b7 ${pl(T(j), "copy")}`)),
+        h("b", null, "Rs " + billed(j)))),
+      h("div", { class: "bl tot" }, h("span", null, "To pay"), h("b", null, bill$))) : null,
     xp.fix ? amountRow(xp) : null,
     xp.fix ? h("div", { class: "sub" }, `Bill is ${bill$} \u00b7 the UPI note tells the xerox this is an edited amount.`) : null,
     upiPay(xp, T$, "xupi"),
