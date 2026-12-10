@@ -269,6 +269,19 @@ async function boot() {
   if (await takeShared()) return true;              // a file shared from another app opens the sheet with it
   if (window.__demo) toast("Demo mode \u00b7 fake data, resets on reload"); return true;
 }
+// The first-run tour, lazily imported: a phone that has already signed in never downloads it, and it can
+// never block sign-in — a failed import just falls through to the auth screen. `look` is the signed-in
+// ?onboarding case, which closes back into the app instead of into a sign-in screen.
+async function tour(look) {
+  const google = cfg?.auth === "google";
+  try {
+    const m = await import("./onboarding.js?v=pl-v116");
+    return m.maybe({
+      google, googleHref: google ? googleHref() : "",
+      onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
+    });
+  } catch (_) { return false }
+}
 async function start() {
   if (!cfg) cfg = await run(() => api("/api/config"), 0, true);
   if (!cfg) {
@@ -279,9 +292,16 @@ async function start() {
     painted = true; reveal(); return token ? authRetry() : authStart("Couldn\u2019t reach the server. Check your connection.");
   }
   setLimits(cfg.limits);
-  if (!token) { painted = true; reveal(); return cfg.auth === "google" ? authStart() : authEmail() }
+  if (!token) {
+    painted = true; reveal();
+    // someone who has never seen PrintLoop needs the product before an account: the tour runs in front of
+    // the sign-in screen and hands back to it when it is done
+    if (await tour()) return;
+    return cfg.auth === "google" ? authStart() : authEmail();
+  }
   const ok = await run(boot); if (!ok && token) authRetry();
   painted = true; reveal();
+  if (/[?&]onboarding\b/.test(location.search)) tour(true);   // signed in: ?onboarding is a look-around
 }
 // Google sends the browser back with a one-time code in the hash; swap it for a session and wipe the URL
 async function finishLogin(h) {
@@ -897,8 +917,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v115";
-const GLASS_V = "?v=pl-v115";
+const GLASS_CSS = "glass.css?v=pl-v116";
+const GLASS_V = "?v=pl-v116";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1197,7 +1217,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v115"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v116"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
