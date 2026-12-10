@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.22.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-5.22.1-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-149%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,14 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.22.1
+
+**The chat opens at the top again.** 5.20.1 pinned the feed to its bottom on open and re-pinned it while data,
+the dock and fonts settled. That pin is out: `feedStick`, `feedBottom`, the `ResizeObserver` on `#feed`, the
+re-pin in `syncFeed()` and the one in `setPage()` are gone, so the feed behaves as it did before 5.20.1.
+
+**Version.** 5.22.1 everywhere, cache key `pl-v112`.
 
 ## What's new in 5.22.0
 
@@ -53,7 +61,7 @@ The lens now moves with `translate`/`scale` driven by `--x`, set in `markNav()` 
 the per-page transform rules. Refraction shows only with Liquid Glass on; without it the lens is a
 blur-and-brightness glass.
 
-**Version.** 5.21.0 everywhere, cache key `pl-v110`.
+**Version.** 5.21.0 everywhere, cache key `pl-v111`.
 
 ## What's new in 5.20.1
 
