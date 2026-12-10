@@ -326,12 +326,31 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 #selbar .act{height:36px}
 .line1.sel .card{outline:2px solid var(--accent);outline-offset:2px}
 .line1.sel .card .file .ib{opacity:.5}
-/* the requirements block in the long-press menu: a list, not a paragraph */
-.mgrid{display:flex;flex-direction:column;gap:1px;margin-top:12px;border-radius:14px;overflow:hidden;background:var(--chip)}
-.mrow{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:10px 12px;background:var(--surface);font-size:14px}
+/* ---------- the long-press menu ----------
+   Three parts, in the order a person reads them: what this file is (the same icon and name as the card it came
+   from), what it asks of the shop, what it costs, then one column of actions. Two grouped lists instead of one
+   long table, so "the print" and "money" are separate thoughts; a hairline between rows and no banded
+   background, so the panel stays one surface instead of a stack of strips. */
+.mhead{display:flex;gap:12px;align-items:flex-start;margin:0 0 16px}
+.mhead>div{flex:1;min-width:0}
+.mhead .fn{font-size:16px;font-weight:600;line-height:1.3;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.mhead .sub{margin-top:3px}
+.msec{margin:0 0 14px}
+.msect{font-size:11px;font-weight:650;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin:0 2px 6px}
+.mlist{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.mrow{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:11px 14px;font-size:14px;width:100%}
+.mrow+.mrow{border-top:1px solid var(--line)}
 .mrow>span{color:var(--muted);flex:none}
-.mrow>b{font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
-.mnote{margin-top:10px;padding:10px 12px;border-radius:12px;background:var(--chip);font-size:14px;white-space:pre-wrap;word-break:break-word}
+.mrow>b{font-weight:600;text-align:right;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+/* a row that is also a button: Views */
+.mrow.tap{align-items:center;gap:10px;transition:background .15s}
+.mrow.tap:active{background:var(--chip)}
+.mrow.tap>b{color:var(--muted);font-weight:500}
+.mrow.tap svg{color:var(--muted);flex:none}
+.mnote{margin:0 0 14px;padding:11px 14px;border-radius:14px;background:var(--chip);font-size:13.5px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+.mact{display:flex;flex-direction:column;gap:8px}
+.mact .two{display:flex;gap:8px}
+.mact .big{height:48px;font-size:15px}
 .cbcol{display:flex;align-items:baseline;gap:8px;min-width:0}
 .cbn{font-size:12px;opacity:.8;line-height:1.2}
 .cbt{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.2}

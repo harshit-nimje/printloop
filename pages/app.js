@@ -404,32 +404,46 @@ function syncSel() {
   dl.disabled = !files; dl.textContent = files > 1 ? `Save ${files}` : "Save";
 }
 
-// the menu itself: what the print asks of the shop, then what you can do with the card
+// the menu itself: the file, then what it asks of the shop, then what it costs, then the actions
+const CHEV = h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.5, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M9 6l6 6-6 6" }));
 function menuSheet(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
   const mine = j.owner === me.id, seen = seenLine(j), owes = mine ? 0 : bill(j, me.id).total;
   const settled = j.status === "paid" && j.amt != null;   // a paid row carries the total that was actually settled
-  const line = (k, v) => h("div", { class: "mrow" }, h("span", null, k), h("b", null, v));
-  const ink = j.colour ? "Colour · Rs " + L.RC + "/page" : "B&W · Rs " + L.RB + "/page";
   const copies = T(j), extras = copies - 1, joined = Object.keys(j.wants || {}).length;
+  const joinedTxt = [extras > 0 ? `${extras} yours` : "", joined ? `${joined} classmate${joined === 1 ? "" : "s"}` : ""].filter(Boolean).join(" \u00b7 ");
+  const st = isOrder(j) ? "Shop order"
+    : j.status === "open" ? "Waiting for a runner"
+      : j.status === "taken" ? "With " + nm(j.runner)
+        : j.status === "printed" ? "Printed \u00b7 collect from " + nm(j.runner) : "Settled";
+  const row = (k, v) => h("div", { class: "mrow" }, h("span", null, k), h("b", null, v));
+  const sec = (title, ...rows) => h("div", { class: "msec" }, h("div", { class: "msect" }, title), h("div", { class: "mlist" }, ...rows));
   open([
-    h("h2", { style: "word-break:break-word" }, j.file),
-    h("div", { class: "sub" }, `${mine ? "You posted this" : nm(j.owner) + " posted this"} \u00b7 ${isOrder(j) ? "shop order" : j.status === "open" ? "waiting for a runner" : j.status === "taken" ? "with " + nm(j.runner) : j.status}`),
-    h("div", { class: "mgrid" },
-      isOrder(j) ? null : line("Pages", `${j.pages} \u00d7 ${copies} ${copies === 1 ? "copy" : "copies"} = ${j.pages * copies} sides`),
-      isOrder(j) ? null : line("Ink", ink),
-      isOrder(j) ? null : line("Sides", j.two ? "Two-sided" : "One side"),
-      isOrder(j) ? null : line("Xerox copies", extras > 0 || joined ? [extras > 0 ? `${extras} yours` : "", joined ? `${joined} classmate${joined === 1 ? "" : "s"}` : ""].filter(Boolean).join(" + ") : "none"),
-      line("Due", due(j)[0]),
-      line("Visible to", j.batch ? "Batch " + j.batch : "Whole class"),
-      line(settled ? "Paid" : "Xerox bill", "Rs " + (settled ? j.amt : billed(j))),
-      owes > 0 ? line("You pay", "Rs " + owes) : null),
+    h("div", { class: "mhead" },
+      fileIco(isOrder(j) ? "Shop order" : j.file),
+      h("div", null,
+        h("div", { class: "fn", title: j.file }, j.file),
+        h("div", { class: "sub" }, `${mine ? "You posted this" : nm(j.owner)} \u00b7 ${st}`))),
+    isOrder(j) ? null : sec("The print",
+      row("Pages", `${j.pages} \u00d7 ${copies} ${copies === 1 ? "copy" : "copies"} = ${j.pages * copies} sides`),
+      row("Ink", j.colour ? `Colour \u00b7 Rs ${L.RC}/page` : `B&W \u00b7 Rs ${L.RB}/page`),
+      row("Sides", j.two ? "Two-sided" : "One side"),
+      row("Copies", joinedTxt || "none"),
+      row("Due", due(j)[0]),
+      row("Visible to", j.batch ? "Batch " + j.batch : "Whole class")),
+    sec("Money",
+      row(settled ? "Paid" : "Xerox bill", "Rs " + (settled ? j.amt : billed(j))),
+      owes > 0 ? row("You pay", "Rs " + owes) : null),
+    seen ? h("div", { class: "msec" }, h("div", { class: "mlist" },
+      h("button", { class: "mrow tap", "data-act": "seen", "data-id": id }, h("span", null, "Views"), h("b", null, seen), CHEV))) : null,
     j.note ? h("div", { class: "mnote" }, j.note) : null,
-    seen ? h("button", { class: "act ghost", style: "margin-top:12px", "data-act": "seen", "data-id": id }, EYE, h("span", null, seen)) : null,
-    h("div", { class: "two", style: "margin-top:14px" },
-      j.hasfile ? h("button", { class: "big ghost", "data-act": "pv", "data-id": id }, "Open file") : null,
-      h("button", { class: "big", "data-act": "sel1", "data-id": id }, "Select")),
-    j.hasfile ? h("button", { class: "act ghost", style: "margin-top:8px", "data-act": "dl", "data-id": id }, "Save to this device") : null,
+    h("div", { class: "mact" },
+      j.hasfile
+        ? h("div", { class: "two" },
+          h("button", { class: "big ghost", "data-act": "pv", "data-id": id }, "Open file"),
+          h("button", { class: "big", "data-act": "sel1", "data-id": id }, "Select"))
+        : h("button", { class: "big", "data-act": "sel1", "data-id": id }, "Select"),
+      j.hasfile ? h("button", { class: "big ghost", "data-act": "dl", "data-id": id }, "Save to this device") : null),
   ]);
 }
 
@@ -717,8 +731,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v98";
-const GLASS_V = "?v=pl-v98";
+const GLASS_CSS = "glass.css?v=pl-v99";
+const GLASS_V = "?v=pl-v99";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -963,7 +977,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v98"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v99"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;

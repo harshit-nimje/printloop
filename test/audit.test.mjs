@@ -145,9 +145,11 @@ test("the card menu: long press opens it, and the seen line left the card", () =
   // the seen line moved into the menu: the card must not render it any more
   assert.ok(!/seenV\(j\)/.test(app), "the card still renders the seen line");
   assert.match(app, /function seenLine\(j\)/, "the seen summary is gone too");
-  assert.match(app, /"data-act": "seen"[^\n]*EYE/, "the menu has no Views row");
+  assert.ok(app.includes('"data-act": "seen", "data-id": id }, h("span", null, "Views")'), "the menu has no Views row");
+  // and the header carries the same file tile as the card, not a bare h2 of the whole filename
+  assert.match(app, /h\("div", \{ class: "mhead" \},\s*\n\s*fileIco\(/, "the menu header has no file tile");
   // the requirements block
-  for (const k of ["Pages", "Ink", "Sides", "Due", "Visible to"]) assert.ok(app.includes(`line("${k}"`), `the menu has no ${k} row`);
+  for (const k of ["Pages", "Ink", "Sides", "Copies", "Due", "Visible to"]) assert.ok(app.includes(`row("${k}"`), `the menu has no ${k} row`);
   // selection: the bar, and only open prints can go on a run
   const html = read("pages/index.html");
   assert.match(html, /id="selbar"[^>]*hidden/, "no selection bar");
