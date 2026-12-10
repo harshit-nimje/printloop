@@ -278,9 +278,28 @@ test("the glass engine sits on overlays, never on a wrapper, and the pop exists"
   const css = read("pages/glass.css");
   assert.ok(/@keyframes lgpop/.test(css) && /@keyframes lgsheetpop/.test(css), "the pop keyframes are missing");
   assert.ok(/#sheet\[open\]\{animation:lgsheetpop/.test(css), "the sheet does not pop");
-  assert.ok(/#toast:popover-open\{animation:lgpopcentred/.test(css), "the toast does not pop");
+  // the toast arrives on its own transition with the pop curve. An animation AND a transition on the same
+  // property is the double-drive that read as a jitter, so it borrows the curve and keeps one mechanism.
+  assert.ok(/#toast\{transition:[^}]*var\(--pop\)/.test(css), "the toast does not pop");
+  assert.ok(!/lgpopcentred/.test(css), "the toast is driven twice");
   const rm = css.slice(css.indexOf("prefers-reduced-motion"));
   assert.ok(rm.includes("#sheet[open]") && rm.includes("animation:none"), "the pop ignores reduced motion");
+});
+
+test("a pop is one curve, and no map is rebuilt while a surface moves", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const css = read("pages/glass.css"), js = read("pages/glass.js");
+  // the overshoot lives in the curve now, not in the keyframes: an overshooting curve over keyframes that
+  // also bounce is what the pops looked like
+  const pop = css.slice(css.indexOf("@keyframes lgpop{"), css.indexOf("@keyframes lgsheetpop{"));
+  assert.equal((pop.match(/%\{/g) || []).length, 0, "the pop still has mid-keyframes");
+  assert.ok(/--pop:cubic-bezier/.test(css), "the pop curve is gone");
+  // a pane must not carry its backdrop filter while it moves, or the browser re-filters it every frame
+  assert.match(css, /\.pl-glass\.pl-anim\{[^}]*backdrop-filter:none/, "a moving pane still filters its backdrop");
+  // and the map must not be built while it moves, nor walked over the flat middle
+  assert.ok(/if \(busy\(el\) &&[^\n]*!mapCache\.has\(keyFor\(w, h, rad, v\)\)\)/.test(js), "a moving pane still builds its map");
+  assert.ok(/\(qx > qy \? qx : qy\) < r - bev\) continue/.test(js), "the flat middle is still walked pixel by pixel");
+  assert.ok(/Uint32Array\(mimg\.data\.buffer\)\.fill/.test(js), "the map is not pre-filled neutral");
 });
 
 test("the headers file is one block, and the CSP is inside it", () => {
@@ -396,4 +415,57 @@ test("first paint: a boot screen before anything else, and a saved copy that bea
   assert.ok(!/install[\s\S]{0,200}S\.map\(u => c\.add/.test(sw), "install still walks the whole shell");
   // the splash Chrome draws cannot be removed, so it is the same colour as the boot screen
   assert.match(mf, /"background_color": "#0F1115"/, "the splash flashes a different colour than the boot screen");
+});
+
+test("the first-run tour is wired, themed by the app, and namespaced", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const ob = read("pages/onboarding.js"), app = read("pages/app.js"), sw = read("pages/sw.js");
+  // it is a module that takes its data and its icons from the app, not a self-contained mock-up
+  assert.match(ob, /from "\.\/core\.js"/, "the tour prices nothing from core.js");
+  assert.match(ob, /from "\.\/ui\.js"/, "the tour draws its own icons instead of ui.js's");
+  for (const fn of ["unit(", "sheets(", "rate(", "ITEMS"]) assert.ok(ob.includes(fn), `${fn} is not used: the money on screen is hardcoded`);
+  // the first draft shipped its own palette and emoji; both are gone and must stay gone
+  assert.ok(!/--ob-accent|--ob-bg/.test(ob), "the tour carries its own palette again");
+  assert.ok(!/[\u{1F300}-\u{1FAFF}\u{1F900}-\u{1F9FF}]/u.test(ob), "the tour is using emoji for icons again");
+  assert.ok(!/Rs 8\b/.test(ob), "a price is hardcoded again");
+  // a real modal, not a div with a high z-index
+  assert.match(ob, /role: "dialog", "aria-modal": "true"/, "the tour is not a modal dialog");
+  assert.ok(ob.includes('setAttribute("inert"') || ob.includes('"inert", ""'), "the page behind is not inert");
+  // every class it paints is namespaced, or app.css leaks in (.card is a feed card: column, min-width 250px)
+  for (const bad of ["card", "pill", "row", "ib", "top", "code", "dock"]) {
+    assert.ok(!new RegExp("\\n\\.plob \\.(" + bad + ")[{ .:]").test(ob), `.plob .${bad} still collides with app.css`);
+  }
+  // lazily imported with the cache key, and in the service worker's list
+  assert.match(app, /await import\("\.\/onboarding\.js\?v=pl-v\d+"\)/, "app.js does not import the tour lazily with a cache key");
+  assert.match(sw, /"onboarding\.js"/, "onboarding.js is not in the service worker's list");
+  // and it can never block sign-in
+  assert.match(app, /catch \(_\) \{ return false \}/, "a failed tour import is not caught");
+  // retakeable from Profile, not only on the first day
+  assert.match(app, /"data-act": "tour"/, "Profile has no row that reruns the tour");
+  assert.match(app, /if \(a === "tour"\) return tour\(true, true\)/, "the Profile row is not wired to a forced tour");
+});
+
+test("the tab lens is one transition, one page owner, and cheap where it must be", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), css = read("pages/glass.css"), js = read("pages/glass.js");
+  // a drag must not rewrite the transition list: that is what left the release with nothing to animate from
+  assert.ok(!/\.navpill\.drag \.ind\{[^}]*transition:translate/.test(css), "the drag still swaps the translate transition");
+  assert.match(app, /ind\.style\.transition = "none"/, "the drag does not switch the spring off inline");
+  assert.match(app, /ind\.style\.transition = ""/, "the release does not put the spring back");
+  // the newest tap owns the page, and no await may outlive it
+  assert.match(app, /const my = \+\+pageSeq/, "setPage has no sequence number");
+  assert.match(app, /\/\/ the tab marks itself[\s\S]{0,600}?markNav\(p\);/, "the tab is not marked before the first await");
+  const guards = (app.match(/my !== pageSeq\) return/g) || []).length;
+  assert.ok(guards >= 5, `only ${guards} awaits are guarded against a newer tap`);
+  // the lens has its own optics and keeps them while it moves
+  assert.match(js, /const LENS = \{ thickness: 30, bevel: 12/, "the lens has no optics of its own");
+  assert.match(js, /el\.__plVar = el\.matches\("\.navpill \.ind"\) \? "lens" : ""/, "the lens is not painted with the lens variant");
+  assert.match(css, /\.pl-glass\.pl-anim\.pl-lens\{[^}]*backdrop-filter:[^}]*var\(--pl-f\)/, "a moving lens loses its fringe");
+  // and the two cheap tiers
+  assert.match(css, /\.lg-scroll \.pl-glass\{-webkit-backdrop-filter:none!important/, "scrolling does not pause the bend");
+  assert.match(js, /addEventListener\("scroll", onScroll/, "the engine does not watch for scroll");
+  assert.match(js, /classList\.toggle\("lg-lite", lite\)/, "a lite phone is not marked");
+  assert.match(js, /const LIST = lite \? SEL\.filter/, "a lite phone still pays for the header buttons");
+  // the moving-pane rule must outrank .navpill and .dock .runpair, which carry their own filters
+  assert.match(css, /\.pl-glass\.pl-anim\{-webkit-backdrop-filter:none!important/, "a moving pane still re-filters its backdrop");
 });

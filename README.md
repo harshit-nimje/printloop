@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.24.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-153%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.28.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-155%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,106 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.28.0
+
+**The tab lens stopped bouncing.** Two things made it stutter. A page switch marked the tab at the *end* of
+`setPage()`, after every `await import()` — so a first visit to Shop or Tools held the lens still for a whole module
+download, and two quick taps could each finish and fly it to different tabs, the stale one winning. `setPage()` now
+has a sequence number, the newest tap owns the page, and every `await` is followed by a check that it is still the
+newest. The tab marks itself on the first line, so the lens moves with the tap instead of after the download.
+
+**And it keeps its optics while it flies.** someonevro's drag state swapped `transition` per state, which left the
+release with no transition to start from — the jitter. One transition list now lives on `.ind`, the drag switches it
+off inline, and a release restores it, so the flight always starts from where the thumb let go. The lens also stopped
+losing its fringe: it is the smallest pane in the app (~70×50), so the three-pass filter that is too dear for a sheet
+costs almost nothing on it. It now has its own map — a wider lip, a harder bend, a louder fringe (`--pl-f` from a
+`lens` variant, built by `glass.js`) — and it keeps it while dragging and while flying.
+
+**Cheap Android gets a cheaper engine, not a broken one.** Three tiers of cost, each measured rather than guessed:
+
+- **While a scroller moves**, every pane would re-filter a new backdrop every frame. `.lg-scroll` pauses the bend for
+  160 ms after the last scroll event and leaves the fill exactly where it was, so nothing flashes — the single
+  biggest win for a feed scrolling under a fixed dock.
+- **A lite phone** (`Save-Data`, ≤ 4 GB, or a ≤ 4-core mobile) gets one dispersion pass instead of three, maps capped
+  at 1.5× instead of 2×, the four header icon buttons left as flat tinted discs, a lens that keeps its saturation but
+  not the three-pass bend, and a cheaper shadow. Everything still reads as glass.
+- **While any pane moves** it drops the filter entirely — now with `!important`, because `.navpill` and the Run pill
+  are written at a higher specificity than that rule and were quietly ignoring it.
+
+**Version.** 5.28.0 everywhere, cache key `pl-v118`.
+
+## What's new in 5.27.0
+
+**The dock glass is clearer, and the lens keeps up with the thumb.** From #86, by someonevro: the tab bar and the
+Run pill drop to a thinner veil with more light bent through them and a stronger edge, browsers without the
+displacement engine get a real 16px frosted blur instead of a flat tint, and the tab lens no longer trails the
+finger — it eased toward it on a `.09s` transition, re-ran the displacement filter every frame and re-measured the
+bar on every move. It now moves 1:1, measures the bar once on pointerdown, and carries the glass look on its swell,
+rim and shadow alone.
+
+**The tour can be retaken.** Profile → The tour → Retake runs all eight screens again on a device that has already
+finished them, and closes back into the app instead of into a sign-in screen. It is the one place the whole product
+is explained in a single pass, so it should not be a once-in-a-lifetime event.
+
+**Everything in 5.25 and 5.26 lands with it.** The pop that lands once and the map that is never built mid-motion
+(#84), and the first-run tour that prices itself from `core.js` (#85), on one branch: #86 measured the dock rect on
+every pointer move, which is the same per-frame work 5.25 took out of the overlays.
+
+**Version.** 5.27.0 everywhere, cache key `pl-v117`.
+
+## What's new in 5.26.0
+
+**A tour, before the sign-in screen.** Eight screens, and each one asks for a real gesture before Next starts
+bobbing: post a file, tap +, slide to take a run, type the pairing code, walk the dock, pay the runner. It runs once
+per device and hands straight back to the sign-in screen; `?onboarding` runs it again, signed in or not, and a tour
+left half-finished resumes where it stopped. Lazily imported, so a phone that has already signed in never downloads
+it, and a failed import falls through to sign-in instead of blocking it.
+
+**It is not a mock-up.** The money on screen is priced by `core.js` — `unit()`, `sheets()`, `rate()` and `ITEMS` — so
+the tour can never quote a price the shop does not charge, and the same edit that changes a rate changes the tour.
+The file tiles are `ui.js`'s own drawings, the colours are `app.css`'s tokens, and it follows `data-theme="dark"`,
+`.amoled` and `.md` because it reads the same variables as everything else. The first draft of this file carried its
+own palette, emoji for icons and a hardcoded Rs 8; all three are gone, and an audit test fails if they come back.
+
+**A real modal, not an overlay.** `role="dialog"` with `aria-modal`, the page behind goes `inert` and stops
+scrolling, focus is trapped and handed back on the way out, Esc leaves, every step is announced through an
+`aria-live` heading, and every gesture has a keyboard equivalent — arrow keys move between steps, and the
+slide-to-take handle is a button, so Enter takes the run without a drag.
+
+**Namespaced, so app.css cannot leak in.** `.card` in `app.css` is a feed card: `flex-direction:column`,
+`min-width:250px`. The tour's first pass reused that name and the price step rendered as a column with the icon above
+the title. Every tour class that could collide — card, pill, row, ib, top, code, dock — is now `ob-*`, and the tour
+paints the same at 320px as at 430px.
+
+**Version.** 5.26.0 everywhere, cache key `pl-v116`.
+
+## What's new in 5.25.0
+
+**The glass moved like it weighed nothing.** Every pop overshot twice — once in the curve
+(`cubic-bezier(.22,1.18,.36,1)`) and three more times in the keyframes (104% → 98.8% → 100.6% → 100% over 560 ms),
+which reads as a wobble, not a landing. A pop is now two keyframes and one curve: the surface travels, decelerates
+once and stops. `translate` and `scale` instead of `transform`, so the toast's `translateX(-50%)` and the desktop
+sheet's centring are never clobbered, and every animated property is compositor-only. The toast and the run pin each
+had two mechanisms driving the same property — a transition *and* an animation — and now each has one.
+
+**Nothing re-filters a moving backdrop.** A pane carried its three-pass displacement filter while it slid in, so the
+browser re-filtered it every frame. That is the biggest single reason the overlays stuttered. `.pl-anim` now takes
+the filter off for the duration of any animation or transition on a pane and puts it back when the surface lands.
+The fill and the rim never change, so nothing clears when the motion stops: only the lip starts to bend.
+
+**No build mid-motion.** `build()` ran a canvas loop plus two PNG encodes over the whole element, synchronously,
+90 ms into the open animation, and a surface whose height animated (the run pin rides a grid row open) rebuilt on
+every frame. The flat middle of the rect is now skipped before the SDF — with both axis terms negative the SDF is
+`max(qx,qy) - r`, so a max and two compares replace a hypot on the nine pixels in ten that make up a sheet, and the
+map is pre-filled neutral with one `Uint32Array.fill` — and a pane that is still moving gets no map until it lands.
+A size already in the cache costs nothing, so the second open of a sheet is glass from the first frame.
+
+**Less frost.** Sheets 0.86 → 0.70, cards and a sheet's body 0.62 → 0.54, the veil over an engine pane 0.16 → 0.13,
+full-page panels 88% → 74% of the page colour, and the sheet's backdrop lost its 2px blur — a full-screen blur that
+fades in re-samples the whole viewport on every frame. Dark mode follows.
+
+**Version.** 5.25.0 everywhere, cache key `pl-v115`.
 
 ## What's new in 5.24.0
 
@@ -50,7 +150,7 @@ still works everywhere — it just stops paying for itself up front.
 cannot switch it off. `background_color` is now the dark app background, so the splash and the boot screen are one
 continuous surface instead of a flash of white.
 
-**Version.** 5.24.0 everywhere, cache key `pl-v114`.
+**Version.** 5.24.0 everywhere, cache key `pl-v115`.
 
 ## What's new in 5.23.0
 

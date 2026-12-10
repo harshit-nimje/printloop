@@ -269,6 +269,21 @@ async function boot() {
   if (await takeShared()) return true;              // a file shared from another app opens the sheet with it
   if (window.__demo) toast("Demo mode \u00b7 fake data, resets on reload"); return true;
 }
+// The first-run tour, lazily imported: a phone that has already signed in never downloads it, and it can
+// never block sign-in — a failed import just falls through to the auth screen. `look` is the signed-in
+// ?onboarding case, which closes back into the app instead of into a sign-in screen; `force` is Profile's
+// Retake, which must run even though this device has already finished the tour.
+async function tour(look, force) {
+  const google = cfg?.auth === "google";
+  try {
+    const m = await import("./onboarding.js?v=pl-v118");
+    const opts = {
+      google, googleHref: google ? googleHref() : "",
+      onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
+    };
+    return force ? m.start(opts) : m.maybe(opts);
+  } catch (_) { return false }
+}
 async function start() {
   if (!cfg) cfg = await run(() => api("/api/config"), 0, true);
   if (!cfg) {
@@ -279,9 +294,16 @@ async function start() {
     painted = true; reveal(); return token ? authRetry() : authStart("Couldn\u2019t reach the server. Check your connection.");
   }
   setLimits(cfg.limits);
-  if (!token) { painted = true; reveal(); return cfg.auth === "google" ? authStart() : authEmail() }
+  if (!token) {
+    painted = true; reveal();
+    // someone who has never seen PrintLoop needs the product before an account: the tour runs in front of
+    // the sign-in screen and hands back to it when it is done
+    if (await tour()) return;
+    return cfg.auth === "google" ? authStart() : authEmail();
+  }
   const ok = await run(boot); if (!ok && token) authRetry();
   painted = true; reveal();
+  if (/[?&]onboarding\b/.test(location.search)) tour(true);   // signed in: ?onboarding is a look-around
 }
 // Google sends the browser back with a one-time code in the hash; swap it for a session and wipe the URL
 async function finishLogin(h) {
@@ -897,8 +919,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v114";
-const GLASS_V = "?v=pl-v114";
+const GLASS_CSS = "glass.css?v=pl-v118";
+const GLASS_V = "?v=pl-v118";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -969,6 +991,12 @@ function profileV(d) {
         h("button", { class: "opt" + (document.documentElement.classList.contains("amoled") === !!v ? " on" : ""), "data-act": "amoled", "data-v": v }, n))),
       h("div", { class: "sub", style: "margin-top:8px" }, "Pure black saves battery on AMOLED screens.")),
     glassCard(),
+    // the tour, on demand: it is the only place the whole product is explained in one go
+    h("div", { class: "pcard" }, h("h3", null, "The tour"),
+      h("div", { class: "prow" }, h("span", null, "Show me around again"),
+        h("button", { class: "act ghost", "data-act": "tour" }, "Retake")),
+      h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
+        "Posting a file, taking a run, the shop PC and paying the runner \u2014 the eight screens from your first day.")),
     h("button", { class: "big ghost", "data-act": "logout" }, "Sign out"),
     // the version the server is actually running, not one written into the page: they used to disagree
     h("div", { class: "pver" }, "PrintLoop " + (cfg?.ver || "")));
@@ -1151,9 +1179,9 @@ const markNav = p => {
 // Touch the tab bar: the lens swells and follows the finger across every tab; lifting drops it on the tab under it.
 (() => {
   const bar = $(".navpill"), ind = $(".ind"), nbs = [...bar.querySelectorAll(".nb")];
-  let id = null, hot = -1, ate = false;
+  let id = null, hot = -1, ate = false, left = 0;
   const at = e => {
-    const w = ind.offsetWidth, x = Math.max(0, Math.min(4 * w, e.clientX - bar.getBoundingClientRect().left - ind.offsetLeft - w / 2));
+    const w = ind.offsetWidth, x = Math.max(0, Math.min(4 * w, e.clientX - left - ind.offsetLeft - w / 2));
     bar.style.setProperty("--x", x + "px");
     const i = Math.round(x / w);
     if (i !== hot) { nbs[hot]?.classList.remove("hot"); nbs[i].classList.add("hot"); hot = i }
@@ -1161,6 +1189,7 @@ const markNav = p => {
   const end = go => {
     if (id === null) return; id = null;
     const i = hot; nbs[hot]?.classList.remove("hot"); hot = -1; bar.classList.remove("drag");
+    ind.style.transition = "";   // the spring is back: the lens flies from wherever the thumb let go
     const p = nbs[i]?.dataset.p;
     if (go && p && p !== curPage) setPage(p); else markNav(curPage);   // setPage marks the nav itself; same tab or cancel snaps back
     if (go) ate = true;
@@ -1168,6 +1197,10 @@ const markNav = p => {
   bar.addEventListener("pointerdown", e => {
     if (e.button || id !== null) return;
     id = e.pointerId; try { bar.setPointerCapture(id) } catch (_) { }
+    left = bar.getBoundingClientRect().left;   // measured once: a layout read on every move is what made the lens trail the thumb
+    // the finger owns the lens, so the spring is switched off inline rather than by swapping the rule: a state
+    // that rewrites `transition` leaves the release with no transition to start from, which is the jitter
+    ind.style.transition = "none";
     bar.classList.add("drag"); at(e);
   });
   bar.addEventListener("pointermove", e => { if (e.pointerId === id) at(e) });
@@ -1176,27 +1209,34 @@ const markNav = p => {
   // the release already navigated: swallow the click that follows it (keyboard clicks have no pointer and still go through)
   bar.addEventListener("click", e => { if (ate) { ate = false; e.stopPropagation() } }, true);
 })();
+let pageSeq = 0;   // the newest tap owns the page: a slow module must never land over a newer choice
 async function setPage(p) {
+  const my = ++pageSeq;
   selOff();                       // a selection belongs to the feed it was made in
   const app = $("#app");
+  // the tab marks itself before anything is fetched. It used to wait for the end of this function, so a first
+  // visit to Shop or Tools held the lens still for a whole module download and then flew it — that gap is the
+  // lag and the bounce people saw when tapping quickly.
+  markNav(p);
   // leaving Share hangs up: an open socket and an open data channel to a stranger is not something to leave running
   // a tool left open would keep its history entry after the page changes, so back would close a tool nobody is
   // looking at. Close it the same way the gesture would.
   if (curPage === "tools" && p !== "tools") { try { toolsMod?.back?.() } catch (_) { } }
   if (curPage === "share" && p !== "share") { try { shareMod?.stop?.() } catch (_) { } shareMod = null; shareReady = false; const g = $("#pgshare"); if (g) g.innerHTML = "" }
   if (p === "share" && !shareReady) {
-    const m = await run(() => import("./share.js"), "Couldn\u2019t load Share"); if (!m) return;
+    const m = await run(() => import("./share.js"), "Couldn\u2019t load Share"); if (my !== pageSeq) return; if (!m) return;
     shareMod = m.mount($("#pgshare"), { api, toast, prefill: sharePrefill, prefillKey: sharePrefillKey }); sharePrefill = ""; sharePrefillKey = ""; shareReady = true;
   }
   if (p === "tools" && !toolsReady) {
-    const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (!m) return;
+    const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (my !== pageSeq) return; if (!m) return;
     toolsMod = m;
     m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat"), pushLayer, popLayer }); toolsReady = true;
   }
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v114"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v118"), "Couldn\u2019t load To-Do");
+      if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1206,7 +1246,7 @@ async function setPage(p) {
   if (p === "shop" && !shopMod) {
     if (shopLoading) return; // a second tap while the module is still loading
     shopLoading = true;
-    const m = await run(() => import("./store.js"), "Couldn\u2019t load shop"); shopLoading = false; if (!m) return;
+    const m = await run(() => import("./store.js"), "Couldn\u2019t load shop"); shopLoading = false; if (my !== pageSeq) return; if (!m) return;
     m.mount($("#pgshop .pgbody")); shopMod = m;
     const cb = $(".cartb"), bd = $(".cbadge"), bar = $(".cartbar"), bn = $(".cbn"), bt = $(".cbt");
     const paint = () => {
@@ -1219,9 +1259,9 @@ async function setPage(p) {
     };
     m.onChange(paint); paint();
   }
+  if (my !== pageSeq) return;   // a newer tap arrived while a module was loading: it owns the page now
   app.dataset.page = p;
   pageSlide(curPage, p); curPage = p;
-  markNav(p);
   glassRefresh();   // the scroller changed: the glass has a new backdrop to refract
   // a page is a place, not an overlay: give it one history entry so the phone's back gesture returns
   // to chat instead of leaving the app (which is the one thing the layers list exists to prevent)
@@ -1635,6 +1675,7 @@ document.addEventListener("click", async e => {
     tint(); themeName(); glassRefresh(); return;
   }
   if (a === "glass") return glassSet(t.getAttribute("aria-checked") !== "true");
+  if (a === "tour") return tour(true, true);   // forced: this device has already seen it, and asked again
   if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); return }
   if (a === "seed") { document.documentElement.style.setProperty("--seed", t.dataset.v); try { localStorage.setItem("pl-seed", t.dataset.v) } catch (_) { } tint(); renderProfile(); return }
   if (a === "otp" || a === "otp2") {
