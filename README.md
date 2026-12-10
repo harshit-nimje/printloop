@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.19.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-145%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.20.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-146%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,23 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.20.0
+
+The checkout asked you to pay, but not on your terms. Two fixes, both in `pages/app.js`.
+
+**The UPI app is a choice you keep.** Android's own chooser cannot remember anything for a link that leaves
+the page, so the sheet carries the list itself now: GPay, PhonePe, Paytm, or the generic intent. **Always**
+stores the app you tapped under `pl-upi-app` and the next checkout is one button — **Change app** opens the
+list again, **Just once** clears the key. The xerox button reads the same key, so one run stays one app.
+
+**The amount is prefilled, not fixed.** `am` was the bill total and nothing else. The field now starts at the
+bill and takes any amount, which is what you need when the runner quoted something else: the deep link, the
+"To pay" line, the cash button and the confirmation all follow the field. What the server records does not —
+`paid` still posts `{ mode }` alone and the worker computes the amount, so an edited figure cannot move a
+tally. The bill is the truth; the field is what you hand over.
+
+**Version.** 5.20.0 everywhere, cache key `pl-v108`.
 
 ## What's new in 5.19.0
 
