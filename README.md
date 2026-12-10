@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.25.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-154%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.26.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-155%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,32 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.26.0
+
+**A tour, before the sign-in screen.** Eight screens, and each one asks for a real gesture before Next starts
+bobbing: post a file, tap +, slide to take a run, type the pairing code, walk the dock, pay the runner. It runs once
+per device and hands straight back to the sign-in screen; `?onboarding` runs it again, signed in or not, and a tour
+left half-finished resumes where it stopped. Lazily imported, so a phone that has already signed in never downloads
+it, and a failed import falls through to sign-in instead of blocking it.
+
+**It is not a mock-up.** The money on screen is priced by `core.js` — `unit()`, `sheets()`, `rate()` and `ITEMS` — so
+the tour can never quote a price the shop does not charge, and the same edit that changes a rate changes the tour.
+The file tiles are `ui.js`'s own drawings, the colours are `app.css`'s tokens, and it follows `data-theme="dark"`,
+`.amoled` and `.md` because it reads the same variables as everything else. The first draft of this file carried its
+own palette, emoji for icons and a hardcoded Rs 8; all three are gone, and an audit test fails if they come back.
+
+**A real modal, not an overlay.** `role="dialog"` with `aria-modal`, the page behind goes `inert` and stops
+scrolling, focus is trapped and handed back on the way out, Esc leaves, every step is announced through an
+`aria-live` heading, and every gesture has a keyboard equivalent — arrow keys move between steps, and the
+slide-to-take handle is a button, so Enter takes the run without a drag.
+
+**Namespaced, so app.css cannot leak in.** `.card` in `app.css` is a feed card: `flex-direction:column`,
+`min-width:250px`. The tour's first pass reused that name and the price step rendered as a column with the icon above
+the title. Every tour class that could collide — card, pill, row, ib, top, code, dock — is now `ob-*`, and the tour
+paints the same at 320px as at 430px.
+
+**Version.** 5.26.0 everywhere, cache key `pl-v116`.
 
 ## What's new in 5.25.0
 

@@ -416,3 +416,28 @@ test("first paint: a boot screen before anything else, and a saved copy that bea
   // the splash Chrome draws cannot be removed, so it is the same colour as the boot screen
   assert.match(mf, /"background_color": "#0F1115"/, "the splash flashes a different colour than the boot screen");
 });
+
+test("the first-run tour is wired, themed by the app, and namespaced", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const ob = read("pages/onboarding.js"), app = read("pages/app.js"), sw = read("pages/sw.js");
+  // it is a module that takes its data and its icons from the app, not a self-contained mock-up
+  assert.match(ob, /from "\.\/core\.js"/, "the tour prices nothing from core.js");
+  assert.match(ob, /from "\.\/ui\.js"/, "the tour draws its own icons instead of ui.js's");
+  for (const fn of ["unit(", "sheets(", "rate(", "ITEMS"]) assert.ok(ob.includes(fn), `${fn} is not used: the money on screen is hardcoded`);
+  // the first draft shipped its own palette and emoji; both are gone and must stay gone
+  assert.ok(!/--ob-accent|--ob-bg/.test(ob), "the tour carries its own palette again");
+  assert.ok(!/[\u{1F300}-\u{1FAFF}\u{1F900}-\u{1F9FF}]/u.test(ob), "the tour is using emoji for icons again");
+  assert.ok(!/Rs 8\b/.test(ob), "a price is hardcoded again");
+  // a real modal, not a div with a high z-index
+  assert.match(ob, /role: "dialog", "aria-modal": "true"/, "the tour is not a modal dialog");
+  assert.ok(ob.includes('setAttribute("inert"') || ob.includes('"inert", ""'), "the page behind is not inert");
+  // every class it paints is namespaced, or app.css leaks in (.card is a feed card: column, min-width 250px)
+  for (const bad of ["card", "pill", "row", "ib", "top", "code", "dock"]) {
+    assert.ok(!new RegExp("\\n\\.plob \\.(" + bad + ")[{ .:]").test(ob), `.plob .${bad} still collides with app.css`);
+  }
+  // lazily imported with the cache key, and in the service worker's list
+  assert.match(app, /await import\("\.\/onboarding\.js\?v=pl-v\d+"\)/, "app.js does not import the tour lazily with a cache key");
+  assert.match(sw, /"onboarding\.js"/, "onboarding.js is not in the service worker's list");
+  // and it can never block sign-in
+  assert.match(app, /catch \(_\) \{ return false \}/, "a failed tour import is not caught");
+});
