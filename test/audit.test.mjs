@@ -159,6 +159,16 @@ test("the card menu: long press opens it, and the seen line left the card", () =
   assert.match(read("pages/glass.css"), /html\.lg \.navpill,html\.lg \.cartbar,html\.lg #selbar/, "#selbar is not glass");
 });
 
+test("the edit window is one number, on both sides", () => {
+  // the menu decides whether to offer Edit, and the server decides whether to accept it. If those two ever
+  // disagree, the button is offered and then refused — the worst of both.
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js").match(/const EDIT_WINDOW = (\d+) \* 60000/)?.[1];
+  const srv = read("src/jobs.js").match(/export const EDIT_WINDOW = (\d+) \* 60000/)?.[1];
+  assert.ok(app && srv, "the window is not a plain number of minutes on both sides");
+  assert.equal(app, srv, "the menu and the server disagree about how long a print can be edited");
+});
+
 test("no two stylesheets define the same keyframe name", () => {
   // todo.css is loaded lazily, AFTER app.css. A second @keyframes fade there silently replaced app.css's
   // opacity-only one with a version that also slides, so the sheet's backdrop and every new feed card started

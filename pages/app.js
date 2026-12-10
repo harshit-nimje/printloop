@@ -405,6 +405,7 @@ function syncSel() {
 }
 
 // the menu itself: the file, then what it asks of the shop, then what it costs, then the actions
+const EDIT_WINDOW = 10 * 60000;   // mirrors src/jobs.js: a print can be corrected for ten minutes
 const CHEV = h("svg", { width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.5, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M9 6l6 6-6 6" }));
 function menuSheet(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
@@ -416,6 +417,10 @@ function menuSheet(id) {
     : j.status === "open" ? "Waiting for a runner"
       : j.status === "taken" ? "With " + nm(j.runner)
         : j.status === "printed" ? "Printed \u00b7 collect from " + nm(j.runner) : "Settled";
+  // an edit is offered while it is still possible, and the menu says why when it is not: a button that
+  // silently disappears reads as a bug
+  const editable = mine && j.status === "open" && Date.now() - (j.created || 0) < EDIT_WINDOW;
+  const whyNot = j.status === "open" ? "closed after 10 min" : j.status === "taken" ? "already taken" : "printed";
   const row = (k, v) => h("div", { class: "mrow" }, h("span", null, k), h("b", null, v));
   const sec = (title, ...rows) => h("div", { class: "msec" }, h("div", { class: "msect" }, title), h("div", { class: "mlist" }, ...rows));
   open([
@@ -436,8 +441,11 @@ function menuSheet(id) {
       owes > 0 ? row("You pay", "Rs " + owes) : null),
     seen ? h("div", { class: "msec" }, h("div", { class: "mlist" },
       h("button", { class: "mrow tap", "data-act": "seen", "data-id": id }, h("span", null, "Views"), h("b", null, seen), CHEV))) : null,
+    mine && !editable && j.status !== "paid" ? h("div", { class: "msec" }, h("div", { class: "mlist" },
+      h("div", { class: "mrow" }, h("span", null, "Edit"), h("b", null, whyNot)))) : null,
     j.note ? h("div", { class: "mnote" }, j.note) : null,
     h("div", { class: "mact" },
+      editable ? h("button", { class: "big ghost", "data-act": "edit1", "data-id": id }, "Edit print") : null,
       j.hasfile
         ? h("div", { class: "two" },
           h("button", { class: "big ghost", "data-act": "pv", "data-id": id }, "Open file"),
@@ -488,7 +496,7 @@ function cardV(j) {
       h("div", { class: "card" + (flash === j.id ? " flash" : "") },
         h("div", { class: "file" },
           fileIco(isOrder(j) ? "Shop order" : j.file),
-          h("div", { class: "grow" }, h("div", { class: "fn", title: j.file }, j.file), h("div", { class: "sub" }, isOrder(j) ? "Rs " + cost(j) + (j.status === "paid" ? " \u00b7 paid" : " \u00b7 to buy") : j.pages + " pages")),
+          h("div", { class: "grow" }, h("div", { class: "fn", title: j.file }, j.file, j.edited ? h("span", { class: "edt" }, " \u00b7 edited") : null), h("div", { class: "sub" }, isOrder(j) ? "Rs " + cost(j) + (j.status === "paid" ? " \u00b7 paid" : " \u00b7 to buy") : j.pages + " pages")),
           j.hasfile ? h("button", { class: "ib", "data-act": "pv", "data-id": j.id, "aria-label": "Preview " + j.file, title: "Preview" }, EYE) : null),
         chipsV(j), plusV(j),
         j.note ? h("div", { class: "note" }, j.note) : null,
@@ -633,7 +641,7 @@ function addSheet() {
   if (!d) return;
   const o = (k, v, l) => h("button", { class: "opt" + (d[k] === v ? " on" : ""), "data-act": "set", "data-k": k, "data-v": v }, l);
   open([
-    h("h2", null, "Add print"),
+    h("h2", null, d.editId ? "Edit print" : "Add print"),
     h("label", { class: "drop" },
       d.file ? fileIco(d.file) : h("div", { class: "ico" }, "+"),
       h("div", { class: "grow" }, h("div", { class: "fn" }, d.file || "Choose file"),
@@ -647,14 +655,14 @@ function addSheet() {
     h("div", { class: "lbl" }, "Copies"), stepperV(d.copies, "dc"),
     // who sees it sits with the other print choices, above the free-text note: it changes the price the
     // class pays, and a note typed after it reads like a caption for the decision above it
-    me.batch ? [h("div", { class: "lbl" }, "Who sees it"),
+    me.batch && !d.editId ? [h("div", { class: "lbl" }, "Who sees it"),
       h("div", { class: "opts" },
         h("button", { class: "opt" + (d.batch == null ? " on" : ""), "data-act": "vis", "data-v": "" }, "Whole class"),
         h("button", { class: "opt" + (d.batch === me.batch ? " on" : ""), "data-act": "vis", "data-v": me.batch }, "Batch " + me.batch))] : null,
     h("div", { class: "lbl" }, "Note (optional)"),
     h("input", { type: "text", id: "nt", maxlength: "120", placeholder: "Stapled, pages 3\u20135 only\u2026", "aria-label": "Note", value: d.note }),
     // joining a run happens from the run card; announcing happens from the dock
-    h("button", { class: "big", style: "margin-top:16px", "data-act": "send", disabled: !d.file || d.busy || d.counting }, d.busy ? "Uploading\u2026" : d.counting ? "Reading pages\u2026" : d.run ? "Send with " + nm((runs.find(x => x.id === d.run) || {}).runner) : "Send to group"),
+    h("button", { class: "big", style: "margin-top:16px", "data-act": "send", disabled: !d.file || d.busy || d.counting }, d.busy ? (d.editId ? "Saving\u2026" : "Uploading\u2026") : d.counting ? "Reading pages\u2026" : d.editId ? "Save changes" : d.run ? "Send with " + nm((runs.find(x => x.id === d.run) || {}).runner) : "Send to group"),
   ]);
 }
 const pad2 = n => String(n).padStart(2, "0");
@@ -731,8 +739,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v99";
-const GLASS_V = "?v=pl-v99";
+const GLASS_CSS = "glass.css?v=pl-v100";
+const GLASS_V = "?v=pl-v100";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -977,7 +985,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v99"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v100"), "Couldn\u2019t load To-Do");
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
       m.mount(todoHost()); todoMod = m; todoReady = true;
@@ -1294,6 +1302,13 @@ document.addEventListener("click", async e => {
   if (a === "pv") return previewJob(id);
   if (a === "seen") return seenSheet(id);
   if (a === "dl") return saveJob(id);
+  if (a === "edit1") {
+    const j = jobs.find(x => x.id === id); if (!j) return;
+    // the sheet's due chips are 1/4/24 hours, so the print's own deadline maps back to the nearest of them
+    const hrs = Math.max(1, Math.round((j.due - Date.now()) / 36e5));
+    draft = { editId: id, file: j.file, fileObj: null, pages: j.pages, due: hrs <= 2 ? 1 : hrs <= 12 ? 4 : 24, colour: !!j.colour, two: !!j.two, copies: j.copies, note: j.note || "", busy: false, counting: false, run: "", batch: j.batch ?? null };
+    close(); return addSheet();
+  }
   if (a === "sel1") return selStart(id);
   if (a === "selx") return selOff();
   if (a === "seldl") return saveSel();
@@ -1451,15 +1466,23 @@ document.addEventListener("click", async e => {
   if (a === "set") { draft.note = $("#nt").value; const v = t.dataset.v; draft[t.dataset.k] = t.dataset.k === "due" ? +v : v === "true"; return addSheet() }
   if (/^d[cp][+-]$/.test(a)) { draft.note = $("#nt").value; const k = a[1] === "c" ? "copies" : "pages"; draft[k] = clamp(draft[k] + (a[2] === "+" ? 1 : -1), 1, k === "copies" ? L.maxCopies : L.maxPages); return addSheet() }
   if (a === "send") {
+    const ed = draft.editId;
     draft.note = $("#nt").value.trim(); draft.busy = true; addSheet();
     const fd = new FormData();
-    fd.append("meta", JSON.stringify({ file: draft.file, pages: draft.pages, dueH: draft.due, colour: draft.colour, two: draft.two, copies: draft.copies, note: draft.note, run: draft.run || "", batch: draft.batch ?? "" }));
-    fd.append("file", draft.fileObj);
-    const d = await run(() => api("/api/jobs", { method: "POST", body: fd }));
+    // a run and a batch are not part of an edit: the print already sits where it sits
+    fd.append("meta", JSON.stringify({ file: draft.file, pages: draft.pages, dueH: draft.due, colour: draft.colour, two: draft.two, copies: draft.copies, note: draft.note, ...(ed ? {} : { run: draft.run || "", batch: draft.batch ?? "" }) }));
+    if (draft.fileObj) fd.append("file", draft.fileObj);
+    // an edit moves the card first and puts it back if the server refuses, like every other tap in the app
+    const d = ed
+      ? await opt(() => {
+        const j = jobs.find(x => x.id === ed);
+        if (j) { j.file = draft.file; j.pages = draft.pages; j.copies = draft.copies; j.colour = draft.colour; j.two = draft.two; j.note = draft.note; j.edited = Date.now() }
+      }, () => api("/api/jobs/" + ed, { method: "PATCH", body: fd }), "Couldn\u2019t save the edit")
+      : await run(() => api("/api/jobs", { method: "POST", body: fd }));
     if (!d) { draft.busy = false; return addSheet() }
-    close(); await refresh(); toast("Posted to group");
+    close(); await refresh(); toast(ed ? "Print updated" : "Posted to group");
     // the first thing they will want to hear about is this print being accepted: ask now, from a tap they made
-    if (pushNow() === "ask") askPush();
+    if (!ed && pushNow() === "ask") askPush();
     return;
   }
   if (a === "take") {

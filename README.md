@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.13.1-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-133%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.14.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-137%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,28 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.14.0
+
+**Edit a print, for ten minutes.** The card menu grows an *Edit print* button when you own the print, it is
+still open, and it was posted less than ten minutes ago. It opens the same sheet you posted from, filled in
+with what is on the print: pages, copies, colour, sides, the deadline and the note. Choose a new file and it
+replaces the old one in place, under the same key, so previews and the shop PC get the new bytes without a
+new job. The card then says `· edited`, because a classmate who already read it deserves to know.
+
+**Three refusals, all on the server.** Only the owner may edit. Only while `status = 'open'` — a runner
+standing at the xerox must not have the file change under them. Only inside `EDIT_WINDOW`, which is the same
+constant in `src/jobs.js` and `pages/app.js` and is asserted equal in the tests. When an edit is not possible
+the menu says why instead of hiding the button: `already taken`, `closed after 10 min`.
+
+**An edit is a new price.** It goes through the same Rs 200 check as posting, with the classmates who already
+joined counted in, so editing is not a way to walk a print past what a runner may front.
+
+**The column adds itself.** `edited` arrived after the table shipped, so the worker adds it on first use —
+the same lazy ensure the `seen` table uses — and `migrate-v5.14.sql` exists for anyone who prefers to run it
+by hand.
+
+**Version.** 5.14.0 everywhere, cache key `pl-v100`.
 
 ## What's new in 5.13.1
 

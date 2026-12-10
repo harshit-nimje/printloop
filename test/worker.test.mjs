@@ -35,6 +35,14 @@ async function signup(api, email, profile) {
   return v.token;
 }
 
+// an edit is a PATCH of the same metadata the create route takes, with the file only when it is being replaced
+async function editReq(api, token, id, { name = "notes.pdf", pages = 4, copies = 1, colour = false, note = "", bytes = null } = {}) {
+  const fd = new FormData();
+  fd.append("meta", JSON.stringify({ file: name, pages, dueH: 4, colour, two: true, copies, note }));
+  if (bytes) fd.append("file", new Blob([bytes], { type: "application/pdf" }), name);
+  return json(await req(api, api.ctx, `/api/jobs/${id}`, { method: "PATCH", token, body: fd, raw: true }));
+}
+
 async function postJob(api, token, { name = "notes.pdf", pages = 4, copies = 1, colour = false, bytes = PDF(), run = "" } = {}) {
   const fd = new FormData();
   fd.append("meta", JSON.stringify({ file: name, pages, dueH: 4, colour, two: true, copies, note: "", run }));
@@ -1041,4 +1049,70 @@ test("seen: a classmate's screen marks the print, only the owner gets the list, 
   // nobody else learns who looked, and a classmate's state carries no list
   assert.equal((await req(api, api.ctx, `/api/jobs/${id}/seen`, { token: b })).status, 404);
   assert.equal((await json(await req(api, api.ctx, "/api/state", { token: b }))).jobs.find(x => x.id === id).seen, undefined);
+});
+
+test("a print can be edited for ten minutes, and only by its owner", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id } = await postJob(api, a, { pages: 4 });
+
+  // a classmate cannot rewrite someone else's print
+  const steal = await editReq(api, b, id, { pages: 9 });
+  assert.equal(steal.status, 403, JSON.stringify(steal));
+
+  // the owner can, and the reply prices it: 6 x Rs 3 + one extra copy of 6 pages x Rs 2 + the Rs 3 fee
+  const r = await editReq(api, a, id, { pages: 6, copies: 2 });
+  assert.equal(r.status, 200, JSON.stringify(r));
+  assert.equal(r.cost, 6 * 3 + 6 * 2 + 3);
+  const st = await json(await req(api, api.ctx, "/api/state", { token: a }));
+  const j = st.jobs.find(x => x.id === id);
+  assert.equal(j.pages, 6);
+  assert.equal(j.copies, 2);
+  assert.ok(j.edited > Date.now() - 60000, "the row carries the time it was corrected");
+});
+
+test("an edit is refused once a runner has it, and after the ten minutes", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id } = await postJob(api, a, { pages: 4 });
+
+  // a runner standing at the xerox must not have the file change under them
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} })).status, 200);
+  const taken = await editReq(api, a, id, { pages: 6 });
+  assert.equal(taken.status, 409, JSON.stringify(taken));
+  assert.match(taken.error, /already took/);
+
+  // and the window is the server's clock, not the phone's
+  const { id: id2 } = await postJob(api, a, { pages: 4 });
+  api.db.prepare("UPDATE jobs SET created=? WHERE id=?").run(Date.now() - 11 * 60000, id2);
+  const late = await editReq(api, a, id2, { pages: 6 });
+  assert.equal(late.status, 409, JSON.stringify(late));
+  assert.match(late.error, /10 minutes/);
+
+  // an edit is a new price, so it cannot be used to walk a print past what a runner may front: 70 x 3 + 3
+  const { id: id3 } = await postJob(api, a, { pages: 4 });
+  const over = await editReq(api, a, id3, { pages: 70 });
+  assert.equal(over.status, 400, JSON.stringify(over));
+  assert.match(over.error, /200/);
+});
+
+test("an edit can replace the file itself, in place", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id } = await postJob(api, a, { name: "old.pdf", pages: 1 });
+  const before = Buffer.from(await (await req(api, api.ctx, `/api/jobs/${id}/file`, { token: a })).arrayBuffer()).toString();
+
+  const next = new TextEncoder().encode("%PDF-1.4\nsecond version\n%%EOF");
+  const r = await editReq(api, a, id, { name: "new.pdf", pages: 2, bytes: next });
+  assert.equal(r.status, 200, JSON.stringify(r));
+
+  const after = Buffer.from(await (await req(api, api.ctx, `/api/jobs/${id}/file`, { token: a })).arrayBuffer()).toString();
+  assert.notEqual(after, before, "the bytes behind the same key changed");
+  assert.equal(after, Buffer.from(next).toString());
+  const st = await json(await req(api, api.ctx, "/api/state", { token: a }));
+  const j = st.jobs.find(x => x.id === id);
+  assert.equal(j.file, "new.pdf");
+  assert.equal(j.hasfile, true, "a replacement keeps the print printable");
 });

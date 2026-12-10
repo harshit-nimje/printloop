@@ -33,4 +33,33 @@ export async function createJob(env, me, o) {
   return { id, cost };
 }
 
+// A print can be corrected for ten minutes after it is posted, by its owner, and only while nobody has taken
+// it: a runner standing at the xerox with a claim on a file that changes under them is worse than a typo. The
+// caps are createJob's, because an edit is a new price — and this is where a second caller would skip them.
+export const EDIT_WINDOW = 10 * 60000;
+
+// returns { id, cost } or { error, status, why }
+export async function editJob(env, me, o) {
+  const j = await env.DB.prepare("SELECT * FROM jobs WHERE id=? AND gid=?").bind(o.id, o.gid).first();
+  if (!j) return { error: "Not found", status: 404 };
+  if (j.owner !== me.id) return { error: "Only the owner can edit a print", status: 403, why: "owner" };
+  if (j.status !== "open") return { error: "Someone already took this print. Ask them to release it first.", status: 409, why: "taken" };
+  if (o.now - (j.created || 0) > EDIT_WINDOW) return { error: "A print can only be edited in the first 10 minutes.", status: 409, why: "window" };
+
+  const pages = Math.min(500, Math.max(1, o.pages | 0)), copies = Math.min(50, Math.max(1, o.copies | 0));
+  const colour = !!o.colour, two = !!o.two;
+  // what a runner would have to front for it now, with the classmates who already joined counted in
+  let wants = {};
+  try { wants = JSON.parse(j.wants || "{}") || {} } catch (_) { }
+  const cost = costOf({ owner: j.owner, pages, copies, colour, wants });
+  if (cost > L.CAP) return { error: `That print costs Rs ${cost} and a runner can only front Rs ${L.CAP}. Fewer pages or copies.`, status: 400, why: "cap" };
+
+  // a new file replaces the old one in place: same key, so every reader (preview, the shop PC) gets the new bytes
+  if (o.buf) await env.FILES.put("f:" + j.id, o.buf, { expirationTtl: o.ttl, metadata: { type: o.type } });
+  await env.DB.prepare("UPDATE jobs SET file=?,pages=?,colour=?,two=?,copies=?,note=?,due=?,hasfile=?,edited=? WHERE id=? AND status='open'")
+    .bind(o.name || j.file, pages, colour ? 1 : 0, two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.due, o.buf ? 1 : j.hasfile, o.now, j.id).run();
+  if (o.ping) await o.ping(o.gid, { k: "edit", id: j.id, owner: j.owner, actor: me.id, file: o.name || j.file, b: j.batch || null });
+  return { id: j.id, cost };
+}
+
 export const JOB_LIMITS = { MAX_ACTIVE, POSTS_PER_HOUR };
