@@ -213,7 +213,15 @@ a.big{color:var(--on)}a.big.green{color:#fff}
 .opts{display:flex;flex-wrap:wrap;gap:8px}
 .opt{height:44px;padding:0 16px;border-radius:99px;background:var(--chip);border:1px solid transparent;transition:background .15s,border-color .15s,color .15s}
 .opt.on{border-color:var(--accent);color:var(--accent);font-weight:600;background:var(--surface)}
-.drop{display:flex;align-items:center;gap:12px;border:1px dashed var(--line);border-radius:14px;padding:12px;min-height:56px;cursor:pointer}
+.drop{display:flex;align-items:center;gap:10px;border:1px dashed var(--line);border-radius:14px;padding:10px;min-height:56px;cursor:pointer}
+/* the eye and the pencil live inside the box, so the sheet keeps its vertical space for the choices that matter */
+.drop .ib{width:36px;height:36px;flex:none}
+.drop .ib svg{width:18px;height:18px}
+.drop .fnrow{display:flex;align-items:center;gap:6px;min-width:0}
+.drop .fnrow .fn{min-width:0}
+.drop .pen{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;color:var(--muted);flex:none;background:var(--chip)}
+.drop .pen svg{width:14px;height:14px}
+.drop .pen:active{background:var(--line)}
 .drop:active{background:var(--chip)}
 input[type=text],input[type=number],textarea{width:100%;height:44px;border-radius:14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0 12px;font:inherit;font-size:16px}
 textarea{height:auto;padding:12px;resize:vertical}
@@ -336,6 +344,8 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .mhead>div{flex:1;min-width:0}
 .mhead .fn{font-size:16px;font-weight:600;line-height:1.3;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .mhead .sub{margin-top:3px}
+/* the card's tile is portrait because it sits beside two lines of text in a row; here it is a label, so square */
+.mhead .ico{width:44px;height:44px;border-radius:11px}
 .msec{margin:0 0 14px}
 .msect{font-size:11px;font-weight:650;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin:0 2px 6px}
 .mlist{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
@@ -344,7 +354,8 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .mrow>span{color:var(--muted);flex:none}
 .mrow>b{font-weight:600;text-align:right;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 /* a row that is also a button: Views */
-.mrow.tap{align-items:center;gap:10px;transition:background .15s}
+.mrow.tap{align-items:center;gap:10px;justify-content:flex-start;transition:background .15s}
+.mrow.tap>b{margin-left:auto}   /* the value hugs the chevron; space-between used to centre it between them */
 .mrow.tap:active{background:var(--chip)}
 .mrow.tap>b{color:var(--muted);font-weight:500}
 .mrow.tap svg{color:var(--muted);flex:none}
@@ -490,3 +501,6 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 /* a tap is not a keyboard: no blue flash on tap, no ring on tap. Keyboard focus keeps its ring. */
 *{-webkit-tap-highlight-color:transparent}
 :focus:not(:focus-visible){outline:none}
+
+/* the fallback viewer takes the body like a drawn page does */
+.pvpdf{width:100%;height:100%;border:0}

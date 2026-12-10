@@ -5,7 +5,7 @@ import { createJob, editJob } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "5.15.0";
+const VER = "5.16.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -157,7 +157,7 @@ export default {
     const allow = (env.ALLOW_ORIGIN || "*").split(",").map(s => s.trim()).filter(Boolean);
     const ro = req.headers.get("origin") || "";
     const origin = allow.includes("*") ? "*" : (allow.includes(ro) ? ro : allow[0] || "*");
-    const cors = { "access-control-allow-origin": origin, "access-control-allow-headers": "authorization,content-type", "access-control-allow-methods": "GET,POST,PUT,DELETE,OPTIONS", "access-control-max-age": "86400", "vary": "origin" };
+    const cors = { "access-control-allow-origin": origin, "access-control-allow-headers": "authorization,content-type", "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS", "access-control-max-age": "86400", "vary": "origin" };
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const J = (o, s = 200, extra = {}) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...cors, ...extra } });
     try {

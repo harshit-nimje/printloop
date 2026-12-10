@@ -6,8 +6,8 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-5.15.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-140%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-5.16.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-141%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -21,6 +21,30 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 5.16.0
+
+**Editing was broken by a missing word.** `access-control-allow-methods` listed `GET,POST,PUT,DELETE,OPTIONS`
+— no `PATCH`. So the browser refused the edit at the preflight, before a byte left the phone, `fetch`
+rejected, and the sheet said "No connection" on a perfectly good network. The list has `PATCH` now, and a test
+asserts every method the app uses is in it.
+
+**The file box does more in less space.** The preview is an eye inside the box, on its left, instead of a row
+underneath — and the file name has a pencil beside it that opens a 50-character title. The extension is kept,
+because the reader picks the drawer from the name, so a renamed print still previews.
+
+**The menu's tile is square.** It was the card's portrait tile; in the menu it is a label, not a row.
+
+**The Views value hugs the chevron.** Three children under `space-between` had centred the value between the
+label and the arrow; it is pinned against the arrow now.
+
+**Previewing has a way out of every failure.** A fetch that fails offers *Try again* and refetches instead of
+re-serving the cached blob. An image that cannot decode says so instead of showing nothing. A PDF the bundled
+reader cannot draw falls back to the browser's own viewer. Anything undrawable gets *Open* and *Download*
+beside the note. And an edit now drops the preview cache for that print, because the bytes under the id just
+changed and the cache was still serving the old file.
+
+**Version.** 5.16.0 everywhere, cache key `pl-v102`.
 
 ## What's new in 5.15.0
 

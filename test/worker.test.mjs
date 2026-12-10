@@ -1162,3 +1162,14 @@ test("a private print rides no run and takes no batch", { skip }, async () => {
   const st = await json(await req(api, api.ctx, "/api/state", { token: a }));
   assert.equal(st.runs.find(r => r.id === rid).n, 0);
 });
+
+test("the preflight allows every method the app actually uses", { skip }, async () => {
+  // PATCH was missing from this list for a whole release: the browser refused the edit before it left the
+  // phone, fetch rejected, and the sheet said "No connection" on a perfectly good network.
+  const api = await load();
+  const r = await req(api, api.ctx, "/api/jobs/abc", { method: "OPTIONS" });
+  assert.equal(r.status, 204);
+  const allow = r.headers.get("access-control-allow-methods") || "";
+  for (const m of ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) assert.ok(allow.includes(m), `${m} is missing from the preflight`);
+  assert.match(r.headers.get("access-control-allow-headers") || "", /authorization/i);
+});
