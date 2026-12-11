@@ -735,3 +735,49 @@ html.lg .sld-puck{background:rgba(255,255,255,.42);-webkit-backdrop-filter:blur(
 .ledname{font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ledamt{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;letter-spacing:-.01em}
 .ledfoot{font-size:12px;line-height:1.5;color:var(--muted);padding:0 4px}
+
+/* ---------- 6.7.0 · Lite: the same app with the physics taken out ----------
+   Not a smaller app — the same screens, the same rows, the same words. What goes is everything the browser has
+   to work out over and over to draw them: the blur behind every bar, the shadow under every card, the spring in
+   the tab bar, the celebration, the transitions. A phone that drops frames on the feed should feel like a list
+   that scrolls, not like a page that is thinking. Liquid Glass and Lite cannot both be on: glass spends the frame
+   budget on purpose and Lite refuses to spend it, so app.js turns one off when the other comes on. */
+html.lite *,html.lite *::before,html.lite *::after{
+  animation-duration:.01ms!important;animation-iteration-count:1!important;
+  transition-duration:.01ms!important;transition-delay:0s!important;
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+/* feedback survives, movement does not: a fade still says "this arrived", a frozen loader says "this is broken" */
+html.lite .in,html.lite #sheet[open],html.lite #pv[open],html.lite #auth.on{animation:litefade .12s!important}
+html.lite .skel{animation:liteshade 1.8s ease-in-out infinite!important}
+@keyframes litefade{from{opacity:0}to{opacity:1}}
+@keyframes liteshade{0%,100%{opacity:.42}50%{opacity:.78}}
+/* without the blur a 76% card over a photo is a card with a photo in the words: the fill goes solid instead */
+html.lite{--wall-card:100%}
+html.lite .nav,html.lite .dock,html.lite .top,html.lite .navpill,html.lite #saved{background:var(--bg)!important}
+html.lite .navpill{background:var(--surface)!important;border:1px solid var(--line)}
+html.lite .sld-puck,html.lite .wdel{background:var(--surface)!important}
+/* a shadow is repainted with its card on every scroll frame, and it is the least missed thing on the page */
+html.lite .card,html.lite .pcard,html.lite .ledrow,html.lite .nav,html.lite .dock,html.lite .top,
+html.lite .navpill,html.lite .ind,html.lite .tgl,html.lite .tgl::after,html.lite .pnav,html.lite .wcard{box-shadow:none!important}
+html.lite #feed>.line1,html.lite .card,html.lite .ledrow,html.lite .pcard{contain:content}
+html.lite #feed,html.lite .apbody,html.lite .ledbody{scroll-behavior:auto}
+
+/* ---------- 6.7.0 · High refresh rate: the frame budget, not the look ----------
+   Nothing in the app caps the frame rate — a 120 Hz phone already animates at 120. What stops it arriving is the
+   cost of one frame. The two biggest line items are the 14–16 px backdrop blur on the chrome and on every card of
+   a wallpapered feed (recomputed every frame the content behind it moves) and repaint scope that is wider than the
+   card that changed. So the blur shrinks to the cheapest radius that still reads as frosted, the card over a photo
+   loses its blur entirely and takes a more opaque fill instead, and each row is contained so a change inside it
+   cannot dirty the page around it. The look moves a little; the frame time moves a lot. */
+html.hr .top,html.hr .nav,html.hr .dock{-webkit-backdrop-filter:blur(6px) saturate(1.1);backdrop-filter:blur(6px) saturate(1.1)}
+html.hr #saved{-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+html.hr.wall:not(.lg) #app[data-page=chat] .card{
+  background:color-mix(in srgb,var(--surface) 94%,transparent);
+  -webkit-backdrop-filter:none;backdrop-filter:none}
+html.hr #feed>.line1,html.hr .card,html.hr .ledrow,html.hr .pcard{contain:content}
+html.hr .card{box-shadow:none}
+html.hr .wrow{content-visibility:auto;contain-intrinsic-size:auto 198px}
+/* the two things that move under a finger every frame: keep them on the compositor, not in layout */
+html.hr .navpill .ind,html.hr .tgl::after{will-change:transform,translate}
+/* a switch that cannot help on this screen says so instead of pretending */
+.tgl:disabled{opacity:.42;cursor:not-allowed}
