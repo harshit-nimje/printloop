@@ -1,4 +1,4 @@
-import { API, WSB, ice, parseRange } from "./core.js";
+import { API, WSB, ice, parseRange, padFor } from "./core.js";
 import { h, mount, list, fileIco } from "./ui.js";
 import qrcode from "./qr.js";
 const $ = s => document.querySelector(s), AUTO_CLEAR = 10 * 60000, STALL = 25000, MAXC = 50;
@@ -35,14 +35,24 @@ export function shopView({ preview, onFile } = {}) {
         h("div", { id: "sres", class: "sub", role: "status", "aria-live": "polite" }, "Getting a code\u2026"),
         h("div", { id: "sdiag", class: "sub", style: "opacity:.7" })),
       h("div", { id: "fl", style: "display:flex;flex-direction:column;gap:12px" }),
-      h("div", { id: "pbar", class: "two", hidden: true },
-        h("button", { class: "big", "data-pc": "all" }, "Print all"),
-        h("button", { class: "big ghost", "data-pc": "clear" }, "Clear \u00b7 next runner")),
-      h("div", { id: "pnote", class: "note", hidden: true }, "Copies and page range are already built into what you print, so leave the print dialog on 1 copy. Colour and 2-sided can\u2019t be set from a web page \u2014 choose them in the dialog."))));
+      h("div", { id: "pbar", hidden: true },
+        h("div", { class: "two" },
+          h("button", { class: "big", "data-pc": "all" }, "Print all"),
+          h("button", { class: "big ghost", "data-pc": "clear" }, "Clear \u00b7 next runner")),
+        // 6.7.3 — 2-sided is the print dialog's setting, not the page's, so the page has to be told what the dialog
+        // is about to do. With this on, a document with an odd number of pages is closed out with a blank back and
+        // the next document starts on a fresh sheet, instead of on the back of somebody else's last page.
+        h("div", { class: "prow", style: "margin-top:8px" },
+          h("span", null, "Printing 2-sided",
+            h("span", { class: "sub", style: "display:block;margin-top:2px" }, "A document with an odd number of pages gets a blank back, so two never share a sheet")),
+          h("button", { class: "tgl", role: "switch", "data-pc": "duplex", "aria-checked": "true", "aria-label": "Printing 2-sided" }))),
+      h("div", { id: "pnote", class: "note", hidden: true }, "Copies and page range are already built into what you print, so leave the print dialog on 1 copy. Colour and 2-sided can\u2019t be set from a web page \u2014 set the switch above to match the dialog."))));
   const qr = $("#qr"), codeEl = $("#pcode"), res = $("#sres"), diag = $("#sdiag"), fl = $("#fl"), pbar = $("#pbar"), pnote = $("#pnote");
 
   let icep = null, code = "", exp = 0, peers = 0, rws = null, pc = null, dc = null, up = false, mode = "wait", joinedAt = 0, fails = 0, rolling = false, dead = false;
   let files = [], cur = null, chunks = [], got = 0, clr = 0, raf = 0, rt = 0, tk = 0, wd = 0;
+  // 6.7.3 — follows what the documents asked for until the operator says otherwise
+  let duplex = true, duplexTouched = false;
   const say = (t, bad) => { res.textContent = t; res.className = bad ? "warn" : "sub" };
   const dg = () => { diag.textContent = `code ${code || "-"} \u00b7 server room: ${peers} socket${peers === 1 ? "" : "s"} \u00b7 link: ${up ? "up" : pc ? pc.connectionState : "none"}` };
   const send = o => { try { if (dc?.readyState === "open") { dc.send(JSON.stringify(o)); return true } } catch (_) { } return false };
@@ -127,8 +137,12 @@ export function shopView({ preview, onFile } = {}) {
         f.err ? h("div", { class: "warn" }, f.err) : null)
     })));
     const ok = files.filter(f => f.state === "ok" && f.kind !== "other");
+    // 6.7.3 — until the operator touches it, the chain follows the documents: every one of them asked for 2-sided,
+    // so every odd one gets its blank back. A mixed chain is the operator's call, and the switch is right there.
+    if (!duplexTouched) duplex = ok.length ? ok.every(f => f.two) : true;
     pbar.hidden = !files.length; pnote.hidden = !ok.length;
-    pbar.firstChild.hidden = ok.length < 2;
+    pbar.querySelector('[data-pc="all"]').hidden = ok.length < 2;
+    const tg = pbar.querySelector('[data-pc="duplex"]'); if (tg) tg.setAttribute("aria-checked", String(!!duplex));
   };
   const later = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; sync() }) };
   function onData(x) {
@@ -167,7 +181,7 @@ export function shopView({ preview, onFile } = {}) {
   }
 
   /* ---------- printing: build a fresh PDF with the copies and the page range baked in ---------- */
-  async function build(fs) {
+  async function build(fs, two) {
     const { PDFDocument } = await (await import("./tools.js")).lib(), out = await PDFDocument.create();
     for (const f of fs) {
       const bytes = new Uint8Array(await f.blob.arrayBuffer()); let src;
@@ -179,7 +193,18 @@ export function shopView({ preview, onFile } = {}) {
       }
       const n = src.getPageCount(), idx = f.range.trim() ? parseRange(f.range, n) : [...Array(n).keys()];
       if (!idx.length) throw new Error(`${f.name}: pages "${f.range}" match nothing (the file has ${n}).`);
-      for (let c = 0; c < f.n; c++) for (const p of await out.copyPages(src, idx)) out.addPage(p);
+      for (let c = 0; c < f.n; c++) {
+        const pages = await out.copyPages(src, idx);
+        for (const p of pages) out.addPage(p);
+        // 6.7.3 — a copy that ends on a front side takes the next document's page 1 on its back. One blank closes
+        // the run out on a whole sheet. The last copy of the last document ends the chain: nothing follows it, so
+        // a blank there would be a sheet nobody asked for.
+        const last = f === fs[fs.length - 1] && c === f.n - 1;
+        for (let k = last ? 0 : padFor(pages.length, two); k > 0; k--) {
+          const { width, height } = pages[0].getSize();
+          out.addPage([width, height]);
+        }
+      }
     }
     return out.save();
   }
@@ -194,7 +219,7 @@ export function shopView({ preview, onFile } = {}) {
   let printing = false;
   async function print(fs, owner) {
     if (printing) return; printing = true; fs.forEach(f => { f.busy = true; f.err = "" }); sync();
-    try { printPdf(await build(fs)) }
+    try { printPdf(await build(fs, duplex)) }
     catch (e) { (owner || fs[0] || {}).err = "Couldn\u2019t prepare it: " + (e.message || e) }
     finally { printing = false; fs.forEach(f => f.busy = false); sync() } // every exit clears the guard, or the second try silently does nothing
   }
@@ -205,6 +230,7 @@ export function shopView({ preview, onFile } = {}) {
     if (a === "clear") return reset();
     if (a === "feed") { location.hash = ""; return }
     if (a === "all") return print(files.filter(x => x.state === "ok" && x.kind !== "other"), null);
+    if (a === "duplex") { duplex = !duplex; duplexTouched = true; return sync() }
     if (!f) return;
     if (a === "up") { f.n = Math.min(MAXC, f.n + 1); sync() }
     else if (a === "dn") { f.n = Math.max(1, f.n - 1); sync() }
@@ -215,7 +241,7 @@ export function shopView({ preview, onFile } = {}) {
   async function look(f) {
     if (f.kind === "other") return preview(f.blob, f.name, f.pages);
     f.busy = true; f.err = ""; sync();
-    try { preview(new Blob([await build([f])], { type: "application/pdf" }), f.name.replace(/\.[^.]+$/, "") + " \u00b7 as it will print.pdf", null) }
+    try { preview(new Blob([await build([f], duplex)], { type: "application/pdf" }), f.name.replace(/\.[^.]+$/, "") + " \u00b7 as it will print.pdf", null) }
     catch (e) { f.err = "Couldn\u2019t prepare the preview: " + (e.message || e) }
     finally { f.busy = false; sync() }
   }

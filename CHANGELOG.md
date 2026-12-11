@@ -2,6 +2,39 @@
 
 Every release before the latest. The latest is on the [README](README.md).
 
+## What's new in 6.7.0
+
+**Two ways to make the page cheaper, and a rule that keeps them apart.**
+
+- **Lite mode.** A switch on Appearance, under Liquid Glass. It is not a smaller app — same screens, same rows,
+  same words. What it takes out is everything the browser has to work out over and over to draw them: the
+  `backdrop-filter` behind every bar and card, the shadow under every card, the spring in the tab bar, the
+  celebration on a finish, and every transition. Feedback survives, movement does not — a fade still says "this
+  arrived", because a frozen loader says "this is broken". Cards over a wallpaper go solid (`--wall-card:100%`),
+  because a 76% fill with no blur behind it is a photo in the words. `html.lite` in `app.css`; the switch, the
+  storage key `pl-lite` and `setLite()` in `app.js`; the boot class in `index.html`, with `?lite=1` to force it on.
+- **Only one of the two, ever.** Liquid Glass spends the frame budget on purpose and Lite refuses to spend it, so
+  they answer the same question in opposite directions. `glassSet(true)` stands Lite down and `setLite(true)`
+  stands glass down, and `index.html`'s first-paint script resolves the same tie the same way (Lite wins) before
+  anything is drawn — so a phone never boots with both classes on. `glass.js` refuses to start on its own if the
+  `lite` class is present, as a second lock.
+- **High refresh rate.** A second switch, on the same page, that asks for the frame budget instead of the look.
+  It is measured before it is offered: an rAF sample of 30 frames, taking the *low* end of the deltas because a
+  busy main thread only ever makes a frame longer, snapped to the nearest of 60/90/120/144 Hz. On a 60 Hz screen
+  the switch is disabled and says the measured rate, because there are no extra frames to win. On a 120 Hz screen
+  it does the two things that actually cost a frame: the 14–16 px `backdrop-filter` on the chrome drops to 6 px,
+  the card over a photo loses its 16 px backdrop blur entirely and takes a 94% fill instead, and every feed row
+  gets `contain:content` so a change inside one stops dirtying the page around it. `html.hr` in `app.css`, the
+  probe and `setHr()` in `app.js`, `?hr` state in `pl-hr`.
+- **It turns itself off.** Browsers do not expose the battery-saver switch, so the closest honest signals are
+  used: `navigator.connection.saveData`, and a battery at 15% or less while unplugged via `navigator.getBattery()`.
+  Either one drops the mode and leaves the reason written under the switch.
+- **Said out loud, not implied:** a 120 Hz panel does not need a mode to animate at 120 — nothing in this app caps
+  the frame rate. What the mode changes is the cost of one frame. That is why it is measured and reported rather
+  than claimed.
+
+**Version.** 6.7.0; asset queries and the cache key moved to `pl-v148`.
+
 ## What's new in 6.6.0
 
 **Two numbers on the run, a bar that fills under your finger, a khatabook, and a photo that runs to the

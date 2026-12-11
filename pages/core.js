@@ -11,6 +11,12 @@ export const T = j => j.copies + Object.values(j.wants || {}).reduce((a, b) => a
 // Original = print rate. Every extra copy (owner extras + classmates' +1) costs the same as the print, so
 // one number prices the whole job: sheets × Rs a sheet.
 export const sheets = j => j.two ? Math.ceil(j.pages / 2) : j.pages;
+// 6.7.3 — two documents chained into one print job share sheets. A document with an odd number of pages ends on
+// the front of a sheet, so the next document's page 1 prints on its back: two students, one piece of paper, and
+// no way to tell whose page is whose. A run that will print 2-sided is closed out with one blank page when it has
+// an odd count, which puts whatever comes next back on a fresh sheet. Nothing follows the last run, so the caller
+// decides about that one — this rule only answers "how many blanks does this run need behind it".
+export const padFor = (pages, two) => two && pages > 0 && pages % 2 ? 1 : 0;
 // 6.0.1 — paper size. One page is still one side of one sheet, whatever the size, so sheets() is unchanged; an
 // A3 sheet is two A4 sheets of paper and is priced at twice the sheet rate. This is the only place the rule
 // lives: the worker imports it, so the cap and the bill cannot disagree about an A3 job.

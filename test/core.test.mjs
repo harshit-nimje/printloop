@@ -1,5 +1,5 @@
 import test from "node:test"; import assert from "node:assert/strict";
-import { cost, billed, bill, payers, T, sheets, rate, unit, ppOf, rateOf, due, bucket, parseRange, setLimits, L, pushState } from "../pages/core.js";
+import { cost, billed, bill, payers, T, sheets, rate, unit, ppOf, rateOf, due, bucket, parseRange, setLimits, L, pushState, padFor } from "../pages/core.js";
 const j = (o = {}) => ({ owner: "o", pages: 10, copies: 1, wants: {}, colour: false, due: 0, ...o });
 // rates are per sheet: Rs 3 B&W one side, Rs 5 B&W two side, Rs 6 colour one side, Rs 12 colour two side,
 // and no runner fee anywhere. A copy costs what the print costs.
@@ -160,4 +160,12 @@ test("a printed print is only visible to the people it concerns", async () => {
   // a print nobody asked for still belongs to its owner and its runner
   assert.equal(party({ owner: "a", runner: "b", wants: {} }, "a"), true);
   assert.equal(party({ owner: "a", runner: "b", wants: {} }, "d"), false);
+});
+
+test("padFor: an odd run takes one blank when the chain prints 2-sided", () => {
+  assert.equal(padFor(3, true), 1, "3 pages end on a front, so the next document would start on its back");
+  assert.equal(padFor(1, true), 1, "a single page is a front on its own");
+  assert.equal(padFor(2, true), 0, "an even run already ends on a back");
+  assert.equal(padFor(3, false), 0, "single-sided pages each get their own sheet, so nothing is shared");
+  assert.equal(padFor(0, true), 0, "nothing to close out");
 });

@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.7.2-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-196%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.7.3-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-198%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -39,6 +39,34 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.7.3
+
+**Two students, one sheet of paper — the duplex bug in Print all.**
+
+- **A chained 2-sided print no longer mixes two documents on one sheet.** "Print all" builds one PDF out of every
+  received file and hands it to the print dialog, so the paper decides where one document ends and the next
+  begins. On 2-sided that means a document with an odd number of pages ends on the *front* of a sheet, and the
+  next student's page 1 prints on its *back* — two people's work on one piece of paper, cut apart by hand or not
+  at all. A run that prints 2-sided is now closed out with one blank page when it has an odd count, so whatever
+  comes next starts on a fresh sheet. `padFor()` in `pages/core.js` is the rule; `build()` in `pages/shop.js`
+  applies it per copy-run, not per file, because two copies of an odd document have exactly the same problem
+  between them.
+- **Nothing is padded at the end of the chain.** The last copy of the last document has nothing after it, so a
+  blank there would be a sheet nobody asked for. Page ranges count: a 3-page file printed as `1-2` is an even run
+  and needs no blank.
+- **The shop PC has a 2-sided switch**, because 2-sided is the print dialog's setting and a web page cannot read
+  it. It follows the documents until the operator touches it — every received file asked for 2-sided, so the chain
+  is padded — and then it stays where it is put. The note under it now says to match the dialog instead of only
+  saying it cannot be set.
+- **The bill is unchanged.** The blank is a printing artifact, not a page anybody asked for: `sheets()` still
+  prices what the student posted.
+
+Verified against pdf-lib itself: 3+2+1 pages at 1 copy gives 7 pages on 2-sided and 6 on 1-sided; two copies of a
+3-page document give 4 pages per copy with the blank between them and none after the last; `1-2` of a 3-page file
+takes no blank.
+
+**Version.** 6.7.3; asset queries and the cache key move to `pl-v151`.
 
 ## What's new in 6.7.2
 
@@ -100,39 +128,6 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
   promises "even with PrintLoop closed" before that is true.
 
 **Version.** 6.7.1; asset queries and the cache key move to `pl-v149`.
-
-## What's new in 6.7.0
-
-**Two ways to make the page cheaper, and a rule that keeps them apart.**
-
-- **Lite mode.** A switch on Appearance, under Liquid Glass. It is not a smaller app — same screens, same rows,
-  same words. What it takes out is everything the browser has to work out over and over to draw them: the
-  `backdrop-filter` behind every bar and card, the shadow under every card, the spring in the tab bar, the
-  celebration on a finish, and every transition. Feedback survives, movement does not — a fade still says "this
-  arrived", because a frozen loader says "this is broken". Cards over a wallpaper go solid (`--wall-card:100%`),
-  because a 76% fill with no blur behind it is a photo in the words. `html.lite` in `app.css`; the switch, the
-  storage key `pl-lite` and `setLite()` in `app.js`; the boot class in `index.html`, with `?lite=1` to force it on.
-- **Only one of the two, ever.** Liquid Glass spends the frame budget on purpose and Lite refuses to spend it, so
-  they answer the same question in opposite directions. `glassSet(true)` stands Lite down and `setLite(true)`
-  stands glass down, and `index.html`'s first-paint script resolves the same tie the same way (Lite wins) before
-  anything is drawn — so a phone never boots with both classes on. `glass.js` refuses to start on its own if the
-  `lite` class is present, as a second lock.
-- **High refresh rate.** A second switch, on the same page, that asks for the frame budget instead of the look.
-  It is measured before it is offered: an rAF sample of 30 frames, taking the *low* end of the deltas because a
-  busy main thread only ever makes a frame longer, snapped to the nearest of 60/90/120/144 Hz. On a 60 Hz screen
-  the switch is disabled and says the measured rate, because there are no extra frames to win. On a 120 Hz screen
-  it does the two things that actually cost a frame: the 14–16 px `backdrop-filter` on the chrome drops to 6 px,
-  the card over a photo loses its 16 px backdrop blur entirely and takes a 94% fill instead, and every feed row
-  gets `contain:content` so a change inside one stops dirtying the page around it. `html.hr` in `app.css`, the
-  probe and `setHr()` in `app.js`, `?hr` state in `pl-hr`.
-- **It turns itself off.** Browsers do not expose the battery-saver switch, so the closest honest signals are
-  used: `navigator.connection.saveData`, and a battery at 15% or less while unplugged via `navigator.getBattery()`.
-  Either one drops the mode and leaves the reason written under the switch.
-- **Said out loud, not implied:** a 120 Hz panel does not need a mode to animate at 120 — nothing in this app caps
-  the frame rate. What the mode changes is the cost of one frame. That is why it is measured and reported rather
-  than claimed.
-
-**Version.** 6.7.0; asset queries and the cache key moved to `pl-v148`.
 
 ## Try it
 

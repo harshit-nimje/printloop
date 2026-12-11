@@ -1016,3 +1016,21 @@ test("the repo root holds no captured tool output", () => {
   const junk = readdirSync(root).filter(n => /^(how|sed|grep|curl|jq|cat|ls|git)\b/.test(n));
   assert.deepEqual(junk, [], `a mistyped shell command left files behind: ${junk.join(", ")}`);
 });
+
+test("a chained 2-sided print never puts two documents on one sheet", () => {
+  const shop = readFileSync(new URL("../pages/shop.js", import.meta.url), "utf8");
+  // the rule itself is unit-tested in core.test.mjs; what this checks is that the PC actually asks for it
+  assert.match(shop, /async function build\(fs, two\)/, "build() does not know whether the chain prints 2-sided");
+  assert.match(shop, /const last = f === fs\[fs\.length - 1\] && c === f\.n - 1;/,
+    "the chain does not know which run is the last one");
+  assert.match(shop, /for \(let k = last \? 0 : padFor\(pages\.length, two\); k > 0; k--\)/,
+    "an odd document is not closed out on a whole sheet");
+  assert.match(shop, /out\.addPage\(\[width, height\]\)/, "the blank page does not take the document's own size");
+  assert.match(shop, /build\(fs, duplex\)/, "Print all does not pass the setting to build()");
+  // 2-sided is the dialog's setting, so the page needs a switch that says what the dialog is about to do
+  assert.match(shop, /"data-pc": "duplex"/, "there is no 2-sided switch on the shop PC");
+  assert.match(shop, /if \(a === "duplex"\) \{ duplex = !duplex; duplexTouched = true; return sync\(\) \}/,
+    "the 2-sided switch does not do anything");
+  assert.match(shop, /if \(!duplexTouched\) duplex = ok\.length \? ok\.every\(f => f\.two\) : true;/,
+    "the switch does not follow what the documents asked for");
+});
