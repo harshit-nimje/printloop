@@ -328,6 +328,9 @@ function scanNow() { if (nowQ) return; nowQ = setTimeout(() => { nowQ = 0; scan(
 
 export function enable() {
   if (on) return Promise.resolve(true);
+  // 6.7.0 — Lite and glass are the same switch in opposite directions. app.js already refuses to have both on;
+  // this is the engine refusing on its own, so a stale tab with both classes cannot spend the frame budget.
+  if (document.documentElement.classList.contains("lite")) return Promise.resolve(false);
   const ok = window.CSS && CSS.supports && (CSS.supports("backdrop-filter", "url(#a)") || CSS.supports("-webkit-backdrop-filter", "url(#a)"));
   if (!ok) return Promise.resolve(false);
   on = true;
