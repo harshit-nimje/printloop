@@ -989,6 +989,24 @@ test("no admin in the middle: the request flow is gone, the clocks are the rule"
   assert.equal(p.change, undefined, "nothing is pending, because nothing is asked");
 });
 
+test("a worker deployed before the migration still saves a profile", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", prof("Aarav", 1));
+  // the five columns 6.3.3 added, taken away again: this is the database the worker meets on the first deploy
+  for (const c of ["pfp", "pfp_at", "hide", "name_at", "batch_at"]) api.db.prepare(`ALTER TABLE users DROP COLUMN ${c}`).run();
+  const r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav Mehta", 2) }));
+  assert.equal(r.status, 200, "a profile save must not 500 because the migration has not run: " + JSON.stringify(r));
+  assert.equal(r.me.name, "Aarav Mehta"); assert.equal(r.me.batch, 2);
+  // the state still builds, with no picture map and nothing hidden
+  const st = await json(await req(api, api.ctx, "/api/state", { token: a }));
+  assert.equal(st.status, 200); assert.deepEqual(st.pfps, {});
+  // and the two new writes say what is wrong instead of throwing
+  const pic = await json(await req(api, api.ctx, "/api/pfp", { method: "POST", token: a, body: { pfp: "data:image/jpeg;base64,AAAA" } }));
+  assert.equal(pic.status, 503); assert.match(pic.error, /migration/);
+  const hid = await json(await req(api, api.ctx, "/api/hide", { method: "POST", token: a, body: { id: "nope" } }));
+  assert.equal(hid.status, 503);
+});
+
 test("a picture you can change whenever, and a print you can throw out of your own window", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", prof("Aarav", 1));

@@ -5,7 +5,7 @@ import { createJob, editJob } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "6.3.3";
+const VER = "6.3.4";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -147,6 +147,10 @@ const seenDB = env => seenTbl ??= env.DB.prepare("CREATE TABLE IF NOT EXISTS see
 // who a socket event reaches: a private print its owner and runner, a batch print its batch, the rest the class
 const aud = (j, ...also) => j.vis === "self" ? { u: [...new Set([j.owner, j.runner, ...also].filter(Boolean))] } : { b: j.batch || null };
 const hubPing = (env, gid, ev) => env.HUB.get(env.HUB.idFromName("g:" + gid)).fetch("https://h/ping" + (ev.u ? "?u=" + ev.u.map(encodeURIComponent).join(",") : ev.b ? "?b=" + ev.b : ""), { method: "POST", body: JSON.stringify(ev) });
+// 6.3.3 — the migration that adds pfp / hide / name_at / batch_at is run by hand, so a worker can be live before
+// it lands. A write to a column that is not there yet must not 500 the profile page: it falls back to the columns
+// that have always existed, and the two new features say so instead of throwing.
+const colMiss = e => /no such column/i.test(String((e && e.message) || e));
 const admins = env => String(env.ADMINS || "").toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
 
 
@@ -536,9 +540,15 @@ export default {
         // no batch yet is allowed (needsBatch tells the app to ask): a server that demanded one would lock out
         // every sign-up until the frontend that asks for it ships
         await env.DB.prepare("INSERT OR IGNORE INTO groups(id,name) VALUES(?,?)").bind(gid, `${b.yr} · ${b.branch} · ${b.sec}`).run();
-        await env.DB.prepare("UPDATE users SET name=?,upi=?,branch=?,yr=?,sec=?,gid=?,batch=?,name_at=?,batch_at=? WHERE id=?")
-          .bind(name, upi, b.branch, b.yr, b.sec, gid, batch,
-            wantName && hadName ? now : (me.name_at || 0), wantBatch && hadBatch ? now : (me.batch_at || 0), me.id).run();
+        try {
+          await env.DB.prepare("UPDATE users SET name=?,upi=?,branch=?,yr=?,sec=?,gid=?,batch=?,name_at=?,batch_at=? WHERE id=?")
+            .bind(name, upi, b.branch, b.yr, b.sec, gid, batch,
+              wantName && hadName ? now : (me.name_at || 0), wantBatch && hadBatch ? now : (me.batch_at || 0), me.id).run();
+        } catch (e) {
+          if (!colMiss(e)) throw e;   // the migration has not run: save, and the clock starts once it has
+          await env.DB.prepare("UPDATE users SET name=?,upi=?,branch=?,yr=?,sec=?,gid=?,batch=? WHERE id=?")
+            .bind(name, upi, b.branch, b.yr, b.sec, gid, batch, me.id).run();
+        }
         const u = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(me.id).first();
         return J({ me: meOut(u), needsBatch: !u.batch });
       }
@@ -563,7 +573,8 @@ export default {
         const d = b.pfp == null ? "" : String(b.pfp);
         if (d && !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(d)) return J({ error: "That is not an image" }, 400);
         if (d.length > 60000) return J({ error: "That picture is too big" }, 413);
-        await env.DB.prepare("UPDATE users SET pfp=?,pfp_at=? WHERE id=?").bind(d || null, d ? now : 0, me.id).run();
+        try { await env.DB.prepare("UPDATE users SET pfp=?,pfp_at=? WHERE id=?").bind(d || null, d ? now : 0, me.id).run() }
+        catch (e) { if (!colMiss(e)) throw e; return J({ error: "Pictures are not set up yet \u2014 the database migration has not run" }, 503) }
         return J({ pfpAt: d ? now : 0 });
       }
       if (p === "/api/hide" && req.method === "POST") {
@@ -572,7 +583,8 @@ export default {
         const cur = new Set((me.hide || "").split(",").filter(Boolean));
         if (b.on === false) cur.delete(id); else cur.add(id);
         const next = [...cur].slice(-400).join(",");   // a window, not a ledger: the oldest fall off
-        await env.DB.prepare("UPDATE users SET hide=? WHERE id=?").bind(next, me.id).run();
+        try { await env.DB.prepare("UPDATE users SET hide=? WHERE id=?").bind(next, me.id).run() }
+        catch (e) { if (!colMiss(e)) throw e; return J({ error: "Not set up yet \u2014 the database migration has not run" }, 503) }
         return J({ hide: [...cur] });
       }
       // 6.3.3 — the request flow is gone: a batch or a name change is applied here and now, once a month, and

@@ -2,6 +2,38 @@
 
 Every release before the latest. The latest is on the [README](README.md).
 
+## What's new in 6.3.3
+
+**No admin in the middle.** A batch change and a name change used to be a request an admin approved. Both are
+yours to make, and the server keeps the clock: one of each a month. The first time you tell us either is not a
+change — a typo at sign-up must not cost you the month — so only a move away from a value that was already
+there is counted. `/api/profile/change` and `/api/admin/changes` are deleted; the `changes` table stays for the
+history it already holds. `PUT /api/profile` answers `429` with `nameAt` / `batchAt`, and Profile shows the date
+the field opens again.
+
+**Profile pictures, changeable any time.** `POST /api/pfp` takes a 256px JPEG data URL (60 kB ceiling),
+`GET /api/pfp/<id>` serves it back as bytes — open, because an `<img>` cannot send a token — and `/api/state`
+carries only `{id: stamp}`, so sixty classmates cost a few hundred bytes, not a megabyte of base64. The avatar
+in Profile is the button; the same `avEl()` draws the picture in the "seen by" list.
+
+**The menus are frosted, not refracted.** Every pane in the glass engine built its own displacement map on a
+canvas, and `#sheet` — the biggest surface in the app — rebuilt one every time it opened, mid-animation. That
+is what lagged. The sheet, the toast, the run pin, the auth card and the cart bar left the engine and are one
+`backdrop-filter: blur(18px) saturate(1.7)` in `glass.css`, composited on the GPU with nothing to rebuild. The
+tab lens keeps the real optics: it is small, built once, and the bend is the point.
+
+**"Delete for me" on a print.** Long press a card, and the menu has a way out of your own window. It is a
+confirmation that says what it will not do — the print is not cancelled, everyone else keeps it, and if you owe
+money on it you still owe it. `POST /api/hide` keeps the list on the user row, `/api/state` filters it, and
+`on: false` undoes it, so a mis-tap is not permanent.
+
+**The shell stays small.** Wallpapers were never in the service worker's list and nothing preloads them; the
+picker's thumbnails are `loading="lazy"` and their rows are `content-visibility:auto`, so an off-screen row
+costs no layout, no paint and no image. `/wall/*` gets a week of cache. `img-src` had to learn the API origin
+or every avatar would have been blocked by the CSP.
+
+**Version.** 6.3.3; asset queries and the cache key move to `pl-v139`.
+
 ## What's new in 6.3.2
 
 **Nothing in this app is selectable any more.** A long press started Android's text selection wherever it
