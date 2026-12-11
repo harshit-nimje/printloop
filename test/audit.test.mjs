@@ -762,3 +762,15 @@ test("the bottom of the screen is the photo's, carried by a scrim", () => {
   // the header keeps its own fill: it is the one bar the photo does not run under
   assert.match(css, /html\.wall \.top\{background:var\(--bg\)/, "the header lost its fill");
 });
+
+test("a stale shell cannot leave the ledger blank", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js");
+  // 6.5.2 — app.js and app.css are network-first but a navigation is not: the shell gets 2.5 s of network and
+  // then the cached index.html. A slow first load after a deploy therefore hands the new code an old page, and a
+  // page whose section is missing must be created, not skipped — setPage has already switched the app to it.
+  assert.match(app, /const ledgerHost = \(\) => \{/, "the ledger assumes its section is in the shell");
+  assert.match(app, /document\.createElement\("section"\); el\.id = "pgledger"/, "the page is not created when the shell is old");
+  assert.match(app, /const renderLedger = \(\) => mountAll\(ledgerHost\(\), ledgerV\(\)\);/, "renderLedger still bails when the host is missing");
+  assert.match(app, /to === "ledger" \? ledgerHost\(\)/, "the page slide still looks for a host that may not exist");
+});
