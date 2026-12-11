@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-6.1.4-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.1.5-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-155%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,23 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 6.1.5
+
+**A printed print leaves the class chat.** Once a print is taken *and* printed, it belongs to the
+people it concerns — its owner, the runner carrying it, and everyone who asked for a copy. Nobody
+else can act on it any more, so nobody else keeps it: it drops out of their feed, out of their
+Completed and Stale folds, and out of the state the server sends their phone.
+
+The rule is one function in `core.js` (`visible`) applied twice: the state route withholds the row
+(`PARTY` in `src/worker.js`, matched on the `wants` JSON), and the feed filters the copy already on
+the phone, so a saved state from before the print was taken cannot leave a settled print behind.
+
+Open and taken prints stay in the class chat for everyone — anybody can still take them. Paid prints
+were already withheld this way; printed ones were not, which is why the whole class kept a dead print
+on screen that none of them could do anything with.
+
+**Version.** 6.1.5; asset queries and the cache key move to `pl-v130`.
 
 ## What's new in 6.1.4
 

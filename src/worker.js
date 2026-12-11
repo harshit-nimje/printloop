@@ -5,7 +5,7 @@ import { createJob, editJob } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "6.1.4";
+const VER = "6.1.5";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -120,6 +120,10 @@ const batchOf = v => BATCHES.includes(+v) ? +v : null;
 const sees = (j, me) => j.vis === "self"
   ? j.owner === me.id || j.runner === me.id
   : (!j.batch || j.batch === me.batch || j.owner === me.id || j.runner === me.id);
+// Printed and settled prints are only sent to the people they concern — owner, runner, and whoever asked
+// for a copy. A paid print used to be withheld this way; a printed one was not, so the whole class kept a
+// dead print on screen that none of them could act on.
+const PARTY = "(j.status NOT IN ('printed','paid') OR j.owner=? OR j.runner=? OR EXISTS(SELECT 1 FROM json_each(COALESCE(j.wants,'{}')) WHERE json_each.key=?))";
 const SEES = "((j.vis='self' AND (j.owner=? OR j.runner=?)) OR (COALESCE(j.vis,'')<>'self' AND (j.batch IS NULL OR j.batch=? OR j.owner=? OR j.runner=?)))";
 const seesParams = me => [me.id, me.id, me.batch || 0, me.id, me.id];
 // who has had a print on their screen: one row per classmate per print. The table makes itself, so nobody runs a migration.
@@ -577,7 +581,7 @@ export default {
         const g = await env.DB.prepare("SELECT * FROM groups WHERE id=?").bind(gid).first();
         await visCol(env);   // before any query that reads j.vis
         const ms = await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all();
-        const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND (j.status!='paid' OR j.owner=? OR j.runner=?) AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, me.id, me.id, ...seesParams(me)).all();
+        const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND ${PARTY} AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, me.id, me.id, me.id, ...seesParams(me)).all();
         // one row over the cap says the feed was cut, without a second COUNT: a silent cut looks like prints never posted
         const truncated = js.results.length > 300;
         // a finished run is only worth showing for a day; the row stays for the leaderboard
