@@ -631,6 +631,15 @@ html.md .dock{background:color-mix(in srgb,var(--bg) 75%,transparent);-webkit-ba
    The slider in Appearance takes it down to 25%. */
 html.wall #app[data-page=chat]{
   background:
+    /* 6.5.3 — the photo runs to the bottom of the phone and fades into the page colour there, so the dock and
+       the tab bar have no slab of their own to sit on. It is a LAYER of this background, not an overlay: an
+       overlay has to be positioned above the bars, and re-positioning .dock is what broke Liquid Glass — in
+       glass the dock is `position:absolute;bottom:var(--navh)` and it belongs to glass.css. */
+    linear-gradient(to top,
+      color-mix(in srgb,var(--bg) 94%,transparent) 0%,
+      color-mix(in srgb,var(--bg) 72%,transparent) 42%,
+      color-mix(in srgb,var(--bg) 26%,transparent) 76%,
+      transparent 100%) bottom/100% calc(var(--navh) + 104px) no-repeat,
     linear-gradient(color-mix(in srgb,var(--bg) calc((1 - var(--wall-a,1)) * 100%),transparent),
                     color-mix(in srgb,var(--bg) calc((1 - var(--wall-a,1)) * 100%),transparent)),
     var(--wall) center/cover no-repeat}
@@ -642,20 +651,12 @@ html.wall #app[data-page=chat]{
    chrome, and chrome over a photo is what made the header look like a stripe. The bottom of the screen is the
    one place the photo is allowed to run to (see the scrim below). */
 html.wall .top{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none}
-/* 6.5.1 — the bottom chrome stops being a slab. The wallpaper runs to the bottom of the screen and a scrim —
-   the page colour at the very bottom, clear by the top of the dock — carries the buttons, so the photo is never
-   cut off by a bar and no label ever sits on a bright ridge of it. The buttons themselves stay solid: down here
-   they are the one thing that has to be readable at a glance. */
+/* 6.5.1 — the bottom chrome stops being a slab: the fade above carries the buttons, so the photo is never cut
+   off by a bar. The bars keep their OWN positioning and nothing here may touch it — 6.5.2 shipped a
+   `position:relative;z-index:1` on .dock to lift it over an overlay scrim, and in Liquid Glass (where the dock is
+   absolutely positioned by glass.css) that dropped the dock into the middle of the feed. The buttons themselves
+   stay solid: down here they are the one thing that has to be readable at a glance. */
 html.wall .dock,html.wall .nav{background:none;border-top-color:transparent;-webkit-backdrop-filter:none;backdrop-filter:none}
-html.wall #app[data-page=chat]::after{
-  content:"";position:absolute;left:0;right:0;bottom:0;height:calc(var(--navh) + 104px);
-  pointer-events:none;z-index:0;
-  background:linear-gradient(to top,
-    color-mix(in srgb,var(--bg) 94%,transparent) 0%,
-    color-mix(in srgb,var(--bg) 72%,transparent) 42%,
-    color-mix(in srgb,var(--bg) 26%,transparent) 76%,
-    transparent 100%)}
-html.wall #app[data-page=chat]>.dock,html.wall #app[data-page=chat]>.nav{position:relative;z-index:1}
 html.wall #saved{background:color-mix(in srgb,var(--bg) 70%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
 html.wall:not(.lg) #app[data-page=chat] .card{
   background:color-mix(in srgb,var(--surface) var(--wall-card),transparent);

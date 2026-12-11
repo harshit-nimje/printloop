@@ -749,16 +749,22 @@ test("a full-screen panel is frosted, not see-through", () => {
   assert.ok(!/html\.lg \.panel\{[^}]*backdrop-filter/.test(css), "a full-screen backdrop-filter is back on the panel");
 });
 
-test("the bottom of the screen is the photo's, carried by a scrim", () => {
+test("the bottom of the screen is the photo's, and the bars keep their own layout", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const css = read("pages/app.css");
+  const css = read("pages/app.css"), glass = read("pages/glass.css");
   // 6.5.1 — the dock and the tab bar were the last slabs of page colour between the wallpaper and the edge.
   assert.match(css, /html\.wall \.dock,html\.wall \.nav\{background:none/, "the dock is still a slab over the photo");
-  // the fade starts at the bottom of the screen and is gone by the top of the dock
-  assert.match(css, /html\.wall #app\[data-page=chat\]::after\{[^}]*height:calc\(var\(--navh\) \+ 104px\)/, "there is no scrim at the bottom of the chat");
-  assert.match(css, /html\.wall #app\[data-page=chat\]::after\{[^}]*linear-gradient\(to top,[\s\S]{0,200}transparent 100%\)/, "the scrim does not fade out upwards");
-  // and the bars must paint above it, or the scrim sits on the buttons
-  assert.match(css, /html\.wall #app\[data-page=chat\]>\.dock,html\.wall #app\[data-page=chat\]>\.nav\{position:relative;z-index:1\}/, "the bars are under the scrim");
+  // the fade is a LAYER of the wallpaper background, sized from the bottom of the screen: an overlay has to be
+  // stacked above the bars, and stacking is what broke Liquid Glass in 6.5.2.
+  assert.match(css, /html\.wall #app\[data-page=chat\]\{[\s\S]{0,600}?linear-gradient\(to top,[\s\S]{0,300}?\) bottom\/100% calc\(var\(--navh\) \+ 104px\) no-repeat/, "the bottom fade is not a background layer");
+  assert.ok(!/html\.wall[^{}]*#app\[data-page=chat\]::after/.test(css), "the fade is an overlay again");
+  // and nothing in the wallpaper rules may position a bar: glass.css owns .dock (absolute, bottom: var(--navh))
+  for (const rule of css.match(/html\.wall[^{]*\{[^}]*\}/g) || []) {
+    const cut = rule.indexOf("{"), sel = rule.slice(0, cut), body = rule.slice(cut).replace(/\/\*[\s\S]*?\*\//g, "");
+    if (!/\.(dock|nav)\b/.test(sel)) continue;
+    assert.ok(!/position:|z-index:/.test(body), `a wallpaper rule positions a bar again: ${sel.trim()}`);
+  }
+  assert.match(glass, /html\.lg \.dock\{position:absolute;left:0;right:0;bottom:var\(--navh\)/, "glass no longer owns the dock's position");
   // the header keeps its own fill: it is the one bar the photo does not run under
   assert.match(css, /html\.wall \.top\{background:var\(--bg\)/, "the header lost its fill");
 });
