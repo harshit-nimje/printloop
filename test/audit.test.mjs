@@ -689,7 +689,7 @@ test("the wallpaper is behind the cards, and the chrome is not", () => {
   // 6.4.0 — the photo used to show only in the gaps between cards, so a wallpaper behind the class chat read as
   // a photo behind a stack of opaque boxes. The cards are sheets over it now, and the chrome stays solid.
   assert.match(css, /html\.wall:not\(\.lg\) #app\[data-page=chat\] \.card\{/, "the wallpaper stops at the edge of a card again");
-  assert.match(css, /html\.wall \.top,html\.wall \.dock,html\.wall \.nav\{background:var\(--bg\)/, "the chrome went see-through over the photo");
+  assert.match(css, /html\.wall \.top\{background:var\(--bg\)/, "the header went see-through over the photo");
   // glass.css owns its own surfaces: the two must not both paint the same background
   assert.ok(!/html\.wall #app\[data-page=chat\] \.card\{/.test(css), "the rule is not held back from glass mode");
   // a dark card at the light share over a bright photo is a washed mid-grey with white text on it
@@ -747,4 +747,18 @@ test("a full-screen panel is frosted, not see-through", () => {
   assert.match(css, /html\.lg #app:has\(\.panel\.on\)>#feed[^{]*\{filter:blur\(16px\)/, "the page behind a panel is not out of focus");
   // and it is still not a full-screen backdrop-filter: that is the cost 5.9.6 removed
   assert.ok(!/html\.lg \.panel\{[^}]*backdrop-filter/.test(css), "a full-screen backdrop-filter is back on the panel");
+});
+
+test("the bottom of the screen is the photo's, carried by a scrim", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const css = read("pages/app.css");
+  // 6.5.1 — the dock and the tab bar were the last slabs of page colour between the wallpaper and the edge.
+  assert.match(css, /html\.wall \.dock,html\.wall \.nav\{background:none/, "the dock is still a slab over the photo");
+  // the fade starts at the bottom of the screen and is gone by the top of the dock
+  assert.match(css, /html\.wall #app\[data-page=chat\]::after\{[^}]*height:calc\(var\(--navh\) \+ 104px\)/, "there is no scrim at the bottom of the chat");
+  assert.match(css, /html\.wall #app\[data-page=chat\]::after\{[^}]*linear-gradient\(to top,[\s\S]{0,200}transparent 100%\)/, "the scrim does not fade out upwards");
+  // and the bars must paint above it, or the scrim sits on the buttons
+  assert.match(css, /html\.wall #app\[data-page=chat\]>\.dock,html\.wall #app\[data-page=chat\]>\.nav\{position:relative;z-index:1\}/, "the bars are under the scrim");
+  // the header keeps its own fill: it is the one bar the photo does not run under
+  assert.match(css, /html\.wall \.top\{background:var\(--bg\)/, "the header lost its fill");
 });

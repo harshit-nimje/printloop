@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.5.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-180%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.5.1-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-181%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -40,9 +40,10 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
 
-## What's new in 6.5.0
+## What's new in 6.5.1
 
-**Two numbers on the run, a bar that fills under your finger, and a khatabook.**
+**Two numbers on the run, a bar that fills under your finger, a khatabook, and a photo that runs to the
+edge of the phone.**
 
 - **Xerox bill, and what comes back.** The run's hero led with "To collect", which could read **Rs 0** while the
   machine still wanted Rs 50. It leads with the **xerox bill** now — every sheet in the run, your own copies
@@ -63,8 +64,13 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
   through it: two screens stacked, and no way to tell which one you were on. The page behind goes out of focus now
   — one blurred paint of the feed, not a `backdrop-filter` re-sampled on every frame of the slide, which is the
   cost 5.9.6 was written to remove — and the fill carries 88% of the page colour.
+- **The bottom of the screen belongs to the photo.** The dock and the tab bar were the last slabs of page colour
+  between the wallpaper and the edge of the phone. Both are clear now and a scrim carries the buttons: the page
+  colour at the very bottom, fading to nothing by the top of the dock, so the photo runs to the edge and no label
+  ever sits on a bright ridge of it. The buttons stay solid — down there they are the one thing that has to be
+  readable at a glance.
 
-**Version.** 6.5.0; asset queries and the cache key move to `pl-v143`.
+**Version.** 6.5.1; asset queries and the cache key move to `pl-v144`.
 
 ## Try it
 

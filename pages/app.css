@@ -638,9 +638,24 @@ html.wall #app[data-page=chat]{
    is a sheet of the page colour at 76% over it with the photo blurred behind, so the wallpaper reads through a
    card the way it reads through the glass one: same picture, same place, no Liquid Glass turned on.
    :not(.lg) because glass.css owns its own surfaces and the two would fight over the same background.
-   The bars, the header, the dock and the buttons are the exception and stay exactly as they are without a
-   wallpaper — they are chrome, and chrome over a photo is what made the header look like a stripe. */
-html.wall .top,html.wall .dock,html.wall .nav{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none}
+   The header and the buttons are the exception and stay exactly as they are without a wallpaper: they are
+   chrome, and chrome over a photo is what made the header look like a stripe. The bottom of the screen is the
+   one place the photo is allowed to run to (see the scrim below). */
+html.wall .top{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none}
+/* 6.5.1 — the bottom chrome stops being a slab. The wallpaper runs to the bottom of the screen and a scrim —
+   the page colour at the very bottom, clear by the top of the dock — carries the buttons, so the photo is never
+   cut off by a bar and no label ever sits on a bright ridge of it. The buttons themselves stay solid: down here
+   they are the one thing that has to be readable at a glance. */
+html.wall .dock,html.wall .nav{background:none;border-top-color:transparent;-webkit-backdrop-filter:none;backdrop-filter:none}
+html.wall #app[data-page=chat]::after{
+  content:"";position:absolute;left:0;right:0;bottom:0;height:calc(var(--navh) + 104px);
+  pointer-events:none;z-index:0;
+  background:linear-gradient(to top,
+    color-mix(in srgb,var(--bg) 94%,transparent) 0%,
+    color-mix(in srgb,var(--bg) 72%,transparent) 42%,
+    color-mix(in srgb,var(--bg) 26%,transparent) 76%,
+    transparent 100%)}
+html.wall #app[data-page=chat]>.dock,html.wall #app[data-page=chat]>.nav{position:relative;z-index:1}
 html.wall #saved{background:color-mix(in srgb,var(--bg) 70%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
 html.wall:not(.lg) #app[data-page=chat] .card{
   background:color-mix(in srgb,var(--surface) var(--wall-card),transparent);
