@@ -276,7 +276,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v128");
+    const m = await import("./onboarding.js?v=pl-v129");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -288,7 +288,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v128");
+    const m = await import("./coach.js?v=pl-v129");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -691,9 +691,13 @@ function syncFeed() {
   // three folds, tightening with age: overdue (12h past due), archive (a week old and still open, whoever owns
   // it), completed (paid). Nothing that old should be pushing a live print down the screen.
   const WEEK = 7 * 864e5;
-  const old = j => stale(j) && j.owner !== me.id;
-  const ancient = j => j.status === "open" && (j.created || 0) < Date.now() - WEEK;
-  const live = jobs.filter(j => j.status !== "paid" && !old(j) && !ancient(j)), done = jobs.filter(j => j.status === "paid"), quiet = jobs.filter(j => old(j) && !ancient(j)), arch = jobs.filter(ancient);
+  // Mid-process and gone quiet: past the stale mark (12h after due) or a week old and still open, whoever
+  // owns it. Not fresh (the start) and not paid (the end) — all of it folds into one Stale pile, so it can
+  // never push a live print down the screen. Your own used to stay up top; it goes in here with the rest.
+  const staleNow = j => j.status === "open" && (stale(j) || (j.created || 0) < Date.now() - WEEK);
+  const live = jobs.filter(j => j.status !== "paid" && !staleNow(j));
+  const done = jobs.filter(j => j.status === "paid");
+  const staleList = jobs.filter(staleNow);
   for (const j of live.slice().sort((a, b) => a.due - b.due)) {
     const b = bucket(j); if (b !== last) { items.push({ k: "s:" + b, v: h("div", { class: "sep" }, b) }); last = b }
     items.push({ k: "j:" + j.id, v: cardV(j) });
@@ -702,16 +706,27 @@ function syncFeed() {
   if (done.length) items.push({ k: "s:done", v: h("details", { class: "cmp" },
     h("summary", null, h("span", null, "Completed"), h("em", null, String(done.length))),
     h("div", { class: "cmpl" }, ...done.sort((a, b) => (b.done || 0) - (a.done || 0)).map(j => cardV(j)))) });
-  if (quiet.length) items.push({ k: "s:stale", v: h("details", { class: "cmp" },
-    h("summary", null, h("span", null, "Overdue"), h("em", null, String(quiet.length))),
-    h("div", { class: "cmpl" }, ...quiet.sort((a, b) => a.due - b.due).map(j => cardV(j)))) });
-  // a week old and still open is not a print anyone is going to act on: it lives here until it is swept
-  if (arch.length) items.push({ k: "s:arch", v: h("details", { class: "cmp" },
-    h("summary", null, h("span", null, "Archive"), h("em", null, String(arch.length))),
-    h("div", { class: "cmpl" }, ...arch.sort((a, b) => b.created - a.created).map(j => cardV(j)))) });
+  // everything that is neither fresh nor finished: overdue, abandoned, a week old and still open. One fold,
+  // oldest deadline first, so the print most likely to be dead is the one you see first when you open it.
+  if (staleList.length) items.push({ k: "s:stale", v: h("details", { class: "cmp" },
+    h("summary", null, h("span", null, "Stale"), h("em", null, String(staleList.length))),
+    h("div", { class: "cmpl" }, ...staleList.sort((a, b) => a.due - b.due).map(j => cardV(j)))) });
   if (cut) items.push({ k: "s:cut", v: h("div", { class: "sep" }, "Showing the first 300 prints") });
   if (!items.length) items.push({ k: "s:empty", v: h("div", { class: "empty" }, h("div", null, "No prints queued."), h("div", null, "Add one.")) });
   list(feedEl, items);
+  // the walkthrough gates a step on a real outcome, not a tap. This is the only channel it reads: a count
+  // of what the app holds and which page is up, never anything about the data itself.
+  try {
+    window.__plState = {
+      jobs: jobs.length,
+      open: jobs.filter(j => j.status === "open").length,
+      carried: myRun().length,
+      paid: jobs.filter(j => j.status === "paid").length,
+      runs: runs.filter(r => r.runner === me.id).length,
+      page: curPage,
+    };
+    document.dispatchEvent(new CustomEvent("pl:state", { detail: window.__plState }));
+  } catch (_) { }
   syncSel();
   if (seenObs) for (const c of feedEl.querySelectorAll(".line1[data-jid]")) if (!seenSent.has(c.dataset.jid)) seenObs.observe(c);
 }
@@ -858,6 +873,8 @@ function addSheet() {
       // label, so a tap still opens the picker to change the file
       d.fileObj ? h("button", { class: "ib", "data-act": "pvdraft", "aria-label": "Preview " + d.file, title: "Preview" }, EYE) : null),
     h("input", { type: "file", id: "fi", accept: ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.rtf,.txt,.md,.csv,image/*", hidden: true }),
+    // demo only: the walkthrough asks a first-timer to post something, and they have no file on the phone yet
+    window.__demo && !d.file ? h("button", { class: "opt", "data-act": "sample", style: "margin-top:10px" }, "Use a practice file") : null,
     h("div", { class: "lbl" }, "Needed by"), h("div", { class: "opts" }, o("due", 1, "1 hour"), o("due", 4, "Today"), o("due", 24, "Tomorrow")),
     h("div", { class: "lbl" }, "Print"), h("div", { class: "opts" }, o("colour", false, "B&W"), o("colour", true, "Colour"), o("two", true, "2-sided"), o("two", false, "1-sided")),
     // only a PDF can be counted here; anything else is priced on the pages its owner states
@@ -950,8 +967,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v128";
-const GLASS_V = "?v=pl-v128";
+const GLASS_CSS = "glass.css?v=pl-v129";
+const GLASS_V = "?v=pl-v129";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1332,7 +1349,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v128"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v129"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -1837,6 +1854,12 @@ document.addEventListener("click", async e => {
     if (!d) return;                 // the cart is still there, so the tap can be repeated
     jobs = jobs.map(j => j.id === tmp ? { ...j, id: d.id, amt: d.amt } : j);
     m.clear(); sync(); askPush(); return toast(`Sent to the group \u00b7 Rs ${d.amt}`);
+  }
+  if (a === "sample") {
+    const f = new File([new Blob(["%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"], { type: "application/pdf" })],
+      "Practice notes.pdf", { type: "application/pdf" });
+    try { await startDraft(f) } catch (_) { toast("Couldn\u2019t open the practice file") }
+    return;
   }
   if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "", batch: null, vis: null }; return addSheet() }
   if (a === "run" || a === "more") {

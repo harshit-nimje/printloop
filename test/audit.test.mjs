@@ -205,9 +205,12 @@ test("share to PrintLoop: manifest, worker and hand-off agree", () => {
 test("the feed folds old prints away, and the bar can send again", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const app = read("pages/app.js");
-  // a print a week old and still open belongs in the archive, not in front of a live one
-  assert.match(app, /const ancient = j => j\.status === "open" && \(j\.created \|\| 0\) < Date\.now\(\) - WEEK/, "no archive fold");
-  assert.match(app, /k: "s:arch"/, "the archive fold is never rendered");
+  // 6.1.4: one fold for everything that is neither fresh nor paid — overdue, abandoned, a week old and
+  // still open — instead of two (Overdue, Archive) that left your own stale prints sitting on top
+  assert.match(app, /const staleNow = j => j\.status === "open" && \(stale\(j\) \|\| \(j\.created \|\| 0\) < Date\.now\(\) - WEEK\)/, "no stale fold");
+  assert.match(app, /k: "s:stale"/, "the stale fold is never rendered");
+  assert.match(app, /h\("span", null, "Stale"\)/, "the stale fold is not called Stale");
+  assert.ok(!/k: "s:arch"/.test(app), "the old archive fold is back alongside the stale one");
   // the second send starts from nothing: the old socket, the claimed code and the sent list all go
   assert.match(app, /if \(a === "resend"\)/, "no Send again action");
   assert.match(app, /drop = null; pairC = null;\s*\n\s*await refresh\(\);/, "Send again does not drop the live pairing");
@@ -455,7 +458,14 @@ test("the first-run tour is wired, themed by the app, and namespaced", () => {
   assert.match(app, /import\("\.\/coach\.js\?v=pl-v\d+"\)/, "app.js does not import the coach lazily with a cache key");
   assert.match(sw, /"coach\.js"/, "coach.js is not in the service worker's list");
   assert.ok(/window\.__demo && \/\[\?&\]coach/.test(app), "the coach can run outside demo mode");
-  for (const sel of ['[data-act="add"]', '[data-act="runnew"]', "#runpill", '.nb[data-p="shop"]']) assert.ok(co.includes(sel), `coach no longer points at ${sel}`);
+  for (const sel of ['[data-act="add"]', '[data-act="runnew"]', "#runpill", '.nb[data-p="shop"]', '.nb[data-p="tools"]', '.nb[data-p="share"]', '.nb[data-p="todo"]']) assert.ok(co.includes(sel), `coach no longer points at ${sel}`);
+  // 6.1.4: the walk advances on a real outcome, not on a tap. The app publishes the counts; the coach
+  // gates on them, and a gated step's Next stays dead until the thing actually happened.
+  assert.match(app, /window\.__plState = \{/, "the app publishes no state for the walkthrough");
+  assert.match(app, /new CustomEvent\("pl:state"/, "no state event for the walkthrough");
+  assert.match(co, /gate: \(a, b\) => b\.jobs > a\.jobs/, "posting a print is not gated on a print being posted");
+  assert.match(co, /go\.disabled = true/, "a gated step does not lock its Next button");
+  assert.match(app, /"data-act": "sample"/, "no practice file, so posting cannot be done without one on the phone");
   assert.ok(read("pages/index.html").includes('data-act="runnew"') && read("pages/index.html").includes('data-p="shop"'), "a button the coach points at is gone from index.html");
   // the PC shows the code, the phone scans or types it: the first tour showed it the other way round
   assert.ok(!/This phone/.test(ob), "the tour shows a code on the phone again");
