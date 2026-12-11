@@ -1603,7 +1603,7 @@ function proPay() {
 // this is a burst that appends itself and removes itself, not part of any rendered tree.
 const CONF = ["#2447F5", "#F5B60A", "#0FA36B", "#B93A08", "#6C86FF"];
 function confetti() {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (liteOn() || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const box = document.createElement("div");
   box.className = "confetti"; box.setAttribute("aria-hidden", "true");
   for (let i = 0; i < 26; i++) {
@@ -1806,7 +1806,7 @@ const lens = (() => {
   const bar = $(".navpill"), ind = $(".ind");
   const K = 210, C = 22, SHOVE = 6, MAXV = 2000;   // stiffness, damping, impulse per px of travel, clamp
   let pos = 0, vel = 0, target = 0, raf = 0, last = 0;
-  const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const still = () => liteOn() || matchMedia("(prefers-reduced-motion: reduce)").matches;
   const write = () => bar.style.setProperty("--x", pos.toFixed(2) + "px");
   const stop = () => { if (raf) { cancelAnimationFrame(raf); raf = 0 } };
   const step = t => {
