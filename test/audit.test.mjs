@@ -2,7 +2,7 @@
 // that no longer writes a row per request, and the caps a To-Do automation now inherits.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { hasSqlite, makeEnv, req, json, PDF } from "./harness.mjs";
 
 const skip = hasSqlite ? false : "run `npm i -D better-sqlite3` to test the backend";
@@ -546,4 +546,33 @@ test("paper size is a chip on the page count, and A3 is priced by the server", (
   assert.match(worker, /const sizeCol = env =>/, "the column is not added lazily");
   assert.match(worker, /\(CASE \$\{t\}\.size WHEN 'A3' THEN 2 ELSE 1 END\)/, "the Rs 200 cap SQL does not price A3");
   assert.match(worker, /const size = m\.size === "A3" \? "A3" : null/, "a posted print cannot carry a size");
+});
+
+test("tools: zips are made, and marks land on the page the reader sees", () => {
+  const t = readFileSync(new URL("../pages/tools.js", import.meta.url), "utf8");
+  // jszip() resolves to the JSZip class: calling .file() on it threw, so Split and PDF -> JPG never worked
+  assert.ok(!/=\s*await jszip\(\)/.test(t), "a zip is taken from jszip() without new");
+  // stamped text and boxes go through view(), or a page with /Rotate gets them on its side
+  for (const id of ["numbers", "mark", "edit"]) {
+    const run = t.slice(t.indexOf(`id: "${id}"`), t.indexOf("\n  { id:", t.indexOf(`id: "${id}"`) + 1));
+    assert.match(run, /view\(L, p\)/, `${id} draws on the raw page, not the turned one`);
+  }
+  assert.match(t.slice(t.indexOf("async function blackoutPdf")), /view\(L, p\)/, "Black out ignores /Rotate");
+});
+
+test("wallpaper: every preset ships, paints before the app, and stays on the phone", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), html = read("pages/index.html"), css = read("pages/app.css"), hd = read("pages/_headers");
+  const ids = [...app.match(/const WALLS = \[(.*)\];/)[1].matchAll(/\["(\w+)"/g)].map(m => m[1]);
+  assert.ok(ids.length >= 4, "fewer than four presets");
+  for (const id of ids) for (const f of [id + ".jpg", id + "-t.jpg"])
+    assert.ok(existsSync(new URL("../pages/wall/" + f, import.meta.url)), `pages/wall/${f} is missing`);
+  // set in the head script, like the theme, so a reload never flashes the plain page first
+  assert.match(html, /localStorage\.getItem\("pl-wall"\)/, "the wallpaper is not applied before first paint");
+  assert.match(html, /\/\^\\w\+\$\/\.test\(w\)/, "the stored preset name reaches CSS unchecked");
+  // the person's own photo is a data: URL kept in localStorage: never uploaded, and allowed by the CSP
+  assert.match(app, /localStorage\.setItem\("pl-wall-own"/);
+  assert.ok(!/pl-wall-own[^\n]*api\(/.test(app), "the own wallpaper is sent to the server");
+  assert.match(hd, /img-src[^;]*data:/, "the CSP blocks the data: URL of an own wallpaper");
+  assert.match(css, /html\.wall #app\[data-page=chat\]\{[^}]*var\(--wall\)/);
 });

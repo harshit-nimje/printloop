@@ -276,7 +276,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v132");
+    const m = await import("./onboarding.js?v=pl-v133");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -288,7 +288,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v132");
+    const m = await import("./coach.js?v=pl-v133");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -970,8 +970,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v132";
-const GLASS_V = "?v=pl-v132";
+const GLASS_CSS = "glass.css?v=pl-v133";
+const GLASS_V = "?v=pl-v133";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1008,6 +1008,30 @@ function glassCard() {
     h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
       "The tab bar, the dock and sheets float as glass over the page. Turn it off for the flat design."));
 }
+// Wallpaper: a photo behind the class chat. The presets ship in pages/wall/ (Pexels photos, free licence, ids kept so
+// each can be traced); "own" is the person's photo, shrunk and kept in localStorage, so it never leaves the phone.
+const WALLS = [["peaks", "Peaks", 1323550], ["dusk", "Dusk", 12480074], ["leaves", "Leaves", 1546027], ["surf", "Surf", 3301326], ["aurora", "Aurora", 7135116], ["night", "Night", 11026690]];
+const ls = k => { try { return localStorage.getItem(k) } catch (_) { return null } };
+function setWall(v, own) {
+  try { v ? localStorage.setItem("pl-wall", v) : localStorage.removeItem("pl-wall") } catch (_) { }
+  const r = document.documentElement, u = v === "own" ? own || ls("pl-wall-own") : v ? "wall/" + v + ".jpg" : "";
+  r.classList.toggle("wall", !!u); u ? r.style.setProperty("--wall", `url("${u}")`) : r.style.removeProperty("--wall");
+  glassRefresh(); renderProfile();
+}
+// a phone photo is 3-12 MB: 1440px on the long side at JPEG .72 is ~250 kB, which localStorage can hold
+async function shrinkWall(f) {
+  const bm = await createImageBitmap(f), k = Math.min(1, 1440 / Math.max(bm.width, bm.height)), c = document.createElement("canvas");
+  c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k); c.getContext("2d").drawImage(bm, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", .72);
+}
+function wallCard() {
+  const cur = ls("pl-wall") || "", own = ls("pl-wall-own");
+  const tile = (v, label, bg) => h("button", { class: "wtile", "data-act": "wall", "data-v": v, "aria-label": label, "aria-pressed": String(cur === v), style: bg ? `background-image:url("${bg}")` : null }, bg ? null : label);
+  return h("div", { class: "pcard" }, h("h3", null, "Wallpaper"),
+    h("div", { class: "wgrid" }, tile("", "None"), ...WALLS.map(([id, n]) => tile(id, n, "wall/" + id + "-t.jpg")), own ? tile("own", "Your photo", own) : null,
+      h("label", { class: "wtile wadd", "aria-label": own ? "Choose a different photo" : "Use your own photo" }, "+", h("input", { type: "file", id: "wfi", accept: "image/*", hidden: true }))),
+    h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" }, "Tap + for a photo of your own: it stays on this phone. Presets from Pexels."));
+}
 function profileV(d) {
   const st = d?.stats, ch = d?.change, pend = ch?.status === "pending";
   if (cf.batch === undefined) cf = { batch: me.batch || null };
@@ -1042,6 +1066,7 @@ function profileV(d) {
         h("button", { class: "opt" + (document.documentElement.classList.contains("amoled") === !!v ? " on" : ""), "data-act": "amoled", "data-v": v }, n))),
       h("div", { class: "sub", style: "margin-top:8px" }, "Pure black saves battery on AMOLED screens.")),
     glassCard(),
+    wallCard(),
     // the tour, on demand: it is the only place the whole product is explained in one go
     h("div", { class: "pcard" }, h("h3", null, "The tour"),
       h("div", { class: "prow" }, h("span", null, "Show me around again"),
@@ -1352,7 +1377,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v132"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v133"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -1794,6 +1819,7 @@ document.addEventListener("click", async e => {
     try { localStorage.setItem("pl-t", r.dataset.theme) } catch (_) { }
     tint(); themeName(); glassRefresh(); return;
   }
+  if (a === "wall") return setWall(t.dataset.v);
   if (a === "glass") return glassSet(t.getAttribute("aria-checked") !== "true");
   if (a === "tour") return tour(true, true);   // forced: this device has already seen it, and asked again
   if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); return }
@@ -2101,6 +2127,11 @@ document.addEventListener("change", async e => {
     draft.file = f.name; draft.fileObj = f; draft.pages = 1; draft.counting = /pdf$/i.test(f.name); addSheet();
     const d = draft, n = await countPages(f);
     if (draft === d) { d.pages = n; d.counting = false; if (sh.open) addSheet() }
+  }
+  if (e.target.id === "wfi" && e.target.files[0]) {
+    const f = e.target.files[0]; e.target.value = "";
+    try { const u = await shrinkWall(f); localStorage.setItem("pl-wall-own", u); setWall("own", u) }
+    catch (err) { toast(err && err.name === "QuotaExceededError" ? "That photo is too big to keep here. Try another." : "Couldn\u2019t read that photo. Try a JPG or PNG.") }
   }
   if (e.target.dataset.act === "pk") { const i = e.target.dataset.id; e.target.checked ? picks.add(i) : picks.delete(i); pickSheet() }
 });

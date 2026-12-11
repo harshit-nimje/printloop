@@ -25,7 +25,7 @@ const pdfjs = () => PJ || (PJ = (window.pdfjsLib ? Promise.resolve(window.pdfjsL
 const bytes = async f => new Uint8Array(await f.arrayBuffer());
 const kb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
 const MM = 2.8346, A4 = [595, 842];
-const san = t => String(t == null ? "" : t).replace(/[^\x09\x0A\x0D\x20-\x7E\u00A0-\u00FF\u2018-\u201D\u2013\u2014\u2022\u2026]/g, "?");
+const san = t => String(t == null ? "" : t).replace(/\u20B9\s?/g, "Rs ").replace(/[^\x09\x0A\x0D\x20-\x7E\u00A0-\u00FF\u2018-\u201D\u2013\u2014\u2022\u2026]/g, "?");
 const load = async (L, f) => L.PDFDocument.load(await f.arrayBuffer(), { ignoreEncryption: true });
 const bmp = f => createImageBitmap(f).catch(() => { throw new Error("That image format can\u2019t be read here. Try a JPG or PNG.") });
 async function canv(f, max, q, type = "image/png") {
@@ -43,6 +43,12 @@ const wrap = (f, text, sz, max) => {
   return out;
 };
 const fit = (f, t, sz, max) => { while (sz > 8 && f.widthOfTextAtSize(t, sz) > max) sz--; return sz };
+// A page with /Rotate is shown turned, so draw in the coordinates the reader sees, not the raw page's
+const view = (L, p) => {
+  const r = ((p.getRotation().angle % 360) + 360) % 360, { width: w, height: hh } = p.getSize(), side = r % 180;
+  return { width: side ? hh : w, height: side ? w : hh, rotate: a => L.degrees(a + r),
+    put: (x, y) => r === 90 ? { x: w - y, y: x } : r === 180 ? { x: w - x, y: hh - y } : r === 270 ? { x: y, y: hh - x } : { x, y } };
+};
 const pdfBlob = async d => new Blob([await d.save()], { type: "application/pdf" });
 
 /* ---------- page render + zip engines ---------- */
@@ -54,17 +60,17 @@ async function pageCanvas(doc, n, scale) {
   return c;
 }
 async function splitPdf(L, f, n) {
-  const src = await load(L, f), N = src.getPageCount(), zip = await jszip(), base = f.name.replace(/\.pdf$/i, "");
+  const src = await load(L, f), N = src.getPageCount(), zip = new (await jszip())(), base = f.name.replace(/\.pdf$/i, "");
   for (let i = 0; i < N; i += n) {
     const d = await L.PDFDocument.create(), ix = [];
     for (let j = i; j < Math.min(N, i + n); j++) ix.push(j);
     (await d.copyPages(src, ix)).forEach(p => d.addPage(p));
-    zip.file(`${base}-${i + 1}${n > 1 ? "_" + Math.min(N, i + n) : ""}.pdf`, await d.save());
+    zip.file(`${base}-${i + 1}${Math.min(N, i + n) > i + 1 ? "_" + Math.min(N, i + n) : ""}.pdf`, await d.save());
   }
   return { blob: await zip.generateAsync({ type: "blob" }), name: base + "-split.zip", note: Math.ceil(N / n) + " files \u00b7 " + N + " pages" };
 }
 async function pdfJpg(f, dpi) {
-  const doc = await openPdf(f), zip = await jszip(), base = f.name.replace(/\.pdf$/i, "");
+  const doc = await openPdf(f), zip = new (await jszip())(), base = f.name.replace(/\.pdf$/i, "");
   for (let p = 1; p <= doc.numPages; p++) {
     const c = await pageCanvas(doc, p, dpi / 72), b = await new Promise(r => c.toBlob(r, "image/jpeg", .9));
     zip.file(`${base}-${String(p).padStart(2, "0")}.jpg`, b);
@@ -80,8 +86,11 @@ async function orderPdf(L, f, order) {
 async function blackoutPdf(L, f, rects) {
   const d = await load(L, f), { rgb } = L;
   for (const p of d.getPages()) {
-    const { width, height } = p.getSize();
-    for (const r of rects) p.drawRectangle({ x: r.x * width, y: (1 - r.y - r.h) * height, width: r.w * width, height: r.h * height, color: rgb(0, 0, 0) });
+    const v = view(L, p);
+    for (const r of rects) {
+      const a = v.put(r.x * v.width, (1 - r.y - r.h) * v.height), b = v.put((r.x + r.w) * v.width, (1 - r.y) * v.height);
+      p.drawRectangle({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y), color: rgb(0, 0, 0) });
+    }
   }
   return { blob: await pdfBlob(d), name: f.name.replace(/\.pdf$/i, "") + "-blacked.pdf", note: rects.length + " box" + (rects.length === 1 ? "" : "es") + " on every page" };
 }
@@ -105,14 +114,17 @@ async function textPdf(L, text) {
 
 async function nup(L, f, n) {
   const { PDFDocument, rgb } = L, src = await load(L, f), N = src.getPageCount(), out = await PDFDocument.create();
-  const emb = await out.embedPdf(src, src.getPageIndices());
+  const emb = await out.embedPdf(src, src.getPageIndices()), rot = src.getPages().map(p => ((p.getRotation().angle % 360) + 360) % 360);
   const land = n === 2, W = land ? 842 : 595, H = land ? 595 : 842, cols = 2, rows = land ? 1 : 2, cw = W / cols, ch = H / rows, m = 10;
   for (let i = 0; i < N; i += n) {
     const pg = out.addPage([W, H]);
     for (let j = 0; j < n && i + j < N; j++) {
-      const e = emb[i + j], c = j % cols, r = Math.floor(j / cols), s = Math.min((cw - 2 * m) / e.width, (ch - 2 * m) / e.height), w = e.width * s, hh = e.height * s;
+      const e = emb[i + j], q = rot[i + j], ew = q % 180 ? e.height : e.width, eh = q % 180 ? e.width : e.height;
+      const c = j % cols, r = Math.floor(j / cols), s = Math.min((cw - 2 * m) / ew, (ch - 2 * m) / eh), w = ew * s, hh = eh * s;
       const x = c * cw + (cw - w) / 2, y = H - (r + 1) * ch + (ch - hh) / 2;
-      pg.drawPage(e, { x, y, width: w, height: hh });
+      // /Rotate turns clockwise; drawPage turns counter-clockwise about its anchor, so anchor on the matching corner
+      const at = q === 90 ? { x, y: y + hh } : q === 180 ? { x: x + w, y: y + hh } : q === 270 ? { x: x + w, y } : { x, y };
+      pg.drawPage(e, { ...at, width: e.width * s, height: e.height * s, rotate: L.degrees(-q) });
       pg.drawRectangle({ x, y, width: w, height: hh, borderWidth: .4, borderColor: rgb(.8, .8, .8) });
     }
   }
@@ -215,7 +227,7 @@ const RG = { k: "rg", t: "text", l: "Pages (e.g. 1-3,5)", ph: "1-3,5", def: "" }
 const TL = [
   { id: "nup", cat: "pdf", name: "Fit on sheet", desc: "2 or 4 pages per sheet. Fewer pages, smaller bill.", ic: "M4 4h7v16H4zM13 4h7v16h-7z", acc: "application/pdf",
     f: [{ k: "n", t: "pick", l: "Pages per sheet", c: [["2 per sheet", 2], ["4 per sheet", 4]], def: 2 }],
-    run: async (L, [f], o) => { const r = await nup(L, f, +o.n); return { blob: await pdfBlob(r.d), name: "fit-" + o.n + "up.pdf", note: r.N + " pages \u2192 " + r.sheets + " sheets" } } },
+    run: async (L, [f], o) => { const r = await nup(L, f, +o.n); return { blob: await pdfBlob(r.d), name: "fit-" + o.n + "up.pdf", note: r.N + " pages \u2192 " + r.sheets + (r.sheets === 1 ? " sheet" : " sheets") } } },
   { id: "merge", cat: "pdf", name: "Merge PDFs", desc: "Join files into one, in your order.", ic: "M4 7h10M4 12h10M4 17h10M18 9v6M15 12h6", acc: "application/pdf", multi: 1,
     run: async (L, files) => { const d = await L.PDFDocument.create(); for (const f of files) { const s = await load(L, f); (await d.copyPages(s, s.getPageIndices())).forEach(p => d.addPage(p)) } return { blob: await pdfBlob(d), name: "merged.pdf", note: d.getPageCount() + " pages" } } },
   { id: "extract", cat: "pdf", name: "Pick pages", desc: "Keep only the pages you list, in that order.", ic: "M7 3h7l5 5v13H7zM14 3v5h5", acc: "application/pdf", f: [{ ...RG, l: "Pages to keep, in order (e.g. 1-3,5 or 4,2)" }],
@@ -227,9 +239,9 @@ const TL = [
     run: async (L, [f], o) => { const s = await load(L, f), pg = s.getPages(), ix = o.rg.trim() ? parseRange(o.rg, pg.length) : pg.map((_, i) => i); if (!ix.length) throw new Error("No valid pages in that range"); ix.forEach(i => pg[i].setRotation(L.degrees((pg[i].getRotation().angle + +o.a) % 360))); return { blob: await pdfBlob(s), name: "rotated.pdf", note: ix.length + (ix.length === 1 ? " page" : " pages") + " turned" } } },
   { id: "numbers", cat: "pdf", name: "Page numbers", desc: "Stamp 1, 2, 3\u2026 at the bottom.", ic: "M9 4L7 20M17 4l-2 16M4 9h16M3 15h16", acc: "application/pdf",
     f: [{ k: "pos", t: "pick", l: "Position", c: [["Centre", "c"], ["Right", "r"], ["Left", "l"]], def: "c" }, { k: "of", t: "pick", l: "Style", c: [["3", 0], ["3 / 12", 1]], def: 0 }],
-    run: async (L, [f], o) => { const s = await load(L, f), ft = await s.embedFont(L.StandardFonts.Helvetica), pg = s.getPages(); pg.forEach((p, i) => { const { width } = p.getSize(), t = o.of ? (i + 1) + " / " + pg.length : String(i + 1), w = ft.widthOfTextAtSize(t, 10); p.drawText(t, { x: o.pos === "c" ? (width - w) / 2 : o.pos === "r" ? width - 36 - w : 36, y: 20, size: 10, font: ft, color: L.rgb(.2, .2, .2) }) }); return { blob: await pdfBlob(s), name: "numbered.pdf", note: pg.length + " pages numbered" } } },
+    run: async (L, [f], o) => { const s = await load(L, f), ft = await s.embedFont(L.StandardFonts.Helvetica), pg = s.getPages(); pg.forEach((p, i) => { const v = view(L, p), width = v.width, t = o.of ? (i + 1) + " / " + pg.length : String(i + 1), w = ft.widthOfTextAtSize(t, 10); p.drawText(t, { ...v.put(o.pos === "c" ? (width - w) / 2 : o.pos === "r" ? width - 36 - w : 36, 20), rotate: v.rotate(0), size: 10, font: ft, color: L.rgb(.2, .2, .2) }) }); return { blob: await pdfBlob(s), name: "numbered.pdf", note: pg.length + " pages numbered" } } },
   { id: "mark", cat: "pdf", name: "Watermark", desc: "Light diagonal text on every page.", ic: "M4 20L12 4l8 16M7.5 14h9", acc: "application/pdf", f: [{ k: "t", t: "text", l: "Text", ph: "DRAFT", def: "DRAFT" }],
-    run: async (L, [f], o) => { const s = await load(L, f), ft = await s.embedFont(L.StandardFonts.HelveticaBold), t = san(o.t.trim() || "DRAFT"), c = Math.SQRT1_2; s.getPages().forEach(p => { const { width: w, height: hh } = p.getSize(), sz = Math.min(110, Math.hypot(w, hh) * .7 / Math.max(t.length * .6, 1)), tw = ft.widthOfTextAtSize(t, sz); p.drawText(t, { x: w / 2 - tw / 2 * c + .3 * sz * c, y: hh / 2 - tw / 2 * c - .3 * sz * c, size: sz, font: ft, color: L.rgb(.55, .55, .55), opacity: .28, rotate: L.degrees(45) }) }); return { blob: await pdfBlob(s), name: "watermarked.pdf", note: "" } } },
+    run: async (L, [f], o) => { const s = await load(L, f), ft = await s.embedFont(L.StandardFonts.HelveticaBold), t = san(o.t.trim() || "DRAFT"), c = Math.SQRT1_2; s.getPages().forEach(p => { const v = view(L, p), w = v.width, hh = v.height, sz = Math.min(110, Math.hypot(w, hh) * .7 / Math.max(t.length * .6, 1)), tw = ft.widthOfTextAtSize(t, sz); p.drawText(t, { ...v.put(w / 2 - tw / 2 * c + .3 * sz * c, hh / 2 - tw / 2 * c - .3 * sz * c), size: sz, font: ft, color: L.rgb(.55, .55, .55), opacity: .28, rotate: v.rotate(45) }) }); return { blob: await pdfBlob(s), name: "watermarked.pdf", note: "" } } },
 
   { id: "img", cat: "img", name: "Images \u2192 PDF", desc: "Photos of notes into one PDF.", ic: "M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4", acc: "image/*", multi: 1,
     run: async (L, files) => { const d = await L.PDFDocument.create(); for (const f of files) { const b = await bytes(f), im = /jpe?g/i.test(f.type) ? await d.embedJpg(b) : f.type === "image/png" ? await d.embedPng(b) : await d.embedPng(await bytes(await canv(f, 4000, 1))), [W, H] = A4, s = Math.min((W - 40) / im.width, (H - 40) / im.height, 1), w = im.width * s, hh = im.height * s; d.addPage(A4).drawImage(im, { x: (W - w) / 2, y: (H - hh) / 2, width: w, height: hh }) } return { blob: await pdfBlob(d), name: "images.pdf", note: files.length + (files.length === 1 ? " page" : " pages") } } },
@@ -293,10 +305,10 @@ const TL = [
       const d = await load(L, f), font = await d.embedFont(L.StandardFonts.Helvetica), pages = d.getPages(), sz = +o.sz, at = +o.at, pg = +o.pg, mg = 36;
       const list = pg === 0 ? [pages[0]] : pg === 1 ? [pages[pages.length - 1]] : pages;
       for (const p of list) {
-        const { width, height } = p.getSize(), w = font.widthOfTextAtSize(t, sz), col = at % 3, row = Math.floor(at / 3);
+        const v = view(L, p), width = v.width, height = v.height, w = font.widthOfTextAtSize(t, sz), col = at % 3, row = Math.floor(at / 3);
         const x = Math.max(mg, Math.min(width - mg - w, mg + col * (width - 2 * mg - w) / 2));
         const y = Math.max(mg, height - mg - sz - row * (height - 2 * mg - sz) / 2);
-        p.drawText(t, { x, y, size: sz, font, color: L.rgb(0, 0, 0) });
+        p.drawText(t, { ...v.put(x, y), rotate: v.rotate(0), size: sz, font, color: L.rgb(0, 0, 0) });
       }
       return { blob: await pdfBlob(d), name: f.name.replace(/\.pdf$/i, "") + "-text.pdf", note: list.length + (list.length === 1 ? " page" : " pages") + " marked" };
     } },
