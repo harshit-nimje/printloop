@@ -276,7 +276,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v133");
+    const m = await import("./onboarding.js?v=pl-v134");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -288,7 +288,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v133");
+    const m = await import("./coach.js?v=pl-v134");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -970,8 +970,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v133";
-const GLASS_V = "?v=pl-v133";
+const GLASS_CSS = "glass.css?v=pl-v134";
+const GLASS_V = "?v=pl-v134";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1075,7 +1075,8 @@ function profileV(d) {
         "Posting a file, taking a run, the shop PC and paying the runner \u2014 the screens from your first day.")),
     h("button", { class: "big ghost", "data-act": "logout" }, "Sign out"),
     // the version the server is actually running, not one written into the page: they used to disagree
-    h("div", { class: "pver" }, "PrintLoop " + (cfg?.ver || "")));
+    // 6.2.3 — hold this line for half a second: PrintLoop Pro, the subscription that charges nothing
+    h("div", { class: "pver", id: "pver" }, "PrintLoop " + (cfg?.ver || ""), proOn() ? h("span", { class: "probadge" }, "PRO") : null));
   return [
     h("header", { class: "top" },
       h("button", { class: "ib", "data-act": "profback", "aria-label": "Back" }, BACK),
@@ -1083,6 +1084,65 @@ function profileV(d) {
     body,
   ];
 }
+/* ---------- PrintLoop Pro: a joke, and a hidden one ----------
+   6.2.3 — hold the version number in Profile for half a second and a subscription paywall opens: Rs 99 a month
+   for a badge and some confetti. Nothing is charged, no card is asked for, no UPI link is built and no money
+   path is touched — the app's one rule is that money never touches the server, so a fake payment must not look
+   like it does either. The wallpapers stay free, and the sheet says so in as many words. */
+const proOn = () => ls("pl-pro") === "1";
+function openPro() {
+  try { navigator.vibrate?.(8) } catch (_) { }
+  open([
+    h("h2", null, "PrintLoop Pro"),
+    h("div", { class: "sub" }, "Rs 99 a month \u00b7 cancel anytime, there is nothing to cancel"),
+    h("div", { class: "bill" },
+      h("div", { class: "lbl", style: "margin:0 0 4px" }, "What Pro gives you"),
+      ...[["A PRO badge next to your name", "the whole point"],
+        ["Wallpapers", "already free \u2014 they stay free"],
+        ["Priority in the queue", "there is no queue"],
+        ["No ads", "there never were any"]].map(([t, d]) =>
+        h("div", { class: "bl" }, h("span", null, t, h("small", null, d)), h("b", null, "\u2713")))),
+    h("button", { class: "big", "data-act": "propay" }, "Pay Rs 99"),
+    h("button", { class: "big ghost", "data-act": "pronot" }, "Just kidding, it\u2019s free"),
+    h("div", { class: "sub center", style: "margin-top:10px;line-height:1.5" },
+      "This is a joke. Nothing is charged, no card is asked for, and PrintLoop never touches money."),
+  ]);
+}
+function proPay() {
+  try { localStorage.setItem("pl-pro", "1") } catch (_) { }
+  close(); confetti(); renderProfile();
+  toast("PrintLoop Pro \u00b7 nothing was charged");
+}
+// 26 pieces, gone in under two seconds, and nothing at all under prefers-reduced-motion. Plain DOM, not h():
+// this is a burst that appends itself and removes itself, not part of any rendered tree.
+const CONF = ["#2447F5", "#F5B60A", "#0FA36B", "#B93A08", "#6C86FF"];
+function confetti() {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const box = document.createElement("div");
+  box.className = "confetti"; box.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < 26; i++) {
+    const b = document.createElement("i");
+    b.setAttribute("style", `--c:${CONF[i % CONF.length]};--x:${Math.round(Math.random() * 100)}%;` +
+      `--t:${(Math.random() * .5 + .7).toFixed(2)}s;--d:${(Math.random() * .45).toFixed(2)}s;--r:${Math.round(Math.random() * 360)}deg`);
+    box.appendChild(b);
+  }
+  $("#app").appendChild(box);
+  setTimeout(() => box.remove(), 2000);
+}
+// the hidden door: a 600 ms hold on the version line, cancelled by any travel (a scroll is not a hold)
+(() => {
+  let t = 0, x = 0, y = 0;
+  const cancel = () => { clearTimeout(t); t = 0 };
+  document.addEventListener("pointerdown", e => {
+    if (!e.target.closest?.("#pver")) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    x = e.clientX; y = e.clientY; cancel();
+    t = setTimeout(() => { cancel(); openPro() }, 600);
+  }, { passive: true });
+  document.addEventListener("pointermove", e => { if (t && (Math.abs(e.clientX - x) > 10 || Math.abs(e.clientY - y) > 10)) cancel() }, { passive: true });
+  ["pointerup", "pointercancel"].forEach(ev => document.addEventListener(ev, cancel, { passive: true }));
+})();
+
 async function renderProfile() {
   const el = $("#pgprofile"); if (!el) return;
   mountAll(el, profileV(profD));
@@ -1377,7 +1437,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v133"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v134"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -1454,10 +1514,13 @@ function runV() {
         h("button", { class: "big", "data-act": "share", disabled: !paper || finishing }, live ? "Sending status" : "Send to PC"),
         live
           ? h("button", { class: "big ghost", "data-act": "resend", disabled: finishing }, "Send again")
-          : sum > 0
+          // 6.2.3 — the machine's bill (xb) decides, not the collect total (sum). A run of only your own
+          // prints collected Rs 0 from anybody and still owed the xerox the lot, so the button was disabled
+          // on the one bill you actually had to pay.
+          : xb > 0
             ? h("button", { class: "big ghost", "data-act": "xpay" }, "Pay for Xerox")
             : h("button", { class: "big ghost", disabled: true, title: "Nothing to pay yet" }, "Pay for Xerox")),
-      live && sum > 0
+      live && xb > 0
         ? h("button", { class: "big ghost", "data-act": "xpay" }, "Pay for Xerox")
         : null,
       finishing
@@ -1820,6 +1883,8 @@ document.addEventListener("click", async e => {
     tint(); themeName(); glassRefresh(); return;
   }
   if (a === "wall") return setWall(t.dataset.v);
+  if (a === "propay") return proPay();
+  if (a === "pronot") return close();
   if (a === "glass") return glassSet(t.getAttribute("aria-checked") !== "true");
   if (a === "tour") return tour(true, true);   // forced: this device has already seen it, and asked again
   if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); return }
