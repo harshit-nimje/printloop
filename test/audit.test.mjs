@@ -316,12 +316,17 @@ test("the surfaces whose job is to be read keep a fill", () => {
 test("the glass engine sits on overlays, never on a wrapper, and the pop exists", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const list = [...(read("pages/glass.js").match(/const SEL = \[([\s\S]*?)\n\];/)?.[1] || "").matchAll(/"([^"]+)"/g)].map(m => m[1]);
-  assert.ok(list.length >= 8, "the pane list was not parsed, so this proves nothing");
-  for (const s of ["#sheet", "#toast", "#pgtodo .sheet", "#auth>div"]) assert.ok(list.includes(s), `${s} is not a pane`);
+  assert.ok(list.length >= 2, "the pane list was not parsed, so this proves nothing");
+  // 6.3.3 — the displacement engine paints the tab lens and nothing else: an overlay pane rebuilt a map every
+  // time it opened, mid-animation, and that is what lagged. The menus are frosted in glass.css instead.
+  assert.deepEqual(list.filter(s => /sheet|toast|\.pin|#auth/.test(s)), [], "an overlay is back in the pane list");
+  assert.ok(list.includes(".navpill") && list.includes(".navpill .ind"), "the tab lens left the engine");
   // a backdrop-filter element is a backdrop root: a scrim or a full-screen panel in this list would blind
   // every pane inside it, which is the one mistake this engine's comments warn about
   assert.deepEqual(list.filter(s => /scrim|^\.panel$|^#auth$/.test(s)), [], "a wrapper is in the pane list");
   const css = read("pages/glass.css");
+  assert.match(css, /html\.lg-svg #sheet,html\.lg-svg #toast,html\.lg-svg \.pin,html\.lg-svg #pgtodo \.sheet,html\.lg-svg #auth>div,html\.lg-svg \.cartbar\{[^}]*backdrop-filter:blur/,
+    "the menus are not frosted");
   assert.ok(/@keyframes lgpop/.test(css) && /@keyframes lgsheetpop/.test(css), "the pop keyframes are missing");
   assert.ok(/#sheet\[open\]\{animation:lgsheetpop/.test(css), "the sheet does not pop");
   // the toast arrives on its own transition with the pop curve. An animation AND a transition on the same

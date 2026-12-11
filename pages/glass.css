@@ -38,6 +38,12 @@ html.lg[data-theme="dark"]{
   --g-lo:rgba(255,255,255,.05);--g-hair:rgba(0,0,0,.4);--g-shine:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,0) 46%);
   --g-shadow:0 12px 30px -10px rgba(0,0,0,.6),0 2px 6px rgba(0,0,0,.3);--g-lens:rgba(255,255,255,.14)}
 
+/* 6.3.3 — the menus are frosted, not refracted. One backdrop blur, composited on the GPU, with no displacement
+   map to build: the sheet used to rebuild one on every open, mid-animation, and that is what lagged. The veil
+   tint below is already theirs (the :not(.pl-glass) rules), so this is the whole material. */
+html.lg-svg #sheet,html.lg-svg #toast,html.lg-svg .pin,html.lg-svg #pgtodo .sheet,html.lg-svg #auth>div,html.lg-svg .cartbar{
+  -webkit-backdrop-filter:blur(18px) saturate(1.7);
+  backdrop-filter:blur(18px) saturate(1.7)}
 /* ---------- surfaces that are glass by tint and rim alone: no blur, no filter, no cost ---------- */
 html.lg .navpill,html.lg .cartbar,html.lg #selbar,html.lg #toast,html.lg .dock .runpair,
 html.lg .page .top .ib,html.lg .page .top .cartb,html.lg #app>.top .ib{

@@ -2,6 +2,28 @@
 
 Every release before the latest. The latest is on the [README](README.md).
 
+## What's new in 6.3.2
+
+**Nothing in this app is selectable any more.** A long press started Android's text selection wherever it
+landed: the card menu opened with the whole sheet highlighted blue, and dragging the opacity slider selected
+text instead of moving the thumb. `html{user-select:none}` — a field you type in is the only exception. A
+long press now does nothing, or opens the card menu in the chat, which is the only place it ever meant
+anything.
+
+**The opacity slider is a line, not a range input.** 8px at rest — a line, not a hairline — and under a
+finger it opens to 20px, its four divisions appear as dots, and it closes again on release. The puck is
+semi-transparent glass with a hairline ring (real glass over the line when Liquid Glass is on). Geometry is
+one custom property, `--p`, so a frame of dragging writes one number; the gestures are pointer events with
+capture, so a drag that leaves the element still moves the thumb, and Arrow keys, Home and End work when it
+has focus. It is a `role="slider"` with `aria-valuenow`, not a styled div.
+
+**The dock sits on a line, not in a gap.** 6.3.1 gave the Android dock an 8px top margin, which was the wrong
+reading of "a margin": what was wanted was a thin line where the chat stops. The margin is gone — measured
+`gap: 0` between the feed's last pixel and the dock — and the dock's hairline is a touch firmer (16% ink) so
+it still reads against a 75% dock.
+
+**Version.** 6.3.2; asset queries and the cache key move to `pl-v138`.
+
 ## What's new in 6.3.1
 
 **Light mode stopped washing the wallpaper out.** The chat page laid a fixed 55% of `--bg` over the photo, and

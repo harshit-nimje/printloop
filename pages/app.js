@@ -11,7 +11,7 @@ const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none
 const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z" }), h("circle", { cx: 12, cy: 12, r: 3 }));
 const DL = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }, h("path", { d: "M12 4v11M7 10l5 5 5-5M5 20h14" }));
 
-let token = "", me = null, group = null, members = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
+let token = "", me = null, group = null, members = {}, pfps = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
 const pend = {};
 // demo.js is imported above, so __demo is already set here: a demo session lives in memory, never in storage
 try { token = (window.__demo ? "demo" : localStorage.getItem("pl-token")) || "" } catch (_) { }
@@ -140,6 +140,13 @@ const googleHref = () => API + "/api/auth/google/start?return=" + encodeURICompo
 document.addEventListener("click", e => { if (e.target.closest?.('a[href*="/api/auth/google/start"]')) try { localStorage.setItem("pl-login-at", Date.now()) } catch (_) { } }, true);
 const loginStarted = () => { let t = 0; try { t = +localStorage.getItem("pl-login-at"); localStorage.removeItem("pl-login-at") } catch (_) { } return Date.now() - t < 15 * 60e3 };
 const AUTH_ERR = { badstate: "That sign-in link expired. Try again.", denied: "Sign-in cancelled.", domain: "Use your @student.sfit.ac.in Google account.", unverified: "Google hasn\u2019t verified that email address.", token: "Google sign-in failed. Try again.", emailtaken: "That college address is already linked to a different Google account. Ask your class admin.", nogoogle: "Google sign-in isn\u2019t set up on this deployment." };
+// 6.3.3 — an avatar is a picture if the person set one, and their initial if they have not. The image comes
+// from /api/pfp/<id>?v=<stamp>, so a new picture is a new URL and the browser cache does the rest.
+const avEl = (id, name, cls = "") => {
+  const at = id === me?.id ? (me.pfpAt || 0) : (pfps[id] || 0);
+  return h("div", { class: "av " + cls, style: "--c:" + col(id) },
+    at ? h("img", { class: "avimg", src: API + "/api/pfp/" + id + "?v=" + at, alt: "", loading: "lazy", decoding: "async" }) : (name || "?")[0]);
+};
 const authStart = (err = "") => authShow([
   h("div", { class: "av", style: "--c:var(--accent);width:56px;height:56px;font-size:24px" }, "P"),
   h("h2", { style: "font-size:28px;font-weight:600" }, "PrintLoop"),
@@ -195,7 +202,7 @@ const stateCache = {
   async put(d) { try { const c = await caches.open(SCACHE); await c.put(SURL, new Response(JSON.stringify(d), { headers: { "content-type": "application/json", "x-pl-ts": String(Date.now()) } })) } catch (_) { } },
   async drop() { try { await caches.delete(SCACHE) } catch (_) { } },
 };
-const applyState = d => { me = d.me; group = d.group; members = d.members; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || []; authEl.classList.remove("on"); sync() };
+const applyState = d => { me = d.me; group = d.group; members = d.members; pfps = d.pfps || {}; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || []; authEl.classList.remove("on"); sync() };
 // The boot screen leaves only when there is something to look at AND the stylesheet has applied, so the app is
 // never revealed half-dressed. The timer is the floor: a stylesheet that never fires onload cannot trap anyone.
 let cssOk = false, painted = false, bootGone = false;
@@ -276,7 +283,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v138");
+    const m = await import("./onboarding.js?v=pl-v139");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -288,7 +295,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v138");
+    const m = await import("./coach.js?v=pl-v139");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -339,7 +346,7 @@ async function refresh() {
   const s = ++seq; if (ctl) ctl.abort(); ctl = new AbortController();
   const d = await run(() => api("/api/state", { signal: ctl.signal }), 0, true);
   if (!d || s < applied) return;
-  applied = s; me = d.me; group = d.group; members = d.members; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || []; sync();
+  applied = s; me = d.me; group = d.group; members = d.members; pfps = d.pfps || {}; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || []; sync();
 }
 const kick = () => { clearTimeout(rt); rt = setTimeout(refresh, 260) };
 // one socket at a time: an "online" event or a retry timer landing while a ticket is in flight used to open a
@@ -494,7 +501,7 @@ function seenLine(j) {
 async function seenSheet(id) {
   const d = await run(() => api(`/api/jobs/${id}/seen`)); if (!d) return;
   const row = (u, name, sub) => h("div", { class: "lb", style: "display:flex;align-items:center;gap:12px;padding:10px 0" },
-    h("span", { class: "av sm", style: `--c:${col(u)}` }, (name || "?")[0]),
+    avEl(u, name, "sm"),
     h("span", { class: "lbnm grow" }, name || "Someone"), sub ? h("small", { class: "sub" }, sub) : null);
   open([
     h("h2", null, "Seen by"),
@@ -632,7 +639,26 @@ function menuSheet(id) {
           h("button", { class: "big ghost", "data-act": "pv", "data-id": id }, "Open file"),
           h("button", { class: "big", "data-act": "sel1", "data-id": id }, "Select"))
         : h("button", { class: "big", "data-act": "sel1", "data-id": id }, "Select"),
-      j.hasfile ? h("button", { class: "big ghost", "data-act": "dl", "data-id": id }, "Save to this device") : null),
+      j.hasfile ? h("button", { class: "big ghost", "data-act": "dl", "data-id": id }, "Save to this device") : null,
+      h("button", { class: "big ghost danger", "data-act": "hideask", "data-id": id }, "Delete for me")),
+  ]);
+}
+
+/* 6.3.3 — "delete for me": it leaves this window and nothing else. The confirmation says what it will NOT do,
+   because the two things people fear here are losing a print they still have to collect and paying for one
+   they cannot see any more. */
+function hideAsk(id) {
+  const j = jobs.find(x => x.id === id); if (!j) return;
+  const mine = j.owner === me.id, owed = mine ? 0 : bill(j, me.id).total;
+  open([
+    h("h2", null, "Delete for me?"),
+    h("div", { class: "sub" }, j.file),
+    h("div", { class: "sub", style: "margin-top:10px;line-height:1.5" },
+      "It leaves your chat window only. Everyone else keeps it, and the print is not cancelled."),
+    owed > 0 ? h("div", { class: "warn", style: "margin-top:10px" }, `You still owe Rs ${owed} on this \u2014 deleting it here does not pay it.`) : null,
+    mine ? h("div", { class: "warn", style: "margin-top:10px" }, "This one is yours: it stays in the class chat, and you will not be able to cancel or edit it from here.") : null,
+    h("button", { class: "big danger", style: "margin-top:16px", "data-act": "hidego", "data-id": id }, "Delete from my chat"),
+    h("button", { class: "big ghost", "data-act": "close" }, "Keep it"),
   ]);
 }
 
@@ -940,20 +966,12 @@ function pushCard() {
 let profD = null, cf = {};
 const chipCf = (k, arr, cur) => h("div", { class: "opts" }, ...arr.map(v =>
   h("button", { class: "opt" + (cur === v ? " on" : ""), "data-act": "cf", "data-k": k, "data-v": v }, String(v))));
-function changeSheet() {
-  cf = { branch: cf.branch ?? me.branch, yr: cf.yr ?? me.yr, sec: cf.sec ?? me.sec, batch: cf.batch ?? me.batch };
-  open([
-    h("h2", null, "Request a change"),
-    h("div", { class: "sub" }, "Your class and batch are fixed once you join, so the group stays honest. An admin decides, one request a month."),
-    h("div", { class: "lbl" }, "Branch"), chipCf("branch", cfg.branches, cf.branch),
-    h("div", { class: "lbl" }, "Year"), chipCf("yr", cfg.years, cf.yr),
-    h("div", { class: "lbl" }, "Division"), chipCf("sec", cfg.divs, cf.sec),
-    h("div", { class: "lbl" }, "Batch"), chipCf("batch", [1, 2, 3], cf.batch),
-    h("div", { class: "lbl" }, "Why (optional)"),
-    h("input", { type: "text", id: "cnote", maxlength: "200", placeholder: "Moved to another batch", "aria-label": "What should change" }),
-    h("button", { class: "big", style: "margin-top:16px", "data-act": "reqsend" }, "Send request"),
-  ]);
-}
+// 6.3.3 — there is no request sheet any more. Batch and name are yours to change, once a month each; the
+// server owns the clock and answers 429 with the date it will allow the next one.
+const lockUntil = ts => ts && ts > Date.now()
+  ? new Date(ts).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "";
+const batchLock = () => { const u = lockUntil(profD?.batchAt); return u ? `Your batch is yours to change once a month. Next change on ${u}.` : "" };
+const nameLock = () => { const u = lockUntil(profD?.nameAt); return u ? `Your name is yours to change once a month. Next change on ${u}.` : "" };
 const SEEDS = [["#2447F5", "Blue"], ["#B3263E", "Red"], ["#1E7A46", "Green"], ["#6750A4", "Purple"], ["#B35A00", "Orange"], ["#A3367A", "Pink"], ["#00696E", "Teal"]];
 const seed = () => { try { return localStorage.getItem("pl-seed") || SEEDS[0][0] } catch (_) { return SEEDS[0][0] } };
 // the status bar takes the page colour, so the Material theme reaches the top of the screen
@@ -970,8 +988,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v138";
-const GLASS_V = "?v=pl-v138";
+const GLASS_CSS = "glass.css?v=pl-v139";
+const GLASS_V = "?v=pl-v139";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1081,6 +1099,14 @@ async function shrinkWall(f) {
   const bm = await createImageBitmap(f), k = Math.min(1, 1200 / Math.max(bm.width, bm.height)), c = document.createElement("canvas");
   c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k); c.getContext("2d").drawImage(bm, 0, 0, c.width, c.height);
   return c.toDataURL("image/jpeg", .7);
+}
+// 6.3.3 — a 256px square is all an avatar needs: ~20 kB, under the server's 60 kB ceiling, and still sharp
+// at 2x on a 56px circle
+async function shrinkPfp(f) {
+  const bm = await createImageBitmap(f), s = Math.min(bm.width, bm.height), c = document.createElement("canvas");
+  c.width = c.height = 256;
+  c.getContext("2d").drawImage(bm, (bm.width - s) / 2, (bm.height - s) / 2, s, s, 0, 0, 256, 256);
+  return c.toDataURL("image/jpeg", .82);
 }
 async function addOwnWall(f) {
   const list = ownList();
@@ -1200,21 +1226,21 @@ function renderAppearance() { const el = $("#pgappearance"); if (el) mountAll(el
   });
 })();
 function profileV(d) {
-  const st = d?.stats, ch = d?.change, pend = ch?.status === "pending";
+  const st = d?.stats;
   if (cf.batch === undefined) cf = { batch: me.batch || null };
   const body = h("div", { class: "profbody" },
     h("div", { class: "pcard" }, h("div", { class: "pwho" },
-      h("div", { class: "av", style: "--c:" + col(me.id) }, (me.name || "?")[0]),
-      h("div", null, h("b", null, me.name), h("span", null, me.email)))),
+      h("button", { class: "avbtn", "data-act": "pfp", "aria-label": "Change your picture", title: "Change your picture" },
+        avEl(me.id, me.name), h("span", { class: "avcam", "aria-hidden": "true" }, "+")),
+      h("div", null, h("b", null, me.name), h("span", null, me.email)),
+      h("input", { type: "file", id: "pfpi", accept: "image/*", hidden: true }))),
     h("div", { class: "pcard" }, h("h3", null, "Your class"),
       h("div", { class: "prow" }, h("span", null, "Group"), h("b", null, group?.name || "Not in one")),
       h("div", { class: "prow" }, h("span", null, "Batch"), h("b", null, me.batch ? "Batch " + me.batch : "Not set")),
-      me.batch
-        ? (pend ? h("div", { class: "sub", style: "margin-top:10px" }, "A change request is waiting for an admin.")
-                : h("button", { class: "act ghost", style: "align-self:flex-start;margin-top:10px", "data-act": "reqchange" }, "Request a change"))
-        : [h("div", { class: "sub", style: "margin:10px 0 8px" }, "Pick 1, 2 or 3. A print you post can then go to just that batch instead of the whole class."),
-           chipCf("batch", [1, 2, 3], cf.batch),
-           h("button", { class: "big", style: "margin-top:10px", "data-act": "savebatch", disabled: !cf.batch }, "Save batch")]),
+      // 6.3.3 — no admin, no request: your batch is yours to move, once a month, and the server keeps the clock
+      h("div", { class: "sub", style: "margin:10px 0 8px" }, batchLock() || "Pick 1, 2 or 3. A print you post can then go to just that batch instead of the whole class."),
+      chipCf("batch", [1, 2, 3], cf.batch),
+      h("button", { class: "big", style: "margin-top:10px", "data-act": "savebatch", disabled: !cf.batch || !!batchLock() }, "Save batch")),
     st ? h("div", { class: "pcard" }, h("h3", null, "Your record"), h("div", { class: "pstats" },
       h("div", { class: "pstat" }, h("b", null, String(st.posted)), h("span", null, "prints posted")),
       h("div", { class: "pstat" }, h("b", null, String(st.carried)), h("span", null, "runs carried")),
@@ -1222,8 +1248,9 @@ function profileV(d) {
       h("div", { class: "pstat" }, h("b", null, "Rs " + (st.spent || 0)), h("span", null, "spent")))) : null,
     pushCard(),
     h("div", { class: "pcard" }, h("h3", null, "Name and UPI"),
-      h("input", { type: "text", id: "pfn", value: me.name || "", maxlength: "40", "aria-label": "Full name", placeholder: "Full name" }),
+      h("input", { type: "text", id: "pfn", value: me.name || "", maxlength: "40", "aria-label": "Full name", placeholder: "Full name", disabled: !!nameLock() }),
       h("input", { type: "text", id: "pfu", value: me.upi || "", "aria-label": "UPI ID", autocapitalize: "off", placeholder: "UPI ID (name@bank)" }),
+      nameLock() ? h("div", { class: "sub", style: "margin-bottom:8px" }, nameLock()) : null,
       h("button", { class: "big", style: "margin-top:2px", "data-act": "saveprofile" }, "Save")),
     // 6.3.1 — the colour seeds moved to Appearance, with the rest of the look
     // 6.2.4 — glass, theme and wallpaper are one page now, reached from this single row
@@ -1601,7 +1628,7 @@ async function setPage(p) {
   if (p === "appearance") renderAppearance();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v138"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v139"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -2154,14 +2181,15 @@ document.addEventListener("click", async e => {
   }
   if (a === "profback") return setPage("chat");
   if (a === "cf") { cf[t.dataset.k] = t.dataset.k === "batch" ? +t.dataset.v : t.dataset.v; return changeSheet() }
-  if (a === "reqchange") return changeSheet();
-  if (a === "reqsend") {
-    const body = { ...cf, note: $("#cnote")?.value || "" };
+  if (a === "pfp") return $("#pfpi")?.click();
+  if (a === "hideask") return hideAsk(t.dataset.id);
+  if (a === "hidego") {
+    const id = t.dataset.id;
     close();
-    // the profile page says "waiting for an admin" on the tap; the reply only decides whether that was true
-    const d = await opt(() => { profD = { ...(profD || {}), change: { status: "pending" } }; renderProfile() }, () => api("/api/profile/change", { method: "POST", json: body }), "Couldn’t send the request");
-    if (!d) return;
-    profD = null; toast("Request sent \u00b7 an admin will decide"); return renderProfile();
+    // optimistic: the row leaves this window now, and the server keeps it out of the next state too
+    const d = await opt(() => { jobs = jobs.filter(x => x.id !== id); sync() }, () => api("/api/hide", { method: "POST", json: { id } }), "Couldn’t delete it");
+    if (d) toast("Deleted from your chat");
+    return;
   }
   if (a === "savebatch") {
     const batch = cf.batch;
@@ -2367,6 +2395,15 @@ document.addEventListener("change", async e => {
     draft.file = f.name; draft.fileObj = f; draft.pages = 1; draft.counting = /pdf$/i.test(f.name); addSheet();
     const d = draft, n = await countPages(f);
     if (draft === d) { d.pages = n; d.counting = false; if (sh.open) addSheet() }
+  }
+  if (e.target.id === "pfpi" && e.target.files[0]) {
+    const f = e.target.files[0]; e.target.value = "";
+    try {
+      const d = await shrinkPfp(f);
+      const r = await opt(() => { me = { ...me, pfpAt: Date.now() }; renderProfile() }, () => api("/api/pfp", { method: "POST", json: { pfp: d } }), "Couldn\u2019t save that picture");
+      if (!r) return;
+      me = { ...me, pfpAt: r.pfpAt || Date.now() }; renderProfile(); toast("Picture saved");
+    } catch (_) { toast("Couldn\u2019t read that photo. Try a JPG or PNG.") }
   }
   if (e.target.id === "wfi" && e.target.files[0]) {
     const f = e.target.files[0]; e.target.value = "";

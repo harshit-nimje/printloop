@@ -5,7 +5,7 @@ import { createJob, editJob } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "6.3.2";
+const VER = "6.3.3";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -111,8 +111,8 @@ async function sendCode(env, to, code) {
   }
   return false;
 }
-const meOut = u => ({ id: u.id, email: u.email, name: u.name, upi: u.upi, branch: u.branch, yr: u.yr, sec: u.sec, gid: u.gid, batch: u.batch || null });
-const BATCHES = [1, 2, 3], CHANGE_GAP = 30 * 864e5; // one class/batch change request a month
+const meOut = u => ({ id: u.id, email: u.email, name: u.name, upi: u.upi, branch: u.branch, yr: u.yr, sec: u.sec, gid: u.gid, batch: u.batch || null, pfpAt: u.pfp_at || 0 });
+const BATCHES = [1, 2, 3], SELF_GAP = 30 * 864e5; // one name change and one batch change a month, no admin
 const batchOf = v => BATCHES.includes(+v) ? +v : null;
 // Who sees a print. A private one (vis='self') is only ever its owner's or its runner's — nobody else's feed,
 // preview, download or "seen" list ever mentions it. A batch print is its batch's, plus owner and runner. The
@@ -209,6 +209,16 @@ export default {
       if (tk && (!wsTk || p.startsWith("/ws/"))) me = await env.DB.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.hash=? AND s.exp>?").bind(await sha(wsTk ? "ws:" + tk : tk), now).first();
 
       if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", google: env.GOOGLE_DRIVE_CLIENT_ID || env.GOOGLE_CLIENT_ID || null, branches: BRANCHES, years: YEARS, divs: DIVS, batches: BATCHES, push: pushReady(env) ? env.VAPID_PUBLIC : null, limits: { RB, RB2, RC, RC2, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
+      // 6.3.3 — before the auth gate on purpose: an <img> cannot send a token
+      if (p.startsWith("/api/pfp/") && req.method === "GET") {
+        // an <img> cannot send the token, so this one is open: it is a 256px avatar, and the id is random
+        const id = p.slice(9);
+        const u = await env.DB.prepare("SELECT pfp FROM users WHERE id=?").bind(id).first().catch(() => null);
+        const m = u && u.pfp && /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(u.pfp);
+        if (!m) return new Response("", { status: 404 });
+        const bin = Uint8Array.from(atob(m[2]), c => c.charCodeAt(0));
+        return new Response(bin, { headers: { "Content-Type": "image/" + m[1], "Cache-Control": "public, max-age=604800" } });
+      }
       if (p === "/api/health") {
         const out = { ok: true, ver: VER, time: now };
         try { await env.DB.prepare("SELECT 1 x").first(); out.d1 = true } catch { out.d1 = false; out.ok = false }
@@ -512,13 +522,23 @@ export default {
         const moved = !!me.gid && me.gid !== gid, want = b.batch == null || b.batch === "" ? null : batchOf(b.batch);
         if (b.batch != null && b.batch !== "" && !want) return J({ error: "Batch is 1, 2 or 3" }, 400);
         let batch = moved ? null : me.batch || null;
-        if (enrolled?.batch) { if (want && want !== enrolled.batch) return J({ error: `You are in batch ${enrolled.batch}. Request a change from your profile.` }, 403); batch = enrolled.batch }
-        else if (batch && want && want !== batch) return J({ error: "Your batch is fixed. Request a change from your profile." }, 403);
+        if (enrolled?.batch) { if (want && want !== enrolled.batch) return J({ error: `You are in batch ${enrolled.batch}. Ask an admin to fix the roster.` }, 403); batch = enrolled.batch }
+        else if (batch && want && want !== batch) batch = want;   // 6.3.3 — a move you make yourself, once a month
         else batch = batch || want;
+        // 6.3.3 — no admin, no request: your name and your batch are yours to change, one of each a month.
+        // Only a value that actually changed counts against the month, so saving your UPI does not burn it.
+        // the FIRST time you tell us your name or your batch is not a change: a typo at sign-up must not cost
+        // you the month, so only a move away from a value that was already there is counted and stamped
+        const hadName = !!(me.name || "").trim(), hadBatch = me.batch != null;
+        const wantName = name !== (me.name || ""), wantBatch = !moved && want !== null && want !== (me.batch || null);
+        if (wantName && hadName && now - (me.name_at || 0) < SELF_GAP) return J({ error: "You can change your name once a month", nameAt: me.name_at + SELF_GAP }, 429);
+        if (wantBatch && hadBatch && now - (me.batch_at || 0) < SELF_GAP) return J({ error: "You can change your batch once a month", batchAt: me.batch_at + SELF_GAP }, 429);
         // no batch yet is allowed (needsBatch tells the app to ask): a server that demanded one would lock out
         // every sign-up until the frontend that asks for it ships
         await env.DB.prepare("INSERT OR IGNORE INTO groups(id,name) VALUES(?,?)").bind(gid, `${b.yr} · ${b.branch} · ${b.sec}`).run();
-        await env.DB.prepare("UPDATE users SET name=?,upi=?,branch=?,yr=?,sec=?,gid=?,batch=? WHERE id=?").bind(name, upi, b.branch, b.yr, b.sec, gid, batch, me.id).run();
+        await env.DB.prepare("UPDATE users SET name=?,upi=?,branch=?,yr=?,sec=?,gid=?,batch=?,name_at=?,batch_at=? WHERE id=?")
+          .bind(name, upi, b.branch, b.yr, b.sec, gid, batch,
+            wantName && hadName ? now : (me.name_at || 0), wantBatch && hadBatch ? now : (me.batch_at || 0), me.id).run();
         const u = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(me.id).first();
         return J({ me: meOut(u), needsBatch: !u.batch });
       }
@@ -535,57 +555,45 @@ export default {
           if (j.runner === me.id) { st.carried++; st.pagesCarried += j.pages * T(row(j)); for (const v of Object.values(ps)) st.collected += (v && v.a) || 0 }
           if (ps[me.id]) st.spent += ps[me.id].a || 0;
         }
-        const change = await env.DB.prepare("SELECT id,gid_to,batch_to,note,status,created,decided FROM changes WHERE uid=? ORDER BY created DESC LIMIT 1").bind(me.id).first();
-        const next = change ? Math.max(now, change.created + CHANGE_GAP) : now;
-        return J({ me: meOut(me), since: me.created, stats: st, change, canRequestAt: change?.status === "pending" ? null : next });
+        return J({ me: meOut(me), since: me.created, stats: st, nameAt: (me.name_at || 0) + SELF_GAP, batchAt: (me.batch_at || 0) + SELF_GAP, hide: (me.hide || "").split(",").filter(Boolean) });
       }
-      if (p === "/api/profile/change" && req.method === "POST") {
+      /* ---- 6.3.3 — the picture, and the prints you have thrown out of your own window ---- */
+      if (p === "/api/pfp" && req.method === "POST") {
         const b = await req.json().catch(() => ({}));
-        if (!BRANCHES.includes(b.branch) || !YEARS.includes(b.yr) || !DIVS.includes(b.sec) || !batchOf(b.batch)) return J({ error: "Pick branch, year, division and batch" }, 400);
-        const to = `${b.yr}-${b.branch}-${b.sec}`, batch = batchOf(b.batch);
-        if (to === me.gid && batch === me.batch) return J({ error: "That is already your class and batch" }, 400);
-        const last = await env.DB.prepare("SELECT status,created FROM changes WHERE uid=? ORDER BY created DESC LIMIT 1").bind(me.id).first();
-        if (last?.status === "pending") return J({ error: "You already have a request waiting" }, 409);
-        if (last && now - last.created < CHANGE_GAP) return J({ error: "One change request a month. Try again later.", canRequestAt: last.created + CHANGE_GAP }, 429);
-        const id = rnd(6);
-        await env.DB.prepare("INSERT INTO changes(id,uid,gid_from,batch_from,gid_to,batch_to,note,status,created) VALUES(?,?,?,?,?,?,?,'pending',?)").bind(id, me.id, me.gid, me.batch || null, to, batch, String(b.note || "").slice(0, 200), now).run();
-        return J({ id, decision: "pending" });
+        const d = b.pfp == null ? "" : String(b.pfp);
+        if (d && !/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(d)) return J({ error: "That is not an image" }, 400);
+        if (d.length > 60000) return J({ error: "That picture is too big" }, 413);
+        await env.DB.prepare("UPDATE users SET pfp=?,pfp_at=? WHERE id=?").bind(d || null, d ? now : 0, me.id).run();
+        return J({ pfpAt: d ? now : 0 });
       }
-      if (p.startsWith("/api/admin/")) {
-        if (!admins(env).includes(String(me.email).toLowerCase())) return J({ error: "Admins only" }, 403);
-        if (p === "/api/admin/changes" && req.method === "GET") {
-          const rs = (await env.DB.prepare("SELECT c.*,u.name,u.email FROM changes c JOIN users u ON u.id=c.uid WHERE c.status='pending' ORDER BY c.created LIMIT 200").all()).results;
-          return J({ changes: rs });
-        }
-        let a;
-        if ((a = p.match(/^\/api\/admin\/changes\/(\w+)$/)) && req.method === "POST") {
-          const ok = (await req.json().catch(() => ({}))).approve === true;
-          const c = await env.DB.prepare("SELECT * FROM changes WHERE id=? AND status='pending'").bind(a[1]).first();
-          if (!c) return J({ error: "No such pending request" }, 404);
-          if (ok) {
-            const u = await env.DB.prepare("SELECT email FROM users WHERE id=?").bind(c.uid).first();
-            const [yr, branch, sec] = c.gid_to.split("-");
-            await env.DB.prepare("INSERT OR IGNORE INTO groups(id,name) VALUES(?,?)").bind(c.gid_to, `${yr} · ${branch} · ${sec}`).run();
-            await env.DB.prepare("INSERT INTO roster(email,gid,batch) VALUES(?,?,?) ON CONFLICT(email) DO UPDATE SET gid=excluded.gid,batch=excluded.batch").bind(u.email, c.gid_to, c.batch_to).run();
-            await env.DB.prepare("UPDATE users SET branch=?,yr=?,sec=?,gid=?,batch=? WHERE id=?").bind(branch, yr, sec, c.gid_to, c.batch_to, c.uid).run();
-          }
-          await env.DB.prepare("UPDATE changes SET status=?,decided=?,by=? WHERE id=?").bind(ok ? "approved" : "rejected", now, me.id, c.id).run();
-          return J({ ok: true, decision: ok ? "approved" : "rejected" });
-        }
-        return J({ error: "Not found" }, 404);
+      if (p === "/api/hide" && req.method === "POST") {
+        const b = await req.json().catch(() => ({}));
+        const id = String(b.id || ""); if (!id) return J({ error: "Which print?" }, 400);
+        const cur = new Set((me.hide || "").split(",").filter(Boolean));
+        if (b.on === false) cur.delete(id); else cur.add(id);
+        const next = [...cur].slice(-400).join(",");   // a window, not a ledger: the oldest fall off
+        await env.DB.prepare("UPDATE users SET hide=? WHERE id=?").bind(next, me.id).run();
+        return J({ hide: [...cur] });
       }
-
+      // 6.3.3 — the request flow is gone: a batch or a name change is applied here and now, once a month, and
+      // nobody approves it. The changes table stays for the history it already holds; nothing writes to it.
       if (p === "/api/state") {
         // claims that outlived their lease go back to the group before anyone reads the feed
         if (maySweep(env)) try { await sweep(env, now, ctx) } catch (e) { console.error("sweep", e && e.message) }
         const g = await env.DB.prepare("SELECT * FROM groups WHERE id=?").bind(gid).first();
         await visCol(env);   // before any query that reads j.vis
         const ms = await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all();
+        // 6.3.3 — who has a picture, and which version of it: the image itself is /api/pfp/:id, so the state
+        // stays a few hundred bytes instead of a megabyte of base64 avatars
+        let pfps = {};
+        try { for (const r of (await env.DB.prepare("SELECT id,pfp_at FROM users WHERE gid=? AND pfp_at>0").bind(gid).all()).results) pfps[r.id] = r.pfp_at } catch (_) { }
+        const hidden = new Set((me.hide || "").split(",").filter(Boolean));
         const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND ${PARTY} AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, me.id, me.id, me.id, ...seesParams(me)).all();
         // one row over the cap says the feed was cut, without a second COUNT: a silent cut looks like prints never posted
         const truncated = js.results.length > 300;
         // a finished run is only worth showing for a day; the row stays for the leaderboard
-        const live = js.results.slice(0, 300).map(r => pj(r, me.id)).filter(j => j.status !== "paid" || (j.done || j.created || 0) > now - 864e5);
+        const live = js.results.slice(0, 300).map(r => pj(r, me.id)).filter(j => j.status !== "paid" || (j.done || j.created || 0) > now - 864e5)
+          .filter(j => !hidden.has(j.id));   // 6.3.3 — "delete for me" is a filter on your own window, not a delete
         // your own prints carry who has seen them, oldest first; nobody else's do
         try {
           await seenDB(env); const sn = {};
@@ -599,7 +607,7 @@ export default {
           const att = rs.length ? (await env.DB.prepare("SELECT * FROM jobs WHERE gid=? AND run_id IS NOT NULL AND status='open'").bind(gid).all()).results : [];
           runs = rs.map(r => { const mine = att.filter(j => j.run_id === r.id); return { id: r.id, runner: r.runner, starts: r.starts, note: r.note || "", n: mine.length, sum: mine.reduce((t, j) => t + cost(j), 0) } });
         } catch (e) { console.error("runs", e && e.message) } // database older than v2.5
-        return J({ ver: VER, me: meOut(me), needsBatch: !me.batch, group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), jobs: live, runs, truncated });
+        return J({ ver: VER, me: meOut(me), needsBatch: !me.batch, group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), pfps, jobs: live, runs, truncated });
       }
       // one row per classmate, over the last 30 days. Aggregated here because /api/state deliberately
       // hides other people's finished jobs — a leaderboard built from it would be wrong.

@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, email TEXT UNIQUE, google_sub TEXT, name TEXT, upi TEXT, branch TEXT, yr TEXT, sec TEXT, gid TEXT, created INTEGER, batch INTEGER);
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, email TEXT UNIQUE, google_sub TEXT, name TEXT, upi TEXT, branch TEXT, yr TEXT, sec TEXT, gid TEXT, created INTEGER, batch INTEGER, pfp TEXT, pfp_at INTEGER DEFAULT 0, hide TEXT DEFAULT '', name_at INTEGER DEFAULT 0, batch_at INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS otps(email TEXT, hash TEXT, exp INTEGER, tries INTEGER DEFAULT 0, created INTEGER);
 CREATE INDEX IF NOT EXISTS otps_e ON otps(email);
 CREATE UNIQUE INDEX IF NOT EXISTS users_g ON users(google_sub);
