@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.7.3-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-198%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.7.4-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-199%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -39,6 +39,25 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.7.4
+
+**The card that said "1 pages", and a row of four things pretending to be two.**
+
+- **"1 pages" is gone.** `pl()` has been in `pages/app.js` all along — it already knew `copy` becomes `copies` —
+  and three sites were concatenating the word by hand: the feed card, the run list and the picker. They use it now.
+- **The action row is two groups, not four items spread by `space-between`.** That rule was written for
+  "label … one button" and still ran on cards carrying a stepper *and* two buttons: the word "Copies" was pinned
+  to the left edge, the stepper floated in the middle of the card with a chasm between them, Withdraw sat at the
+  right and Carry it dropped to the next line under the label — three alignments in one row. The label and its
+  stepper are now one `.lead` group, the buttons are one `.acts` group that stays together on the right (or wraps
+  as a pair), and the gap between them is a gap.
+- **A long file name is one line with an ellipsis.** `Harshit_Nimje_Resume_2026_ATS.pdf` broke mid-word into two
+  lines under `overflow-wrap:anywhere` and pushed the page count down with it, so the header was two lines of name
+  beside a 44 px icon. The full name is still in the tooltip and behind Preview; the card is a summary.
+- Nothing else about the card moved: same chips, same timeline, same order of actions.
+
+**Version.** 6.7.4; asset queries and the cache key move to `pl-v152`.
 
 ## What's new in 6.7.3
 
@@ -98,36 +117,6 @@ takes no blank.
   — was committed in `fe6be75` and sat in the repo root; it is gone.
 
 **Version.** 6.7.2; asset queries and the cache key move to `pl-v150`.
-
-## What's new in 6.7.1
-
-**A Done button that did nothing, a green button that shouted, and a row that told the truth about notifications.**
-
-- **Done, on a due reminder, was a no-op — and the row stayed.** `show()` paints the cached copy first
-  (`pl_todo_cache:<uid>`) and then replaces every object in `S.items` with the server's. `sync()` only re-fills a
-  row whose signature changed, so a reminder whose data was identical kept the handler it had been drawn with —
-  and that handler closed over the object `load()` had just thrown away. Tapping Done mutated a row nothing on
-  screen read: the server recorded `done: 1`, the list did not move, and the only way to see it was to leave the
-  page and come back. `put()` re-anchors on the live row by id before it writes anything, and `load()` now clears
-  every row's signature (`resig()`) so the next draw rewires the whole list. Reproduced against a real worker with
-  700 ms of API latency — the exact state a returning user is in — and confirmed fixed.
-- **A tap is no longer silently undone.** `put()` rolled a row back on *any* failure, including a dropped
-  connection, and a second tap that arrived while the first request was still out could be overwritten by the
-  older request's snapshot. It now retries a transport error once, and rolls back only a row that has not moved on
-  since the request was queued.
-- **The reminder pills are 46px to hit, not 30.** `#pgtodo .pill` was 34px of paint with no expansion, sitting 8px
-  from its neighbour, and a tap that missed by three pixels landed on the row and did nothing.
-- **The Received button is a deep green outline now**, filled with a translucent wash of the same green and a
-  static film of noise over it — one 120px SVG turbulence tile, cached like any image, nothing animating. The solid
-  `--done` slab with white type is gone from `.act.green` and `.big.green`; pressed, it deepens rather than
-  shrinking.
-- **Notifications say they are not set up** instead of the row vanishing from Profile. The feature is complete —
-  VAPID signing, RFC 8291 sealing, one `push_sub` row per device, and a per-minute cron that fires reminders
-  server-side with nobody's app open — but it stays dormant until `VAPID_PRIVATE` and `VAPID_PUBLIC` are set as
-  Worker secrets. Hiding the row made a missing secret look like a broken app. The To-Do empty state no longer
-  promises "even with PrintLoop closed" before that is true.
-
-**Version.** 6.7.1; asset queries and the cache key move to `pl-v149`.
 
 ## Try it
 

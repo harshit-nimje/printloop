@@ -308,7 +308,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v151");
+    const m = await import("./onboarding.js?v=pl-v152");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -320,7 +320,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v151");
+    const m = await import("./coach.js?v=pl-v152");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -734,12 +734,21 @@ function cardV(j) {
       h("div", { class: "card" + (flash === j.id ? " flash" : "") },
         h("div", { class: "file" },
           fileIco(isOrder(j) ? "Shop order" : j.file),
-          h("div", { class: "grow" }, h("div", { class: "fn", title: j.file }, j.file, j.edited ? h("span", { class: "edt" }, " \u00b7 edited") : null), h("div", { class: "sub" }, isOrder(j) ? "Rs " + cost(j) + (j.status === "paid" ? " \u00b7 paid" : " \u00b7 to buy") : j.pages + " pages")),
+          h("div", { class: "grow" }, h("div", { class: "fn one", title: j.file }, j.file, j.edited ? h("span", { class: "edt" }, " \u00b7 edited") : null), h("div", { class: "sub" }, isOrder(j) ? "Rs " + cost(j) + (j.status === "paid" ? " \u00b7 paid" : " \u00b7 to buy") : pl(j.pages, "page"))),
           j.hasfile ? h("button", { class: "ib", "data-act": "pv", "data-id": j.id, "aria-label": "Preview " + j.file, title: "Preview" }, EYE) : null),
         chipsV(j), plusV(j),
         j.note ? h("div", { class: "note" }, j.note) : null,
         tlV(j),
-        h("div", { class: "row" }, ...actionV(j)))));
+        rowV(actionV(j)))));
+}
+/* 6.7.4 — the action row is two groups, not four items laid out by space-between. "Copies" and its stepper are one
+   control and travel together on the left; the buttons are one block and travel together on the right, or wrap as
+   a pair. Before this the label was pinned to the left edge, the stepper floated in the middle of the card and the
+   two buttons split across two lines with Carry it under the label — three different alignments in one row. */
+function rowV(a) {
+  const cut = a.findIndex(x => x && x.props && /(^|\s)act(\s|$)/.test(x.props.class || ""));
+  const lead = cut < 0 ? a : a.slice(0, cut), acts = cut < 0 ? [] : a.slice(cut);
+  return h("div", { class: "row" }, h("div", { class: "lead" }, ...lead), acts.length ? h("div", { class: "acts" }, ...acts) : null);
 }
 /* ---------- the block that is in the chat before the server has the file ----------
    Sending used to leave the sheet open on "Uploading…" and the print turned up only after the reply, so the one
@@ -1083,8 +1092,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v151";
-const GLASS_V = "?v=pl-v151";
+const GLASS_CSS = "glass.css?v=pl-v152";
+const GLASS_V = "?v=pl-v152";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1743,7 +1752,7 @@ function pickSheet() {
     Lst.length ? h("div", null, ...Lst.map(j => h("label", { class: "pick" },
       h("input", { type: "checkbox", "data-act": "pk", "data-id": j.id, checked: picks.has(j.id) }),
       avV(j.owner, "sm"),
-      h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, `${j.owner === me.id ? "Yours" : nm(j.owner)} \u00b7 ${isOrder(j) ? "to buy" : j.pages * T(j) + " pages"} \u00b7 ${due(j)[0]}`)),
+      h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, `${j.owner === me.id ? "Yours" : nm(j.owner)} \u00b7 ${isOrder(j) ? "to buy" : pl(j.pages * T(j), "page")} \u00b7 ${due(j)[0]}`)),
       h("span", null, "Rs " + cost(j)))))
       : h("div", { class: "empty", style: "padding:24px" }, "Nothing to carry right now."),
     h("div", { class: "ln sub", style: "margin-top:12px" }, h("span", null, `${S.length} selected`), h("span", null, `You front Rs ${sum} / ${L.CAP}`)),
@@ -1951,7 +1960,7 @@ async function setPage(p) {
   if (p === "ledger") renderLedger();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v151"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v152"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -2302,7 +2311,7 @@ function renderPay() {
         h("div", { class: "sub" }, `to ${p.who} \u00b7 ${p.mode === "cash" ? "cash" : "UPI"}`)),
       h("div", { class: "job" }, h("div", { class: "file" },
         fileIco(p.file),
-        h("div", { class: "grow" }, h("div", { class: "fn" }, p.file), h("div", { class: "sub" }, p.pages + " pages")))),
+        h("div", { class: "grow" }, h("div", { class: "fn" }, p.file), h("div", { class: "sub" }, pl(p.pages, "page"))))),
       h("div", { class: "bill" },
         h("div", { class: "lbl", style: "margin:0 0 4px" }, "Bill details"),
         ...p.b.ls.map(l => h("div", { class: "bl" }, h("span", null, l.t, l.d ? h("small", null, l.d) : null), h("b", null, rs(l.a)))),

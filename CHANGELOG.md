@@ -2,6 +2,36 @@
 
 Every release before the latest. The latest is on the [README](README.md).
 
+## What's new in 6.7.1
+
+**A Done button that did nothing, a green button that shouted, and a row that told the truth about notifications.**
+
+- **Done, on a due reminder, was a no-op — and the row stayed.** `show()` paints the cached copy first
+  (`pl_todo_cache:<uid>`) and then replaces every object in `S.items` with the server's. `sync()` only re-fills a
+  row whose signature changed, so a reminder whose data was identical kept the handler it had been drawn with —
+  and that handler closed over the object `load()` had just thrown away. Tapping Done mutated a row nothing on
+  screen read: the server recorded `done: 1`, the list did not move, and the only way to see it was to leave the
+  page and come back. `put()` re-anchors on the live row by id before it writes anything, and `load()` now clears
+  every row's signature (`resig()`) so the next draw rewires the whole list. Reproduced against a real worker with
+  700 ms of API latency — the exact state a returning user is in — and confirmed fixed.
+- **A tap is no longer silently undone.** `put()` rolled a row back on *any* failure, including a dropped
+  connection, and a second tap that arrived while the first request was still out could be overwritten by the
+  older request's snapshot. It now retries a transport error once, and rolls back only a row that has not moved on
+  since the request was queued.
+- **The reminder pills are 46px to hit, not 30.** `#pgtodo .pill` was 34px of paint with no expansion, sitting 8px
+  from its neighbour, and a tap that missed by three pixels landed on the row and did nothing.
+- **The Received button is a deep green outline now**, filled with a translucent wash of the same green and a
+  static film of noise over it — one 120px SVG turbulence tile, cached like any image, nothing animating. The solid
+  `--done` slab with white type is gone from `.act.green` and `.big.green`; pressed, it deepens rather than
+  shrinking.
+- **Notifications say they are not set up** instead of the row vanishing from Profile. The feature is complete —
+  VAPID signing, RFC 8291 sealing, one `push_sub` row per device, and a per-minute cron that fires reminders
+  server-side with nobody's app open — but it stays dormant until `VAPID_PRIVATE` and `VAPID_PUBLIC` are set as
+  Worker secrets. Hiding the row made a missing secret look like a broken app. The To-Do empty state no longer
+  promises "even with PrintLoop closed" before that is true.
+
+**Version.** 6.7.1; asset queries and the cache key move to `pl-v149`.
+
 ## What's new in 6.7.0
 
 **Two ways to make the page cheaper, and a rule that keeps them apart.**

@@ -1034,3 +1034,20 @@ test("a chained 2-sided print never puts two documents on one sheet", () => {
   assert.match(shop, /if \(!duplexTouched\) duplex = ok\.length \? ok\.every\(f => f\.two\) : true;/,
     "the switch does not follow what the documents asked for");
 });
+
+test("the feed card counts in words, and its action row is two groups", () => {
+  const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../pages/app.css", import.meta.url), "utf8");
+  // pl() has been in core.js all along and the card three lines away already used it
+  // pl() has been in the file all along — copy -> copies — and three sites were concatenating the word by hand
+  assert.match(app, /const pl = \(n, w\) =>/, "the pluraliser is gone");
+  assert.match(app, /pl\(j\.pages, "page"\)/, "the card does not use the pluraliser");
+  assert.match(app, /pl\(j\.pages \* T\(j\), "page"\)/, "the run list does not use the pluraliser");
+  assert.match(app, /pl\(p\.pages, "page"\)/, "the picker does not use the pluraliser");
+  assert.match(app, /function rowV\(a\) \{/, "the action row is a flat space-between of four items again");
+  assert.match(app, /rowV\(actionV\(j\)\)/, "the card does not use the grouped row");
+  // "Copies" and its stepper are one control; Withdraw and Carry it are one block
+  assert.match(css, /\.row \.lead\{display:flex;align-items:center;gap:10px/, "the label and the stepper are not grouped");
+  assert.match(css, /\.row \.acts\{display:flex;align-items:center;gap:8px;margin-left:auto/, "the buttons are not grouped");
+  assert.match(css, /\.fn\.one\{[^}]*text-overflow:ellipsis/, "a long file name breaks mid-word again");
+});

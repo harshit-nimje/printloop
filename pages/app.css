@@ -60,6 +60,9 @@ a{color:var(--accent)}
 .file{display:flex;gap:12px;align-items:center;min-width:0}
 .ico{width:36px;height:44px;--ico-w:100%;border-radius:8px;border:1px solid color-mix(in srgb,var(--c,var(--accent)) 22%,var(--line));background:color-mix(in srgb,var(--c,var(--accent)) 9%,var(--surface));display:grid;place-items:center;font-size:13px;font-weight:600;color:color-mix(in srgb,var(--c,var(--accent)) var(--ico-w),#fff);flex:none}
 .fn{font-weight:500;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* 6.7.4 — a long file name used to break mid-word into two lines and push the page count down with it. On the feed
+   card it is one line with an ellipsis; the full name is in the tooltip and behind Preview. */
+.fn.one{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;overflow-wrap:normal}
 .edt{font-weight:400;font-size:12px;color:var(--muted)}   /* a print that was corrected after it was posted */.sub{font-size:12px;color:var(--muted)}
 .chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .spec{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -71,7 +74,11 @@ a{color:var(--accent)}
 .tl .bars i{height:3px}
 .bars{display:flex;gap:4px}.bars i{flex:1;height:4px;border-radius:99px;background:var(--line);transition:background .25s}
 .bars i.on{background:var(--accent)}.bars.paid i.on{background:var(--done)}
-.row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;flex-wrap:wrap}
+/* 6.7.4 — a row is a lead group and an actions group. The 8px gap was right for "label … one button"; with a
+   stepper and two buttons it spread four items across the card and split the buttons over two lines. */
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;flex-wrap:wrap}
+.row .lead{display:flex;align-items:center;gap:10px;min-width:0}
+.row .acts{display:flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap}
 .status{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}.status b{color:var(--ink);font-weight:500}
 .step{display:inline-flex;align-items:center;background:var(--chip);border-radius:99px;padding:2px;flex:none}
 .step button{width:40px;height:40px;border-radius:99px;font-size:18px;line-height:1;transition:background .12s}
