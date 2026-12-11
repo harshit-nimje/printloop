@@ -276,7 +276,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v135");
+    const m = await import("./onboarding.js?v=pl-v136");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -288,7 +288,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v135");
+    const m = await import("./coach.js?v=pl-v136");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -970,8 +970,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v135";
-const GLASS_V = "?v=pl-v135";
+const GLASS_CSS = "glass.css?v=pl-v136";
+const GLASS_V = "?v=pl-v136";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1003,10 +1003,26 @@ function glassSet(v) {
 }
 // Wallpaper: a photo behind the class chat. The presets ship in pages/wall/ (Pexels photos, free licence, ids kept so
 // each can be traced); "own" is the person's photo, shrunk and kept in localStorage, so it never leaves the phone.
-const WALLS = [["peaks", "Peaks", 1323550], ["dusk", "Dusk", 12480074], ["leaves", "Leaves", 1546027], ["surf", "Surf", 3301326], ["aurora", "Aurora", 7135116], ["night", "Night", 11026690]];
+const WALLS = [["peaks", "Peaks", 1323550], ["dusk", "Dusk", 12480074], ["leaves", "Leaves", 1546027], ["surf", "Surf", 3301326], ["aurora", "Aurora", 7135116], ["night", "Night", 11026690],
+  // 6.3.0 — twenty-five more, all Pexels, free licence, id kept so each one can be traced back to its page
+  ["alpenglow", "Alpenglow", 746758], ["timber", "Timberline", 8710594], ["glacier", "Glacier", 9996260],
+  ["mirror", "Mirror", 29380791], ["meadow", "Meadow", 38770330], ["valley", "Valley", 33842739],
+  ["hush", "Hush", 18784763], ["galaxy", "Galaxy", 1205301], ["cosmos", "Cosmos", 6355916],
+  ["drift", "Drift", 16383429], ["orion", "Orion", 17906484], ["starry", "Starry", 39088546],
+  ["still", "Still", 4992599], ["ember", "Ember", 5748398], ["calm", "Calm", 16089227],
+  ["fjord", "Fjord", 19321105], ["blush", "Blush", 30170018], ["amber", "Amber", 35578659],
+  ["iris", "Iris", 7130552], ["teal", "Teal", 7130565], ["dawn", "Dawn", 7130870],
+  ["moss", "Moss", 6985271], ["mint", "Mint", 27219628], ["neon", "Neon", 18541705],
+  ["glass", "Glass", 27819805]];
 // 6.2.4 — the picker is a carousel with categories now, so each preset sits in one. Featured is a pick of three
 // that also appear in their own section, which is how every phone's theme store does it.
-const WSECT = [["Featured", ["aurora", "peaks", "dusk"]], ["Nature", ["peaks", "leaves", "surf"]], ["Night", ["dusk", "night", "aurora"]]];
+const WSECT = [
+  ["Featured", ["aurora", "hush", "iris", "galaxy", "alpenglow"]],
+  ["Nature", ["peaks", "leaves", "surf", "alpenglow", "timber", "glacier", "mirror", "meadow", "valley", "hush"]],
+  ["Night", ["dusk", "night", "galaxy", "cosmos", "drift", "orion", "starry"]],
+  ["Water", ["still", "ember", "calm", "fjord", "blush", "amber"]],
+  ["Abstract", ["iris", "teal", "dawn", "moss", "mint", "neon", "glass"]]
+];
 const WOWN = "pl-wall-own", WMAX = 6;   // own photos kept on this phone: ~180 kB each, so six fit in localStorage
 const ls = k => { try { return localStorage.getItem(k) } catch (_) { return null } };
 
@@ -1064,12 +1080,16 @@ function delOwnWall(id) {
 /* ---------- Appearance: one page for the look ----------
    6.2.4 — Profile had three cards for glass, dark mode and wallpaper. They are one page now, reached from a single
    row in Profile, and the wallpaper half is a carousel per category with your own photos in it. */
-const wcard = (v, label, bg, on) => h("button", { class: "wcard" + (on ? " on" : ""), "data-act": "wall", "data-v": v, "aria-label": label, "aria-pressed": String(on), style: bg ? `background-image:url("${bg}")` : null },
+const wcard = (v, label, src, on) => h("button", { class: "wcard" + (on ? " on" : ""), "data-act": "wall", "data-v": v, "aria-label": label, "aria-pressed": String(on) },
+  // 6.3.0 — an <img>, not a background-image: thirty-odd thumbnails all decode at once otherwise, and
+  // loading="lazy" is the only thing a browser will do about that for us
+  h("img", { class: "wimg", src, alt: "", loading: "lazy", decoding: "async" }),
   on ? h("span", { class: "wcheck", "aria-hidden": "true" }, "\u2713") : null);
 function appearanceV() {
   const cur = ls("pl-wall") || "", own = ownList(), dark = getComputedStyle(document.documentElement).colorScheme === "dark",
-    amoled = document.documentElement.classList.contains("amoled"), byId = Object.fromEntries(WALLS.map(([id, n]) => [id, n]));
-  const row = (title, kids) => h("div", { class: "wsec" }, h("h3", null, title), h("div", { class: "wrow" }, ...kids));
+    amoled = document.documentElement.classList.contains("amoled"), byId = Object.fromEntries(WALLS.map(([id, n]) => [id, n])),
+    curUrl = wallUrl(cur), curName = cur.startsWith("u:") ? "Your photo" : byId[cur] || "";
+  const row = (title, kids) => h("div", { class: "wsec", "data-sec": title }, h("h3", null, title), h("div", { class: "wrow" }, ...kids));
   return [
     h("header", { class: "top" },
       h("button", { class: "ib", "data-act": "appback", "aria-label": "Back" }, BACK),
@@ -1086,8 +1106,17 @@ function appearanceV() {
         h("div", { class: "opts", style: "margin-top:8px" }, ...[["", "Dark grey"], ["1", "Pure black"]].map(([v, n]) =>
           h("button", { class: "opt" + (amoled === !!v ? " on" : ""), "data-act": "amoled", "data-v": v, disabled: !dark }, n))),
         h("div", { class: "sub", style: "margin-top:8px" }, dark ? "Pure black saves battery on AMOLED screens." : "The two dark styles apply when the theme is dark.")),
-      h("div", { class: "wsec" }, h("div", { class: "whead" }, h("h3", null, "Wallpaper"),
+      // 6.3.0 — the picker shows the thing it is changing: a strip of the class chat on whatever is on the
+      // wall right now, so a tap has an answer on the same screen instead of only on the feed
+      h("div", { class: "wsec", "data-sec": "Wallpaper" }, h("div", { class: "whead" }, h("h3", null, "Wallpaper"),
         h("button", { class: "opt" + (cur ? "" : " on"), "data-act": "wall", "data-v": "" }, "None"))),
+      h("div", { class: "wprev" + (curUrl ? " on" : ""), style: curUrl ? `background-image:url("${curUrl}")` : null },
+        h("span", { class: "wpv-top", "aria-hidden": "true" }),
+        h("span", { class: "wpv-b in", "aria-hidden": "true" }),
+        h("span", { class: "wpv-b out", "aria-hidden": "true" }),
+        h("span", { class: "wpv-lbl" }, curUrl ? curName : "No wallpaper")),
+      h("div", { class: "wchips" }, ...WSECT.map(([t]) => h("button", { class: "wchip", "data-act": "wjump", "data-v": t }, t)),
+        h("button", { class: "wchip", "data-act": "wjump", "data-v": "Yours" }, "Yours")),
       ...WSECT.map(([title, ids]) => row(title, ids.map(id => wcard(id, byId[id], "wall/" + id + "-t.jpg", cur === id)))),
       row("Yours", [
         h("label", { class: "wcard wadd", "aria-label": "Add a photo of your own" }, "+", h("input", { type: "file", id: "wfi", accept: "image/*", hidden: true })),
@@ -1503,7 +1532,7 @@ async function setPage(p) {
   if (p === "appearance") renderAppearance();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v135"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v136"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -1950,6 +1979,11 @@ document.addEventListener("click", async e => {
   }
   if (a === "wall") return setWall(t.dataset.v);
   if (a === "walldel") return delOwnWall(t.dataset.id);
+  if (a === "wjump") {
+    const s = [...document.querySelectorAll("#pgappearance .wsec")].find(x => x.dataset.sec === t.dataset.v);
+    s?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    return;
+  }
   // 6.2.4 — Light / Dark are explicit now, not a toggle that flips whatever is showing
   if (a === "themev") {
     const r = document.documentElement, v = t.dataset.v;

@@ -590,15 +590,16 @@ test("tools: zips are made, and marks land on the page the reader sees", () => {
 test("wallpaper: every preset ships, paints before the app, and stays on the phone", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const app = read("pages/app.js"), html = read("pages/index.html"), css = read("pages/app.css"), hd = read("pages/_headers");
-  const ids = [...app.match(/const WALLS = \[(.*)\];/)[1].matchAll(/\["(\w+)"/g)].map(m => m[1]);
+  const ids = [...app.match(/const WALLS = \[([\s\S]*?)\n\];/)[1].matchAll(/\["(\w+)", "/g)].map(m => m[1]);
   assert.ok(ids.length >= 4, "fewer than four presets");
   for (const id of ids) for (const f of [id + ".jpg", id + "-t.jpg"])
     assert.ok(existsSync(new URL("../pages/wall/" + f, import.meta.url)), `pages/wall/${f} is missing`);
-  // every preset the carousel shows has to exist: an id in a section that is not in WALLS is a blank tile
-  const shown = [...app.match(/const WSECT = \[(.*)\];/)[1].matchAll(/"(\w+)"/g)].map(m => m[1])
-    .filter(w => !/^(Featured|Nature|Night)$/.test(w));
-  assert.ok(shown.length >= 6, "the carousel lost its sections");
-  assert.deepEqual(shown.filter(id => !ids.includes(id)), [], "the carousel shows a preset that does not ship");
+  // every preset the carousel shows has to exist, and every preset that ships has to be in a section
+  const sect = [...app.match(/const WSECT = \[([\s\S]*?)\n\];/)[1].matchAll(/\["(\w+)", \[([^\]]*)\]\]/g)]
+    .map(m => ({ title: m[1], ids: (m[2].match(/"(\w+)"/g) || []).map(s => s.slice(1, -1)) }));
+  assert.ok(sect.length >= 4, "the carousel lost its sections");
+  assert.deepEqual(sect.flatMap(s => s.ids).filter(id => !ids.includes(id)), [], "the carousel shows a preset that does not ship");
+  assert.deepEqual(ids.filter(id => !sect.some(s => s.ids.includes(id))), [], "a preset ships but no section shows it");
   // set in the head script, like the theme, so a reload never flashes the plain page first
   assert.match(html, /localStorage\.getItem\("pl-wall"\)/, "the wallpaper is not applied before first paint");
   assert.match(html, /\/\^\\w\+\$\/\.test\(w\)/, "the stored preset name reaches CSS unchecked");

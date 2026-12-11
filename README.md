@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.2.4-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.3.0-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-169%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -40,27 +40,34 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
 
-## What's new in 6.2.4
+## What's new in 6.3.0
 
-**Appearance is a page of its own.** Profile had three cards stacked between "Colour" and the tour —
-Liquid Glass, Dark mode, Wallpaper. They are one row now, **Appearance**, and the page behind it carries
-all three.
+**Thirty-one wallpapers instead of six.** Twenty-five new ones, all Pexels, free licence, each id kept in
+`WALLS` so it can be traced back to its page. Five categories in the carousel — **Featured**, **Nature**,
+**Night**, **Water**, **Abstract** — plus **Yours**. 900×1600 at JPEG 72 (~126 kB each) with a 216×384
+thumbnail, so the picker is a couple of hundred kilobytes of thumbnails, not megabytes.
 
-- **Liquid Glass** — the same switch, on the page where the rest of the look lives.
-- **Theme** — Light and Dark are explicit buttons instead of one control that flipped whatever was
-  showing, with Dark grey / Pure black underneath. Those two are disabled while the theme is light,
-  which is what they always meant.
-- **Wallpaper** — a carousel per category: **Featured**, **Nature**, **Night**, **Yours**. Phone-shaped
-  tiles, the ring and the tick on the one in use, scrolling edge to edge under a hidden scrollbar.
+**The picker shows what it is changing.** A strip of the class chat sits on the wallpaper that is on right
+now, with two bubbles and the name under it, so a tap has an answer on the same screen instead of only
+after going back to the feed. A chip per category jumps to that section — thirty-one tiles is a long
+scroll without them.
 
-**Your own photos are a list now.** `pl-wall-own` held one data URL and the wallpaper was saved as
-`"own"`; it holds `[{id, d}]` and the active one is `u:<id>`, so several photos can be kept, any one of
-them deleted with the × on its tile, and deleting the one on the wall clears the wall instead of leaving
-a gap. The old single photo is migrated where it is read — in `ownList()` and again in the first-paint
-script, so a reload never flashes the plain page. Six is the cap: the shrink is 1200 px at JPEG .7 now
-(~180 kB), which is what six of them cost in localStorage. They still never leave the phone.
+**Tiles are photographs, not backgrounds.** Each tile is an `<img loading="lazy">` with the app's own chat
+bubbles drawn over it, so the wall of thumbnails looks like what it produces and a phone only decodes the
+rows it can see.
 
-**Version.** 6.2.4; asset queries and the cache key move to `pl-v135`.
+**Three things found by measuring the page rather than looking at it:**
+
+- `.apbody` is a column flex container, and a column flex container **shrinks its items** when the content
+  is taller than the scroller: the preview strip and the chip row had both collapsed to nothing
+  (`getBoundingClientRect().height` of 0 and 2). `flex:none` on the children.
+- `scroll-snap-align:start` with `padding:16px` aligned the first tile to the *padding* box, so every
+  carousel row sat 16 px to the left of the page's own margin and the selected ring was clipped at the
+  edge. `scroll-padding-inline:16px` puts the snap point where the eye expects it.
+- The delete × on a photo was a 24 px target. The dot stays 24 px; `::after{inset:-10px}` makes the target
+  44.
+
+**Version.** 6.3.0; asset queries and the cache key move to `pl-v136`.
 
 ## Try it
 

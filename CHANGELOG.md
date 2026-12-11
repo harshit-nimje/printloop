@@ -2,6 +2,28 @@
 
 Every release before the latest. The latest is on the [README](README.md).
 
+## What's new in 6.2.4
+
+**Appearance is a page of its own.** Profile had three cards stacked between "Colour" and the tour —
+Liquid Glass, Dark mode, Wallpaper. They are one row now, **Appearance**, and the page behind it carries
+all three.
+
+- **Liquid Glass** — the same switch, on the page where the rest of the look lives.
+- **Theme** — Light and Dark are explicit buttons instead of one control that flipped whatever was
+  showing, with Dark grey / Pure black underneath. Those two are disabled while the theme is light,
+  which is what they always meant.
+- **Wallpaper** — a carousel per category: **Featured**, **Nature**, **Night**, **Yours**. Phone-shaped
+  tiles, the ring and the tick on the one in use, scrolling edge to edge under a hidden scrollbar.
+
+**Your own photos are a list now.** `pl-wall-own` held one data URL and the wallpaper was saved as
+`"own"`; it holds `[{id, d}]` and the active one is `u:<id>`, so several photos can be kept, any one of
+them deleted with the × on its tile, and deleting the one on the wall clears the wall instead of leaving
+a gap. The old single photo is migrated where it is read — in `ownList()` and again in the first-paint
+script, so a reload never flashes the plain page. Six is the cap: the shrink is 1200 px at JPEG .7 now
+(~180 kB), which is what six of them cost in localStorage. They still never leave the phone.
+
+**Version.** 6.2.4; asset queries and the cache key move to `pl-v135`.
+
 ## What's new in 6.2.3
 
 **A run of only your own prints can pay the xerox.** The run page gated its "Pay for Xerox" button on
