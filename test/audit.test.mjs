@@ -150,6 +150,25 @@ test("PrintLoop Pro is a joke, and it never reaches for a real payment", () => {
   assert.match(app, /"#pver"/, "nothing listens for the hold");
 });
 
+test("one definition per layout primitive, and the sheet actions share a row", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const css = read("pages/app.css"), app = read("pages/app.js");
+  // 6.3.5 — `.prow` was defined twice and the second one quietly changed the first one's gap. A primitive that
+  // appears twice is a clash waiting to happen, and this is the cheap way to keep it from happening again.
+  for (const sel of [".prow", ".two", ".bar", ".mact", ".amtrow"]) {
+    const n = (css.match(new RegExp("^\\" + sel + "\\{", "gm")) || []).length;
+    assert.equal(n, 1, `${sel} is defined ${n} times`);
+  }
+  // the footer rhythm: a pair of actions is one row, and the way out keeps its own width
+  assert.match(css, /\.two>\.big\{[^}]*flex:1/, "a paired button does not take the room");
+  assert.match(css, /\.two>\.big\.narrow\{[^}]*flex:0 0 auto/, "the way out is stretched to a slab");
+  assert.match(css, /\.bar\{[^}]*gap:10px/, "the footer gap is not the rhythm");
+  assert.match(css, /\.bar \.big\{height:48px/, "the footer buttons are not the sheet's size");
+  // and no sheet stacks two full-width buttons under an input any more
+  assert.match(app, /h\("div", \{ class: "two" \},\s*upiPay\(xp/, "the xerox sheet stacks its actions again");
+  assert.match(app, /h\("div", \{ class: "two" \},\s*p\.upi \? upiPay/, "checkout stacks UPI over cash again");
+});
+
 test("nothing is selectable, the slider is a slider, and the dock sits on a line", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const css = read("pages/app.css"), app = read("pages/app.js");

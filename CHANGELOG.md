@@ -2,6 +2,19 @@
 
 Every release before the latest. The latest is on the [README](README.md).
 
+## What's new in 6.3.4
+
+**A deploy that lands before its migration no longer breaks the profile page.** 6.3.3 added five columns to
+`users`, and the pipeline deploys the worker without running `migrate-*.sql` — so between the deploy and the
+migration, every profile save would have been a 500. The write now falls back to the columns that have always
+existed, and the two features that need the new ones answer `503` with a sentence instead of a stack trace. The
+monthly clocks simply do not start until the migration has run.
+
+`npm test`: 174 tests, 174 pass — including one that drops those five columns and then saves a profile, reads the
+state, and posts a picture, against the database a fresh deploy actually meets.
+
+**Version.** 6.3.4; asset queries and the cache key move to `pl-v140`.
+
 ## What's new in 6.3.3
 
 **No admin in the middle.** A batch change and a name change used to be a request an admin approved. Both are
