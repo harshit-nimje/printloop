@@ -1044,10 +1044,12 @@ const PUSH_ROW = {
   blocked: ["Blocked", "Notifications are blocked for this site. Allow them in your browser\u2019s site settings, then reload."],
   "ios-install": ["Add to Home Screen", "iPhone only delivers notifications to an installed app. Tap Share, then Add to Home Screen, and open PrintLoop from that icon."],
   unsupported: ["Not available", "This browser cannot receive notifications."],
+  // 6.7.1 — the row used to be hidden entirely when the server had no push keys, so "notifications do nothing
+  // when the app is closed" looked like a bug in the app instead of a setting nobody had turned on. Say it.
+  off: ["Not set up", "Notifications are not switched on for this class yet, so nothing arrives while PrintLoop is closed. Reminders still ring while it is open."],
 };
 function pushCard() {
   const st = pushNow();
-  if (st === "off") return null;                 // no VAPID secrets on the server: the feature does not exist yet
   const [label, text] = PUSH_ROW[st];
   return h("div", { class: "pcard" }, h("h3", null, "Notifications"),
     h("div", { class: "prow" }, h("span", null, "Status"), h("b", null, label)),
