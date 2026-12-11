@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-6.1.3-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.1.4-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-155%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,23 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 6.1.4
+
+**One "Stale" fold instead of Overdue and Archive.** A print that is neither fresh nor paid — past the
+12h stale mark, or a week old and still open — now folds into a single **Stale** pile, oldest
+deadline first. Your own stale prints go in with everyone else's; they used to sit on top of the
+feed, which meant a dead print from last week pushed a live one down the screen.
+
+**The walkthrough asks for real work.** A step now advances on an outcome, not on a tap: post a
+print, announce a run, carry a classmate's print, then visit Shop, Tools, Share and To-Do. Each of
+those steps shows what to do, keeps Next dead ("Waiting…") until the app says it happened, and wakes
+up on its own. Skip is always there, so nobody is trapped.
+
+To make "post a print" possible on a phone with no file on it, demo mode grows a **Use a practice
+file** button in the Add-a-print sheet. It exists only under `?demo`.
+
+**Version.** 6.1.4; asset queries and the cache key move to `pl-v129`.
 
 ## What's new in 6.1.3
 
