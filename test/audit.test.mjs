@@ -871,9 +871,15 @@ test("High refresh rate is measured before it is offered, and shrinks the real c
   const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
   // measured, not assumed: a 60 Hz screen has no extra frames to give and the switch says so
   assert.match(app, /const HZ = \[60, 90, 120, 144\];/, "the panel rates are not enumerated");
-  assert.match(app, /if \(!panelHz\) measureHz\(\)\.then\(/, "the screen is never measured");
-  assert.match(app, /panelHz < 90\s*\n?\s*\?/, "a 60 Hz screen is still offered the switch");
-  assert.match(app, /disabled: !!panelHz && panelHz < 90/, "the switch is not disabled on a slow screen");
+  // 6.7.2 — the measurement decides whether the card exists at all. A switch that cannot be turned on is not a
+  // setting, so a 60 Hz screen gets no card rather than a greyed one with an apology under it.
+  assert.match(app, /const hrReady = \(\) => panelHz >= 90;/, "the screen's ceiling is not the test for the card");
+  assert.match(app, /hrReady\(\) \? h\("div", \{ class: "pcard", id: "hrcard" \}/, "the card is drawn without asking the screen");
+  assert.doesNotMatch(app, /disabled: !!panelHz && panelHz < 90/, "a dead switch is drawn on a slow screen again");
+  assert.match(app, /if \(a === "hr"\) return hrReady\(\) \?/, "the switch still acts on a screen that cannot use it");
+  // and a refusal is never a single busy sample
+  assert.match(app, /measureHz\(true\)/, "a low reading is not sampled again before the card is refused");
+  assert.match(app, /panelHz = again \? Math\.max\(panelHz \|\| 0, hz\) : hz/, "a re-sample can lower the reading");
   // the two line items that actually cost a frame
   assert.match(css, /html\.hr \.top,html\.hr \.nav,html\.hr \.dock\{[^}]*blur\(6px\)/, "the chrome blur is not reduced");
   assert.match(css, /html\.hr\.wall:not\(\.lg\) #app\[data-page=chat\] \.card\{[^}]*backdrop-filter:none/,
@@ -966,4 +972,47 @@ test("the Notifications row says it is not set up instead of vanishing", () => {
   const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
   assert.doesNotMatch(app, /if \(st === "off"\) return null/, "the row is hidden again when the server has no push keys");
   assert.match(app, /off: \["Not set up",/, "there is no copy for the unconfigured state");
+});
+
+test("the finish slide cannot be left half way", () => {
+  const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
+  const ui = readFileSync(new URL("../pages/ui.js", import.meta.url), "utf8");
+  // the knob's transform and the bar's --p are written straight onto the DOM: no vnode prop can put them back, so
+  // every way out of a drag has to go through one reset
+  assert.match(app, /const slideClear = \(\) => \{/, "there is no single reset for a drag");
+  assert.match(app, /s\.k\.style\.transform = ""; s\.sl\.style\.setProperty\("--p", "0"\)/,
+    "the reset does not put the knob and the fill back home");
+  assert.match(app, /const syncRun = \(\) => \{\n  slideClear\(\);/, "a re-render keeps the drag it interrupted");
+  assert.match(app, /document\.addEventListener\("lostpointercapture", e => \{ if \(sd && e\.target === sd\.k\) slideClear\(\) \}\)/,
+    "a capture taken away without a pointerup still leaves the trail");
+  assert.match(app, /if \(document\.hidden\) slideClear\(\)/, "a backgrounded app keeps the drag");
+  assert.match(app, /window\.addEventListener\("blur", slideClear\)/, "a lost focus keeps the drag");
+  // one pointer owns the drag: a second finger used to drive one whose pointerdown it had replaced
+  assert.match(app, /const slideMine = e => !!sd && \(e\.pointerId === undefined \|\| e\.pointerId === sd\.pid\)/,
+    "a second pointer can still drive the drag");
+  assert.match(app, /sd = \{ x: e\.clientX, pid: e\.pointerId,/, "the drag does not remember the pointer that owns it");
+  // and the general form of the same bug: style is compared against the DOM, not against the last vnode
+  assert.match(ui, /if \(k === "style" \|\| prev\[k\] !== next\[k\]\) set\(el, k, next\[k\]\);/,
+    "patch() trusts the last vnode's style over what is on the element");
+});
+
+test("a saved batch is not offered a Save button until the month lets go", () => {
+  const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
+  const worker = readFileSync(new URL("../src/worker.js", import.meta.url), "utf8");
+  // the lock and "already saved" are both no-button states; the old row drew one and disabled it on the lock only
+  assert.match(app, /const bLock = batchLock\(\), bSame = \(cf\.batch \?\? null\) === \(me\.batch \?\? null\);/,
+    "the button does not know the batch is already saved");
+  assert.match(app, /bLock \|\| bSame \? null : h\("button", \{ class: "big", style: "margin-top:10px", "data-act": "savebatch"/,
+    "the Save button is drawn on a batch with nothing to save");
+  // and the save itself has to carry the new lock, or the button lives on until the next GET
+  assert.match(worker, /return J\(\{ me: meOut\(u\), needsBatch: !u\.batch, nameAt: \(u\.name_at \|\| 0\) \+ SELF_GAP, batchAt: \(u\.batch_at \|\| 0\) \+ SELF_GAP \}\);/,
+    "PUT /api/profile does not report the lock it just started");
+  assert.match(app, /profD = \{ \.\.\.\(profD \|\| \{\}\), batchAt: d\.batchAt \?\? \(Date\.now\(\) \+ SELF_GAP\)/,
+    "the reply's lock is thrown away");
+});
+
+test("the repo root holds no captured tool output", () => {
+  const root = new URL("..", import.meta.url).pathname;
+  const junk = readdirSync(root).filter(n => /^(how|sed|grep|curl|jq|cat|ls|git)\b/.test(n));
+  assert.deepEqual(junk, [], `a mistyped shell command left files behind: ${junk.join(", ")}`);
 });

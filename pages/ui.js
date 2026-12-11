@@ -31,7 +31,11 @@ export function patch(el, v) {
     const n = create(v.tag); if (el) el.replaceWith(n); el = n;
   }
   const prev = el[P] || {}, next = v.props || {};
-  for (const k in next) if (prev[k] !== next[k]) set(el, k, next[k]);
+  // 6.7.2 — style is compared against the DOM, not against the last vnode. A drag writes --p or a transform
+  // straight onto the element, and the next render carries the same style string as the one before it, so the
+  // "did the prop change" test said no and the drift stayed on screen. Every other prop is still skipped when
+  // it has not changed; style is re-applied every time, which costs one attribute read.
+  for (const k in next) if (k === "style" || prev[k] !== next[k]) set(el, k, next[k]);
   for (const k in prev) if (!(k in next)) set(el, k, null);
   el[P] = next;
   const kids = v.kids || [], cn = el.childNodes;

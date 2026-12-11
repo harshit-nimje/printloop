@@ -2,6 +2,60 @@
 
 Every release before the latest. The latest is on the [README](README.md).
 
+## What's new in 6.6.0
+
+**Two numbers on the run, a bar that fills under your finger, a khatabook, and a photo that runs to the
+edge of the phone.**
+
+- **Xerox bill, and what comes back.** The run's hero led with "To collect", which could read **Rs 0** while the
+  machine still wanted Rs 50. It leads with the **xerox bill** now — every sheet in the run, your own copies
+  included, the money you actually hand over — and **to collect** sits small and bold beside it: the bill minus
+  your own copies, which is the money that comes back to you. The job count moved to the caption under the card,
+  where a count belongs.
+- **Slide to finish, rebuilt.** The label is centred on the bar instead of pushed 40px off it by the knob, and the
+  `→` glyph — which sat off-centre in its own circle — is one thick chevron. `--p`, the drag as a 0..1 number,
+  both moves the knob and widens a fill from the left, so the bar fills under your finger: the label turns over
+  exactly where the green reaches it, the knob lifts and grows under the thumb, a 6 ms tick fires as it lands, and
+  a short drag drains back on a spring instead of snapping.
+- **Ledger** (Profile → Ledger). A khatabook: **To collect** and **To pay**, each tab carrying its own total, then
+  one row per person — never one per print, because a print is not a debt, a person is. Every row opens into the
+  bill it is made of, line by line, in `bill()`'s own words ("+1 copies · xerox · 1 × 3 sheets × Rs 5"). Money
+  that has not moved yet — a print still in a run — stays out of the number and is said underneath, so the total
+  is money that exists. Nothing in it touches the money: paying happens in your own UPI app.
+- **Frosted, not see-through.** A full-screen panel in glass mode was a 74% fill with the live feed reading
+  through it: two screens stacked, and no way to tell which one you were on. The page behind goes out of focus now
+  — one blurred paint of the feed, not a `backdrop-filter` re-sampled on every frame of the slide, which is the
+  cost 5.9.6 was written to remove — and the fill carries 88% of the page colour.
+- **The bottom of the screen belongs to the photo.** The dock and the tab bar were the last slabs of page colour
+  between the wallpaper and the edge of the phone. Both are clear now and a scrim carries the buttons: the page
+  colour at the very bottom, fading to nothing by the top of the dock, so the photo runs to the edge and no label
+  ever sits on a bright ridge of it. The buttons stay solid — down there they are the one thing that has to be
+  readable at a glance.
+- **The ledger survives a slow first load.** `app.js` and `app.css` are network-first, but a navigation is not: the
+  shell gets 2.5 s of network and then the cached `index.html`. A load slower than that, right after a deploy,
+  hands the new code an old page — and with no `#pgledger` in the document the ledger opened on an empty screen.
+  The page is now created when the shell has not got it, the way `#pgtodo` already was.
+- **Liquid Glass is back where it was.** The bottom fade shipped as an overlay, and to sit above it the bars were
+  given `position:relative;z-index:1` — which overrode the glass dock's own `position:absolute;bottom:var(--navh)`
+  and dropped it into the middle of the feed with the buttons on top of a card. The fade is a layer of the
+  wallpaper background now, nothing re-positions a bar, and a test fails if any wallpaper rule ever positions
+  `.dock` or `.nav` again.
+- **The ledger pays the person.** The to-pay detail has two buttons now: **Pay** opens the standard UPI intent for
+  the whole debt — the total of the rows above it, paid to the classmate who carried the prints — and **Done** is
+  the way out. The payee is the UPI id the server already sends on a printed print that person carried (`j.upi`),
+  so no new field, and no id you are not owed. Nothing is sent from PrintLoop: the phone's own UPI app opens, and
+  the record still settles from the card, where the server prices it.
+- **A debt cannot be filed away.** "Delete for me" is a filter on your own window, and the ledger reads that same
+  state — so hiding a printed print you still owe money on used to take it out of your own book *and* out of the
+  reminder that asks for it. The sheet no longer offers Delete on a print you owe on, and `POST /api/hide` refuses
+  it with a sentence (`409`) for any client that skips the sheet. Once it is settled the same call is allowed.
+- **The price is the server's, and now a test says so.** `pp` is frozen at post time and recomputed on an edit;
+  `cost`/`bill` on the client are a rendering of it; `POST /api/jobs/:id/paid` computes the share itself and
+  ignores any `amt` a client sends. A new test posts, carries, prints and pays with a tampered amount and asserts
+  the record holds the server's number — and that the same print cannot be hidden while it is owed.
+
+**Version.** 6.6.0; asset queries and the cache key moved to `pl-v147`.
+
 ## What's new in 6.4.0
 
 **The photo is behind the whole chat, and your print is in the chat before the upload is.**

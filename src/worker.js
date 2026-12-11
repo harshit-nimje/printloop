@@ -5,7 +5,7 @@ import { createJob, editJob } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "6.7.1";
+const VER = "6.7.2";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -550,7 +550,10 @@ export default {
             .bind(name, upi, b.branch, b.yr, b.sec, gid, batch, me.id).run();
         }
         const u = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(me.id).first();
-        return J({ me: meOut(u), needsBatch: !u.batch });
+        // 6.7.2 — the two clocks ride along with the save. The app hides the batch Save button once the batch is
+        // saved, and it cannot do that from a reply that only carries `me`: the lock lives in batch_at, and a PUT
+        // that did not report it left the button on screen until the next GET. Same shape as the GET's.
+        return J({ me: meOut(u), needsBatch: !u.batch, nameAt: (u.name_at || 0) + SELF_GAP, batchAt: (u.batch_at || 0) + SELF_GAP });
       }
       if (!me.gid) return J({ error: "Finish your profile" }, 403);
       const gid = me.gid;

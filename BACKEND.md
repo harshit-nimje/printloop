@@ -19,7 +19,7 @@ Everything below is served by the single Worker in `src/worker.js`. Bindings: `D
 | POST | `/api/share` | session | mint a 6-digit share code (15 min, 30/hour per account) |
 | GET | `/api/share?code=` | – | `{ok, exp, peers}` for a share code; unknown and expired look the same |
 | WS | `/ws/s?code=<6 digits>&role=s\|r` | sender: session | device-to-device transfer signalling, max 2 peers, one receiver |
-| PUT | `/api/profile` | session | name, UPI, branch, year, div → group; `batch` (1–3) picked once, then fixed |
+| PUT | `/api/profile` | session | name, UPI, branch, year, div → group; `batch` (1–3), a move you make yourself once a month. Replies `{me, needsBatch, nameAt, batchAt}` — the two clocks ride along, so the app knows the month is spent without a second GET |
 | GET | `/api/profile` | session | `{me, since, stats: {posted, carried, pagesCarried, spent, collected}, change, canRequestAt}` |
 | POST | `/api/profile/change` | session | `{branch, yr, sec, batch, note}`: ask an admin to move you. One request a month, one waiting at a time (409 / 429) |
 | GET | `/api/admin/changes` | admin | waiting change requests (admins = `ADMINS` emails in `wrangler.toml`) |
@@ -62,7 +62,10 @@ updates go only to sockets tagged with that batch.
 
 - `me.batch` is `null` until picked; `needsBatch: true` (sign-in, `/api/state`, `PUT /api/profile`)
   tells the app to ask. Accounts without a batch see only whole-class prints.
-- Picked once, then fixed. A `roster.batch` set by the admin wins over the student's pick.
+- A `roster.batch` set by the admin wins over the student's pick.
+- Yours to move once a month since 6.3.3 (`users.batch_at`, 30 days). Only a move away from a value you
+  already had burns the month, and the lock comes back as `batchAt` on both the GET and the PUT. The app hides
+  the Save button while that lock is live, and while the chip on screen is the batch already saved.
 - Promotion: when the roster moves a student to a new class, their batch clears and they pick again.
 - Any other change is a request (`POST /api/profile/change`), at most one a month, approved by an admin.
 

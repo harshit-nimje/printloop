@@ -308,7 +308,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v149");
+    const m = await import("./onboarding.js?v=pl-v150");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -320,7 +320,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v149");
+    const m = await import("./coach.js?v=pl-v150");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -1063,6 +1063,8 @@ const chipCf = (k, arr, cur) => h("div", { class: "opts" }, ...arr.map(v =>
 // server owns the clock and answers 429 with the date it will allow the next one.
 const lockUntil = ts => ts && ts > Date.now()
   ? new Date(ts).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "";
+// the server's month: batch_at + 30 days. Kept here too, for the one save that has not been answered yet
+const SELF_GAP = 30 * 864e5;
 const batchLock = () => { const u = lockUntil(profD?.batchAt); return u ? `Your batch is yours to change once a month. Next change on ${u}.` : "" };
 const nameLock = () => { const u = lockUntil(profD?.nameAt); return u ? `Your name is yours to change once a month. Next change on ${u}.` : "" };
 const SEEDS = [["#2447F5", "Blue"], ["#B3263E", "Red"], ["#1E7A46", "Green"], ["#6750A4", "Purple"], ["#B35A00", "Orange"], ["#A3367A", "Pink"], ["#00696E", "Teal"]];
@@ -1081,8 +1083,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v149";
-const GLASS_V = "?v=pl-v149";
+const GLASS_CSS = "glass.css?v=pl-v150";
+const GLASS_V = "?v=pl-v150";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1128,8 +1130,8 @@ function setLite(v) {
    60 Hz panel has no extra frames to give and the switch stays off, with the measured rate written under it. */
 let panelHz = 0;
 const HZ = [60, 90, 120, 144];
-function measureHz() {
-  if (panelHz) return Promise.resolve(panelHz);
+function measureHz(again) {
+  if (panelHz && !again) return Promise.resolve(panelHz);
   return new Promise(res => {
     const t = []; let n = 0;
     const tick = ts => {
@@ -1140,7 +1142,10 @@ function measureHz() {
       const d = t.slice(1).map((v, i) => v - t[i]).sort((a, b) => a - b);
       const p = d[Math.max(0, Math.floor(d.length * 0.1))] || d[0] || 16.7;
       const raw = 1000 / p;
-      panelHz = HZ.reduce((a, b) => Math.abs(b - raw) < Math.abs(a - raw) ? b : a);
+      const hz = HZ.reduce((a, b) => Math.abs(b - raw) < Math.abs(a - raw) ? b : a);
+      // 6.7.2 — a second sample never lowers the reading: the panel's ceiling is the best either sample saw,
+      // and a switch the app now hides must not be lost to one busy second
+      panelHz = again ? Math.max(panelHz || 0, hz) : hz;
       res(panelHz);
     };
     requestAnimationFrame(tick);
@@ -1166,12 +1171,12 @@ function setHr(v, auto) {
     chk(); b.addEventListener("levelchange", chk); b.addEventListener("chargingchange", chk);
   }).catch(() => { });
 })();
-const hrNote = () => !panelHz
-  ? "Checking what this screen can do\u2026"
-  : panelHz < 90
-    ? `This screen redraws about ${panelHz} times a second, so there are no extra frames to win. The mode stays off.`
-    : `This screen redraws about ${panelHz} times a second. On, each frame costs less to draw, so more of them arrive: the blur behind the bars shrinks, the cards stop blurring the photo behind them, and a row that changes stops repainting the page around it. `
-      + (hrWhy ? `It turned itself off because ${hrWhy}.` : "Turns itself off on Data Saver and under 15% battery.");
+const hrNote = () => panelHz >= 90
+  ? `This screen redraws about ${panelHz} times a second. On, each frame costs less to draw, so more of them arrive: the blur behind the bars shrinks, the cards stop blurring the photo behind them, and a row that changes stops repainting the page around it. `
+    + (hrWhy ? `It turned itself off because ${hrWhy}.` : "Turns itself off on Data Saver and under 15% battery.")
+  : "";
+// 6.7.2 — the only screen that gets the switch is one that can actually use it
+const hrReady = () => panelHz >= 90;
 
 function glassSet(v) {
   if (v && liteOn()) setLite(false);   // one switch at a time: glass and lite conflict, so lite stands down
@@ -1319,11 +1324,13 @@ function appearanceV() {
           h("button", { class: "tgl", role: "switch", "aria-checked": String(liteOn()), "data-act": "lite", "aria-label": "Lite mode" })),
         h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
           "The same app without the animation, the blur, the shadows and the physics: for a phone that cannot keep up. Turning it on turns Liquid Glass off, and the other way round.")),
-      h("div", { class: "pcard", id: "hrcard" }, h("h3", null, "High refresh rate"),
+      // 6.7.2 — a switch that cannot be turned on is not a setting, it is a dead control. A 60 Hz panel has no
+      // extra frames to give, so the card is not drawn there at all rather than drawn disabled with an apology
+      // under it. The rate is measured the first time this page opens; until it is known, nothing is drawn.
+      hrReady() ? h("div", { class: "pcard", id: "hrcard" }, h("h3", null, "High refresh rate"),
         h("div", { class: "prow" }, h("span", null, "Smooth scrolling"),
-          h("button", { class: "tgl", role: "switch", "aria-checked": String(hrOn()), "data-act": "hr", "aria-label": "High refresh rate",
-            disabled: !!panelHz && panelHz < 90 })),
-        h("div", { class: "sub", id: "hrhz", style: "margin-top:8px;line-height:1.5" }, hrNote())),
+          h("button", { class: "tgl", role: "switch", "aria-checked": String(hrOn()), "data-act": "hr", "aria-label": "High refresh rate" })),
+        h("div", { class: "sub", id: "hrhz", style: "margin-top:8px;line-height:1.5" }, hrNote())) : null,
       h("div", { class: "pcard" }, h("h3", null, "Theme"),
         h("div", { class: "opts" }, ...[["light", "Light"], ["dark", "Dark"]].map(([v, n]) =>
           h("button", { class: "opt" + ((dark ? "dark" : "light") === v ? " on" : ""), "data-act": "themev", "data-v": v }, n))),
@@ -1367,9 +1374,18 @@ function renderAppearance() {
   mountAll(el, appearanceV());
   // the rate is measured once, on the page that shows it: an rAF sample is free, but it is not free on every
   // boot for a setting most people never open
-  if (!panelHz) measureHz().then(hz => {
-    const n = $("#hrhz"); if (n) n.textContent = hrNote();
-    const b = $("#hrcard .tgl"); if (b && hz < 90) { b.disabled = true; b.setAttribute("aria-checked", "false") }
+  if (panelHz) return;
+  measureHz().then(hz => {
+    if (hz >= 90) return renderAppearance();
+    // 6.7.2 — the measurement now decides whether the card exists, not just whether its switch is greyed, so a
+    // wrong reading costs a feature instead of a greyed row. The first frames after a cold open are the busiest
+    // this page ever is, so a screen that measured low gets one more honest sample before it is refused.
+    measureHz(true).then(() => {
+      // a mode left on from another device, or from a build before this one, goes off with it: nothing in the
+      // app should say it is running when this screen cannot run it
+      if (!hrReady()) { document.documentElement.classList.remove("hr"); try { localStorage.removeItem("pl-hr") } catch (_) { } }
+      renderAppearance();
+    });
   });
 }
 
@@ -1520,6 +1536,11 @@ function ledPerson(u, on) {
 function profileV(d) {
   const st = d?.stats;
   if (cf.batch === undefined) cf = { batch: me.batch || null };
+  // 6.7.2 — a batch that is already saved has nothing left to save. The server owns the clock (batch_at + 30
+  // days) and the app reads it rather than guessing, so the two states are "locked until the next month" and
+  // "this is the batch you already have" — and the Save button belongs to neither of them. It comes back when the
+  // lock lets go and a different chip is picked, which is the only moment it has a job.
+  const bLock = batchLock(), bSame = (cf.batch ?? null) === (me.batch ?? null);
   const body = h("div", { class: "profbody" },
     h("div", { class: "pcard" }, h("div", { class: "pwho" },
       h("button", { class: "avbtn", "data-act": "pfp", "aria-label": "Change your picture", title: "Change your picture" },
@@ -1530,9 +1551,12 @@ function profileV(d) {
       h("div", { class: "prow" }, h("span", null, "Group"), h("b", null, group?.name || "Not in one")),
       h("div", { class: "prow" }, h("span", null, "Batch"), h("b", null, me.batch ? "Batch " + me.batch : "Not set")),
       // 6.3.3 — no admin, no request: your batch is yours to move, once a month, and the server keeps the clock
-      h("div", { class: "sub", style: "margin:10px 0 8px" }, batchLock() || "Pick 1, 2 or 3. A print you post can then go to just that batch instead of the whole class."),
+      h("div", { class: "sub", style: "margin:10px 0 8px" },
+        bLock || (bSame && me.batch
+          ? `Batch ${me.batch} is saved. Pick another one to change it \u2014 your batch is yours to move once a month.`
+          : "Pick 1, 2 or 3. A print you post can then go to just that batch instead of the whole class.")),
       chipCf("batch", [1, 2, 3], cf.batch),
-      h("button", { class: "big", style: "margin-top:10px", "data-act": "savebatch", disabled: !cf.batch || !!batchLock() }, "Save batch")),
+      bLock || bSame ? null : h("button", { class: "big", style: "margin-top:10px", "data-act": "savebatch", disabled: !cf.batch }, "Save batch")),
     st ? h("div", { class: "pcard" }, h("h3", null, "Your record"), h("div", { class: "pstats" },
       h("div", { class: "pstat" }, h("b", null, String(st.posted)), h("span", null, "prints posted")),
       h("div", { class: "pstat" }, h("b", null, String(st.carried)), h("span", null, "runs carried")),
@@ -1768,7 +1792,7 @@ const meSheet = () => open([
 
 /* ---------- panels ---------- */
 const showRun = () => { runEl.classList.add("on"); pushLayer("run", () => runEl.classList.remove("on")); syncRun() };
-const hideRun = () => { if (!popLayer("run")) runEl.classList.remove("on") };
+const hideRun = () => { slideClear(); if (!popLayer("run")) runEl.classList.remove("on") };
 /* bottom-nav pages: chat | shop | tools. Overlays (run, pay, sheet, preview) still sit on top of whichever page is open. */
 let toolsReady = false, toolsMod = null, shopMod = null, shopLoading = false, cartReady = false;
 let shareMod = null, shareReady = false, sharePrefill = "", sharePrefillKey = ""; // a scanned QR arrives as #share=123456&k=…
@@ -1927,7 +1951,7 @@ async function setPage(p) {
   if (p === "ledger") renderLedger();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v149"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v150"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -2032,11 +2056,25 @@ function runV() {
       h("button", { class: "big ghost", "data-act": "cancelask", disabled: finishing }, "Cancel run")),
   ];
 }
+// 6.7.2 — one way out of a drag, for every way out of a drag. The knob's inline transform and the bar's --p are
+// written straight onto the DOM, so the vdom cannot put them back on its own: the knob has no style prop at all,
+// and the bar's --p:0 vnode value is the same string it was before the drag started. A state push that
+// re-rendered the run mid-drag, the app going to the background, the OS handing the touch to a system gesture, or
+// a second finger landing on the knob each left the bar half filled with the knob off home — a trail that
+// outlived the finger. Every one of those paths calls this now.
+const slideClear = () => {
+  if (slideRaf) { cancelAnimationFrame(slideRaf); slideRaf = 0 }
+  const s = sd; sd = null;
+  if (!s) return;
+  try { s.k.releasePointerCapture(s.pid) } catch (_) { }
+  s.k.classList.remove("drag"); s.sl.classList.remove("drag");
+  s.k.style.transform = ""; s.sl.style.setProperty("--p", "0");
+};
 const syncRun = () => {
-  sd = null; // a re-render invalidates any drag in flight
+  slideClear();               // a re-render takes the drag with it, and the bar goes home with it
   mountAll(runEl, runV());
   const k = runEl.querySelector("#kn");
-  if (k) { k.style.transform = ""; k.classList.remove("drag") } // the vnode has no style prop, so patch() leaves an inline transform alone
+  if (k) { k.style.transform = ""; k.classList.remove("drag") } // a fresh knob starts at home
 };
 
 /* ---------- Send to PC: the PC shows the code, this phone scans or types it. The phone never shows one. ---------- */
@@ -2401,7 +2439,7 @@ document.addEventListener("click", async e => {
   if (a === "pronot") return close();
   if (a === "glass") return glassSet(t.getAttribute("aria-checked") !== "true");
   if (a === "lite") return setLite(t.getAttribute("aria-checked") !== "true");
-  if (a === "hr") return setHr(t.getAttribute("aria-checked") !== "true");
+  if (a === "hr") return hrReady() ? setHr(t.getAttribute("aria-checked") !== "true") : null;
   if (a === "tour") return tour(true, true);   // forced: this device has already seen it, and asked again
   if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); renderAppearance(); return }
   if (a === "seed") { document.documentElement.style.setProperty("--seed", t.dataset.v); try { localStorage.setItem("pl-seed", t.dataset.v) } catch (_) { } tint(); renderProfile(); renderAppearance(); return }
@@ -2513,9 +2551,14 @@ document.addEventListener("click", async e => {
   }
   if (a === "savebatch") {
     const batch = cf.batch;
-    const d = await opt(() => { me = { ...me, batch }; renderProfile() }, () => api("/api/profile", { method: "PUT", json: { ...me, batch } }), "Couldn’t save the batch");
+    // 6.7.2 — the reply carries the new lock, so the button leaves on the same paint the toast does. profD.batchAt
+    // used to be filled only by a GET, so a save left a live Save button on a batch the server would refuse a
+    // second change to. The offline path stamps the same 30 days locally, and opt() puts it back on a refusal.
+    const d = await opt(() => { me = { ...me, batch }; profD = { ...(profD || {}), batchAt: Date.now() + SELF_GAP }; renderProfile() }, () => api("/api/profile", { method: "PUT", json: { ...me, batch } }), "Couldn’t save the batch");
     if (!d) return;
-    me = d.me; toast("Batch saved"); return renderProfile();
+    me = d.me;
+    profD = { ...(profD || {}), batchAt: d.batchAt ?? (Date.now() + SELF_GAP), nameAt: d.nameAt ?? profD?.nameAt ?? 0 };
+    toast("Batch saved"); return renderProfile();
   }
   if (a === "saveprofile") {
     const name = $("#pfn").value.trim(), upi = $("#pfu").value.trim();
@@ -2697,16 +2740,22 @@ async function finishRun() {
   else toast("Job done · classmates notified");
 }
 document.addEventListener("pointerdown", e => {
-  const k = e.target.closest("#kn"); if (!k || finishing) return;
+  const k = e.target.closest?.("#kn"); if (!k || finishing) return;
+  if (e.pointerType === "mouse" && e.button !== 0) return;
   const sl = k.closest(".slide"); if (!sl) return;
-  sd = { x: e.clientX, k, sl, d: 0, hit: false, w: sl.clientWidth, max: Math.max(0, sl.clientWidth - k.offsetWidth - 8) };
+  slideClear();   // a second finger, or a drag the app never saw end, is not carried into this one
+  sd = { x: e.clientX, pid: e.pointerId, k, sl, d: 0, hit: false, w: sl.clientWidth, max: Math.max(0, sl.clientWidth - k.offsetWidth - 8) };
   // the fill starts under the knob, so a drag that starts at home shows no seam between them
   sl.style.setProperty("--p", String(clamp(52 / Math.max(1, sd.w), 0, 1)));
-  k.setPointerCapture(e.pointerId); k.classList.add("drag"); sl.classList.add("drag");
+  try { k.setPointerCapture(e.pointerId) } catch (_) { }   // a pointer already up must not throw us out of the drag
+  k.classList.add("drag"); sl.classList.add("drag");
 });
 // one style write per frame, not one per pointer event
+// 6.7.2 — the move and the lift belong to the pointer that started the drag, and to no other: a second finger
+// used to drive a drag its own pointerdown had replaced
+const slideMine = e => !!sd && (e.pointerId === undefined || e.pointerId === sd.pid);
 document.addEventListener("pointermove", e => {
-  if (!sd) return;
+  if (!slideMine(e)) return;
   sd.d = clamp(e.clientX - sd.x, 0, sd.max);
   const p = clamp((sd.d + 52) / Math.max(1, sd.w), 0, 1);
   // the bar lands before the finger lifts: a 6 ms tick is the whole of the feedback, and it fires once
@@ -2718,17 +2767,22 @@ document.addEventListener("pointermove", e => {
     sd.sl.style.setProperty("--p", String(p));
   });
 });
-const slideEnd = () => {
-  if (!sd) return;
-  const s = sd; sd = null;
-  if (slideRaf) { cancelAnimationFrame(slideRaf); slideRaf = 0 }
-  s.k.classList.remove("drag"); s.sl.classList.remove("drag");
-  if (s.d >= s.max * .9) { s.k.style.transform = `translateX(${s.max}px)`; s.sl.style.setProperty("--p", "1"); finishRun() }
+const slideEnd = e => {
+  if (!slideMine(e)) return;
+  const s = sd, d = s.d, max = s.max;
+  slideClear();
+  if (d >= max * .9) { s.k.style.transform = `translateX(${max}px)`; s.sl.style.setProperty("--p", "1"); finishRun() }
   // short of the end it goes back on its own spring, and the fill drains with it
   else { s.k.style.transform = ""; s.sl.style.setProperty("--p", "0") }
 };
 document.addEventListener("pointerup", slideEnd);
 document.addEventListener("pointercancel", slideEnd);
+// the capture can go with no pointerup at all: the knob is replaced under the finger, or the browser hands the
+// touch to a system gesture. That is the drag that used to leave the trail, so it is the one that must land here
+// (the release inside slideClear() arrives after sd is already null, so it does not bounce back into this).
+document.addEventListener("lostpointercapture", e => { if (sd && e.target === sd.k) slideClear() });
+document.addEventListener("visibilitychange", () => { if (document.hidden) slideClear() });
+window.addEventListener("blur", slideClear);
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !sh.open && !pvEl.open && pay) payEl.querySelector('[data-act="pclose"]')?.click();
   if (e.target.id === "kn" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); finishRun() }

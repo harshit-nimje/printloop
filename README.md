@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.7.1-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-193%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.7.2-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-196%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -39,6 +39,37 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.7.2
+
+**A slide that leaves a trail, a Save button with nothing to save, and a switch that could never be turned on.**
+
+- **The finish slide cannot leave a trail any more.** The knob's position and the bar's fill are written straight
+  onto the DOM as an inline `transform` and a `--p` number, and neither is a vnode prop the renderer can put
+  back: the knob has no `style` prop at all, and the bar's `--p:0` was the same string it had been before the
+  drag, so the "did this prop change" test said no. Anything that ended a drag without a `pointerup` — a state
+  push re-rendering the run mid-drag, the app going to the background, the OS handing the touch to a system
+  gesture, a second finger on the knob — left the bar half filled with the knob off home, and it stayed that way
+  until the screen was rebuilt. Every exit now goes through one `slideClear()`, and `lostpointercapture`,
+  `visibilitychange`, `blur` and a re-render all land in it. A drag also belongs to the pointer that started it
+  now, so a second finger can no longer drive a drag its own `pointerdown` replaced. `ui.js` re-applies `style`
+  on every patch instead of trusting the last vnode's value, which is the general form of the same bug.
+- **The batch Save button goes once the batch is saved.** It had one job, and it was still on the row after the
+  job was done — on a batch the server would have refused a second change to, because the lock
+  (`batch_at` + 30 days) only ever arrived on a `GET /api/profile` and the save never refreshed it. `PUT
+  /api/profile` now returns `batchAt` and `nameAt` with the saved user, the app hides the button while the lock
+  is live **and** while the chip on screen is the batch already saved, and the row says "Batch 2 is saved" in the
+  meantime. It comes back when the month lets go and a different chip is picked.
+- **High refresh rate is not offered where it cannot be switched on.** The card used to render everywhere with a
+  greyed switch and "there are no extra frames to win" under it on a 60 Hz panel — a setting that exists only to
+  be disabled. It is drawn only when the measured rate is 90 Hz or more, and a mode left on from another device
+  is turned off when the measurement lands. The measurement now takes a second sample before it refuses a screen,
+  and a re-sample can never lower the reading: the first frames after a cold open are the busiest the page ever
+  is, and a fast panel must not lose the switch to them.
+- **Housekeeping.** A stray file from a mistyped shell command — a saved tool-output JSON named `how --stat HEAD`
+  — was committed in `fe6be75` and sat in the repo root; it is gone.
+
+**Version.** 6.7.2; asset queries and the cache key move to `pl-v150`.
 
 ## What's new in 6.7.1
 
@@ -102,60 +133,6 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
   than claimed.
 
 **Version.** 6.7.0; asset queries and the cache key moved to `pl-v148`.
-
-## What's new in 6.6.0
-
-**Two numbers on the run, a bar that fills under your finger, a khatabook, and a photo that runs to the
-edge of the phone.**
-
-- **Xerox bill, and what comes back.** The run's hero led with "To collect", which could read **Rs 0** while the
-  machine still wanted Rs 50. It leads with the **xerox bill** now — every sheet in the run, your own copies
-  included, the money you actually hand over — and **to collect** sits small and bold beside it: the bill minus
-  your own copies, which is the money that comes back to you. The job count moved to the caption under the card,
-  where a count belongs.
-- **Slide to finish, rebuilt.** The label is centred on the bar instead of pushed 40px off it by the knob, and the
-  `→` glyph — which sat off-centre in its own circle — is one thick chevron. `--p`, the drag as a 0..1 number,
-  both moves the knob and widens a fill from the left, so the bar fills under your finger: the label turns over
-  exactly where the green reaches it, the knob lifts and grows under the thumb, a 6 ms tick fires as it lands, and
-  a short drag drains back on a spring instead of snapping.
-- **Ledger** (Profile → Ledger). A khatabook: **To collect** and **To pay**, each tab carrying its own total, then
-  one row per person — never one per print, because a print is not a debt, a person is. Every row opens into the
-  bill it is made of, line by line, in `bill()`'s own words ("+1 copies · xerox · 1 × 3 sheets × Rs 5"). Money
-  that has not moved yet — a print still in a run — stays out of the number and is said underneath, so the total
-  is money that exists. Nothing in it touches the money: paying happens in your own UPI app.
-- **Frosted, not see-through.** A full-screen panel in glass mode was a 74% fill with the live feed reading
-  through it: two screens stacked, and no way to tell which one you were on. The page behind goes out of focus now
-  — one blurred paint of the feed, not a `backdrop-filter` re-sampled on every frame of the slide, which is the
-  cost 5.9.6 was written to remove — and the fill carries 88% of the page colour.
-- **The bottom of the screen belongs to the photo.** The dock and the tab bar were the last slabs of page colour
-  between the wallpaper and the edge of the phone. Both are clear now and a scrim carries the buttons: the page
-  colour at the very bottom, fading to nothing by the top of the dock, so the photo runs to the edge and no label
-  ever sits on a bright ridge of it. The buttons stay solid — down there they are the one thing that has to be
-  readable at a glance.
-- **The ledger survives a slow first load.** `app.js` and `app.css` are network-first, but a navigation is not: the
-  shell gets 2.5 s of network and then the cached `index.html`. A load slower than that, right after a deploy,
-  hands the new code an old page — and with no `#pgledger` in the document the ledger opened on an empty screen.
-  The page is now created when the shell has not got it, the way `#pgtodo` already was.
-- **Liquid Glass is back where it was.** The bottom fade shipped as an overlay, and to sit above it the bars were
-  given `position:relative;z-index:1` — which overrode the glass dock's own `position:absolute;bottom:var(--navh)`
-  and dropped it into the middle of the feed with the buttons on top of a card. The fade is a layer of the
-  wallpaper background now, nothing re-positions a bar, and a test fails if any wallpaper rule ever positions
-  `.dock` or `.nav` again.
-- **The ledger pays the person.** The to-pay detail has two buttons now: **Pay** opens the standard UPI intent for
-  the whole debt — the total of the rows above it, paid to the classmate who carried the prints — and **Done** is
-  the way out. The payee is the UPI id the server already sends on a printed print that person carried (`j.upi`),
-  so no new field, and no id you are not owed. Nothing is sent from PrintLoop: the phone's own UPI app opens, and
-  the record still settles from the card, where the server prices it.
-- **A debt cannot be filed away.** "Delete for me" is a filter on your own window, and the ledger reads that same
-  state — so hiding a printed print you still owe money on used to take it out of your own book *and* out of the
-  reminder that asks for it. The sheet no longer offers Delete on a print you owe on, and `POST /api/hide` refuses
-  it with a sentence (`409`) for any client that skips the sheet. Once it is settled the same call is allowed.
-- **The price is the server's, and now a test says so.** `pp` is frozen at post time and recomputed on an edit;
-  `cost`/`bill` on the client are a rendering of it; `POST /api/jobs/:id/paid` computes the share itself and
-  ignores any `amt` a client sends. A new test posts, carries, prints and pays with a tampered amount and asserts
-  the record holds the server's number — and that the same print cannot be hidden while it is owed.
-
-**Version.** 6.6.0; asset queries and the cache key moved to `pl-v147`.
 
 ## Try it
 
