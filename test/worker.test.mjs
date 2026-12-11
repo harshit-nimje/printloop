@@ -937,22 +937,24 @@ test("live updates for a batch-only print go to that batch's sockets only", { sk
   assert.equal(got.length, 3);
 });
 
-test("batch: picked once, fixed after, roster wins, and older accounts can pick it late", { skip }, async () => {
+test("batch: the first pick is free, a move is one a month, and the roster still wins", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", prof("Aarav", 2));
+  // 6.3.3 — no admin: you move your own batch, and the server keeps the clock
   let r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", 3) }));
-  assert.equal(r.status, 403, "can't switch batch");
-  assert.match(r.error, /Request a change/);
-  r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav Mehta", undefined) }));
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.me.batch, 3, "a move you make yourself");
+  r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", 1) }));
+  assert.equal(r.status, 429, "one move a month"); assert.ok(r.batchAt > Date.now() + 29 * 864e5, "and it says when");
+  // a rename is a different clock, and does not spend the batch's
+  r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav Mehta", 3) }));
   assert.equal(r.status, 200, "renaming without resending the batch is fine");
-  assert.equal(r.me.name, "Aarav Mehta"); assert.equal(r.me.batch, 2);
+  assert.equal(r.me.name, "Aarav Mehta"); assert.equal(r.me.batch, 3);
 
   // an account from before batches: it works without one, and picks once
   api.db.prepare("UPDATE users SET batch=NULL WHERE email='a@student.sfit.ac.in'").run();
   assert.equal((await json(await req(api, api.ctx, "/api/state", { token: a }))).needsBatch, true);
-  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", undefined) }))).status, 200, "saving UPI never forces a batch");
-  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", 1) }))).me.batch, 1);
-  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", 3) }))).status, 403);
+  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav Mehta", undefined) }))).status, 200, "saving UPI never forces a batch");
+  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav Mehta", 1) }))).me.batch, 1);
 
   // the roster can pin a batch: it wins over the student's pick
   api.db.prepare("INSERT INTO roster(email,gid,batch) VALUES('b@student.sfit.ac.in','SE-COMP-A',3)").run();
@@ -962,44 +964,68 @@ test("batch: picked once, fixed after, roster wins, and older accounts can pick 
 
   // promotion: the admin moves you to the next year's class in the roster; your batch clears and you pick again
   api.db.prepare("INSERT INTO roster(email,gid) VALUES('a@student.sfit.ac.in','TE-COMP-A')").run();
-  r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", undefined, { yr: "TE" }) }));
+  r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav Mehta", undefined, { yr: "TE" }) }));
   assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.me.gid, "TE-COMP-A"); assert.equal(r.me.batch, null); assert.equal(r.needsBatch, true);
-  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", 2, { yr: "TE" }) }))).me.batch, 2);
+  assert.equal((await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav Mehta", 2, { yr: "TE" }) }))).me.batch, 2);
 });
 
-test("change requests: one a month, an admin decides, and approval moves class and batch", { skip }, async () => {
+test("no admin in the middle: the request flow is gone, the clocks are the rule", { skip }, async () => {
   const api = await load();
   api.env.ADMINS = "boss@student.sfit.ac.in";
   const a = await signup(api, "a@student.sfit.ac.in", prof("Aarav", 1));
   const boss = await signup(api, "boss@student.sfit.ac.in", prof("Boss", 1));
-  const ask = async body => json(await req(api, api.ctx, "/api/profile/change", { method: "POST", token: a, body }));
 
-  assert.equal((await ask({ branch: "COMP", yr: "SE", sec: "A", batch: 1 })).status, 400, "nothing to change");
-  const r = await ask({ branch: "COMP", yr: "SE", sec: "B", batch: 2, note: "moved division" });
-  assert.equal(r.status, 200, JSON.stringify(r));
-  assert.equal((await ask({ branch: "COMP", yr: "SE", sec: "C", batch: 2 })).status, 409, "one waiting request at a time");
+  // 6.3.3 — both endpoints that existed to route a change through an admin are gone
+  assert.equal((await req(api, api.ctx, "/api/profile/change", { method: "POST", token: a, body: { branch: "COMP", yr: "SE", sec: "B", batch: 2 } })).status, 404);
+  assert.equal((await req(api, api.ctx, "/api/admin/changes", { token: boss })).status, 404);
 
-  assert.equal((await req(api, api.ctx, "/api/admin/changes", { token: a })).status, 403, "students aren't admins");
-  const list = await json(await req(api, api.ctx, "/api/admin/changes", { token: boss }));
-  assert.equal(list.changes.length, 1); assert.equal(list.changes[0].gid_to, "SE-COMP-B");
-  assert.equal((await json(await req(api, api.ctx, `/api/admin/changes/${r.id}`, { method: "POST", token: boss, body: { approve: true } }))).status, 200);
-
-  const me = (await json(await req(api, api.ctx, "/api/state", { token: a }))).me;
-  assert.equal(me.gid, "SE-COMP-B"); assert.equal(me.batch, 2);
-  assert.deepEqual({ ...api.db.prepare("SELECT gid,batch FROM roster WHERE email='a@student.sfit.ac.in'").get() }, { gid: "SE-COMP-B", batch: 2 }, "the roster keeps it");
-
-  const again = await ask({ branch: "COMP", yr: "SE", sec: "A", batch: 1 });
-  assert.equal(again.status, 429, "no second request inside a month");
-  assert.ok(again.canRequestAt > Date.now() + 29 * 864e5);
+  // the name is yours once a month, and the reply says when the next one is
+  const first = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav M", 1) }));
+  assert.equal(first.status, 200, JSON.stringify(first)); assert.equal(first.me.name, "Aarav M");
+  const again = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav Mehta", 1) }));
+  assert.equal(again.status, 429, "one name a month"); assert.ok(again.nameAt > Date.now() + 29 * 864e5);
   const p = await json(await req(api, api.ctx, "/api/profile", { token: a }));
-  assert.equal(p.change.status, "approved"); assert.ok(p.canRequestAt > Date.now());
+  assert.ok(p.nameAt > Date.now() + 29 * 864e5, "the profile says when the name opens again");
+  assert.equal(p.change, undefined, "nothing is pending, because nothing is asked");
+});
 
-  // a month later, a rejected request changes nothing
-  api.db.prepare("UPDATE changes SET created=?").run(Date.now() - 31 * 864e5);
-  const r2 = await ask({ branch: "COMP", yr: "SE", sec: "A", batch: 1 });
-  assert.equal(r2.status, 200);
-  await req(api, api.ctx, `/api/admin/changes/${r2.id}`, { method: "POST", token: boss, body: { approve: false } });
-  assert.equal((await json(await req(api, api.ctx, "/api/state", { token: a }))).me.gid, "SE-COMP-B");
+test("a picture you can change whenever, and a print you can throw out of your own window", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", prof("Aarav", 1));
+  const b = await signup(api, "b@student.sfit.ac.in", prof("Riya", 1));
+
+  // 6.3.3 — the picture is a data URL, capped, and served back as bytes so an <img> can use it
+  const px = "data:image/jpeg;base64," + Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64");
+  let r = await json(await req(api, api.ctx, "/api/pfp", { method: "POST", token: a, body: { pfp: "not an image" } }));
+  assert.equal(r.status, 400, "only an image");
+  r = await json(await req(api, api.ctx, "/api/pfp", { method: "POST", token: a, body: { pfp: "data:image/jpeg;base64," + "A".repeat(70000) } }));
+  assert.equal(r.status, 413, "a picture that big is not an avatar");
+  r = await json(await req(api, api.ctx, "/api/pfp", { method: "POST", token: a, body: { pfp: px } }));
+  assert.equal(r.status, 200, JSON.stringify(r)); assert.ok(r.pfpAt > 0);
+
+  const me = (await json(await req(api, api.ctx, "/api/state", { token: b })));
+  assert.ok(me.pfps[Object.keys(me.pfps)[0]] > 0, "the class sees who has one, and which version");
+  const img = await req(api, api.ctx, `/api/pfp/${(await json(await req(api, api.ctx, "/api/state", { token: a }))).me.id}`);
+  assert.equal(img.status, 200, "the image is served without a token, because an <img> cannot send one");
+  assert.equal(img.headers.get("content-type"), "image/jpeg");
+  assert.equal(new Uint8Array(await img.arrayBuffer()).length, 4);
+  // changing it again is allowed any time: there is no month on a picture
+  r = await json(await req(api, api.ctx, "/api/pfp", { method: "POST", token: a, body: { pfp: px } }));
+  assert.equal(r.status, 200);
+  // and it can be taken down
+  r = await json(await req(api, api.ctx, "/api/pfp", { method: "POST", token: a, body: { pfp: null } }));
+  assert.equal(r.pfpAt, 0);
+  assert.equal((await req(api, api.ctx, `/api/pfp/${(await json(await req(api, api.ctx, "/api/state", { token: a }))).me.id}`)).status, 404);
+
+  // "delete for me": the row leaves MY state and nobody else's
+  const { id } = await postJob(api, a, { pages: 2 });
+  assert.ok((await json(await req(api, api.ctx, "/api/state", { token: b }))).jobs.some(j => j.id === id), "Riya still has it");
+  assert.equal((await json(await req(api, api.ctx, "/api/hide", { method: "POST", token: b, body: { id } }))).status, 200);
+  assert.equal((await json(await req(api, api.ctx, "/api/state", { token: b }))).jobs.some(j => j.id === id), false, "gone from Riya's window");
+  assert.ok((await json(await req(api, api.ctx, "/api/state", { token: a }))).jobs.some(j => j.id === id), "and still in Aarav's");
+  // undo, so a mis-tap is not permanent
+  await req(api, api.ctx, "/api/hide", { method: "POST", token: b, body: { id, on: false } });
+  assert.ok((await json(await req(api, api.ctx, "/api/state", { token: b }))).jobs.some(j => j.id === id), "un-hiding brings it back");
 });
 
 test("profile: your own numbers", { skip }, async () => {
@@ -1013,7 +1039,9 @@ test("profile: your own numbers", { skip }, async () => {
   const pa = await json(await req(api, api.ctx, "/api/profile", { token: a })), pb = await json(await req(api, api.ctx, "/api/profile", { token: b }));
   assert.equal(pa.stats.posted, 1); assert.equal(pa.stats.spent, 3 * 5, "5 pages two side = 3 sheets x Rs 5");
   assert.equal(pb.stats.carried, 1); assert.equal(pb.stats.pagesCarried, 5); assert.equal(pb.stats.collected, 15);
-  assert.equal(pa.change, null); assert.ok(pa.canRequestAt <= Date.now() + 1000);
+  assert.equal(pa.change, undefined, "no request flow, so nothing is pending");
+  // 6.3.3 — the reply carries the two clocks instead of a request window; never changed means long past
+  assert.ok(pa.nameAt <= Date.now() + 1000); assert.ok(pa.batchAt <= Date.now() + 1000);
 });
 
 test("a sign-up without a batch still works, and is asked for one", { skip }, async () => {

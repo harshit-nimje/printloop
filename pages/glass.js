@@ -46,16 +46,12 @@ const SEL = [
   "#app>.top .ib",
   ".page .top .ib",
   ".page .top .cartb",
-  // Overlays, 5.11: everything that floats over the page has something to refract. NOT in this list, and
-  // each for a reason: .scrim (a backdrop root would blind the sheet inside it), .panel and #auth (page-sized:
-  // a surface the size of the screen has nothing behind it but itself, so it is tinted glass in glass.css
-  // instead), and #pv (a document viewer: warping the page behind a PDF is a bug, not a look).
-  "#sheet",
-  "#toast",
-  ".pin",
-  "#pgtodo .sheet",
-  "#auth>div"
 ];
+/* 6.3.3 — the menus left this list. Every pane here builds a displacement map on its own canvas, and the sheet
+   is the biggest surface in the app: it rebuilt one every time it opened, mid-animation, and that is what
+   lagged. A sheet, a toast, a pin and the auth card are frosted glass in glass.css now — one backdrop blur,
+   composited on the GPU, nothing to rebuild. The tab lens keeps the real optics: it is small, it is built
+   once, and it is the one surface where the bend is the point. */
 
 const cfg = {
   ior: 1.5,          // glass
