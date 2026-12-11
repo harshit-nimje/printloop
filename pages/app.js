@@ -276,7 +276,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v134");
+    const m = await import("./onboarding.js?v=pl-v135");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -288,7 +288,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v134");
+    const m = await import("./coach.js?v=pl-v135");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -970,8 +970,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v134";
-const GLASS_V = "?v=pl-v134";
+const GLASS_CSS = "glass.css?v=pl-v135";
+const GLASS_V = "?v=pl-v135";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1001,37 +1001,104 @@ function glassSet(v) {
   const b = document.querySelector("#lgcard .tgl"); if (b) b.setAttribute("aria-checked", String(!!v));
   if (v) glassEngineUp(); else glassEngineDown();
 }
-function glassCard() {
-  return h("div", { class: "pcard", id: "lgcard" }, h("h3", null, "Look"),
-    h("div", { class: "prow" }, h("span", null, "Liquid Glass"),
-      h("button", { class: "tgl", role: "switch", "aria-checked": String(glassOn()), "data-act": "glass", "aria-label": "Liquid Glass" })),
-    h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
-      "The tab bar, the dock and sheets float as glass over the page. Turn it off for the flat design."));
-}
 // Wallpaper: a photo behind the class chat. The presets ship in pages/wall/ (Pexels photos, free licence, ids kept so
 // each can be traced); "own" is the person's photo, shrunk and kept in localStorage, so it never leaves the phone.
 const WALLS = [["peaks", "Peaks", 1323550], ["dusk", "Dusk", 12480074], ["leaves", "Leaves", 1546027], ["surf", "Surf", 3301326], ["aurora", "Aurora", 7135116], ["night", "Night", 11026690]];
+// 6.2.4 — the picker is a carousel with categories now, so each preset sits in one. Featured is a pick of three
+// that also appear in their own section, which is how every phone's theme store does it.
+const WSECT = [["Featured", ["aurora", "peaks", "dusk"]], ["Nature", ["peaks", "leaves", "surf"]], ["Night", ["dusk", "night", "aurora"]]];
+const WOWN = "pl-wall-own", WMAX = 6;   // own photos kept on this phone: ~180 kB each, so six fit in localStorage
 const ls = k => { try { return localStorage.getItem(k) } catch (_) { return null } };
-function setWall(v, own) {
+
+/* Your own photos used to be ONE, at pl-wall-own, with the active wallpaper saved as "own". The key holds a list
+   of {id, d} now and the active one is "u:<id>", so several can be kept and any of them deleted. The old shape is
+   migrated where it is read, which is also what index.html's first-paint script does. */
+function ownList() {
+  const raw = ls(WOWN); if (!raw) return [];
+  if (raw.startsWith("data:")) return [{ id: "old", d: raw }];
+  try { const v = JSON.parse(raw); return Array.isArray(v) ? v.filter(x => x && x.id && x.d) : [] } catch (_) { return [] }
+}
+function ownSave(list) {
+  try { localStorage.setItem(WOWN, JSON.stringify(list)); return true }
+  catch (_) { toast("No room left on this phone for another wallpaper"); return false }
+}
+const wallUrl = v => !v ? "" : v.startsWith("u:") ? ((ownList().find(x => "u:" + x.id === v) || {}).d || "") : "wall/" + v + ".jpg";
+function setWall(v) {
   try { v ? localStorage.setItem("pl-wall", v) : localStorage.removeItem("pl-wall") } catch (_) { }
-  const r = document.documentElement, u = v === "own" ? own || ls("pl-wall-own") : v ? "wall/" + v + ".jpg" : "";
+  const r = document.documentElement, u = wallUrl(v);
   r.classList.toggle("wall", !!u); u ? r.style.setProperty("--wall", `url("${u}")`) : r.style.removeProperty("--wall");
-  glassRefresh(); renderProfile();
+  glassRefresh(); renderAppearance();
 }
-// a phone photo is 3-12 MB: 1440px on the long side at JPEG .72 is ~250 kB, which localStorage can hold
+// the one-time move from one photo to a list, at module load, before Profile can paint
+(() => {
+  const raw = ls(WOWN);
+  if (!raw || !raw.startsWith("data:")) return;
+  try { localStorage.setItem(WOWN, JSON.stringify([{ id: "old", d: raw }])) } catch (_) { }
+  if (ls("pl-wall") === "own") { try { localStorage.setItem("pl-wall", "u:old") } catch (_) { } }
+})();
+// a phone photo is 3-12 MB: 1200px on the long side at JPEG .7 is ~180 kB, which six of can live in localStorage
 async function shrinkWall(f) {
-  const bm = await createImageBitmap(f), k = Math.min(1, 1440 / Math.max(bm.width, bm.height)), c = document.createElement("canvas");
+  const bm = await createImageBitmap(f), k = Math.min(1, 1200 / Math.max(bm.width, bm.height)), c = document.createElement("canvas");
   c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k); c.getContext("2d").drawImage(bm, 0, 0, c.width, c.height);
-  return c.toDataURL("image/jpeg", .72);
+  return c.toDataURL("image/jpeg", .7);
 }
-function wallCard() {
-  const cur = ls("pl-wall") || "", own = ls("pl-wall-own");
-  const tile = (v, label, bg) => h("button", { class: "wtile", "data-act": "wall", "data-v": v, "aria-label": label, "aria-pressed": String(cur === v), style: bg ? `background-image:url("${bg}")` : null }, bg ? null : label);
-  return h("div", { class: "pcard" }, h("h3", null, "Wallpaper"),
-    h("div", { class: "wgrid" }, tile("", "None"), ...WALLS.map(([id, n]) => tile(id, n, "wall/" + id + "-t.jpg")), own ? tile("own", "Your photo", own) : null,
-      h("label", { class: "wtile wadd", "aria-label": own ? "Choose a different photo" : "Use your own photo" }, "+", h("input", { type: "file", id: "wfi", accept: "image/*", hidden: true }))),
-    h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" }, "Tap + for a photo of your own: it stays on this phone. Presets from Pexels."));
+async function addOwnWall(f) {
+  const list = ownList();
+  if (list.length >= WMAX) return toast(`Six photos is the limit \u00b7 delete one first`);
+  try {
+    const d = await shrinkWall(f), id = Date.now().toString(36).slice(-6);
+    if (!ownSave([...list, { id, d }])) return;
+    setWall("u:" + id); toast("Wallpaper added");
+  } catch (err) {
+    toast(err && err.name === "QuotaExceededError" ? "That photo is too big to keep here. Try another." : "Couldn\u2019t read that photo. Try a JPG or PNG.");
+  }
 }
+function delOwnWall(id) {
+  const list = ownList(), rest = list.filter(x => x.id !== id);
+  if (rest.length === list.length) return;
+  if (!ownSave(rest)) return;
+  if (ls("pl-wall") === "u:" + id) setWall("");   // deleting the one on the wall clears it, rather than leaving a gap
+  renderAppearance(); toast("Wallpaper deleted");
+}
+
+/* ---------- Appearance: one page for the look ----------
+   6.2.4 — Profile had three cards for glass, dark mode and wallpaper. They are one page now, reached from a single
+   row in Profile, and the wallpaper half is a carousel per category with your own photos in it. */
+const wcard = (v, label, bg, on) => h("button", { class: "wcard" + (on ? " on" : ""), "data-act": "wall", "data-v": v, "aria-label": label, "aria-pressed": String(on), style: bg ? `background-image:url("${bg}")` : null },
+  on ? h("span", { class: "wcheck", "aria-hidden": "true" }, "\u2713") : null);
+function appearanceV() {
+  const cur = ls("pl-wall") || "", own = ownList(), dark = getComputedStyle(document.documentElement).colorScheme === "dark",
+    amoled = document.documentElement.classList.contains("amoled"), byId = Object.fromEntries(WALLS.map(([id, n]) => [id, n]));
+  const row = (title, kids) => h("div", { class: "wsec" }, h("h3", null, title), h("div", { class: "wrow" }, ...kids));
+  return [
+    h("header", { class: "top" },
+      h("button", { class: "ib", "data-act": "appback", "aria-label": "Back" }, BACK),
+      h("div", null, h("h1", null, "Appearance"), h("p", null, "Theme, glass and wallpaper"))),
+    h("div", { class: "apbody" },
+      h("div", { class: "pcard", id: "lgcard" }, h("h3", null, "Liquid Glass"),
+        h("div", { class: "prow" }, h("span", null, "Glass over the page"),
+          h("button", { class: "tgl", role: "switch", "aria-checked": String(glassOn()), "data-act": "glass", "aria-label": "Liquid Glass" })),
+        h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
+          "The tab bar, the dock and sheets float as glass over the page. Turn it off for the flat design.")),
+      h("div", { class: "pcard" }, h("h3", null, "Theme"),
+        h("div", { class: "opts" }, ...[["light", "Light"], ["dark", "Dark"]].map(([v, n]) =>
+          h("button", { class: "opt" + ((dark ? "dark" : "light") === v ? " on" : ""), "data-act": "themev", "data-v": v }, n))),
+        h("div", { class: "opts", style: "margin-top:8px" }, ...[["", "Dark grey"], ["1", "Pure black"]].map(([v, n]) =>
+          h("button", { class: "opt" + (amoled === !!v ? " on" : ""), "data-act": "amoled", "data-v": v, disabled: !dark }, n))),
+        h("div", { class: "sub", style: "margin-top:8px" }, dark ? "Pure black saves battery on AMOLED screens." : "The two dark styles apply when the theme is dark.")),
+      h("div", { class: "wsec" }, h("div", { class: "whead" }, h("h3", null, "Wallpaper"),
+        h("button", { class: "opt" + (cur ? "" : " on"), "data-act": "wall", "data-v": "" }, "None"))),
+      ...WSECT.map(([title, ids]) => row(title, ids.map(id => wcard(id, byId[id], "wall/" + id + "-t.jpg", cur === id)))),
+      row("Yours", [
+        h("label", { class: "wcard wadd", "aria-label": "Add a photo of your own" }, "+", h("input", { type: "file", id: "wfi", accept: "image/*", hidden: true })),
+        ...own.map(o => h("div", { class: "wcell" },
+          wcard("u:" + o.id, "Your photo", o.d, cur === "u:" + o.id),
+          h("button", { class: "wdel", "data-act": "walldel", "data-id": o.id, "aria-label": "Delete this photo" }, "\u00d7")))]),
+      h("div", { class: "sub", style: "margin:14px 0 0;line-height:1.5" },
+        `Your own photos stay on this phone \u00b7 ${own.length} of ${WMAX} used. Presets from Pexels.`)),
+  ];
+}
+function renderAppearance() { const el = $("#pgappearance"); if (el) mountAll(el, appearanceV()); }
 function profileV(d) {
   const st = d?.stats, ch = d?.change, pend = ch?.status === "pending";
   if (cf.batch === undefined) cf = { batch: me.batch || null };
@@ -1061,12 +1128,10 @@ function profileV(d) {
     // Android only (html.md): the whole Material palette is worked out from this one colour
     h("div", { class: "pcard mdonly" }, h("h3", null, "Colour"),
       h("div", { class: "swatches" }, SEEDS.map(([c, n]) => h("button", { class: "sw", style: "--c:" + c, "data-act": "seed", "data-v": c, "aria-label": n, "aria-pressed": String(seed() === c) })))),
-    h("div", { class: "pcard" }, h("h3", null, "Dark mode"),
-      h("div", { class: "opts" }, ...[["", "Dark grey"], ["1", "Pure black"]].map(([v, n]) =>
-        h("button", { class: "opt" + (document.documentElement.classList.contains("amoled") === !!v ? " on" : ""), "data-act": "amoled", "data-v": v }, n))),
-      h("div", { class: "sub", style: "margin-top:8px" }, "Pure black saves battery on AMOLED screens.")),
-    glassCard(),
-    wallCard(),
+    // 6.2.4 — glass, theme and wallpaper are one page now, reached from this single row
+    h("button", { class: "pcard pnav", "data-act": "appearance" },
+      h("div", { class: "grow" }, h("h3", null, "Appearance"), h("div", { class: "sub" }, "Light or dark, Liquid Glass, and the wallpaper")),
+      h("span", { class: "chev", "aria-hidden": "true" }, "\u203a")),
     // the tour, on demand: it is the only place the whole product is explained in one go
     h("div", { class: "pcard" }, h("h3", null, "The tour"),
       h("div", { class: "prow" }, h("span", null, "Show me around again"),
@@ -1285,13 +1350,13 @@ const hideRun = () => { if (!popLayer("run")) runEl.classList.remove("on") };
 let toolsReady = false, toolsMod = null, shopMod = null, shopLoading = false, cartReady = false;
 let shareMod = null, shareReady = false, sharePrefill = "", sharePrefillKey = ""; // a scanned QR arrives as #share=123456&k=…
 let todoReady = false, todoMod = null;
-const PORDER = { chat: 0, shop: 1, tools: 2, share: 3, todo: 4, profile: 5 };
+const PORDER = { chat: 0, shop: 1, tools: 2, share: 3, todo: 4, profile: 5, appearance: 6 };
 let curPage = "chat";
 // the page slides in from the side its tab sits on, so you feel which way you moved
 function pageSlide(from, to) {
   const a = PORDER[from] ?? 0, b = PORDER[to] ?? 0;
   if (a === b) return;
-  const el = to === "chat" ? feedEl : to === "shop" ? $("#pgshop") : to === "tools" ? toolsEl : to === "share" ? $("#pgshare") : to === "todo" ? $("#pgtodo") : to === "profile" ? $("#pgprofile") : null;
+  const el = to === "chat" ? feedEl : to === "shop" ? $("#pgshop") : to === "tools" ? toolsEl : to === "share" ? $("#pgshare") : to === "todo" ? $("#pgtodo") : to === "profile" ? $("#pgprofile") : to === "appearance" ? $("#pgappearance") : null;
   if (!el) return;
   el.classList.remove("in-r", "in-l"); void el.offsetWidth;
   el.classList.add(b > a ? "in-r" : "in-l");
@@ -1435,9 +1500,10 @@ async function setPage(p) {
     m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat"), pushLayer, popLayer }); toolsReady = true;
   }
   if (p === "profile") renderProfile();
+  if (p === "appearance") renderAppearance();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v134"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v135"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -1883,12 +1949,21 @@ document.addEventListener("click", async e => {
     tint(); themeName(); glassRefresh(); return;
   }
   if (a === "wall") return setWall(t.dataset.v);
+  if (a === "walldel") return delOwnWall(t.dataset.id);
+  // 6.2.4 — Light / Dark are explicit now, not a toggle that flips whatever is showing
+  if (a === "themev") {
+    const r = document.documentElement, v = t.dataset.v;
+    r.dataset.theme = v;
+    if (v === "light") r.classList.remove("amoled");
+    try { localStorage.setItem("pl-t", v) } catch (_) { }
+    tint(); themeName(); glassRefresh(); renderAppearance(); return;
+  }
   if (a === "propay") return proPay();
   if (a === "pronot") return close();
   if (a === "glass") return glassSet(t.getAttribute("aria-checked") !== "true");
   if (a === "tour") return tour(true, true);   // forced: this device has already seen it, and asked again
-  if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); return }
-  if (a === "seed") { document.documentElement.style.setProperty("--seed", t.dataset.v); try { localStorage.setItem("pl-seed", t.dataset.v) } catch (_) { } tint(); renderProfile(); return }
+  if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); renderAppearance(); return }
+  if (a === "seed") { document.documentElement.style.setProperty("--seed", t.dataset.v); try { localStorage.setItem("pl-seed", t.dataset.v) } catch (_) { } tint(); renderProfile(); renderAppearance(); return }
   if (a === "otp" || a === "otp2") {
     const em = a === "otp" ? $("#em").value.trim().toLowerCase() : t.dataset.email;
     if (!/^[a-z0-9._-]+@student\.sfit\.ac\.in$/.test(em)) return toast("Use your @student.sfit.ac.in email");
@@ -1914,6 +1989,8 @@ document.addEventListener("click", async e => {
     return d ? run(boot) : null;
   }
   if (a === "me") return setPage("profile");
+  if (a === "appearance") return setPage("appearance");
+  if (a === "appback") return setPage("profile");
   if (a === "pushon") {
     t.disabled = true;
     const ok = await askPush();
@@ -2195,8 +2272,7 @@ document.addEventListener("change", async e => {
   }
   if (e.target.id === "wfi" && e.target.files[0]) {
     const f = e.target.files[0]; e.target.value = "";
-    try { const u = await shrinkWall(f); localStorage.setItem("pl-wall-own", u); setWall("own", u) }
-    catch (err) { toast(err && err.name === "QuotaExceededError" ? "That photo is too big to keep here. Try another." : "Couldn\u2019t read that photo. Try a JPG or PNG.") }
+    addOwnWall(f);   // 6.2.4 — a list now, not one photo; the cap and the quota are handled there
   }
   if (e.target.dataset.act === "pk") { const i = e.target.dataset.id; e.target.checked ? picks.add(i) : picks.delete(i); pickSheet() }
 });

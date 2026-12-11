@@ -2,6 +2,24 @@
 
 Every release before the latest. The latest is on the [README](README.md).
 
+## What's new in 6.2.3
+
+**A run of only your own prints can pay the xerox.** The run page gated its "Pay for Xerox" button on
+the *collect* total — what classmates owe you — so a run made of nothing but your own prints collected
+Rs 0 from anybody and disabled the button on the one bill you actually had to pay. It is gated on
+`billed()` now: the machine's bill for the whole run, your own copies at their full value. The collect
+side is untouched — your own copies are still nothing anyone owes you, and the line above the button
+still says so ("Xerox bill Rs 210 · Rs 60 of it is your own copies, paid at the counter").
+
+**PrintLoop Pro: a subscription that charges nothing.** Hold the version number at the bottom of
+Profile for half a second and a paywall opens — Rs 99 a month, a feature list that admits the wallpapers
+were always free, and a Pay button. Paying it sets a PRO badge beside the version and drops confetti.
+That is the whole of what you bought. It is a joke and it says so in the sheet: no card field, no UPI
+link, no API call, nothing written anywhere but `localStorage`. The money rule still holds — money never
+touches the server, so a fake payment must not look like it does.
+
+**Version.** 6.2.3; asset queries and the cache key move to `pl-v134`.
+
 ## What's new in 6.2.2
 
 **Wallpapers.** Profile → **Wallpaper** puts a photo behind the class chat: six presets, or **+** for a
