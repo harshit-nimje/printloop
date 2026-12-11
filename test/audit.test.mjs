@@ -123,6 +123,33 @@ test("the cache key and the version agree everywhere", () => {
   assert.equal(ver, pkg, "the worker version and package.json disagree");
 });
 
+test("a run of only your own prints can still pay the xerox", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), i = app.indexOf("function runV()");
+  assert.ok(i > 0, "runV is gone");
+  const run = app.slice(i, i + 8000);
+  // the button is the machine's bill (xb), not the collect total (sum). Your own copies are nothing to collect
+  // and they were exactly the reason the button was disabled on the one bill you actually had to pay.
+  assert.match(run, /: xb > 0\s*\n\s*\? h\("button", \{ class: "big ghost", "data-act": "xpay" \}/, "the pay button is gated on the collect total");
+  assert.match(run, /live && xb > 0/, "the live branch is gated on the collect total");
+  assert.doesNotMatch(run, /sum > 0/, "a run of only your own prints cannot reach the xerox bill");
+  // and the collect side stays what it was: your own copies are not money anyone owes you
+  assert.match(run, /h\("span", null, "To collect"\), h\("b", null, "Rs " \+ sum\)/, "the collect line moved");
+});
+
+test("PrintLoop Pro is a joke, and it never reaches for a real payment", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js");
+  const i = app.indexOf("function openPro()"), j = app.indexOf("// the hidden door", i);
+  assert.ok(i > 0 && j > i, "the Pro sheet is gone");
+  const pro = app.slice(i, j);
+  assert.match(pro, /This is a joke\. Nothing is charged/, "the joke does not say it is a joke");
+  assert.doesNotMatch(pro, /upiUrl|api\(|fetch\(|XEROX_UPI/, "the fake payment reaches for a real one");
+  assert.match(app, /if \(a === "propay"\) return proPay\(\);/, "the pay button goes nowhere");
+  assert.match(app, /id: "pver"/, "the version line has no handle to hold");
+  assert.match(app, /"#pver"/, "nothing listens for the hold");
+});
+
 test("every module the page imports is in the app shell", () => {
   // the page is one static module and its imports are fetched by the service worker: a new one that is not in
   // the shell is a blank screen offline, which is the one thing this app must never do
