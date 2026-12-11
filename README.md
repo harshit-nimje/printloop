@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.4.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-177%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.5.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-180%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -40,30 +40,31 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
 
-## What's new in 6.4.0
+## What's new in 6.5.0
 
-**The photo is behind the whole chat, and your print is in the chat before the upload is.**
+**Two numbers on the run, a bar that fills under your finger, and a khatabook.**
 
-- **Wallpaper through the cards, not around them.** A wallpaper used to show only in the gaps between cards, so
-  a photo behind the class chat read as a photo behind a stack of opaque boxes. Every card is a sheet of the page
-  colour at 76% over the photo with the photo blurred behind it now: same picture, same place, Liquid Glass off.
-  The header, the dock, the tab bar and the buttons are the exception and stay exactly as they are without a
-  wallpaper — they are chrome, and chrome over a photo is what made the header read as a stripe. Glass mode is
-  untouched (`:not(.lg)`): `glass.css` owns its own surfaces and the two would fight over the same background.
-- **The print is in the chat on the tap.** "Send to group" used to leave the sheet open on "Uploading…" and the
-  card turned up only after the reply, so the one thing you wanted to see was the last thing to arrive. The block
-  lands in the feed the moment you tap: the whole block at **50% opacity**, a 3px bar across its top edge filled
-  by the upload's own bytes — an `XMLHttpRequest`, because `fetch` cannot report them — and the file name over a
-  live "Uploading 42% · 4 pages · 2 copies". The moment the server has the row, which is the moment the class can
-  see it, the block goes to full opacity and the bar is gone in one frame, and the real card takes its place
-  without the feed jumping: the block already sits in the bucket its card will land in.
-- **A refusal does not cost you the upload.** The block goes, the sheet comes back with the file still in it, and
-  the server's own sentence arrives in a toast.
-- The block is held **outside `jobs`** on purpose: it is not a print yet, so take, pay, a run and the counts in
-  the header never see it, and a state push mid-upload cannot mistake it for one. `?demo` fills the same bar on a
-  clock, so the walkthrough shows the same thing without a server.
+- **Xerox bill, and what comes back.** The run's hero led with "To collect", which could read **Rs 0** while the
+  machine still wanted Rs 50. It leads with the **xerox bill** now — every sheet in the run, your own copies
+  included, the money you actually hand over — and **to collect** sits small and bold beside it: the bill minus
+  your own copies, which is the money that comes back to you. The job count moved to the caption under the card,
+  where a count belongs.
+- **Slide to finish, rebuilt.** The label is centred on the bar instead of pushed 40px off it by the knob, and the
+  `→` glyph — which sat off-centre in its own circle — is one thick chevron. `--p`, the drag as a 0..1 number,
+  both moves the knob and widens a fill from the left, so the bar fills under your finger: the label turns over
+  exactly where the green reaches it, the knob lifts and grows under the thumb, a 6 ms tick fires as it lands, and
+  a short drag drains back on a spring instead of snapping.
+- **Ledger** (Profile → Ledger). A khatabook: **To collect** and **To pay**, each tab carrying its own total, then
+  one row per person — never one per print, because a print is not a debt, a person is. Every row opens into the
+  bill it is made of, line by line, in `bill()`'s own words ("+1 copies · xerox · 1 × 3 sheets × Rs 5"). Money
+  that has not moved yet — a print still in a run — stays out of the number and is said underneath, so the total
+  is money that exists. Nothing in it touches the money: paying happens in your own UPI app.
+- **Frosted, not see-through.** A full-screen panel in glass mode was a 74% fill with the live feed reading
+  through it: two screens stacked, and no way to tell which one you were on. The page behind goes out of focus now
+  — one blurred paint of the feed, not a `backdrop-filter` re-sampled on every frame of the slide, which is the
+  cost 5.9.6 was written to remove — and the fill carries 88% of the page colour.
 
-**Version.** 6.4.0; asset queries and the cache key move to `pl-v142`.
+**Version.** 6.5.0; asset queries and the cache key move to `pl-v143`.
 
 ## Try it
 

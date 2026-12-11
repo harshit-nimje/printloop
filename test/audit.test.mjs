@@ -677,7 +677,7 @@ test("the print is in the chat before the server has the file", () => {
   assert.match(app, /u\.real && jobs\.some\(j => j\.id === u\.real\)/, "a settled block is never retired");
   // it is not a print yet: nothing that acts on a print, and no state push, may see it
   assert.match(app, /const ups = new Map\(\)/, "the pending block has no home of its own");
-  assert.ok(!/jobs\.push\(/.test(app), "the pending block is pushed into jobs");
+  assert.ok(!/(^|[^.\w])jobs\.push\(/m.test(app), "the pending block is pushed into jobs");
   // and a refusal gives the sheet, and the file, back
   assert.match(send, /upFail\(u\)/, "a refusal leaves the block in the feed");
   assert.match(send, /if \(draft === null\) \{ draft = mine; mine\.busy = false; addSheet\(\) \}/, "a refusal loses the upload");
@@ -694,4 +694,57 @@ test("the wallpaper is behind the cards, and the chrome is not", () => {
   assert.ok(!/html\.wall #app\[data-page=chat\] \.card\{/.test(css), "the rule is not held back from glass mode");
   // a dark card at the light share over a bright photo is a washed mid-grey with white text on it
   assert.match(css, /:root\[data-theme="dark"\]\{--wall-card:90%\}/, "dark mode keeps the light share over a bright wallpaper");
+});
+
+test("the run hero leads with the xerox bill, and the slide fills under the finger", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), css = read("pages/app.css");
+  const i = app.indexOf("function runV()"), run = app.slice(i, i + 4000);
+  assert.ok(i > 0, "runV is gone");
+  // 6.5.0 — the hero used to lead with "To collect", which could read Rs 0 while the machine still wanted Rs 50.
+  // The bill comes first now, and the net collect sits beside it in the space the job count used to take.
+  assert.match(run, /h\("span", null, "Xerox bill"\), h\("b", null, "Rs " \+ xb\)/, "the hero does not lead with the machine's bill");
+  assert.match(run, /h\("span", null, "To collect"\), h\("b", null, "Rs " \+ sum\)/, "the net to collect is gone");
+  assert.match(run, /of the bill is your own copies/, "the caption does not say what of the bill is your own");
+  // the label is centred on the bar: it used to be pushed 40px right to clear the knob
+  assert.match(css, /\.slt\{position:absolute;inset:0;display:grid;place-items:center/, "the label is not centred on the bar");
+  assert.ok(!/\.slt\{[^}]*padding-left/.test(css), "the label is still pushed off centre by the knob");
+  // a thick chevron, not the → glyph that sat off-centre in its own circle
+  assert.match(app, /"stroke-width": 3\.2/, "the arrow is not the thick chevron");
+  assert.match(app, /h\("path", \{ d: "M9 5\.5l6\.5 6\.5L9 18\.5" \}\)/, "the chevron path is gone");
+  // --p is the drag as a number, and it must be inherited or the fill and the clipped label read the initial 0
+  assert.match(css, /@property --p\{syntax:"<number>";inherits:true/, "--p is not inherited by the fill and the label");
+  assert.match(css, /\.sfill\{[^}]*width:calc\(var\(--p\) \* 100%\)/, "the fill is not driven by the drag");
+  assert.match(css, /\.slt-on\{[^}]*clip-path:inset\(0 calc\(\(1 - var\(--p\)\) \* 100%\)/, "the label does not turn over under the fill");
+  assert.match(app, /sd\.sl\.style\.setProperty\("--p"/, "the drag never writes the fill");
+});
+
+test("the ledger is one row per person, and both sides add up", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js");
+  assert.match(app, /function ledger\(\)/, "there is no ledger");
+  // a khatabook: the row is the person, not the print — three prints from one classmate are one debt
+  assert.match(app, /const e = m\.get\(u\) \|\| \{ u, total: 0, jobs: \[\] \}/, "the ledger keys rows by print, not by person");
+  assert.match(app, /if \(u === me\.id \|\| j\.pays\?\.\[u\]\) continue/, "the ledger counts money that has already been paid");
+  // money that has not moved yet is out of the total and said underneath, not folded in
+  assert.match(app, /add\(done \? coll : soonC, u, j, amt\)/, "a print still in a run is counted as collectable");
+  assert.match(app, /add\(done \? pay : soonP, j\.runner, j, amt\)/, "a print still in a run is counted as owed");
+  // the deep view bills the side that owes: passing the other person's id read Rs 0 on every line
+  assert.match(app, /const who = nm\(u\), money = n => "Rs " \+ n, side = on \? u : me\.id/, "the detail bills the wrong side");
+  assert.match(app, /\.\.\.e\.jobs\.map\(\(\{ j, amt \}\)/, "the detail re-derives an amount the ledger already worked out");
+  // reached from Profile, like Appearance, and drawn on the page it belongs to
+  assert.match(app, /"data-act": "ledger"/, "there is no door to the ledger");
+  assert.match(app, /if \(p === "ledger"\) renderLedger\(\);/, "the page never renders");
+  assert.match(app, /if \(curPage === "ledger"\) renderLedger\(\);/, "the book goes stale while it is open");
+});
+
+test("a full-screen panel is frosted, not see-through", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const css = read("pages/glass.css");
+  // 6.5.0 — 74% over a live feed put the feed's text under the run: two screens, one confused. The page behind
+  // goes out of focus and the fill carries more of the page colour.
+  assert.match(css, /html\.lg \.panel\{background:color-mix\(in srgb,var\(--bg\) 88%,transparent\)\}/, "the panel fill is see-through again");
+  assert.match(css, /html\.lg #app:has\(\.panel\.on\)>#feed[^{]*\{filter:blur\(16px\)/, "the page behind a panel is not out of focus");
+  // and it is still not a full-screen backdrop-filter: that is the cost 5.9.6 removed
+  assert.ok(!/html\.lg \.panel\{[^}]*backdrop-filter/.test(css), "a full-screen backdrop-filter is back on the panel");
 });

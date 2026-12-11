@@ -1,5 +1,5 @@
 import { startScan } from "./scan.js";
-import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState, visible } from "./core.js";
+import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, party, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState, visible } from "./core.js";
 import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 import { createWrites } from "./opt.js";
 if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
@@ -308,7 +308,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v142");
+    const m = await import("./onboarding.js?v=pl-v143");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -320,7 +320,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v142");
+    const m = await import("./coach.js?v=pl-v143");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -869,6 +869,7 @@ function sync() {
   if (!me) return;
   syncFeed(); syncHead();
   if (runEl.classList.contains("on")) syncRun();
+  if (curPage === "ledger") renderLedger();   // money moved while the book was open
   flash = "";
 }
 // optimistic +/-: UI moves at once, one request goes out 400ms after the last tap
@@ -1074,8 +1075,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v142";
-const GLASS_V = "?v=pl-v142";
+const GLASS_CSS = "glass.css?v=pl-v143";
+const GLASS_V = "?v=pl-v143";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1311,6 +1312,88 @@ function renderAppearance() { const el = $("#pgappearance"); if (el) mountAll(el
     e.preventDefault(); setWallAlpha(clamp(n) / 100);
   });
 })();
+/* ---------- Ledger: the khatabook ----------
+   Two lists, one row per person, never one row per print: the whole point of a ledger is that you look at it
+   once and know who to chase and who to pay. Only money that has moved is in the number — a print still in a
+   run is counted separately and said out loud underneath, because a total that includes work not done yet is a
+   total nobody trusts.
+   Nothing here touches the money: the app's one rule is that it never does. A row says who, how much and why,
+   and the paying happens in the person's own UPI app. */
+let ledTab = "collect";
+function ledger() {
+  const coll = new Map(), pay = new Map(), soonC = new Map(), soonP = new Map();
+  const add = (m, u, j, amt) => {
+    const e = m.get(u) || { u, total: 0, jobs: [] };
+    e.total += amt; e.jobs.push({ j, amt }); m.set(u, e);
+  };
+  for (const j of jobs) {
+    const carried = j.runner === me.id, done = j.status === "printed";
+    // to collect: every payer on a print I fronted, minus whoever has already settled
+    if (carried) for (const u of payers(j)) {
+      if (u === me.id || j.pays?.[u]) continue;
+      const amt = bill(j, u).total;
+      if (amt) add(done ? coll : soonC, u, j, amt);
+    }
+    // to pay: my share of a print somebody else carried, owed to whoever carried it
+    if (!carried && party(j, me.id) && !j.pays?.[me.id] && j.runner) {
+      const amt = bill(j, me.id).total;
+      if (amt) add(done ? pay : soonP, j.runner, j, amt);
+    }
+  }
+  const tot = m => [...m.values()].reduce((a, e) => a + e.total, 0);
+  return { coll, pay, soonC, soonP, cTotal: tot(coll), pTotal: tot(pay), cSoon: tot(soonC), pSoon: tot(soonP) };
+}
+const renderLedger = () => { const el = $("#pgledger"); if (el) mountAll(el, ledgerV()); };
+function ledgerV() {
+  const L = ledger(), on = ledTab !== "pay", money = n => "Rs " + n;
+  const map = on ? L.coll : L.pay, total = on ? L.cTotal : L.pTotal, soon = on ? L.cSoon : L.pSoon;
+  const rows = [...map.values()].sort((a, b) => b.total - a.total);
+  const tab = (v, label, amt) => h("button", { class: "ledtab" + ((v === "collect") === on ? " on" : ""), role: "tab",
+    "aria-selected": String((v === "collect") === on), "data-act": "ledtab", "data-v": v },
+    h("span", null, label), h("b", null, money(amt)));
+  return [
+    h("header", { class: "top" },
+      h("button", { class: "ib", "data-act": "ledback", "aria-label": "Back" }, BACK),
+      h("div", null, h("h1", null, "Ledger"), h("p", null, "Who owes what, and why"))),
+    h("div", { class: "ledbody" },
+      h("div", { class: "ledtabs", role: "tablist", "aria-label": "Ledger" },
+        tab("collect", "To collect", L.cTotal), tab("pay", "To pay", L.pTotal)),
+      h("div", { class: "ledsum" },
+        h("b", null, money(total)),
+        h("span", null, rows.length
+          ? (on ? `from ${rows.length} classmate${rows.length === 1 ? "" : "s"}` : `to ${rows.length} classmate${rows.length === 1 ? "" : "s"}`)
+          : (on ? "nobody owes you" : "nothing to pay"))),
+      ...rows.map(e => h("button", { class: "ledrow", "data-act": "ledopen", "data-id": e.u, "data-on": on ? "1" : "0" },
+        avV(e.u, "sm"),
+        h("div", { class: "grow" },
+          h("div", { class: "ledname" }, nm(e.u)),
+          h("div", { class: "sub" }, `${e.jobs.length} print${e.jobs.length === 1 ? "" : "s"} \u00b7 ${on ? "owes you" : "you owe"}`)),
+        h("b", { class: "ledamt" }, money(e.total)),
+        h("span", { class: "chev", "aria-hidden": "true" }, "\u203a"))),
+      soon ? h("div", { class: "ledfoot" }, `${money(soon)} ${on ? "more to collect" : "more to pay"} once ${on ? "your" : "their"} run is finished.`) : null,
+      h("div", { class: "ledfoot" }, "Money moves between you and them on UPI, in your own app. PrintLoop never holds it.")),
+  ];
+}
+// the deep view: one print per line, with the split bill() worked out — the "what" and the "how", not just a total
+function ledPerson(u, on) {
+  const e = ledger()[on ? "coll" : "pay"].get(u); if (!e) return;
+  const who = nm(u), money = n => "Rs " + n, side = on ? u : me.id;
+  const how = j => (bill(j, side).ls || []).map(l => l.d ? `${l.t} \u00b7 ${l.d}` : l.t).join(" \u00b7 ");
+  open([
+    h("h2", null, who),
+    h("div", { class: "sub" }, on ? `${who} owes you ${money(e.total)}` : `You owe ${who} ${money(e.total)}`),
+    h("div", { class: "bill", style: "margin-top:12px" },
+      ...e.jobs.map(({ j, amt }) => h("div", { class: "bl" },
+        h("span", null, j.file, h("small", null, how(j) || pl(j.pages * T(j), "page"))),
+        h("b", null, money(amt)))),
+      h("div", { class: "bl tot" }, h("span", null, "Total"), h("b", null, money(e.total)))),
+    h("div", { class: "sub", style: "margin-top:12px;line-height:1.5" }, on
+      ? `That is what the xerox charged, split by who printed what. ${who} pays you on UPI, in their own app.`
+      : `Pay ${who} on UPI in your own app. The lines above are what the machine charged for your share.`),
+    h("button", { class: "big", style: "margin-top:14px", "data-act": "close" }, "Done"),
+  ]);
+}
+
 function profileV(d) {
   const st = d?.stats;
   if (cf.batch === undefined) cf = { batch: me.batch || null };
@@ -1340,6 +1423,11 @@ function profileV(d) {
       h("button", { class: "big", style: "margin-top:2px", "data-act": "saveprofile" }, "Save")),
     // 6.3.1 — the colour seeds moved to Appearance, with the rest of the look
     // 6.2.4 — glass, theme and wallpaper are one page now, reached from this single row
+    // 6.5.0 — the khatabook: who owes you and who you owe, one row per person. It sits above Appearance because
+    // it is about money, and money is the thing a student opens this app to check
+    h("button", { class: "pcard pnav", "data-act": "ledger" },
+      h("div", { class: "grow" }, h("h3", null, "Ledger"), h("div", { class: "sub" }, "Who owes you, and who you owe")),
+      h("span", { class: "chev", "aria-hidden": "true" }, "\u203a")),
     h("button", { class: "pcard pnav", "data-act": "appearance" },
       h("div", { class: "grow" }, h("h3", null, "Appearance"), h("div", { class: "sub" }, "Light or dark, Liquid Glass, and the wallpaper")),
       h("span", { class: "chev", "aria-hidden": "true" }, "\u203a")),
@@ -1562,13 +1650,13 @@ const hideRun = () => { if (!popLayer("run")) runEl.classList.remove("on") };
 let toolsReady = false, toolsMod = null, shopMod = null, shopLoading = false, cartReady = false;
 let shareMod = null, shareReady = false, sharePrefill = "", sharePrefillKey = ""; // a scanned QR arrives as #share=123456&k=…
 let todoReady = false, todoMod = null;
-const PORDER = { chat: 0, shop: 1, tools: 2, share: 3, todo: 4, profile: 5, appearance: 6 };
+const PORDER = { chat: 0, shop: 1, tools: 2, share: 3, todo: 4, profile: 5, appearance: 6, ledger: 7 };
 let curPage = "chat";
 // the page slides in from the side its tab sits on, so you feel which way you moved
 function pageSlide(from, to) {
   const a = PORDER[from] ?? 0, b = PORDER[to] ?? 0;
   if (a === b) return;
-  const el = to === "chat" ? feedEl : to === "shop" ? $("#pgshop") : to === "tools" ? toolsEl : to === "share" ? $("#pgshare") : to === "todo" ? $("#pgtodo") : to === "profile" ? $("#pgprofile") : to === "appearance" ? $("#pgappearance") : null;
+  const el = to === "chat" ? feedEl : to === "shop" ? $("#pgshop") : to === "tools" ? toolsEl : to === "share" ? $("#pgshare") : to === "todo" ? $("#pgtodo") : to === "profile" ? $("#pgprofile") : to === "appearance" ? $("#pgappearance") : to === "ledger" ? $("#pgledger") : null;
   if (!el) return;
   el.classList.remove("in-r", "in-l"); void el.offsetWidth;
   el.classList.add(b > a ? "in-r" : "in-l");
@@ -1713,9 +1801,10 @@ async function setPage(p) {
   }
   if (p === "profile") renderProfile();
   if (p === "appearance") renderAppearance();
+  if (p === "ledger") renderLedger();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v142"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v143"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -1761,12 +1850,14 @@ function runV() {
       h("span", { class: "sp" }),
       h("button", { class: "act ghost", "data-act": "more" }, "+ Add jobs")),
     h("div", { id: "runbody" },
+      // 6.5.0 — the hero answers the two questions a runner actually has: what the machine will ask for, and
+      // what comes back to this pocket. The bill is the whole run (every sheet, your own copies included);
+      // the number beside it is the money that moves between classmates, which is the bill minus your own.
       h("div", { class: "hero" },
-        h("div", null, h("span", null, "To collect"), h("b", null, "Rs " + sum)),
-        // a shop-only run has no pages to print, and "0 pages" read as a bug; and when the machine's bill is
-        // bigger than what classmates owe (your own copies), that difference is the money leaving your pocket
-        h("div", null, h("b", null, `${J.length} job${J.length === 1 ? "" : "s"}`), h("span", null, pg ? pl(pg, "page") : "shop only"))),
-      xb > sum ? h("div", { class: "sub", style: "margin:-6px 4px 0" }, `Xerox bill Rs ${xb} \u00b7 Rs ${xb - sum} of it is your own copies, paid at the counter`) : null,
+        h("div", null, h("span", null, "Xerox bill"), h("b", null, "Rs " + xb)),
+        h("div", { class: "hcol" }, h("span", null, "To collect"), h("b", null, "Rs " + sum))),
+      h("div", { class: "sub hcap" }, `${J.length} job${J.length === 1 ? "" : "s"} \u00b7 ${pg ? pl(pg, "page") : "shop only"}`,
+        xb > sum ? ` \u00b7 Rs ${xb - sum} of the bill is your own copies, paid at the counter` : ""),
       ...J.map((j, n) => h("div", { class: "stop" },
         h("i", { class: "no" }, String(n + 1)),
         h("div", { class: "job" },
@@ -1805,9 +1896,16 @@ function runV() {
         ? h("div", { class: "slide busy", role: "status", "aria-live": "polite" },
             h("span", { class: "slt" }, "Finishing\u2026"),
             h("div", { class: "sprog" }, h("i")))
-        : h("div", { class: "slide", role: "group", "aria-label": "Finish job" },
+        // 6.5.0 — the label is centred on the whole bar, not pushed off it by the knob, and the arrow is one
+        // thick chevron instead of the \u2192 glyph (which sat off-centre in its own circle). --p is the drag as a
+        // 0..1 number: it moves the knob and it widens the fill, so the bar fills from the left under the finger.
+        : h("div", { class: "slide", id: "sl", role: "group", "aria-label": "Finish job", style: "--p:0" },
+            h("span", { class: "sfill", "aria-hidden": "true" }),
             h("span", { class: "slt" }, "Slide to finish job"),
-            h("button", { class: "knob", id: "kn", "aria-label": "Finish job. Press Enter, or slide" }, "\u2192")),
+            h("span", { class: "slt slt-on", "aria-hidden": "true" }, "Slide to finish job"),
+            h("button", { class: "knob", id: "kn", "aria-label": "Finish job. Press Enter, or slide" },
+              h("svg", { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 3.2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" },
+                h("path", { d: "M9 5.5l6.5 6.5L9 18.5" })))),
       h("button", { class: "big ghost", "data-act": "cancelask", disabled: finishing }, "Cancel run")),
   ];
 }
@@ -2208,6 +2306,10 @@ document.addEventListener("click", async e => {
   }
   if (a === "me") return setPage("profile");
   if (a === "appearance") return setPage("appearance");
+  if (a === "ledger") return setPage("ledger");
+  if (a === "ledback") return setPage("profile");
+  if (a === "ledtab") { ledTab = t.dataset.v === "pay" ? "pay" : "collect"; return renderLedger() }
+  if (a === "ledopen") return ledPerson(t.dataset.id, t.dataset.on === "1");
   if (a === "appback") return setPage("profile");
   if (a === "pushon") {
     t.disabled = true;
@@ -2471,22 +2573,34 @@ async function finishRun() {
 }
 document.addEventListener("pointerdown", e => {
   const k = e.target.closest("#kn"); if (!k || finishing) return;
-  sd = { x: e.clientX, k, d: 0, max: Math.max(0, k.parentNode.clientWidth - k.offsetWidth - 8) };
-  k.setPointerCapture(e.pointerId); k.classList.add("drag");
+  const sl = k.closest(".slide"); if (!sl) return;
+  sd = { x: e.clientX, k, sl, d: 0, hit: false, w: sl.clientWidth, max: Math.max(0, sl.clientWidth - k.offsetWidth - 8) };
+  // the fill starts under the knob, so a drag that starts at home shows no seam between them
+  sl.style.setProperty("--p", String(clamp(52 / Math.max(1, sd.w), 0, 1)));
+  k.setPointerCapture(e.pointerId); k.classList.add("drag"); sl.classList.add("drag");
 });
 // one style write per frame, not one per pointer event
 document.addEventListener("pointermove", e => {
   if (!sd) return;
   sd.d = clamp(e.clientX - sd.x, 0, sd.max);
-  if (!slideRaf) slideRaf = requestAnimationFrame(() => { slideRaf = 0; if (sd) sd.k.style.transform = `translateX(${sd.d}px)` });
+  const p = clamp((sd.d + 52) / Math.max(1, sd.w), 0, 1);
+  // the bar lands before the finger lifts: a 6 ms tick is the whole of the feedback, and it fires once
+  const hit = sd.d >= sd.max * .9;
+  if (hit !== sd.hit) { sd.hit = hit; if (hit) try { navigator.vibrate?.(6) } catch (_) { } }
+  if (!slideRaf) slideRaf = requestAnimationFrame(() => {
+    slideRaf = 0; if (!sd) return;
+    sd.k.style.transform = `translateX(${sd.d}px)`;
+    sd.sl.style.setProperty("--p", String(p));
+  });
 });
 const slideEnd = () => {
   if (!sd) return;
   const s = sd; sd = null;
   if (slideRaf) { cancelAnimationFrame(slideRaf); slideRaf = 0 }
-  s.k.classList.remove("drag");
-  if (s.d >= s.max * .9) { s.k.style.transform = `translateX(${s.max}px)`; finishRun() }
-  else s.k.style.transform = "";
+  s.k.classList.remove("drag"); s.sl.classList.remove("drag");
+  if (s.d >= s.max * .9) { s.k.style.transform = `translateX(${s.max}px)`; s.sl.style.setProperty("--p", "1"); finishRun() }
+  // short of the end it goes back on its own spring, and the fill drains with it
+  else { s.k.style.transform = ""; s.sl.style.setProperty("--p", "0") }
 };
 document.addEventListener("pointerup", slideEnd);
 document.addEventListener("pointercancel", slideEnd);
