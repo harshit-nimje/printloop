@@ -276,7 +276,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v130");
+    const m = await import("./onboarding.js?v=pl-v131");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -288,7 +288,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v130");
+    const m = await import("./coach.js?v=pl-v131");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -970,8 +970,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v130";
-const GLASS_V = "?v=pl-v130";
+const GLASS_CSS = "glass.css?v=pl-v131";
+const GLASS_V = "?v=pl-v131";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1234,9 +1234,26 @@ const hideCart = () => { if (!popLayer("cart")) cartEl.classList.remove("on") };
 const lens = (() => {
   const bar = $(".navpill"), ind = $(".ind");
   const K = 210, C = 22, SHOVE = 6, MAXV = 2000;   // stiffness, damping, impulse per px of travel, clamp
-  let pos = 0, vel = 0, target = 0, raf = 0, last = 0;
+  let pos = 0, vel = 0, target = 0, raf = 0, last = 0, bent = false;
   const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const write = () => bar.style.setProperty("--x", pos.toFixed(2) + "px");
+  /* 6.2 — the puck stretches along its own travel, the way a drop of glass does when it is dragged across a
+     wet surface: longer the faster it moves, thinner as it goes, round again once it settles. Two reasons this
+     is a `transform` and not a `scale`: `scale` already belongs to the drag swell in glass.css and the two
+     would fight, and `transform` is not in .ind's transition list, so a per-frame write lands on the frame
+     instead of starting a 400 ms tween every frame. The layout box never changes, so the displacement map
+     built for the puck stays valid and the optics stretch with the transform for free. */
+  const shape = () => {
+    const v = Math.abs(vel);
+    if (still() || v < 40) {
+      if (bent) { bent = false; ind.style.transition = "transform .34s cubic-bezier(.34,1.5,.5,1)"; ind.style.transform = "" }
+      return;
+    }
+    const st = Math.min(1.16, 1 + v / 6000), sy = 1 / Math.sqrt(st);
+    bent = true;
+    ind.style.transition = "none";
+    ind.style.transform = "scale(" + st.toFixed(3) + "," + sy.toFixed(3) + ")";
+  };
+  const write = () => { bar.style.setProperty("--x", pos.toFixed(2) + "px"); shape() };
   const stop = () => { if (raf) { cancelAnimationFrame(raf); raf = 0 } };
   const step = t => {
     const dt = Math.min(0.032, (t - last) / 1000) || 0.016;
@@ -1352,7 +1369,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v130"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v131"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
