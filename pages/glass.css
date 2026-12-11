@@ -81,16 +81,15 @@ html.lg-svg .dock .pill.main.pl-glass,html.lg-svg .cartbar.pl-glass{
 }
 /* the tab bar's selection puck: glass sitting in glass (it refracts the pill's own lens) */
 html.lg-svg .navpill .ind.pl-glass{
-  background-color:color-mix(in srgb,var(--accent) 12%,transparent);
+  background-color:color-mix(in srgb,var(--accent) 14%,transparent);
   box-shadow:inset 0 0 0 1px var(--g-rim),0 4px 12px -6px rgba(0,0,0,.35);
 }
 /* finger down: the lens is clear glass, thicker rim, the engine's refraction plus more saturation */
 html.lg-svg .navpill.drag .ind.pl-glass.pl-glass{
-  background-color:rgba(255,255,255,.05);
-  /* 6.2 — no frost here either: a lens keeps magnifying while a thumb owns it, and the bend is the point */
-  -webkit-backdrop-filter:var(--pl-f) saturate(2.05) brightness(1.08);
-  backdrop-filter:var(--pl-f) saturate(2.05) brightness(1.08);
-  box-shadow:inset 0 1.5px 0 rgba(255,255,255,.85),inset 0 0 0 1.5px rgba(255,255,255,.6),0 12px 28px -6px rgba(0,0,0,.45)}
+  background-color:rgba(255,255,255,.08);
+  -webkit-backdrop-filter:blur(.6px) var(--pl-f) saturate(2) brightness(1.12);
+  backdrop-filter:blur(.6px) var(--pl-f) saturate(2) brightness(1.12);
+  box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.55),0 12px 28px -6px rgba(0,0,0,.45)}
 /* the engine could not start (old Chromium, blocked filter): one 6px blur on the same panes, nothing else */
 html.lg-fb .navpill,html.lg-fb .dock .runpair,html.lg-fb .dock .pill.main,html.lg-fb .cartbar,html.lg-fb #app>.top .ib{
   -webkit-backdrop-filter:blur(6px) saturate(1.4);
@@ -134,9 +133,7 @@ html.lg .navpill{height:62px;padding:5px}
 html.lg .ind{top:5px;left:5px;height:calc(100% - 10px);
   background:var(--g-lens);
   box-shadow:inset 0 1px 0 var(--g-hi),inset 0 0 0 1px var(--g-rim),0 2px 8px -2px rgba(20,23,28,.18);
-  /* translate is the spring in app.js, transform is the velocity stretch it writes on the same frame:
-     keep both on the compositor. scale is left to CSS — the drag swell — so the two never fight. */
-  will-change:translate,transform;
+  will-change:translate;   /* the spring in app.js writes translate every frame: keep it on the compositor */
   transition:scale .4s var(--spring),opacity .25s,box-shadow .3s}
 html.lg .nb{color:color-mix(in srgb,var(--ink) 62%,transparent)}
 html.lg .nb[aria-current=page]{color:var(--accent)}
@@ -250,40 +247,19 @@ html.lg #toast{color:var(--ink);font-weight:600;border-radius:99px}
 
 /* ---------- pl-v115: a clearer dock, and a lens that sticks to the thumb ---------- */
 /* the tab bar and the dock pills: thinner veil, more light bent through, a stronger edge */
-html.lg{--g-dock:rgba(255,255,255,.22)}
+html.lg{--g-dock:rgba(255,255,255,.3)}
 @media (prefers-color-scheme:dark){html.lg:not([data-theme="light"]){--g-dock:rgba(255,255,255,.05)}}
 html.lg[data-theme="dark"]{--g-dock:rgba(255,255,255,.05)}
 html.lg .navpill,html.lg .dock .runpair{background:var(--g-shine),var(--g-dock)}
-/* 6.2 — the pill's optics live on an empty child, not on the pill. A backdrop-filter element is a backdrop
-   root, and Chromium will not run a backdrop-filter on anything inside one, so the puck — which sits inside
-   the pill — was drawing its tint and its rim and bending nothing. Measured on a stripe target: 24 px period
-   inside the puck and 24 px outside with the filter on the pill, 30 px inside with it moved down here. */
-html.lg .navshine{position:absolute;inset:0;border-radius:inherit;pointer-events:none}
-html.lg-svg .navshine.pl-glass.pl-glass{
-  background-color:transparent;
-  -webkit-backdrop-filter:blur(.8px) var(--pl-f) saturate(1.8) brightness(1.08);
-  backdrop-filter:blur(.8px) var(--pl-f) saturate(1.8) brightness(1.08)}
-html.lg-svg .dock .runpair.pl-glass.pl-glass{
+html.lg-svg .navpill.pl-glass.pl-glass,html.lg-svg .dock .runpair.pl-glass.pl-glass{
   background-color:rgba(255,255,255,.04);
   -webkit-backdrop-filter:blur(.8px) var(--pl-f) saturate(1.8) brightness(1.08);
   backdrop-filter:blur(.8px) var(--pl-f) saturate(1.8) brightness(1.08)}
-/* 6.2 — the tab lens is a real lens now: glass.js builds it a spherical cap, so it magnifies its whole face
-   and not only its lip. The material follows the optics. No frost at all on the face, because frost is the one
-   thing a lens must not have; the clarity comes from saturation and a touch of brightness instead, and the
-   rim is one crisp white arc on top and a softer one underneath, which is the whole read of the effect. */
+/* the tab lens: a wider lip, a harder bend, a louder fringe — glass.js builds its own map for it */
 html.lg-svg .pl-glass.pl-lens{
-  background-color:rgba(255,255,255,.07);
-  -webkit-backdrop-filter:var(--pl-f) saturate(2.05) brightness(1.06);
-  backdrop-filter:var(--pl-f) saturate(2.05) brightness(1.06);
-  box-shadow:inset 0 1.2px 0 rgba(255,255,255,.85),inset 0 -1.2px 0 rgba(255,255,255,.4),
-             inset 0 0 0 1px rgba(255,255,255,.42),0 6px 18px -8px rgba(20,23,28,.42)}
-/* 6.2 — and one rule that beats the tint above, because a lens has to stay CLEAR to be seen working: 9% of
-   the accent and a breath of white, and the page behind it arrives magnified instead of veiled. */
-html.lg .navpill .ind.pl-glass.pl-lens{
-  top:-3px;height:calc(100% + 6px);   /* the video's lens is taller than its bar */
-  background:color-mix(in srgb,var(--accent) 9%,rgba(255,255,255,.04));
-  box-shadow:inset 0 1.2px 0 rgba(255,255,255,.9),inset 0 -1.2px 0 rgba(255,255,255,.45),
-             inset 0 0 0 1px rgba(255,255,255,.5),0 6px 18px -8px rgba(20,23,28,.4)}
+  background-color:rgba(255,255,255,.1);
+  -webkit-backdrop-filter:blur(.5px) var(--pl-f) saturate(1.95) brightness(1.1);
+  backdrop-filter:blur(.5px) var(--pl-f) saturate(1.95) brightness(1.1)}
 /* no engine (Safari, Firefox): a real frosted blur instead of a flat tint */
 html.lg:not(.lg-svg) .navpill,html.lg:not(.lg-svg) .dock .runpair{
   -webkit-backdrop-filter:blur(16px) saturate(1.8);backdrop-filter:blur(16px) saturate(1.8)}
@@ -307,5 +283,5 @@ html.lg .navpill.drag .ind,html.lg-svg .navpill.drag .ind.pl-glass.pl-glass{
 html.lg-lite{--g-shadow:0 6px 18px -10px rgba(20,23,28,.22),0 1px 3px rgba(20,23,28,.05)}
 html.lg-lite.lg-svg .pl-glass.pl-glass{
   box-shadow:inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow)}
-/* 6.2 — the lens keeps its magnification on a slow phone. What it drops is the third displacement pass
-   (dispersion is 0 there, set in glass.js), not the bend: a lens that does not magnify is not a lens. */
+html.lg-lite.lg-svg .pl-glass.pl-lens{
+  -webkit-backdrop-filter:saturate(1.6) brightness(1.06);backdrop-filter:saturate(1.6) brightness(1.06)}

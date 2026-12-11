@@ -28,32 +28,17 @@
    glass.css keeps the surfaces as tint + rim, which still reads as glass.
 
    Never put backdrop-filter on a wrapper AND on its children: a backdrop-filter element is a
-   "backdrop root", and Chromium then does not run a backdrop-filter on anything inside it. That is why
-   .dock (the wrapper) is not in the list below, and why 6.2 moved the tab bar's optics off .navpill and
-   onto an empty child of its own, .navshine: the puck is inside the pill, so with the filter on the pill
-   the puck was drawing its tint and its rim and refracting NOTHING. Measured, not assumed: the same page
-   gives the puck's stripes a 24 px period inside and 24 px outside with the pill's filter on, and 30 px
-   inside with it off — the bend was there, the layer was wrong.
+   "backdrop root", so a child inside it can only see the parent's own pixels, not the page. That is
+   why .dock (the wrapper) is not in the list below and .navpill .ind is allowed to refract the pill.
 
    Tuning (cfg):
      rim too violent      → thickness 14, or ior 1.4
      rim too timid        → thickness 26
      rainbow too loud     → dispersion 0.08            phone struggling → dispersion 0 (one pass)
-     wider curved lip     → bevel 22                   edges look inside-out → sign -1
-     lens too strong      → curv 2.6 (flatter cap)     lens too weak → curv 1.7
-     lens rainbow too much→ dispersion 0.2
-
-   6.2 — the tab lens is a LENS, not a bevelled slab. A slab is flat in the middle and curves only at the
-   lip, so it bends the rim and leaves the face alone: it reads as a rounded window. A real lens has
-   curvature over its whole face, so it MAGNIFIES, and that is the difference the eye catches. The face is
-   now a spherical cap: for a normalized radius u = rho/R the surface normal is the exact normal of a
-   sphere of curvature radius curv*R, tan(slope) = u / sqrt(curv^2 - u^2) — no curve picked to look right.
-   Snell then gives the sample offset, and the offset is the magnification: in the small-angle limit
-   offset/rho = (n-1)/n * thick/Rc, so m = 1/(1 - that) is the same at every radius near the middle and
-   grows toward the rim, which is why the edge of a real lens smears and the middle does not. */
+     wider curved lip     → bevel 22                   edges look inside-out → sign -1 */
 
 const SEL = [
-  ".navpill .navshine",   // the pill's optics: an empty layer, because the puck lives inside the pill
+  ".navpill",
   ".navpill .ind",
   ".dock .runpair",
   ".dock .pill.main",
@@ -81,9 +66,7 @@ const cfg = {
   blur: 1.2,         // px, the slight frost Apple's glass has; 0 for none
   sat: 1.45,
   bright: 1.05,
-  sign: 1,
-  full: false,       // false = bevelled slab (rim bends, face is flat); true = lens (whole face bends)
-  curv: 2          // lens only: curvature radius of the cap, in multiples of the lens radius
+  sign: 1
 };
 
 /* A phone that will struggle gets a cheaper engine rather than a broken one. Measured, not guessed: the
@@ -104,11 +87,7 @@ if (lite) cfg.dispersion = 0;
 /* The tab lens is the one pane a finger drags across the screen, so it gets its own optics: a wider lip, a
    harder bend and a louder fringe. It is also the smallest pane in the app (~70x50), which is what makes a
    three-pass filter affordable on it when the same filter on a sheet is not. */
-/* 6.2 — and it is a cap now, not a lip: 30 px of slab behind a sphere of radius 2R gives about 1.25x at the
-   middle and 1.28x at the rim on the 50 px puck, which is the amount a thumb-sized lens actually magnifies.
-   thickness is NOT scaled down by the puck's size any more (see build): the magnification is the whole point
-   of this pane, and a 50 px puck was silently getting three quarters of the bend it asked for. */
-const LENS = { thickness: 30, bevel: 12, dispersion: lite ? 0 : 0.34, full: true, curv: 2 };
+const LENS = { thickness: 30, bevel: 12, dispersion: lite ? 0 : 0.34 };
 const optics = v => v === "lens" ? { ...cfg, ...LENS } : cfg;
 
 let on = false, guard = null, svg = null, defs = null, ro = null, mo = null, panes = [];
@@ -148,26 +127,9 @@ function lipTable(bevelPx, ior, thick, rise) {
   return { slope, off, N };
 }
 
-/* The cap's own table: u = rho/R from the centre (0) to the rim (1), the exact sphere normal at each ring, and
-   the Snell offset that normal produces through `thick` px of glass. Same shape of table as lipTable, so the
-   pixel loop below does not care which one it was handed. */
-function capTable(ior, thick, curv, N = 256) {
-  const slope = new Float32Array(N), off = new Float32Array(N);
-  const c2 = Math.max(1.0001, curv * curv);
-  for (let i = 0; i < N; i++) {
-    const u = (i + 0.5) / N;
-    const s = Math.min(u / Math.sqrt(c2 - u * u), 12);   // tan of the surface tilt at this ring
-    slope[i] = s;
-    const r = refractXY(s, ior);
-    off[i] = -r.xy / Math.max(-r.z, 0.2) * thick;        // positive px, inward = magnified
-  }
-  return { slope, off, N };
-}
-
 function keyFor(w, h, radius, v) {
   const c = optics(v), dpr = Math.min(window.devicePixelRatio || 1, lite ? 1.5 : 2);
-  return [w, h, radius.toFixed(1), dpr, c.bevel, c.thickness, c.ior, c.dispersion, c.bevelHeight,
-    c.full ? "F" + c.curv : "", v || ""].join("_");
+  return [w, h, radius.toFixed(1), dpr, c.bevel, c.thickness, c.ior, c.dispersion, c.bevelHeight, v || ""].join("_");
 }
 
 function build(w, h, radius, v) {
@@ -180,17 +142,13 @@ function build(w, h, radius, v) {
   const bx = cw / 2, by = ch / 2;
   const r = Math.max(0, Math.min(radius * dpr, Math.min(cw, ch) / 2));
   const bev = Math.max(2, Math.min(c.bevel * dpr, Math.min(cw, ch) * 0.4));
-  const full = !!c.full, Rmax = Math.min(cw, ch) / 2;
-  // a slab the size of a 40px button cannot bend light as far as a 300px bar: scale the thickness down. A
-  // lens is the exception — its magnification IS its job, and the puck is the smallest pane in the app, so
-  // scaling it down here would quietly flatten the one surface this whole engine exists for.
-  const thick = full ? c.thickness : c.thickness * Math.min(1, Math.min(w, h) / 64);
-  const dI = c.ior * c.dispersion * 0.12;   // the index spread between the red and blue ends
+  // a slab the size of a 40px button cannot bend light as far as a 300px bar: scale the thickness down
+  const thick = c.thickness * Math.min(1, Math.min(w, h) / 64);
 
   // the table works in CSS px; scale the offsets to the bevel actually used
-  const tbl = full ? capTable(c.ior, thick, c.curv) : lipTable(bev / dpr, c.ior, thick, c.bevelHeight);
-  const tblR = full ? capTable(c.ior - dI, thick, c.curv) : lipTable(bev / dpr, c.ior - dI, thick, c.bevelHeight);   // red: lower index
-  const tblB = full ? capTable(c.ior + dI, thick, c.curv) : lipTable(bev / dpr, c.ior + dI, thick, c.bevelHeight);   // blue: higher
+  const tbl = lipTable(bev / dpr, c.ior, thick, c.bevelHeight);
+  const tblR = lipTable(bev / dpr, c.ior - c.ior * c.dispersion * 0.12, thick, c.bevelHeight);   // red: lower index
+  const tblB = lipTable(bev / dpr, c.ior + c.ior * c.dispersion * 0.12, thick, c.bevelHeight);   // blue: higher
   let maxD = 0;
   for (let i = 0; i < tbl.N; i++) maxD = Math.max(maxD, tbl.off[i], tblB.off[i]);
   maxD = Math.max(maxD, 1);
@@ -217,21 +175,16 @@ function build(w, h, radius, v) {
       // of a hypot, on the nine pixels in ten that make up a sheet. This is the build that used to land in
       // the middle of the open animation and stall it.
       const qx = (px < 0 ? -px : px) - bx + r, qy = (py < 0 ? -py : py) - by + r;
-      // 6.2 — a lens bends every pixel of its face, so it never takes the flat-middle shortcut. A slab does:
-      // nine pixels in ten are neutral, and skipping them is what keeps a full-sheet pane affordable.
-      if (!full && qx < -bev && qy < -bev && (qx > qy ? qx : qy) < r - bev) continue;
+      if (qx < -bev && qy < -bev && (qx > qy ? qx : qy) < r - bev) continue;
       const sd = sdRR(px, py, bx, by, r);               // negative inside
-      if (sd > 0.5 || (!full && sd < -bev)) continue;   // neutral outside the shape, and in a slab's flat middle
+      if (sd > 0.5 || sd < -bev) continue;              // neutral outside the shape and in the flat middle
       const i = (y * cw + x) * 4;
 
       const gx = sdRR(px + 1, py, bx, by, r) - sdRR(px - 1, py, bx, by, r);
       const gy = sdRR(px, py + 1, bx, by, r) - sdRR(px, py - 1, bx, by, r);
       const gl = Math.hypot(gx, gy) || 1, nx = gx / gl, ny = gy / gl;   // outward normal
 
-      // a slab measures u inward from its own rim; a lens measures it outward from its centre, out to Rmax
-      const u = full
-        ? Math.min(0.9999, Math.hypot(px, py) / Rmax)
-        : Math.max(0, Math.min(0.9999, -sd / bev));
+      const u = Math.max(0, Math.min(0.9999, -sd / bev));
       const k = Math.floor(u * tbl.N);
       const d = tbl.off[k] / maxD * cfg.sign;           // 0..1 of the max offset, inward
       // sample inward: offset = -normal * d, encoded around 0.5
@@ -244,11 +197,8 @@ function build(w, h, radius, v) {
       const tilt = s / Math.hypot(s, 1);                // 0 flat .. ~0.95 at the wall
       const lit1 = Math.max(0, nx * L1[0] + ny * L1[1]); // outward normal vs. direction to the light
       const lit2 = Math.max(0, nx * L2[0] + ny * L2[1]);
-      // a lens is tilted in its MIDDLE too, so ungated specular would fog the whole face. The highlight
-      // belongs to the rim: one gate, and the cap keeps a clear centre with a bright arc over it.
-      const gate = full ? Math.max(0, Math.min(1, (u - 0.62) / 0.38)) : 1;
-      const spec = (Math.pow(lit1, 2) * 1.0 + Math.pow(lit2, 2) * 0.34) * Math.pow(tilt, 2.2) * gate * (full ? 1.15 : 1);
-      const fres = Math.pow(tilt, 3) * 0.26 * gate;     // thin even rim all the way round
+      const spec = Math.pow(lit1, 2) * Math.pow(tilt, 2.2) * 1.0 + Math.pow(lit2, 2) * Math.pow(tilt, 2.2) * 0.34;
+      const fres = Math.pow(tilt, 3) * 0.26;            // thin even rim all the way round
       const a = Math.min(1, spec * 0.95 + fres);
       const edge = Math.max(0, Math.min(1, (0.5 - sd) / 1));   // soft outer edge, 1px
       simg.data[i] = 255; simg.data[i + 1] = 255; simg.data[i + 2] = 255;
@@ -453,5 +403,3 @@ export function refresh() { if (on) soon() }
 export const isOn = () => on;
 export const config = cfg;
 export const SELECTORS = SEL;
-// the optics, for test/glass.test.mjs: the map builder needs a DOM, the maths behind it does not
-export { LENS, capTable, refractXY, optics as opticsFor };
