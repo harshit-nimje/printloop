@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="PrintLoop">
-<script>try{var q=/[?&]lg=([01])/.exec(location.search);if(q)localStorage.setItem("pl-lg",q[1]);if(localStorage.getItem("pl-lg")==="1"){document.documentElement.classList.add("lg");var l=document.createElement("link");l.rel="stylesheet";l.href="glass.css?v=pl-v130";document.head.appendChild(l)}}catch(_){}</script>
+<script>try{var q=/[?&]lg=([01])/.exec(location.search);if(q)localStorage.setItem("pl-lg",q[1]);if(localStorage.getItem("pl-lg")==="1"){document.documentElement.classList.add("lg");var l=document.createElement("link");l.rel="stylesheet";l.href="glass.css?v=pl-v132";document.head.appendChild(l)}}catch(_){}</script>
 <script>try{var d=document.documentElement,t=localStorage.getItem("pl-t");if(t)d.dataset.theme=t;if(localStorage.getItem("pl-amoled"))d.classList.add("amoled");if(/Android/i.test(navigator.userAgent)){d.classList.add("md");var c=localStorage.getItem("pl-seed");if(c)d.style.setProperty("--seed",c)}}catch(_){}</script>
 <link rel="preload" href="fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <!-- the four modules app.js imports statically: preloaded here so the fetch is parallel, not a waterfall of one -->
@@ -20,8 +20,8 @@
 <link rel="modulepreload" href="scan.js">
 <!-- app.css is not render-blocking: the boot screen below paints on the first packet, and the shell is revealed
      only once this sheet has actually applied (see plCssReady in app.js) -->
-<link rel="stylesheet" href="app.css?v=pl-v130" media="print" onload="this.media='all';window.plCssReady&&window.plCssReady()">
-<noscript><link rel="stylesheet" href="app.css?v=pl-v130"></noscript>
+<link rel="stylesheet" href="app.css?v=pl-v132" media="print" onload="this.media='all';window.plCssReady&&window.plCssReady()">
+<noscript><link rel="stylesheet" href="app.css?v=pl-v132"></noscript>
 <style>
 /* The boot screen. Inline and dependency-free on purpose: it has to paint before a single other file arrives. */
 /* var(--bg, …): the fallback paints before app.css; after it, the app's own palette (Android tint, AMOLED) wins */
@@ -132,5 +132,5 @@ html,body{margin:0;background:var(--bg,#F5F6F8)}
 <dialog id="pv" aria-label="Document preview"></dialog>
 <div id="toast" popover="manual" role="status"></div>
 <script src="config.js"></script>
-<script type="module" src="app.js?v=pl-v130"></script>
+<script type="module" src="app.js?v=pl-v132"></script>
 </body></html>

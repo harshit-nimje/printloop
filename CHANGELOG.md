@@ -2,6 +2,60 @@
 
 Every release before the latest. The latest is on the [README](README.md).
 
+## What's new in 6.2.0
+
+**The tab lens is a lens.** It has always been a bevelled slab: a flat face with a curved lip, so it
+bent its rim and left its middle alone. It is now a spherical cap — for a normalized radius
+$$u = \rho/R$$ the surface normal is the exact normal of a sphere, $$\tan\theta = u/\sqrt{c^2-u^2}$$, and
+Snell's law on that tilt gives the sample offset, which is the magnification. In the small-angle limit
+$$m = 1/(1 - (n-1)/n \cdot t/R_c)$$: about **1.25x at the middle and 1.28x at the rim** on the 50 px
+puck, so the face magnifies instead of just the edge. No curve was picked to look right; the geometry
+is a sphere and the offset is what it produces.
+
+**And the puck has never actually refracted anything.** `backdrop-filter` makes an element a backdrop
+root, and Chromium will not run a backdrop-filter on a descendant of one. The puck lives inside
+`.navpill`, which had the filter, so for every release since 5.10 the selection puck has been a tint
+and a rim with no bend under it at all. Measured on a stripe target: 24 px period inside the puck and
+24 px outside with the filter on the pill; 30 px inside with the filter moved onto an empty child,
+`.navshine`, which is where it lives now. The pill keeps its layout, its tint and its shadow, and the
+puck finally gets a real page to bend — 1.25x, which is exactly what the cap asks for.
+
+**It stretches as it travels.** The spring in `app.js` already wrote the puck's position every frame;
+it now writes a `transform` on the same frame: longer the faster it moves, thinner as it goes, round
+again when it settles, capped at 1.16. `transform` rather than `scale`, because `scale` belongs to the
+drag swell in CSS and a per-frame write to a transitioned property would start a 400 ms tween on every
+frame. The layout box never changes, so the displacement map stays valid and the optics stretch with it.
+
+**Material.** No frost on the lens face — frost is the one thing a lens must not have; clarity comes
+from saturation instead. A crisp white arc on top and a softer one underneath, 9% accent so the page
+arrives magnified rather than veiled, and the puck is 6 px taller than the bar so it sits *over* it.
+The tab bar's veil drops from 30% to 22% white: the lens needs something to bend.
+
+`test/glass.test.mjs` checks the optics as physics — flat surface bends nothing, a higher index bends
+more, the cap's slope is the sphere's normal, the middle magnifies, blue bends further than red, and a
+tighter curvature radius magnifies more.
+
+**Version.** 6.2.0; asset queries and the cache key move to `pl-v131`.
+
+## What's new in 6.1.5
+
+**A printed print leaves the class chat.** Once a print is taken *and* printed, it belongs to the
+people it concerns — its owner, the runner carrying it, and everyone who asked for a copy. Nobody
+else can act on it any more, so nobody else keeps it: it drops out of their feed, out of their
+Completed and Stale folds, and out of the state the server sends their phone.
+
+The rule is one function in `core.js` (`visible`) applied twice: the state route withholds the row
+(`PARTY` in `src/worker.js`, matched on the `wants` JSON), and the feed filters the copy already on
+the phone, so a saved state from before the print was taken cannot leave a settled print behind.
+
+Open and taken prints stay in the class chat for everyone — anybody can still take them. Paid prints
+were already withheld this way; printed ones were not, which is why the whole class kept a dead print
+on screen that none of them could do anything with.
+
+**Version.** 6.1.5; asset queries and the cache key move to `pl-v130`.
+
+Older releases: [CHANGELOG.md](CHANGELOG.md).
+
 ## What's new in 6.1.4
 
 **One "Stale" fold instead of Overdue and Archive.** A print that is neither fresh nor paid — past the

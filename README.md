@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.1.5-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.2.1-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-167%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -40,24 +40,20 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
 
-## What's new in 6.1.5
+## What's new in 6.2.1
 
-**A printed print leaves the class chat.** Once a print is taken *and* printed, it belongs to the
-people it concerns — its owner, the runner carrying it, and everyone who asked for a copy. Nobody
-else can act on it any more, so nobody else keeps it: it drops out of their feed, out of their
-Completed and Stale folds, and out of the state the server sends their phone.
+**6.2.0 is reverted.** The spherical-cap tab lens, the `.navshine` layer fix and the velocity stretch
+are out of `main` again — `pages/glass.js`, `glass.css`, `app.js`, `index.html` and
+`test/glass.test.mjs` are back to their 6.1.5 state, and the tab bar's optics are back on `.navpill`.
 
-The rule is one function in `core.js` (`visible`) applied twice: the state route withholds the row
-(`PARTY` in `src/worker.js`, matched on the `wants` JSON), and the feed filters the copy already on
-the phone, so a saved state from before the print was taken cannot leave a settled print behind.
+The version and the cache key still move **forward** (`6.2.1`, `pl-v132`) rather than back to
+`pl-v130`: a cache key that walks backwards hands phones the copy of `glass.js` they cached days ago,
+which is how a revert turns into a stale-asset bug. Nothing else changed.
 
-Open and taken prints stay in the class chat for everyone — anybody can still take them. Paid prints
-were already withheld this way; printed ones were not, which is why the whole class kept a dead print
-on screen that none of them could do anything with.
+The work itself is not lost — it is commit `5aad50b` on `main`, and `git revert` of this one brings it
+back.
 
-**Version.** 6.1.5; asset queries and the cache key move to `pl-v130`.
-
-Older releases: [CHANGELOG.md](CHANGELOG.md).
+**Version.** 6.2.1; asset queries and the cache key move to `pl-v132`.
 
 ## Try it
 
