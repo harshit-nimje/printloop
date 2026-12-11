@@ -2,6 +2,31 @@
 
 Every release before the latest. The latest is on the [README](README.md).
 
+## What's new in 6.4.0
+
+**The photo is behind the whole chat, and your print is in the chat before the upload is.**
+
+- **Wallpaper through the cards, not around them.** A wallpaper used to show only in the gaps between cards, so
+  a photo behind the class chat read as a photo behind a stack of opaque boxes. Every card is a sheet of the page
+  colour at 76% over the photo with the photo blurred behind it now: same picture, same place, Liquid Glass off.
+  The header, the dock, the tab bar and the buttons are the exception and stay exactly as they are without a
+  wallpaper — they are chrome, and chrome over a photo is what made the header read as a stripe. Glass mode is
+  untouched (`:not(.lg)`): `glass.css` owns its own surfaces and the two would fight over the same background.
+- **The print is in the chat on the tap.** "Send to group" used to leave the sheet open on "Uploading…" and the
+  card turned up only after the reply, so the one thing you wanted to see was the last thing to arrive. The block
+  lands in the feed the moment you tap: the whole block at **50% opacity**, a 3px bar across its top edge filled
+  by the upload's own bytes — an `XMLHttpRequest`, because `fetch` cannot report them — and the file name over a
+  live "Uploading 42% · 4 pages · 2 copies". The moment the server has the row, which is the moment the class can
+  see it, the block goes to full opacity and the bar is gone in one frame, and the real card takes its place
+  without the feed jumping: the block already sits in the bucket its card will land in.
+- **A refusal does not cost you the upload.** The block goes, the sheet comes back with the file still in it, and
+  the server's own sentence arrives in a toast.
+- The block is held **outside `jobs`** on purpose: it is not a print yet, so take, pay, a run and the counts in
+  the header never see it, and a state push mid-upload cannot mistake it for one. `?demo` fills the same bar on a
+  clock, so the walkthrough shows the same thing without a server.
+
+**Version.** 6.4.0; asset queries and the cache key move to `pl-v142`.
+
 ## What's new in 6.3.5
 
 **One rhythm, and no wall of buttons.** Five sheets were stacking two full-width actions, and a footer stacked

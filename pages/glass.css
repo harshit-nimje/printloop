@@ -208,7 +208,14 @@ html.lg #pgtodo .sheet.on{animation:lgsheetpop .4s var(--sheet) both}
    no backdrop-filter: a surface the size of the screen has nothing behind it but itself, and a full-screen
    backdrop-filter that re-samples every frame of a slide is the exact cost 5.9.6 was written to remove. ---------- */
 html.lg .panel:not(#tools){transition:transform .42s var(--sheet),visibility .42s}
-html.lg .panel{background:color-mix(in srgb,var(--bg) 74%,transparent)}
+/* 6.5.0 — a full-screen panel was a see-through fill with the live page reading through it: the feed's text and
+   its cards ghosted under the run, and the two screens read as one confused one. The page behind goes out of
+   focus instead — one blurred paint of the feed, not a backdrop-filter re-sampled on every frame of the slide,
+   which is the cost 5.9.6 was written to remove — and the fill carries a little more of the page colour.
+   Frosted, not transparent. */
+html.lg .panel{background:color-mix(in srgb,var(--bg) 88%,transparent)}
+html.lg #feed,html.lg #app>.top{transition:filter .3s var(--ease)}
+html.lg #app:has(.panel.on)>#feed,html.lg #app:has(.panel.on)>.top{filter:blur(16px) saturate(1.1)}
 /* #auth is the parent of an engine pane, so it must not be a backdrop root: fill only, never a filter */
 html.lg #auth{background:color-mix(in srgb,var(--bg) 74%,transparent)}
 html.lg #auth>div{background:var(--g-veil);border-radius:26px;padding:20px 18px;
