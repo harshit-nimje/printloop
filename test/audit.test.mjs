@@ -656,3 +656,42 @@ test("wallpaper: every preset ships, paints before the app, and stays on the pho
   assert.match(hd, /img-src[^;]*data:/, "the CSP blocks the data: URL of an own wallpaper");
   assert.match(css, /html\.wall #app\[data-page=chat\]\{[^}]*var\(--wall\)/);
 });
+
+test("the print is in the chat before the server has the file", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), css = read("pages/app.css");
+  const i = app.indexOf('if (a === "send") {');
+  assert.ok(i > 0, "the send action is gone");
+  const send = app.slice(i, i + 3200);
+  // 6.4.0 — the block is drawn on the tap, and the sheet is gone by then. The upload used to run first and the
+  // card appeared only after the reply, so the one thing the person wanted to see arrived last.
+  assert.match(send, /const u = upStart\(mine\);\s*\n\s*draft = null; close\(\);/, "the block is not in the chat on the tap");
+  assert.ok(send.indexOf("upStart(mine)") < send.indexOf("await sendFile("), "the upload starts before the block is drawn");
+  // half there, the upload's own bytes across its top edge, and the bar goes the moment the row lands
+  assert.match(css, /\.line1\.up\{opacity:\.5/, "the pending block is not half opacity");
+  assert.match(css, /\.line1\.up\.updone\{opacity:1/, "the block never becomes solid");
+  assert.match(css, /\.upbar\{[^}]*top:0/, "the progress bar is not at the top of the block");
+  assert.match(app, /u\.done \? null : h\("div", \{ class: "upbar"/, "the bar survives the moment the row lands");
+  // the number on the bar is bytes that left the phone: fetch cannot report those, an XHR can
+  assert.match(app, /x\.upload\.onprogress/, "there is no upload progress to draw");
+  assert.match(app, /u\.real && jobs\.some\(j => j\.id === u\.real\)/, "a settled block is never retired");
+  // it is not a print yet: nothing that acts on a print, and no state push, may see it
+  assert.match(app, /const ups = new Map\(\)/, "the pending block has no home of its own");
+  assert.ok(!/jobs\.push\(/.test(app), "the pending block is pushed into jobs");
+  // and a refusal gives the sheet, and the file, back
+  assert.match(send, /upFail\(u\)/, "a refusal leaves the block in the feed");
+  assert.match(send, /if \(draft === null\) \{ draft = mine; mine\.busy = false; addSheet\(\) \}/, "a refusal loses the upload");
+});
+
+test("the wallpaper is behind the cards, and the chrome is not", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const css = read("pages/app.css");
+  // 6.4.0 — the photo used to show only in the gaps between cards, so a wallpaper behind the class chat read as
+  // a photo behind a stack of opaque boxes. The cards are sheets over it now, and the chrome stays solid.
+  assert.match(css, /html\.wall:not\(\.lg\) #app\[data-page=chat\] \.card\{/, "the wallpaper stops at the edge of a card again");
+  assert.match(css, /html\.wall \.top,html\.wall \.dock,html\.wall \.nav\{background:var\(--bg\)/, "the chrome went see-through over the photo");
+  // glass.css owns its own surfaces: the two must not both paint the same background
+  assert.ok(!/html\.wall #app\[data-page=chat\] \.card\{/.test(css), "the rule is not held back from glass mode");
+  // a dark card at the light share over a bright photo is a washed mid-grey with white text on it
+  assert.match(css, /:root\[data-theme="dark"\]\{--wall-card:90%\}/, "dark mode keeps the light share over a bright wallpaper");
+});

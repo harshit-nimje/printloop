@@ -43,6 +43,15 @@ a{color:var(--accent)}
 .who{font-size:12px;color:var(--muted);margin:0 8px 2px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:14px;border-bottom-left-radius:4px;padding:12px;display:flex;flex-direction:column;gap:8px;min-width:250px}
 .me .card{background:var(--mine);border-bottom-left-radius:14px;border-bottom-right-radius:4px}
+/* 6.4.0 — the block that is in the chat before the server has the file. It lands on the tap, half there, with
+   the upload's own bytes as a hairline across its top edge; when the server has the row it goes solid and the
+   bar goes with it, because from that moment the class can see the print and there is nothing left to wait for. */
+.line1.up{opacity:.5;transition:opacity .28s var(--ease)}
+.line1.up.updone{opacity:1}
+.line1.up .card{position:relative;overflow:hidden}
+.upbar{position:absolute;left:0;right:0;top:0;height:3px;background:color-mix(in srgb,var(--accent) 16%,transparent);border-radius:14px 14px 0 0;overflow:hidden}
+.upbar>i{display:block;height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .18s linear}
+@media (prefers-reduced-motion:reduce){.line1.up,.upbar>i{transition:none}}
 /* animate only a card that was just inserted, never one that was patched */
 .in{animation:cardIn .22s var(--ease) both}
 @keyframes cardIn{from{opacity:0;transform:translateY(6px)}}
@@ -562,6 +571,12 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 /* AMOLED (html.amoled, profile toggle): pure black in dark mode, every platform. Comes after the dark blocks so it wins ties */
 @media (prefers-color-scheme:dark){:root.amoled:not([data-theme="light"]){--bg:#000;--surface:#0C0D10;--line:#1C1F26}}
 :root.amoled[data-theme="dark"]{--bg:#000;--surface:#0C0D10;--line:#1C1F26}
+/* 6.4.0 — how much of the card survives over the wallpaper. A dark card at 76% over a bright photo came out a
+   washed mid-grey with white text on it, so a dark theme keeps more of itself and lets less of the photo through. */
+:root{--wall-card:76%}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--wall-card:90%}}
+:root[data-theme="dark"]{--wall-card:90%}
+:root.amoled{--wall-card:92%}
 /* 6.3.1 — Android's dock was a solid slab the colour of the page, which is near-black in dark mode. 75% opaque
    with a blur lets the feed through underneath, and a small top margin lifts it off the content instead of
    butting against it. */
@@ -600,7 +615,18 @@ html.wall #app[data-page=chat]{
     linear-gradient(color-mix(in srgb,var(--bg) calc((1 - var(--wall-a,1)) * 100%),transparent),
                     color-mix(in srgb,var(--bg) calc((1 - var(--wall-a,1)) * 100%),transparent)),
     var(--wall) center/cover no-repeat}
-html.wall .top,html.wall .dock,html.wall .nav,html.wall #saved{background:color-mix(in srgb,var(--bg) 70%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+/* 6.4.0 — the photo is behind the whole chat now, not only in the gaps between cards. Every card in the feed
+   is a sheet of the page colour at 76% over it with the photo blurred behind, so the wallpaper reads through a
+   card the way it reads through the glass one: same picture, same place, no Liquid Glass turned on.
+   :not(.lg) because glass.css owns its own surfaces and the two would fight over the same background.
+   The bars, the header, the dock and the buttons are the exception and stay exactly as they are without a
+   wallpaper — they are chrome, and chrome over a photo is what made the header look like a stripe. */
+html.wall .top,html.wall .dock,html.wall .nav{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none}
+html.wall #saved{background:color-mix(in srgb,var(--bg) 70%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+html.wall:not(.lg) #app[data-page=chat] .card{
+  background:color-mix(in srgb,var(--surface) var(--wall-card),transparent);
+  -webkit-backdrop-filter:blur(16px) saturate(1.2);backdrop-filter:blur(16px) saturate(1.2)}
+html.wall:not(.lg) #app[data-page=chat] .line1.me .card{background:color-mix(in srgb,var(--mine) var(--wall-card),transparent)}
 /* 6.2.4 — Appearance: the wallpaper picker as a carousel per category, the way a phone's theme store does it.
    The tiles are phone-shaped because that is the thing the wallpaper goes on, and a selected one carries the
    ring and the tick the screenshot has. */

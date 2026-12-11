@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.3.5-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-169%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.4.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-177%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -40,25 +40,30 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
 
-## What's new in 6.3.5
+## What's new in 6.4.0
 
-**One rhythm, and no wall of buttons.** Five sheets were stacking two full-width actions, and a footer stacked
-three controls with 8px between them. Now:
+**The photo is behind the whole chat, and your print is in the chat before the upload is.**
 
-- a **pair of actions is one row**: the primary takes the room, the way out keeps its own width (`.two` +
-  `.narrow`). The xerox sheet, all three checkout steps, the card menu, the delete confirmation and the Pro joke
-  each went from two slabs to one row.
-- **14 above a footer, 10 between what is inside it**, and every action inside a sheet or a bar is **48 high** —
-  a bar, the card menu and the checkout sheet stop looking like three different products.
-- inside a sheet the children had no rhythm at all, which is why the amount field sat on the Pay button:
-  `.sheetin > .amtrow` and `.sheetin > .two` are 14 apart now.
-- `.prow` was defined **twice**, and the second one quietly changed the first one's gap. Merged. A test now
-  fails if any of `.prow`, `.two`, `.bar`, `.mact`, `.amtrow` is defined more than once — a primitive that
-  appears twice is a clash waiting to happen.
-- `.pwho .av` was 54 and `.avbtn .av` 56 for the same circle; the profile page lost its 6px top padding; `.lbl`
-  held its control 4px away instead of 6. Small, but they are the things that read as "not quite designed".
+- **Wallpaper through the cards, not around them.** A wallpaper used to show only in the gaps between cards, so
+  a photo behind the class chat read as a photo behind a stack of opaque boxes. Every card is a sheet of the page
+  colour at 76% over the photo with the photo blurred behind it now: same picture, same place, Liquid Glass off.
+  The header, the dock, the tab bar and the buttons are the exception and stay exactly as they are without a
+  wallpaper — they are chrome, and chrome over a photo is what made the header read as a stripe. Glass mode is
+  untouched (`:not(.lg)`): `glass.css` owns its own surfaces and the two would fight over the same background.
+- **The print is in the chat on the tap.** "Send to group" used to leave the sheet open on "Uploading…" and the
+  card turned up only after the reply, so the one thing you wanted to see was the last thing to arrive. The block
+  lands in the feed the moment you tap: the whole block at **50% opacity**, a 3px bar across its top edge filled
+  by the upload's own bytes — an `XMLHttpRequest`, because `fetch` cannot report them — and the file name over a
+  live "Uploading 42% · 4 pages · 2 copies". The moment the server has the row, which is the moment the class can
+  see it, the block goes to full opacity and the bar is gone in one frame, and the real card takes its place
+  without the feed jumping: the block already sits in the bucket its card will land in.
+- **A refusal does not cost you the upload.** The block goes, the sheet comes back with the file still in it, and
+  the server's own sentence arrives in a toast.
+- The block is held **outside `jobs`** on purpose: it is not a print yet, so take, pay, a run and the counts in
+  the header never see it, and a state push mid-upload cannot mistake it for one. `?demo` fills the same bar on a
+  clock, so the walkthrough shows the same thing without a server.
 
-**Version.** 6.3.5; asset queries and the cache key move to `pl-v141`.
+**Version.** 6.4.0; asset queries and the cache key move to `pl-v142`.
 
 ## Try it
 
