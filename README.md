@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.5.3-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-182%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.6.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-184%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -40,7 +40,7 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
 
-## What's new in 6.5.3
+## What's new in 6.6.0
 
 **Two numbers on the run, a bar that fills under your finger, a khatabook, and a photo that runs to the
 edge of the phone.**
@@ -78,8 +78,21 @@ edge of the phone.**
   and dropped it into the middle of the feed with the buttons on top of a card. The fade is a layer of the
   wallpaper background now, nothing re-positions a bar, and a test fails if any wallpaper rule ever positions
   `.dock` or `.nav` again.
+- **The ledger pays the person.** The to-pay detail has two buttons now: **Pay** opens the standard UPI intent for
+  the whole debt — the total of the rows above it, paid to the classmate who carried the prints — and **Done** is
+  the way out. The payee is the UPI id the server already sends on a printed print that person carried (`j.upi`),
+  so no new field, and no id you are not owed. Nothing is sent from PrintLoop: the phone's own UPI app opens, and
+  the record still settles from the card, where the server prices it.
+- **A debt cannot be filed away.** "Delete for me" is a filter on your own window, and the ledger reads that same
+  state — so hiding a printed print you still owe money on used to take it out of your own book *and* out of the
+  reminder that asks for it. The sheet no longer offers Delete on a print you owe on, and `POST /api/hide` refuses
+  it with a sentence (`409`) for any client that skips the sheet. Once it is settled the same call is allowed.
+- **The price is the server's, and now a test says so.** `pp` is frozen at post time and recomputed on an edit;
+  `cost`/`bill` on the client are a rendering of it; `POST /api/jobs/:id/paid` computes the share itself and
+  ignores any `amt` a client sends. A new test posts, carries, prints and pays with a tampered amount and asserts
+  the record holds the server's number — and that the same print cannot be hidden while it is owed.
 
-**Version.** 6.5.3; asset queries and the cache key move to `pl-v146`.
+**Version.** 6.6.0; asset queries and the cache key move to `pl-v147`.
 
 ## Try it
 

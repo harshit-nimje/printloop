@@ -5,7 +5,7 @@ import { createJob, editJob } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "6.5.3";
+const VER = "6.6.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -580,6 +580,18 @@ export default {
       if (p === "/api/hide" && req.method === "POST") {
         const b = await req.json().catch(() => ({}));
         const id = String(b.id || ""); if (!id) return J({ error: "Which print?" }, 400);
+        // 6.6.0 — a debt is not yours to file away. "Delete for me" is a filter on one window, and the ledger
+        // reads that same state: hiding a printed print you still owe money on would take it out of your own
+        // book and out of the reminder that asks for it. The price and who owes it are the server's to say, so
+        // the refusal is here as well as in the sheet — a client that skips the sheet gets the same answer.
+        if (b.on !== false) {
+          const j = await env.DB.prepare("SELECT * FROM jobs WHERE id=? AND gid=?").bind(id, gid).first();
+          if (j && j.status === "printed" && j.runner !== me.id) {
+            const [paid] = paysOf(j), payer = j.owner === me.id || !!wantsOf(j)[me.id];
+            if (payer && !paid[me.id] && share(j, me.id) > 0)
+              return J({ error: "You still owe on this one. Settle it at the card and it can leave your chat." }, 409);
+          }
+        }
         const cur = new Set((me.hide || "").split(",").filter(Boolean));
         if (b.on === false) cur.delete(id); else cur.add(id);
         const next = [...cur].slice(-400).join(",");   // a window, not a ledger: the oldest fall off
