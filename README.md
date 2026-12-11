@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.2.1-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-167%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.2.2-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-168%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -40,20 +40,23 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
 
-## What's new in 6.2.1
+## What's new in 6.2.2
 
-**6.2.0 is reverted.** The spherical-cap tab lens, the `.navshine` layer fix and the velocity stretch
-are out of `main` again — `pages/glass.js`, `glass.css`, `app.js`, `index.html` and
-`test/glass.test.mjs` are back to their 6.1.5 state, and the tab bar's optics are back on `.navpill`.
+**Every tool tested, three of them fixed.** All 24 tools were run in a browser on real files, including
+PDFs whose pages carry a `/Rotate` (what most phone scans are), and each output was opened and looked at.
 
-The version and the cache key still move **forward** (`6.2.1`, `pl-v132`) rather than back to
-`pl-v130`: a cache key that walks backwards hands phones the copy of `glass.js` they cached days ago,
-which is how a revert turns into a stale-asset bug. Nothing else changed.
+- **Split PDF and PDF → JPG never worked.** Both called `.file()` on the JSZip class instead of a new
+  zip, so they always failed with "zip.file is not a function". They now make a zip and fill it.
+- **Rotated pages got their marks in the wrong place.** Page numbers, Add text, the watermark and
+  Black out drew on the raw page, so on a turned page the number ran up the side and the black box
+  missed what you dragged it over. They now draw where the reader sees the page (`view()` in
+  `tools.js`). Fit on sheet also lost the turn and laid scans sideways; it now turns each page back.
+- **Smaller things.** "1 sheets" reads "1 sheet", a split's last single page is `-5.pdf` rather than
+  `-5_5.pdf`, and a typed ₹ becomes "Rs" instead of a "?" (the built-in PDF font has no ₹).
 
-The work itself is not lost — it is commit `5aad50b` on `main`, and `git revert` of this one brings it
-back.
+**Version.** 6.2.2; asset queries and the cache key move to `pl-v133`.
 
-**Version.** 6.2.1; asset queries and the cache key move to `pl-v132`.
+Older releases: [CHANGELOG.md](CHANGELOG.md).
 
 ## Try it
 

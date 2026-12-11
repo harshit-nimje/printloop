@@ -547,3 +547,15 @@ test("paper size is a chip on the page count, and A3 is priced by the server", (
   assert.match(worker, /\(CASE \$\{t\}\.size WHEN 'A3' THEN 2 ELSE 1 END\)/, "the Rs 200 cap SQL does not price A3");
   assert.match(worker, /const size = m\.size === "A3" \? "A3" : null/, "a posted print cannot carry a size");
 });
+
+test("tools: zips are made, and marks land on the page the reader sees", () => {
+  const t = readFileSync(new URL("../pages/tools.js", import.meta.url), "utf8");
+  // jszip() resolves to the JSZip class: calling .file() on it threw, so Split and PDF -> JPG never worked
+  assert.ok(!/=\s*await jszip\(\)/.test(t), "a zip is taken from jszip() without new");
+  // stamped text and boxes go through view(), or a page with /Rotate gets them on its side
+  for (const id of ["numbers", "mark", "edit"]) {
+    const run = t.slice(t.indexOf(`id: "${id}"`), t.indexOf("\n  { id:", t.indexOf(`id: "${id}"`) + 1));
+    assert.match(run, /view\(L, p\)/, `${id} draws on the raw page, not the turned one`);
+  }
+  assert.match(t.slice(t.indexOf("async function blackoutPdf")), /view\(L, p\)/, "Black out ignores /Rotate");
+});

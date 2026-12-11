@@ -2,6 +2,21 @@
 
 Every release before the latest. The latest is on the [README](README.md).
 
+## What's new in 6.2.1
+
+**6.2.0 is reverted.** The spherical-cap tab lens, the `.navshine` layer fix and the velocity stretch
+are out of `main` again — `pages/glass.js`, `glass.css`, `app.js`, `index.html` and
+`test/glass.test.mjs` are back to their 6.1.5 state, and the tab bar's optics are back on `.navpill`.
+
+The version and the cache key still move **forward** (`6.2.1`, `pl-v132`) rather than back to
+`pl-v130`: a cache key that walks backwards hands phones the copy of `glass.js` they cached days ago,
+which is how a revert turns into a stale-asset bug. Nothing else changed.
+
+The work itself is not lost — it is commit `5aad50b` on `main`, and `git revert` of this one brings it
+back.
+
+**Version.** 6.2.1; asset queries and the cache key move to `pl-v132`.
+
 ## What's new in 6.2.0
 
 **The tab lens is a lens.** It has always been a bevelled slab: a flat face with a curved lip, so it
