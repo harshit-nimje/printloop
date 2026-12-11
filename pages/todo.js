@@ -83,6 +83,12 @@ function sync(box, entries, make, fill) {
   have.forEach((c) => c.remove());
 }
 
+// sync() re-fills an element only when its signature changed, which is what stops a list rebuilding under a
+// finger. After load() has replaced every object in S.items, a row whose data is identical would keep the
+// handler it was drawn with — and that handler closes over the object load() just threw away. One pass clears
+// that, so every row on screen is wired to the row the list now reads.
+const resig = () => [els.taskList, els.remList, els.fileList].forEach((b) => { for (const c of b?.children || []) c._s = null });
+
 // ── backends: real API, or a local demo store when there is no API yet / ?demo ────────────────────────────────
 const LOCAL = !HOST.api() || /[?&]demo\b/.test(location.search);
 const mem = new Map(); // demo file bytes (session only)
@@ -240,14 +246,28 @@ const seed = (items) => { SRV.clear(); for (const it of items || []) SRV.set(it.
 const back = (was) => { try { return JSON.parse(was) } catch { return null } };
 // a tap moves the list, the request follows, a refusal puts the row back where it was and says why
 function put(it) {
+  // 6.7.1 — the row a finger tapped may have been DRAWN from the cached copy: show() paints localStorage first
+  // and then replaces every object in S.items with the server's. A handler that closed over the cached object
+  // was therefore mutating something nothing on screen reads any more, and the tap looked like it did nothing.
+  // Re-anchor on the live row by id before anything is written.
+  const live = byId(it.id);
+  if (live && live !== it) { Object.assign(live, { title: it.title, body: it.body, due: it.due, done: it.done, meta: it.meta }); it = live }
   it.updated = Date.now(); cache(); render();
-  const was = SRV.get(it.id);
-  q = q.then(() => BE.put(it)).then(() => SRV.set(it.id, JSON.stringify(it))).catch((e) => {
-    const old = was && back(was), i = S.items.findIndex((x) => x.id === it.id);
-    if (old) { if (i >= 0) S.items[i] = old; else S.items.unshift(old) }
-    else if (i >= 0) S.items.splice(i, 1);      // a row the server never took must not stay
-    cache(); render(); fail(e);
-  });
+  const stamp = it.updated, was = SRV.get(it.id);
+  const send = () => BE.put(it);
+  q = q.then(send)
+    // a dropped connection is not a refusal: one retry, then let the revert path below decide
+    .catch((e) => (e && e.status ? Promise.reject(e) : new Promise((r) => setTimeout(r, 1200)).then(send)))
+    .then(() => SRV.set(it.id, JSON.stringify(it)))
+    .catch((e) => {
+      // the finger may have changed the row again while this was out, and putting the old copy back would undo
+      // that change too: only the row that is still exactly what this request carried is rolled back
+      const cur = byId(it.id); if (cur && cur.updated !== stamp) return fail(e);
+      const old = was && back(was), i = S.items.findIndex((x) => x.id === it.id);
+      if (old) { if (i >= 0) S.items[i] = old; else S.items.unshift(old) }
+      else if (i >= 0) S.items.splice(i, 1);      // a row the server never took must not stay
+      cache(); render(); fail(e);
+    });
 }
 function drop(id) {
   const i = S.items.findIndex((x) => x.id === id), was = S.items[i];
@@ -777,7 +797,7 @@ function build(host) {
   els.panels = {};
   const panel = (k, ...c) => (els.panels[k] = h('section', { class: 'wrap td-panel', hidden: true }, ...c));
   els.taskList = h('div'); els.taskEmpty = empty('list', 'Nothing here yet', 'Type below. Try “read ch3 tomorrow 5pm #physics !”');
-  els.remList = h('div'); els.remEmpty = empty('bell', 'No reminders', 'Tap + to set one. Reminders ring on time, even with PrintLoop closed.');
+  els.remList = h('div'); els.remEmpty = empty('bell', 'No reminders', 'Tap + to set one. They ring on time \u2014 with notifications on, even with PrintLoop closed.');
   els.remBanner = h('div', { class: 'banner', hidden: true }, h('span', {}, 'Turn on notifications so a reminder reaches you even with PrintLoop closed.'), h('button', { class: 'pill acc', onclick: () => Notify.ask() }, 'Enable'));
   els.fileList = h('div'); els.quota = h('div', { class: 'quota' });
   els.fileCount = h('span', { class: 'sec-n' });
@@ -835,7 +855,7 @@ export async function show(tab, who = '') {
   }
   if (tab) S.tab = tab;
   render();
-  try { const d = await BE.load(); if (who !== UID) return; S.items = d.items; S.files = d.files; S.lim = d.lim || S.lim; S.group = d.group !== false; seed(S.items); cache(); }
+  try { const d = await BE.load(); if (who !== UID) return; S.items = d.items; S.files = d.files; S.lim = d.lim || S.lim; S.group = d.group !== false; seed(S.items); resig(); cache(); }
   catch (e) { if (!S.ready) toast(e.status === 401 ? 'Sign in to open your room' : 'Offline. Showing what\u2019s saved on this device'); }
   S.ready = true; render(); tick();
 }
