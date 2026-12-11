@@ -1304,13 +1304,24 @@ function appearanceV() {
   return [
     h("header", { class: "top" },
       h("button", { class: "ib", "data-act": "appback", "aria-label": "Back" }, BACK),
-      h("div", null, h("h1", null, "Appearance"), h("p", null, "Theme, glass and wallpaper"))),
+      h("div", null, h("h1", null, "Appearance"), h("p", null, "Theme, glass, motion and wallpaper"))),
     h("div", { class: "apbody" },
       h("div", { class: "pcard", id: "lgcard" }, h("h3", null, "Liquid Glass"),
         h("div", { class: "prow" }, h("span", null, "Glass over the page"),
           h("button", { class: "tgl", role: "switch", "aria-checked": String(glassOn()), "data-act": "glass", "aria-label": "Liquid Glass" })),
         h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
           "The tab bar, the dock and sheets float as glass over the page. Turn it off for the flat design.")),
+      // 6.7.0 — the two answers to "this phone is struggling", and the fact that they cannot both be on
+      h("div", { class: "pcard", id: "litecard" }, h("h3", null, "Lite mode"),
+        h("div", { class: "prow" }, h("span", null, "Drop the motion and the effects"),
+          h("button", { class: "tgl", role: "switch", "aria-checked": String(liteOn()), "data-act": "lite", "aria-label": "Lite mode" })),
+        h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
+          "The same app without the animation, the blur, the shadows and the physics: for a phone that cannot keep up. Turning it on turns Liquid Glass off, and the other way round.")),
+      h("div", { class: "pcard", id: "hrcard" }, h("h3", null, "High refresh rate"),
+        h("div", { class: "prow" }, h("span", null, "Smooth scrolling"),
+          h("button", { class: "tgl", role: "switch", "aria-checked": String(hrOn()), "data-act": "hr", "aria-label": "High refresh rate",
+            disabled: !!panelHz && panelHz < 90 })),
+        h("div", { class: "sub", id: "hrhz", style: "margin-top:8px;line-height:1.5" }, hrNote())),
       h("div", { class: "pcard" }, h("h3", null, "Theme"),
         h("div", { class: "opts" }, ...[["light", "Light"], ["dark", "Dark"]].map(([v, n]) =>
           h("button", { class: "opt" + ((dark ? "dark" : "light") === v ? " on" : ""), "data-act": "themev", "data-v": v }, n))),
@@ -1349,7 +1360,16 @@ function appearanceV() {
         `Your own photos stay on this phone \u00b7 ${own.length} of ${WMAX} used. Presets from Pexels.`)),
   ];
 }
-function renderAppearance() { const el = $("#pgappearance"); if (el) mountAll(el, appearanceV()); }
+function renderAppearance() {
+  const el = $("#pgappearance"); if (!el) return;
+  mountAll(el, appearanceV());
+  // the rate is measured once, on the page that shows it: an rAF sample is free, but it is not free on every
+  // boot for a setting most people never open
+  if (!panelHz) measureHz().then(hz => {
+    const n = $("#hrhz"); if (n) n.textContent = hrNote();
+    const b = $("#hrcard .tgl"); if (b && hz < 90) { b.disabled = true; b.setAttribute("aria-checked", "false") }
+  });
+}
 
 /* 6.3.2 — the opacity slider's own gestures. Pointer capture, so a drag that leaves the element still moves
    the thumb (the old native range selected text instead of sliding, because nothing in the app refused a
@@ -2378,6 +2398,8 @@ document.addEventListener("click", async e => {
   if (a === "propay") return proPay();
   if (a === "pronot") return close();
   if (a === "glass") return glassSet(t.getAttribute("aria-checked") !== "true");
+  if (a === "lite") return setLite(t.getAttribute("aria-checked") !== "true");
+  if (a === "hr") return setHr(t.getAttribute("aria-checked") !== "true");
   if (a === "tour") return tour(true, true);   // forced: this device has already seen it, and asked again
   if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); renderAppearance(); return }
   if (a === "seed") { document.documentElement.style.setProperty("--seed", t.dataset.v); try { localStorage.setItem("pl-seed", t.dataset.v) } catch (_) { } tint(); renderProfile(); renderAppearance(); return }
