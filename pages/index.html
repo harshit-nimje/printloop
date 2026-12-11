@@ -11,7 +11,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="PrintLoop">
 <script>try{var q=/[?&]lg=([01])/.exec(location.search);if(q)localStorage.setItem("pl-lg",q[1]);if(localStorage.getItem("pl-lg")==="1"){document.documentElement.classList.add("lg");var l=document.createElement("link");l.rel="stylesheet";l.href="glass.css?v=pl-v133";document.head.appendChild(l)}}catch(_){}</script>
-<script>try{var d=document.documentElement,t=localStorage.getItem("pl-t");if(t)d.dataset.theme=t;if(localStorage.getItem("pl-amoled"))d.classList.add("amoled");if(/Android/i.test(navigator.userAgent)){d.classList.add("md");var c=localStorage.getItem("pl-seed");if(c)d.style.setProperty("--seed",c)}}catch(_){}</script>
+<script>try{var d=document.documentElement,t=localStorage.getItem("pl-t");if(t)d.dataset.theme=t;if(localStorage.getItem("pl-amoled"))d.classList.add("amoled");var w=localStorage.getItem("pl-wall");if(w&&/^\w+$/.test(w)){var u=w==="own"?localStorage.getItem("pl-wall-own"):"wall/"+w+".jpg";if(u){d.classList.add("wall");d.style.setProperty("--wall",'url("'+u+'")')}}if(/Android/i.test(navigator.userAgent)){d.classList.add("md");var c=localStorage.getItem("pl-seed");if(c)d.style.setProperty("--seed",c)}}catch(_){}</script>
 <link rel="preload" href="fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <!-- the four modules app.js imports statically: preloaded here so the fetch is parallel, not a waterfall of one -->
 <link rel="modulepreload" href="core.js">
