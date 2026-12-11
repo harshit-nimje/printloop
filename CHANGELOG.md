@@ -2,6 +2,26 @@
 
 Every release before the latest. The latest is on the [README](README.md).
 
+## What's new in 6.3.5
+
+**One rhythm, and no wall of buttons.** Five sheets were stacking two full-width actions, and a footer stacked
+three controls with 8px between them. Now:
+
+- a **pair of actions is one row**: the primary takes the room, the way out keeps its own width (`.two` +
+  `.narrow`). The xerox sheet, all three checkout steps, the card menu, the delete confirmation and the Pro joke
+  each went from two slabs to one row.
+- **14 above a footer, 10 between what is inside it**, and every action inside a sheet or a bar is **48 high** —
+  a bar, the card menu and the checkout sheet stop looking like three different products.
+- inside a sheet the children had no rhythm at all, which is why the amount field sat on the Pay button:
+  `.sheetin > .amtrow` and `.sheetin > .two` are 14 apart now.
+- `.prow` was defined **twice**, and the second one quietly changed the first one's gap. Merged. A test now
+  fails if any of `.prow`, `.two`, `.bar`, `.mact`, `.amtrow` is defined more than once — a primitive that
+  appears twice is a clash waiting to happen.
+- `.pwho .av` was 54 and `.avbtn .av` 56 for the same circle; the profile page lost its 6px top padding; `.lbl`
+  held its control 4px away instead of 6. Small, but they are the things that read as "not quite designed".
+
+**Version.** 6.3.5; asset queries and the cache key move to `pl-v141`.
+
 ## What's new in 6.3.4
 
 **A deploy that lands before its migration no longer breaks the profile page.** 6.3.3 added five columns to

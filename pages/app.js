@@ -39,6 +39,31 @@ async function api(p, o = {}) {
   if (!r.ok) throw new Error(d.error || "Something went wrong"); return d;
 }
 const run = async (f, msg, silent) => { try { return await f() } catch (e) { if (!silent) toast(msg || e.message); return null } };
+/* The file goes up on an XHR, not fetch: only XHR says how many bytes have left the phone, and that number is
+   the bar in the chat. Same answers as api() — the server's own sentence, and a 401 that signs you out. */
+function upload(p, body, onp) {
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", API + p);
+    if (token) x.setRequestHeader("Authorization", "Bearer " + token);
+    x.upload.onprogress = e => { if (e.lengthComputable && e.total) onp(e.loaded / e.total) };
+    x.onload = () => {
+      let d = {}; try { d = JSON.parse(x.responseText) } catch (_) { }
+      if (x.status === 401 && token) { logout(); return rej(new Error("Signed out")) }
+      if (x.status < 200 || x.status >= 300) return rej(new Error(d.error || "Something went wrong"));
+      res(d);
+    };
+    x.onerror = () => rej(new Error("No connection"));
+    x.onabort = () => rej(new Error("Upload cancelled"));
+    x.send(body);
+  });
+}
+// the demo has no server to send to: the bar fills on a clock, so the walkthrough shows the same thing
+const sendFile = async (body, onp) => {
+  if (!window.__demo) return upload("/api/jobs", body, onp);
+  for (const p of [.18, .42, .66, .88]) { onp(p); await new Promise(r => setTimeout(r, 150)) }
+  return api("/api/jobs", { method: "POST", body });
+};
 
 /* ---------- share diagnostics ----------
    A share target is invisible when it is wrong: Chrome lists nothing and says nothing. ?diag reports what this
@@ -283,7 +308,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v141");
+    const m = await import("./onboarding.js?v=pl-v142");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -295,7 +320,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v141");
+    const m = await import("./coach.js?v=pl-v142");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -529,7 +554,7 @@ const lpStart = el => {
 feedEl.addEventListener("pointerdown", e => {
   if (e.pointerType === "mouse" && e.button !== 0) return;
   const card = e.target.closest(".line1");
-  if (!card || e.target.closest("button,a,input,label,summary")) return;
+  if (!card || card.classList.contains("up") || e.target.closest("button,a,input,label,summary")) return;
   lpX = e.clientX; lpY = e.clientY; lpStart(card);
 }, { passive: true });
 feedEl.addEventListener("pointermove", e => {
@@ -539,14 +564,14 @@ feedEl.addEventListener("pointermove", e => {
 ["pointerup", "pointercancel"].forEach(ev => feedEl.addEventListener(ev, lpCancel, { passive: true }));
 document.addEventListener("scroll", lpCancel, { passive: true, capture: true });
 feedEl.addEventListener("contextmenu", e => {
-  const card = e.target.closest(".line1"); if (!card) return;
+  const card = e.target.closest(".line1"); if (!card || card.classList.contains("up")) return;
   e.preventDefault(); menuSheet(card.dataset.id);                       // the desktop way to the same menu
 });
 
 // selecting: a tap on a card picks it instead of doing what the card does, so one finger cannot do both
 feedEl.addEventListener("click", e => {
   if (!selOn) return;
-  const card = e.target.closest(".line1"); if (!card) return;
+  const card = e.target.closest(".line1"); if (!card || card.classList.contains("up")) return;
   e.preventDefault(); e.stopPropagation();
   toggleSel(card.dataset.id);
 }, true);
@@ -712,8 +737,65 @@ function cardV(j) {
         tlV(j),
         h("div", { class: "row" }, ...actionV(j)))));
 }
+/* ---------- the block that is in the chat before the server has the file ----------
+   Sending used to leave the sheet open on "Uploading…" and the print turned up only after the reply, so the one
+   thing the person wanted to see — their print in the class feed — was the last thing to arrive. The block lands
+   on the tap: half opacity, a hairline across its top edge that fills with the upload's own bytes. When the
+   server has the row the block goes solid and loses the bar in the same frame, because from that moment the
+   class can see the print and there is nothing left to wait for. It sits in the feed where the card will be, so
+   nothing jumps when the reply lands. Held outside `jobs` on purpose: it is not a print yet, and nothing that
+   acts on a print — take, pay, a run, the counts in the header — may see it. */
+const ups = new Map();   // tmp id -> { id, pct, done, real, j }
+const upText = u => u.done ? "Posted \u00b7 the class can see it"
+  : u.pct >= 1 ? "Saving on the server\u2026"
+    : "Uploading " + Math.round(u.pct * 100) + "%";
+const upMeta = j => [j.pages === 1 ? "1 page" : j.pages + " pages", j.copies === 1 ? "1 copy" : j.copies + " copies",
+  j.colour ? "Colour" : "B&W", j.two ? "2-sided" : "1-sided"].join(" \u00b7 ");
+function upCardV(u) {
+  const j = u.j, pct = Math.round(u.pct * 100);
+  return h("div", { class: "line1 me up" + (u.done ? " updone" : ""), "data-id": u.id, "aria-busy": u.done ? null : "true" },
+    h("div", { class: "col" },
+      h("div", { class: "card" },
+        u.done ? null : h("div", { class: "upbar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": "100",
+          "aria-valuenow": String(pct), "aria-label": "Uploading " + j.file }, h("i", { style: "width:" + pct + "%" })),
+        h("div", { class: "file" },
+          fileIco(j.file),
+          h("div", { class: "grow" },
+            h("div", { class: "fn", title: j.file }, j.file),
+            h("div", { class: "sub", "data-uptxt": "" }, upText(u)))),
+        h("div", { class: "sub" }, upMeta(j)),
+        j.note ? h("div", { class: "note" }, j.note) : null)));
+}
+// a frame of the upload is one attribute on one node: a re-render per progress event would thrash the feed
+function upPaint(u) {
+  const el = feedEl.querySelector('[data-id="' + u.id + '"]'); if (!el) return;
+  const bar = el.querySelector(".upbar"), fill = bar && bar.querySelector("i"), txt = el.querySelector("[data-uptxt]");
+  const pct = Math.round(u.pct * 100);
+  if (fill) fill.style.width = pct + "%";
+  if (bar) bar.setAttribute("aria-valuenow", String(pct));
+  if (txt) txt.textContent = upText(u);
+}
+function upStart(d) {
+  const u = { id: "u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), pct: 0, done: false, real: "",
+    // the same deadline arithmetic the server does, so the block is in the bucket its card will land in
+    j: { file: d.file, pages: d.pages, copies: d.copies, colour: !!d.colour, two: !!d.two, note: d.note || "",
+      due: Date.now() + Math.min(72, Math.max(1, +d.due || 4)) * 36e5 } };
+  ups.set(u.id, u); syncFeed();
+  // the block is where the print went: bring it into view rather than scrolling the feed to the end
+  try { feedEl.querySelector('[data-id="' + u.id + '"]')?.scrollIntoView({ block: "nearest" }) } catch (_) { }
+  return u;
+}
+const upProgress = (u, p) => { u.pct = Math.max(0, Math.min(1, p)); upPaint(u) };
+function upDone(u, id) { u.pct = 1; u.done = true; u.real = id || ""; syncFeed() }
+function upFail(u) { ups.delete(u.id); syncFeed() }
+// the row has arrived from the server: the block was its stand-in and it is the row now
+function upSettle() {
+  if (!ups.size) return;
+  for (const [k, u] of ups) if (u.real && jobs.some(j => j.id === u.real)) ups.delete(k);
+}
 const clock = ts => new Date(ts).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
 function syncFeed() {
+  upSettle();   // a block whose row has arrived is that row, and must not be drawn twice
   const items = []; let last = "";
   // the server already withholds prints that are not ours to see; this is the same rule on the copy we
   // hold, so a saved state from before a print was taken cannot leave a settled print in the feed
@@ -729,9 +811,11 @@ function syncFeed() {
   const live = mine.filter(j => j.status !== "paid" && !staleNow(j));
   const done = mine.filter(j => j.status === "paid");
   const staleList = mine.filter(staleNow);
-  for (const j of live.slice().sort((a, b) => a.due - b.due)) {
-    const b = bucket(j); if (b !== last) { items.push({ k: "s:" + b, v: h("div", { class: "sep" }, b) }); last = b }
-    items.push({ k: "j:" + j.id, v: cardV(j) });
+  // the prints that are still going up take their place in the same order as the cards they will become
+  const rows = live.map(j => ({ due: j.due, j })).concat([...ups.values()].map(u => ({ due: u.j.due, u })));
+  for (const r of rows.sort((a, b) => a.due - b.due)) {
+    const b = bucket(r.j || r.u.j); if (b !== last) { items.push({ k: "s:" + b, v: h("div", { class: "sep" }, b) }); last = b }
+    items.push(r.j ? { k: "j:" + r.j.id, v: cardV(r.j) } : { k: "u:" + r.u.id, v: upCardV(r.u) });
   }
   // finished jobs fold away, newest first: they still matter, but not enough to push a live print down the screen
   if (done.length) items.push({ k: "s:done", v: h("details", { class: "cmp" },
@@ -990,8 +1074,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v141";
-const GLASS_V = "?v=pl-v141";
+const GLASS_CSS = "glass.css?v=pl-v142";
+const GLASS_V = "?v=pl-v142";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1631,7 +1715,7 @@ async function setPage(p) {
   if (p === "appearance") renderAppearance();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v141"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v142"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -2258,24 +2342,39 @@ document.addEventListener("click", async e => {
   if (a === "set") { draft.note = $("#nt").value; const v = t.dataset.v; draft[t.dataset.k] = t.dataset.k === "due" ? +v : v === "true"; return addSheet() }
   if (/^d[cp][+-]$/.test(a)) { draft.note = $("#nt").value; const k = a[1] === "c" ? "copies" : "pages"; draft[k] = clamp(draft[k] + (a[2] === "+" ? 1 : -1), 1, k === "copies" ? L.maxCopies : L.maxPages); return addSheet() }
   if (a === "send") {
-    const ed = draft.editId;
-    draft.note = $("#nt").value.trim(); draft.busy = true; addSheet();
+    const ed = draft.editId, mine = draft;
+    mine.note = $("#nt").value.trim();
     const fd = new FormData();
     // a run and a batch are not part of an edit: the print already sits where it sits
-    fd.append("meta", JSON.stringify({ file: draft.file, pages: draft.pages, dueH: draft.due, colour: draft.colour, two: draft.two, size: draft.size || "", copies: draft.copies, note: draft.note, ...(ed ? {} : { run: draft.vis === "self" ? "" : (draft.run || ""), batch: draft.vis === "self" ? "" : (draft.batch ?? ""), vis: draft.vis || "" }) }));
-    if (draft.fileObj) fd.append("file", draft.fileObj);
+    fd.append("meta", JSON.stringify({ file: mine.file, pages: mine.pages, dueH: mine.due, colour: mine.colour, two: mine.two, size: mine.size || "", copies: mine.copies, note: mine.note, ...(ed ? {} : { run: mine.vis === "self" ? "" : (mine.run || ""), batch: mine.vis === "self" ? "" : (mine.batch ?? ""), vis: mine.vis || "" }) }));
+    if (mine.fileObj) fd.append("file", mine.fileObj);
     // an edit moves the card first and puts it back if the server refuses, like every other tap in the app
-    const d = ed
-      ? await opt(() => {
+    if (ed) {
+      mine.busy = true; addSheet();
+      const d = await opt(() => {
         const j = jobs.find(x => x.id === ed);
-        if (j) { j.file = draft.file; j.pages = draft.pages; j.copies = draft.copies; j.colour = draft.colour; j.two = draft.two; j.note = draft.note; j.edited = Date.now() }
-      }, () => api("/api/jobs/" + ed, { method: "PATCH", body: fd }), "Couldn\u2019t save the edit")
-      : await run(() => api("/api/jobs", { method: "POST", body: fd }));
-    if (!d) { draft.busy = false; return addSheet() }
-    if (ed) pvCache.delete(ed);      // the bytes under this id just changed: the cached blob is the old file
-    close(); await refresh(); toast(ed ? "Print updated" : "Posted to group");
-    // the first thing they will want to hear about is this print being accepted: ask now, from a tap they made
-    if (!ed && pushNow() === "ask") askPush();
+        if (j) { j.file = mine.file; j.pages = mine.pages; j.copies = mine.copies; j.colour = mine.colour; j.two = mine.two; j.note = mine.note; j.edited = Date.now() }
+      }, () => api("/api/jobs/" + ed, { method: "PATCH", body: fd }), "Couldn\u2019t save the edit");
+      if (!d) { mine.busy = false; return addSheet() }
+      pvCache.delete(ed);      // the bytes under this id just changed: the cached blob is the old file
+      close(); await refresh(); toast("Print updated");
+      return;
+    }
+    // a new print: the sheet goes and the block lands in the chat on the tap, not on the reply
+    const u = upStart(mine);
+    draft = null; close();
+    try {
+      const d = await sendFile(fd, p => upProgress(u, p));
+      upDone(u, d.id);
+      await refresh();          // syncFeed settles the block into the card the state carries
+      // the first thing they will want to hear about is this print being accepted: ask now, from a tap they made
+      if (pushNow() === "ask") askPush();
+    } catch (e) {
+      upFail(u);
+      // the file is still in the sheet: a refusal must not cost the person the upload they just made
+      if (draft === null) { draft = mine; mine.busy = false; addSheet() }
+      toast(e.message || "Couldn\u2019t post that print");
+    }
     return;
   }
   if (a === "take") {
