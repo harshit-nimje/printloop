@@ -594,12 +594,24 @@ test("wallpaper: every preset ships, paints before the app, and stays on the pho
   assert.ok(ids.length >= 4, "fewer than four presets");
   for (const id of ids) for (const f of [id + ".jpg", id + "-t.jpg"])
     assert.ok(existsSync(new URL("../pages/wall/" + f, import.meta.url)), `pages/wall/${f} is missing`);
+  // every preset the carousel shows has to exist: an id in a section that is not in WALLS is a blank tile
+  const shown = [...app.match(/const WSECT = \[(.*)\];/)[1].matchAll(/"(\w+)"/g)].map(m => m[1])
+    .filter(w => !/^(Featured|Nature|Night)$/.test(w));
+  assert.ok(shown.length >= 6, "the carousel lost its sections");
+  assert.deepEqual(shown.filter(id => !ids.includes(id)), [], "the carousel shows a preset that does not ship");
   // set in the head script, like the theme, so a reload never flashes the plain page first
   assert.match(html, /localStorage\.getItem\("pl-wall"\)/, "the wallpaper is not applied before first paint");
   assert.match(html, /\/\^\\w\+\$\/\.test\(w\)/, "the stored preset name reaches CSS unchecked");
-  // the person's own photo is a data: URL kept in localStorage: never uploaded, and allowed by the CSP
-  assert.match(app, /localStorage\.setItem\("pl-wall-own"/);
-  assert.ok(!/pl-wall-own[^\n]*api\(/.test(app), "the own wallpaper is sent to the server");
+  assert.match(html, /indexOf\("u:"\)===0/, "a saved photo is not found by its id on first paint");
+  // the person's own photos are data: URLs kept in localStorage: never uploaded, and allowed by the CSP
+  assert.match(app, /const WOWN = "pl-wall-own"/);
+  assert.match(app, /localStorage\.setItem\(WOWN, JSON\.stringify\(list\)\)/);
+  assert.ok(!/WOWN[^\n]*api\(/.test(app), "an own wallpaper is sent to the server");
+  // 6.2.4 — a list of them now, so one can go without the others, and a deleted one cannot leave a gap on the wall
+  assert.match(app, /function delOwnWall\(id\)/, "there is no way to delete a photo");
+  assert.match(app, /list\.filter\(x => x\.id !== id\)/, "deleting does not filter the one photo out");
+  assert.match(app, /if \(ls\("pl-wall"\) === "u:" \+ id\) setWall\(""\)/, "deleting the active photo leaves it on the wall");
+  assert.match(app, /list\.length >= WMAX/, "the photo list has no cap");
   assert.match(hd, /img-src[^;]*data:/, "the CSP blocks the data: URL of an own wallpaper");
   assert.match(css, /html\.wall #app\[data-page=chat\]\{[^}]*var\(--wall\)/);
 });
