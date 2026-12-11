@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.3.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.3.1-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-169%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -40,34 +40,28 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
 
-## What's new in 6.3.0
+## What's new in 6.3.1
 
-**Thirty-one wallpapers instead of six.** Twenty-five new ones, all Pexels, free licence, each id kept in
-`WALLS` so it can be traced back to its page. Five categories in the carousel — **Featured**, **Nature**,
-**Night**, **Water**, **Abstract** — plus **Yours**. 900×1600 at JPEG 72 (~126 kB each) with a 216×384
-thumbnail, so the picker is a couple of hundred kilobytes of thumbnails, not megabytes.
+**Light mode stopped washing the wallpaper out.** The chat page laid a fixed 55% of `--bg` over the photo, and
+in light mode `--bg` is near-white — so every wallpaper arrived faded. That veil is gone. What replaces it is
+an **opacity slider** in Appearance: 100% is the photo on its own, and it goes down to 25% for a calmer page
+behind the chat. The value is `pl-wall-a`, applied as `--wall-a` before first paint like the theme, so a
+reload never flashes the un-veiled photo.
 
-**The picker shows what it is changing.** A strip of the class chat sits on the wallpaper that is on right
-now, with two bubbles and the name under it, so a tap has an answer on the same screen instead of only
-after going back to the feed. A chip per category jumps to that section — thirty-one tiles is a long
-scroll without them.
+The veil is `color-mix(in srgb, var(--bg) calc((1 - var(--wall-a)) * 100%), transparent)`, so it still uses
+the page colour rather than a hardcoded white: in dark mode it darkens instead of washing out.
 
-**Tiles are photographs, not backgrounds.** Each tile is an `<img loading="lazy">` with the app's own chat
-bubbles drawn over it, so the wall of thumbnails looks like what it produces and a phone only decodes the
-rows it can see.
+**Colour moved to Appearance.** The Android seed picker was the last look-setting stranded on Profile; the
+whole Material palette is derived from it, so it belongs on the page about the look.
 
-**Three things found by measuring the page rather than looking at it:**
+**The preview strip and the category chips are gone.** Five short rows did not need a jump bar, and the tiles
+already show the photo. The wallpaper header now carries the one control the tiles cannot express.
 
-- `.apbody` is a column flex container, and a column flex container **shrinks its items** when the content
-  is taller than the scroller: the preview strip and the chip row had both collapsed to nothing
-  (`getBoundingClientRect().height` of 0 and 2). `flex:none` on the children.
-- `scroll-snap-align:start` with `padding:16px` aligned the first tile to the *padding* box, so every
-  carousel row sat 16 px to the left of the page's own margin and the selected ring was clipped at the
-  edge. `scroll-padding-inline:16px` puts the snap point where the eye expects it.
-- The delete × on a photo was a 24 px target. The dot stays 24 px; `::after{inset:-10px}` makes the target
-  44.
+**Android's dock is 75% opaque.** It was a solid slab of `--bg`, which is near-black in dark mode. It is now
+`color-mix(in srgb, var(--bg) 75%, transparent)` with a 14px backdrop blur, and it sits 8px off the content
+instead of butting against it.
 
-**Version.** 6.3.0; asset queries and the cache key move to `pl-v136`.
+**Version.** 6.3.1; asset queries and the cache key move to `pl-v137`.
 
 ## Try it
 

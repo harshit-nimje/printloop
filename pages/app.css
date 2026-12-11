@@ -539,7 +539,11 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 /* AMOLED (html.amoled, profile toggle): pure black in dark mode, every platform. Comes after the dark blocks so it wins ties */
 @media (prefers-color-scheme:dark){:root.amoled:not([data-theme="light"]){--bg:#000;--surface:#0C0D10;--line:#1C1F26}}
 :root.amoled[data-theme="dark"]{--bg:#000;--surface:#0C0D10;--line:#1C1F26}
-/* colour picker on the profile page; only Android has the Material theme */
+/* 6.3.1 — Android's dock was a solid slab the colour of the page, which is near-black in dark mode. 75% opaque
+   with a blur lets the feed through underneath, and a small top margin lifts it off the content instead of
+   butting against it. */
+html.md .dock{background:color-mix(in srgb,var(--bg) 75%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);margin-top:8px}
+/* colour picker in Appearance; only Android has the Material theme */
 .pcard.mdonly{display:none}.md .pcard.mdonly{display:block}
 .swatches{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px}
 .sw{width:40px;height:40px;border-radius:99px;background:var(--c);box-shadow:inset 0 0 0 2px color-mix(in srgb,#fff 25%,transparent)}
@@ -562,7 +566,14 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 
 /* Wallpaper (Profile): a photo behind the class chat, under a veil of the page colour so text on it stays
    readable. The bars go see-through over it; glass.css, loaded after this, keeps its own look for them. */
-html.wall #app[data-page=chat]{background:linear-gradient(color-mix(in srgb,var(--bg) 55%,transparent),color-mix(in srgb,var(--bg) 55%,transparent)),var(--wall) center/cover no-repeat}
+/* 6.3.1 — the veil is the wallpaper's opacity, not a fixed 55% of the page colour. At 100% there is no veil at
+   all, which is what light mode needed: a near-white layer over a photo is why every wallpaper looked washed.
+   The slider in Appearance takes it down to 25%. */
+html.wall #app[data-page=chat]{
+  background:
+    linear-gradient(color-mix(in srgb,var(--bg) calc((1 - var(--wall-a,1)) * 100%),transparent),
+                    color-mix(in srgb,var(--bg) calc((1 - var(--wall-a,1)) * 100%),transparent)),
+    var(--wall) center/cover no-repeat}
 html.wall .top,html.wall .dock,html.wall .nav,html.wall #saved{background:color-mix(in srgb,var(--bg) 70%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
 /* 6.2.4 — Appearance: the wallpaper picker as a carousel per category, the way a phone's theme store does it.
    The tiles are phone-shaped because that is the thing the wallpaper goes on, and a selected one carries the
@@ -591,21 +602,13 @@ html.wall .top,html.wall .dock,html.wall .nav,html.wall #saved{background:color-
 .wcard::after{right:10px;top:56px;width:52px;height:24px;background:color-mix(in srgb,var(--accent) 76%,transparent);border-radius:9px 9px 3px 9px}
 .wcard.wnone::before,.wcard.wnone::after,.wcard.wadd::before,.wcard.wadd::after{display:none}
 .wcard .wcheck{z-index:2}
-/* the live strip: the class chat on whatever is on the wall right now, so a tap answers on this screen */
-.wprev{position:relative;height:118px;border-radius:16px;background:var(--chip);overflow:hidden;box-shadow:inset 0 0 0 1px var(--line)}
-.wprev.on{background:center/cover no-repeat;box-shadow:inset 0 0 0 1px rgba(255,255,255,.22)}
-.wpv-top{position:absolute;inset:0 0 auto 0;height:26px;background:color-mix(in srgb,var(--bg) 72%,transparent);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
-.wpv-b{position:absolute;height:22px;border-radius:10px 10px 10px 3px}
-.wpv-b.in{left:14px;top:40px;width:96px;background:rgba(255,255,255,.86)}   /* light, so it reads on any photo */
-.wpv-b.out{right:14px;top:74px;width:112px;background:color-mix(in srgb,var(--accent) 78%,transparent);border-radius:10px 10px 3px 10px}
-.wprev:not(.on) .wpv-b{display:none}
-.wpv-lbl{position:absolute;left:12px;bottom:8px;font-size:11px;font-weight:600;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.55);opacity:.92}
-.wprev:not(.on) .wpv-lbl{color:var(--muted);text-shadow:none}
-/* one chip per category: thirty-one tiles is a long scroll without them */
-.wchips{display:flex;gap:8px;overflow-x:auto;margin:0 -16px;padding:0 16px 2px;scrollbar-width:none}
-.wchips::-webkit-scrollbar{display:none}
-.wchip{flex:none;height:32px;padding:0 13px;border-radius:99px;background:var(--chip);border:1px solid transparent;font:inherit;font-size:13px;font-weight:600;color:var(--muted);cursor:pointer;transition:color .15s,border-color .15s}
-.wchip:hover{color:var(--ink);border-color:var(--line)}
+.walpha .prow{margin-bottom:2px}
+.rng{width:100%;height:36px;margin:4px 0 0;padding:0;background:none;-webkit-appearance:none;appearance:none;accent-color:var(--accent);cursor:pointer}
+.rng::-webkit-slider-runnable-track{height:6px;border-radius:99px;background:var(--chip)}
+.rng::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-8px;border-radius:50%;background:var(--accent);border:0;box-shadow:0 1px 4px rgba(20,23,28,.3)}
+.rng::-moz-range-track{height:6px;border-radius:99px;background:var(--chip)}
+.rng::-moz-range-thumb{width:22px;height:22px;border:0;border-radius:50%;background:var(--accent)}
+.rng:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 .wcell{position:relative;flex:none;display:flex}   /* flex, or the button's descender adds 5px to the cell */
 /* the visual dot is 24px; the target is 44, because a delete button on a photo is a thumb target */
 .wdel::after{content:"";position:absolute;inset:-10px}
