@@ -780,3 +780,52 @@ test("a stale shell cannot leave the ledger blank", () => {
   assert.match(app, /const renderLedger = \(\) => mountAll\(ledgerHost\(\), ledgerV\(\)\);/, "renderLedger still bails when the host is missing");
   assert.match(app, /to === "ledger" \? ledgerHost\(\)/, "the page slide still looks for a host that may not exist");
 });
+
+test("a debt cannot be hidden, and the price is never the client's", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", prof);
+  const { id } = await postJob(api, a, { pages: 4 });
+  const b = await signup(api, "b@student.sfit.ac.in", { ...prof, name: "Riya", upi: "riya@okbank" });
+  // Riya carries it and prints it, so Aarav owes her
+  await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} });
+  await req(api, api.ctx, `/api/jobs/${id}/printed`, { method: "POST", token: b, body: {} });
+  // one copy, no +1s: the owner's share is the frozen price of one copy (pp), and that is the whole bill
+  const share = api.db.prepare("SELECT pp FROM jobs WHERE id=?").get(id).pp;
+
+  // 6.6.0 — "delete for me" is a window, not a ledger: the one who owes cannot file the print away
+  const hidden = await json(await req(api, api.ctx, "/api/hide", { method: "POST", token: a, body: { id } }));
+  assert.equal(hidden.status, 409, "a print you still owe on left your window");
+  assert.match(hidden.error, /still owe/, "the refusal does not say why");
+  // the runner who carried it is not a payer, so she can file it away like any other finished print
+  const byRunner = await json(await req(api, api.ctx, "/api/hide", { method: "POST", token: b, body: { id } }));
+  assert.equal(byRunner.status, 200, "the runner cannot hide a print she carried");
+
+  // and the amount is the server's: a client that sends its own is ignored
+  const paid = await json(await req(api, api.ctx, `/api/jobs/${id}/paid`, { method: "POST", token: a, body: { mode: "upi", amt: 1, a: 1 } }));
+  assert.equal(paid.status, 200, "the payment did not land");
+  const row = api.db.prepare("SELECT pays FROM jobs WHERE id=?").get(id);
+  assert.equal(JSON.parse(row.pays)["a-id"].a, share, "a client-supplied amount reached the record");
+
+  // settled: now the same hide is allowed
+  const after = await json(await req(api, api.ctx, "/api/hide", { method: "POST", token: a, body: { id } }));
+  assert.equal(after.status, 200, "a settled print cannot be filed away");
+});
+
+test("the ledger pays the person, for the amount the server priced", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js");
+  const i = app.indexOf("function ledPerson("), fn = app.slice(i, i + 3000);
+  assert.ok(i > 0, "ledPerson is gone");
+  // two buttons on the to-pay side: the way out, and the way to actually pay it
+  assert.match(fn, /h\("div", \{ class: "two", style: "margin-top:14px" \}/, "the pay row is not a pair");
+  assert.match(fn, /"data-act": "close" \}, "Done"\)/, "the way out is gone");
+  // the link is the standard UPI intent, the payee is the one the server already sends on a printed print (j.upi),
+  // and the amount is the total of the rows above it
+  assert.match(fn, /const upi = on \? "" : \(e\.jobs\.map\(x => x\.j\.upi\)\.find\(Boolean\) \|\| ""\)/, "the pay link does not use the server's upi id");
+  assert.match(fn, /upiUrl\(\{ upi, who, b: \{ total: e\.total \}, amtx: String\(e\.total\)/, "the pay link does not carry the debt");
+  assert.match(fn, /UPI_INTENT\)/, "the pay link is not a UPI intent");
+  // no upi id means no link: an intent with an empty payee opens an app on a broken screen
+  assert.match(fn, /"No UPI ID to pay"/, "an empty payee is still offered");
+  // the collect side keeps one button
+  assert.match(fn, /on\s*\n\s*\? h\("button", \{ class: "big", style: "margin-top:14px", "data-act": "close" \}, "Done"\)/, "the collect side grew a pay button");
+});

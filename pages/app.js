@@ -308,7 +308,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v146");
+    const m = await import("./onboarding.js?v=pl-v147");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -320,7 +320,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v146");
+    const m = await import("./coach.js?v=pl-v147");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -681,11 +681,15 @@ function hideAsk(id) {
     h("div", { class: "sub" }, j.file),
     h("div", { class: "sub", style: "margin-top:10px;line-height:1.5" },
       "It leaves your chat window only. Everyone else keeps it, and the print is not cancelled."),
-    owed > 0 ? h("div", { class: "warn", style: "margin-top:10px" }, `You still owe Rs ${owed} on this \u2014 deleting it here does not pay it.`) : null,
+    // 6.6.0 — a debt is not yours to file away: the ledger reads the same state, so hiding a print you owe on
+    // would take it out of your own book and out of the reminder. The server refuses it too (POST /api/hide).
+    owed > 0 ? h("div", { class: "warn", style: "margin-top:10px" }, `You still owe Rs ${owed} on this. Settle it at the card and it can leave your chat \u2014 until then it stays, so the ledger stays true.`) : null,
     mine ? h("div", { class: "warn", style: "margin-top:10px" }, "This one is yours: it stays in the class chat, and you will not be able to cancel or edit it from here.") : null,
-    h("div", { class: "two", style: "margin-top:16px" },
-      h("button", { class: "big danger", "data-act": "hidego", "data-id": id }, "Delete"),
-      h("button", { class: "big ghost narrow", "data-act": "close" }, "Keep it")),
+    owed > 0
+      ? h("button", { class: "big", style: "margin-top:16px", "data-act": "close" }, "Keep it")
+      : h("div", { class: "two", style: "margin-top:16px" },
+        h("button", { class: "big danger", "data-act": "hidego", "data-id": id }, "Delete"),
+        h("button", { class: "big ghost narrow", "data-act": "close" }, "Keep it")),
   ]);
 }
 
@@ -1075,8 +1079,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v146";
-const GLASS_V = "?v=pl-v146";
+const GLASS_CSS = "glass.css?v=pl-v147";
+const GLASS_V = "?v=pl-v147";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1392,6 +1396,11 @@ function ledPerson(u, on) {
   const e = ledger()[on ? "coll" : "pay"].get(u); if (!e) return;
   const who = nm(u), money = n => "Rs " + n, side = on ? u : me.id;
   const how = j => (bill(j, side).ls || []).map(l => l.d ? `${l.t} \u00b7 ${l.d}` : l.t).join(" \u00b7 ");
+  /* 6.6.0 — pay the person, not the print: one link for the whole debt, for the amount on the rows above. The
+     UPI id is the one the server already sends on a printed print this person carried (j.upi) — the ledger adds
+     no field and never sees an id it is not owed. Nothing is sent from here: the intent opens the phone's own
+     UPI app, and the record still settles from the card, where the server prices it. */
+  const upi = on ? "" : (e.jobs.map(x => x.j.upi).find(Boolean) || "");
   open([
     h("h2", null, who),
     h("div", { class: "sub" }, on ? `${who} owes you ${money(e.total)}` : `You owe ${who} ${money(e.total)}`),
@@ -1402,8 +1411,16 @@ function ledPerson(u, on) {
       h("div", { class: "bl tot" }, h("span", null, "Total"), h("b", null, money(e.total)))),
     h("div", { class: "sub", style: "margin-top:12px;line-height:1.5" }, on
       ? `That is what the xerox charged, split by who printed what. ${who} pays you on UPI, in their own app.`
-      : `Pay ${who} on UPI in your own app. The lines above are what the machine charged for your share.`),
-    h("button", { class: "big", style: "margin-top:14px", "data-act": "close" }, "Done"),
+      : `The lines above are what the machine charged for your share. Paying opens your UPI app with the amount filled in \u2014 nothing is sent from PrintLoop.`),
+    // to collect: one way out. to pay: the way out and the way to actually pay it, in the row the sheet uses
+    on
+      ? h("button", { class: "big", style: "margin-top:14px", "data-act": "close" }, "Done")
+      : h("div", { class: "two", style: "margin-top:14px" },
+        upi
+          ? h("a", { class: "big", rel: "noopener", href: upiUrl({ upi, who, b: { total: e.total }, amtx: String(e.total), tn: `PrintLoop \u00b7 ${e.jobs.length} print${e.jobs.length === 1 ? "" : "s"}` }, UPI_INTENT) }, `Pay ${money(e.total)} with UPI`)
+          // no UPI id on any of the prints: say so instead of opening an intent with an empty payee
+          : h("button", { class: "big", disabled: true, title: `${who} has not added a UPI ID` }, "No UPI ID to pay"),
+        h("button", { class: "big ghost narrow", "data-act": "close" }, "Done")),
   ]);
 }
 
@@ -1817,7 +1834,7 @@ async function setPage(p) {
   if (p === "ledger") renderLedger();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v146"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v147"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
