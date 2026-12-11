@@ -2,6 +2,29 @@
 
 Every release before the latest. The latest is on the [README](README.md).
 
+## What's new in 6.3.1
+
+**Light mode stopped washing the wallpaper out.** The chat page laid a fixed 55% of `--bg` over the photo, and
+in light mode `--bg` is near-white — so every wallpaper arrived faded. That veil is gone. What replaces it is
+an **opacity slider** in Appearance: 100% is the photo on its own, and it goes down to 25% for a calmer page
+behind the chat. The value is `pl-wall-a`, applied as `--wall-a` before first paint like the theme, so a
+reload never flashes the un-veiled photo.
+
+The veil is `color-mix(in srgb, var(--bg) calc((1 - var(--wall-a)) * 100%), transparent)`, so it still uses
+the page colour rather than a hardcoded white: in dark mode it darkens instead of washing out.
+
+**Colour moved to Appearance.** The Android seed picker was the last look-setting stranded on Profile; the
+whole Material palette is derived from it, so it belongs on the page about the look.
+
+**The preview strip and the category chips are gone.** Five short rows did not need a jump bar, and the tiles
+already show the photo. The wallpaper header now carries the one control the tiles cannot express.
+
+**Android's dock is 75% opaque.** It was a solid slab of `--bg`, which is near-black in dark mode. It is now
+`color-mix(in srgb, var(--bg) 75%, transparent)` with a 14px backdrop blur, and it sits 8px off the content
+instead of butting against it.
+
+**Version.** 6.3.1; asset queries and the cache key move to `pl-v137`.
+
 ## What's new in 6.3.0
 
 **Thirty-one wallpapers instead of six.** Twenty-five new ones, all Pexels, free licence, each id kept in

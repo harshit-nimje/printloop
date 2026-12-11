@@ -276,7 +276,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v137");
+    const m = await import("./onboarding.js?v=pl-v138");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -288,7 +288,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v137");
+    const m = await import("./coach.js?v=pl-v138");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -970,8 +970,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v137";
-const GLASS_V = "?v=pl-v137";
+const GLASS_CSS = "glass.css?v=pl-v138";
+const GLASS_V = "?v=pl-v138";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1028,6 +1028,9 @@ const WOWN = "pl-wall-own", WMAX = 6;   // own photos kept on this phone: ~180 k
 // every wallpaper with a 55% white layer), 0.25 = the minimum, which is as flat as the picker will let you go.
 const WALL_A = "pl-wall-a", WALL_AMIN = .25;
 const wallA = () => { const v = parseFloat(ls(WALL_A)); return isFinite(v) ? Math.min(1, Math.max(WALL_AMIN, v)) : 1 };
+const wallPct = () => Math.round(wallA() * 100);
+// where the thumb sits on the line: 0 at the minimum, 1 at 100%
+const alphaP = () => Math.max(0, Math.min(1, (wallPct() - WALL_AMIN * 100) / (100 - WALL_AMIN * 100)));
 const ls = k => { try { return localStorage.getItem(k) } catch (_) { return null } };
 
 /* Your own photos used to be ONE, at pl-wall-own, with the active wallpaper saved as "own". The key holds a list
@@ -1055,8 +1058,16 @@ function setWallAlpha(v) {
   const a = Math.min(1, Math.max(WALL_AMIN, Math.round(+v * 100) / 100));
   document.documentElement.style.setProperty("--wall-a", String(a));
   try { localStorage.setItem(WALL_A, String(a)) } catch (_) { }
-  const o = $("#walla-o"); if (o) o.textContent = Math.round(a * 100) + "%";
-  const i = $("#walla"); if (i && i.value !== String(a)) i.value = String(a);
+  paintAlpha();
+}
+function paintAlpha() {
+  const s = $("#walla"); if (!s) return;
+  const pct = wallPct();
+  s.style.setProperty("--p", String(alphaP()));
+  s.dataset.v = String(pct);
+  s.setAttribute("aria-valuenow", String(pct));
+  s.setAttribute("aria-valuetext", pct + "%");
+  const o = $("#walla-o"); if (o) o.textContent = pct + "%";
 }
 // the one-time move from one photo to a list, at module load, before Profile can paint
 (() => {
@@ -1130,10 +1141,16 @@ function appearanceV() {
       h("div", { class: "wsec" }, h("div", { class: "whead" }, h("h3", null, "Wallpaper"),
         h("button", { class: "opt" + (cur ? "" : " on"), "data-act": "wall", "data-v": "" }, "None"))),
       cur ? h("div", { class: "pcard walpha" },
-        h("div", { class: "prow" }, h("span", null, "Opacity"), h("b", { id: "walla-o" }, Math.round(wallA() * 100) + "%")),
-        h("input", { class: "rng", id: "walla", type: "range", min: String(WALL_AMIN * 100), max: "100", step: "5",
-          value: String(Math.round(wallA() * 100)), "aria-label": "Wallpaper opacity", oninput: e => setWallAlpha(+e.target.value / 100) }),
-        h("div", { class: "sub", style: "margin-top:8px" }, "100% is the photo on its own. Lower it for a calmer page behind the chat.")) : null,
+        h("div", { class: "prow" }, h("span", null, "Opacity"), h("b", { id: "walla-o" }, wallPct() + "%")),
+        // 6.3.2 — not a native range: a line that opens under a finger, shows its divisions, and closes on release
+        h("div", { class: "sld", id: "walla", role: "slider", tabindex: "0", "aria-label": "Wallpaper opacity",
+          "aria-valuemin": String(WALL_AMIN * 100), "aria-valuemax": "100", "aria-valuenow": String(wallPct()),
+          "aria-valuetext": wallPct() + "%", "data-v": String(wallPct()), style: `--p:${alphaP()}` },
+          h("div", { class: "sld-line", "aria-hidden": "true" }),
+          h("div", { class: "sld-fill", "aria-hidden": "true" }),
+          h("div", { class: "sld-ticks", "aria-hidden": "true" }, h("i"), h("i"), h("i"), h("i")),
+          h("div", { class: "sld-puck", "aria-hidden": "true" })),
+        h("div", { class: "sub", style: "margin-top:2px" }, "100% is the photo on its own. Lower it for a calmer page behind the chat.")) : null,
       ...WSECT.map(([title, ids]) => row(title, ids.map(id => wcard(id, byId[id], "wall/" + id + "-t.jpg", cur === id)))),
       row("Yours", [
         h("label", { class: "wcard wadd", "aria-label": "Add a photo of your own" }, "+", h("input", { type: "file", id: "wfi", accept: "image/*", hidden: true })),
@@ -1145,6 +1162,43 @@ function appearanceV() {
   ];
 }
 function renderAppearance() { const el = $("#pgappearance"); if (el) mountAll(el, appearanceV()); }
+
+/* 6.3.2 — the opacity slider's own gestures. Pointer capture, so a drag that leaves the element still moves
+   the thumb (the old native range selected text instead of sliding, because nothing in the app refused a
+   selection). Arrow keys, Home and End work when it has focus. */
+(() => {
+  const MIN = WALL_AMIN * 100, MAX = 100, STEP = 5, PAD = 11;   // PAD = half the puck, so 0% and 100% sit inside
+  const clamp = v => Math.max(MIN, Math.min(MAX, Math.round(v / STEP) * STEP));
+  let id = null, el = null;
+  const at = e => {
+    const b = el.getBoundingClientRect();
+    const p = (e.clientX - b.left - PAD) / Math.max(1, b.width - PAD * 2);
+    setWallAlpha(clamp(MIN + p * (MAX - MIN)) / 100);
+  };
+  document.addEventListener("pointerdown", e => {
+    const s = e.target.closest?.("#walla");
+    if (!s || (e.pointerType === "mouse" && e.button !== 0)) return;
+    el = s; id = e.pointerId; s.classList.add("drag");
+    try { s.setPointerCapture(id) } catch (_) { }
+    e.preventDefault(); at(e);
+  }, { passive: false });
+  document.addEventListener("pointermove", e => { if (id !== null && e.pointerId === id) at(e) }, { passive: true });
+  const end = e => {
+    if (id === null || (e && e.pointerId !== id)) return;
+    try { el?.releasePointerCapture(id) } catch (_) { }
+    el?.classList.remove("drag"); el = null; id = null;
+  };
+  ["pointerup", "pointercancel"].forEach(ev => document.addEventListener(ev, end, { passive: true }));
+  document.addEventListener("keydown", e => {
+    const s = e.target.closest?.("#walla"); if (!s) return;
+    const cur = +s.dataset.v || MAX;
+    const n = e.key === "ArrowLeft" || e.key === "ArrowDown" ? cur - STEP
+      : e.key === "ArrowRight" || e.key === "ArrowUp" ? cur + STEP
+        : e.key === "Home" ? MIN : e.key === "End" ? MAX : null;
+    if (n === null) return;
+    e.preventDefault(); setWallAlpha(clamp(n) / 100);
+  });
+})();
 function profileV(d) {
   const st = d?.stats, ch = d?.change, pend = ch?.status === "pending";
   if (cf.batch === undefined) cf = { batch: me.batch || null };
@@ -1547,7 +1601,7 @@ async function setPage(p) {
   if (p === "appearance") renderAppearance();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v137"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v138"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
