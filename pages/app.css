@@ -128,7 +128,7 @@ button.pbody:active{opacity:.7}
 .pcard input{width:100%;min-height:44px;margin-bottom:8px;padding:10px 13px;font:inherit;font-size:16px;color:inherit;background:var(--bg);border:1.5px solid transparent;border-radius:13px;outline:0}
 .pcard input:focus{border-color:var(--accent)}
 /* profile page */
-.profbody{flex:1;overflow:auto;padding:6px 16px calc(26px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px}
+.profbody{flex:1;overflow:auto;padding:12px 16px calc(26px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px}
 .pver{text-align:center;color:var(--muted);font-size:11.5px;letter-spacing:.03em;padding:6px 0 2px;font-variant-numeric:tabular-nums}
 /* 6.2.3 — PrintLoop Pro: the badge, and the confetti, which is the whole of what you bought */
 .probadge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:99px;background:var(--accent);color:var(--on);font-size:10px;font-weight:700;letter-spacing:.06em;vertical-align:1px}
@@ -142,10 +142,10 @@ button.pbody:active{opacity:.7}
 .pstat b{display:block;font-size:19px;font-weight:700;font-variant-numeric:tabular-nums}
 .pstat span{font-size:12px;color:var(--muted)}
 .pwho{display:flex;align-items:center;gap:14px}
-.pwho .av{width:54px;height:54px;font-size:22px}
+.pwho .av,.avbtn .av{width:56px;height:56px;font-size:22px}
 .pwho b{display:block;font-size:19px;font-weight:700;letter-spacing:-.01em}
 .pwho span{font-size:13px;color:var(--muted)}
-.prow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 0;font-size:14.5px}
+.prow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;font-size:14.5px}
 .prow span{color:var(--muted)}
 .prow b{font-weight:600}
 .badge{min-width:20px;height:20px;padding:0 6px;border-radius:99px;background:var(--accent);color:var(--on);font-size:12px;display:inline-grid;place-items:center;font-variant-numeric:tabular-nums}
@@ -179,11 +179,17 @@ a.big{display:flex;align-items:center;justify-content:center;text-decoration:non
 .sum{display:flex;gap:8px}.sum div{flex:1;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px}
 .sum b{display:block;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
 .job{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px}
-.bar{padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px;background:var(--bg);flex:none}
+/* 6.3.5 — one rhythm. 14 above a footer, 10 between what is inside it, and every action inside a sheet or a
+   bar is 48 high, so a bar, the card menu and the checkout sheet stop looking like three different products. */
+.bar{padding:14px 16px calc(12px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);display:flex;flex-direction:column;gap:10px;background:var(--bg);flex:none}
+.bar .big{height:48px;font-size:15px}
 .big{width:100%;height:52px;flex-shrink:0;border-radius:99px;background:var(--accent);color:var(--on);font-weight:600;font-size:16px;display:flex;align-items:center;justify-content:center;gap:8px;font-variant-numeric:tabular-nums}
 .big:disabled{opacity:.4}.big.green{background:var(--done);color:#fff}.big.ghost{background:var(--chip);color:var(--ink)}
 a.big{color:var(--on)}a.big.green{color:#fff}
-.two{display:flex;gap:8px}
+.two{display:flex;gap:10px;align-items:stretch}
+.two>.big{width:auto;flex:1;min-width:0}                 /* width:100% inside a row is what overflowed */
+.two>.big.narrow{flex:0 0 auto;padding:0 20px}           /* "Done", "Cash", "Keep it": a way out, not a slab */
+.two>.warn,.two>.sub{flex:1;min-width:0;align-self:center}
 .two>*{flex:1;min-width:0}
 /* one field style, so the date and the time cannot drift apart: this block used to be typed twice, inline */
 .field{min-height:46px;padding:11px 14px;font:inherit;font-size:16px;color:inherit;background:var(--bg);border:1.5px solid transparent;border-radius:14px;width:100%}
@@ -228,7 +234,7 @@ a.big{color:var(--on)}a.big.green{color:#fff}
 .lbdet span{color:var(--muted)}
 .lbdet b{font-weight:500;font-variant-numeric:tabular-nums}
 #sheet h2{font-size:20px;font-weight:600;margin-bottom:12px}
-.lbl{font-size:12px;color:var(--muted);margin:16px 0 4px}
+.lbl{font-size:12px;color:var(--muted);margin:14px 0 6px}
 .opts{display:flex;flex-wrap:wrap;gap:8px}
 .opt{height:44px;padding:0 16px;border-radius:99px;background:var(--chip);border:1px solid transparent;transition:background .15s,border-color .15s,color .15s}
 .opt.on{border-color:var(--accent);color:var(--accent);font-weight:600;background:var(--surface)}
@@ -278,7 +284,6 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .qrbox{background:#fff;padding:10px;border-radius:16px;width:min(260px,70vw);aspect-ratio:1;margin:4px auto 0;display:grid;place-items:center}.qrbox svg{display:block;width:100%;height:auto}
 .qrbox:empty{background:var(--chip)}
 .scanbox{position:relative;aspect-ratio:1;max-height:48dvh;margin:0 auto;border-radius:16px;overflow:hidden;background:#000}.scanbox video{width:100%;height:100%;object-fit:cover;display:block}
-.prow{display:flex;gap:8px;align-items:center}
 #runbody .two a.big,#runbody .two button.big{height:46px;font-size:15px}
 
 .pill:not(.main){flex:none;padding:0 16px}
@@ -301,6 +306,11 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .cartrow{display:flex;justify-content:space-between;align-items:baseline;font-weight:600;font-size:18px;font-variant-numeric:tabular-nums}.cartrow small{font-weight:400;font-size:12px;color:var(--muted)}
 /* checkout amount: prefilled from the bill, still editable when the runner quoted something else */
 .amtrow{display:flex;align-items:center;gap:8px;margin-top:4px}
+/* 6.3.5 — inside a sheet the children had no rhythm of their own, so the amount field sat on the button. The
+   bar's own gap already handles the same pair when it is a footer, so this is scoped to the sheet. */
+.sheetin>.amtrow{margin-top:14px}
+.sheetin>.two{margin-top:14px}
+.sheetin>.warn{margin-top:12px}
 .amtrow label{font-size:13px;color:var(--muted);white-space:nowrap}
 .amtrow input{flex:1;min-width:0;width:auto;font-weight:600;font-variant-numeric:tabular-nums}
 .amtrow .act{flex:0 0 auto;background:var(--chip);color:var(--ink)}
@@ -405,7 +415,7 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
    from), what it asks of the shop, what it costs, then one column of actions. Two grouped lists instead of one
    long table, so "the print" and "money" are separate thoughts; a hairline between rows and no banded
    background, so the panel stays one surface instead of a stack of strips. */
-.mhead{display:flex;gap:12px;align-items:flex-start;margin:0 0 16px}
+.mhead{display:flex;gap:12px;align-items:flex-start;margin:0 0 14px}
 .mhead>.grow{flex:1;min-width:0}   /* by name: `.mhead>div` also caught the icon and stretched it */
 .mhead .fn{font-size:16px;font-weight:600;line-height:1.3;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .mhead .sub{margin-top:3px}
@@ -426,7 +436,7 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .mrow.tap>b{color:var(--muted);font-weight:500}
 .mrow.tap svg{color:var(--muted);flex:none}
 .mnote{margin:0 0 14px;padding:11px 14px;border-radius:14px;background:var(--chip);font-size:13.5px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
-.mact{display:flex;flex-direction:column;gap:8px}
+.mact{display:flex;flex-direction:column;gap:10px}
 .mact .two{display:flex;gap:8px}
 .mact .big{height:48px;font-size:15px}
 .cbcol{display:flex;align-items:baseline;gap:8px;min-width:0}

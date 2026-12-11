@@ -283,7 +283,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v140");
+    const m = await import("./onboarding.js?v=pl-v141");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -295,7 +295,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v140");
+    const m = await import("./coach.js?v=pl-v141");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -639,8 +639,9 @@ function menuSheet(id) {
           h("button", { class: "big ghost", "data-act": "pv", "data-id": id }, "Open file"),
           h("button", { class: "big", "data-act": "sel1", "data-id": id }, "Select"))
         : h("button", { class: "big", "data-act": "sel1", "data-id": id }, "Select"),
-      j.hasfile ? h("button", { class: "big ghost", "data-act": "dl", "data-id": id }, "Save to this device") : null,
-      h("button", { class: "big ghost danger", "data-act": "hideask", "data-id": id }, "Delete for me")),
+      h("div", { class: "two" },
+        j.hasfile ? h("button", { class: "big ghost", "data-act": "dl", "data-id": id }, "Save") : null,
+        h("button", { class: "big ghost danger", "data-act": "hideask", "data-id": id }, "Delete for me"))),
   ]);
 }
 
@@ -657,8 +658,9 @@ function hideAsk(id) {
       "It leaves your chat window only. Everyone else keeps it, and the print is not cancelled."),
     owed > 0 ? h("div", { class: "warn", style: "margin-top:10px" }, `You still owe Rs ${owed} on this \u2014 deleting it here does not pay it.`) : null,
     mine ? h("div", { class: "warn", style: "margin-top:10px" }, "This one is yours: it stays in the class chat, and you will not be able to cancel or edit it from here.") : null,
-    h("button", { class: "big danger", style: "margin-top:16px", "data-act": "hidego", "data-id": id }, "Delete from my chat"),
-    h("button", { class: "big ghost", "data-act": "close" }, "Keep it"),
+    h("div", { class: "two", style: "margin-top:16px" },
+      h("button", { class: "big danger", "data-act": "hidego", "data-id": id }, "Delete"),
+      h("button", { class: "big ghost narrow", "data-act": "close" }, "Keep it")),
   ]);
 }
 
@@ -988,8 +990,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v140";
-const GLASS_V = "?v=pl-v140";
+const GLASS_CSS = "glass.css?v=pl-v141";
+const GLASS_V = "?v=pl-v141";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1292,8 +1294,9 @@ function openPro() {
         ["Priority in the queue", "there is no queue"],
         ["No ads", "there never were any"]].map(([t, d]) =>
         h("div", { class: "bl" }, h("span", null, t, h("small", null, d)), h("b", null, "\u2713")))),
-    h("button", { class: "big", "data-act": "propay" }, "Pay Rs 99"),
-    h("button", { class: "big ghost", "data-act": "pronot" }, "Just kidding, it\u2019s free"),
+    h("div", { class: "two" },
+      h("button", { class: "big", "data-act": "propay" }, "Pay Rs 99"),
+      h("button", { class: "big ghost narrow", "data-act": "pronot" }, "It\u2019s free")),
     h("div", { class: "sub center", style: "margin-top:10px;line-height:1.5" },
       "This is a joke. Nothing is charged, no card is asked for, and PrintLoop never touches money."),
   ]);
@@ -1628,7 +1631,7 @@ async function setPage(p) {
   if (p === "appearance") renderAppearance();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v140"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v141"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -1930,8 +1933,10 @@ function xeroxSheet() {
       h("div", { class: "bl tot" }, h("span", null, "To pay"), h("b", null, bill$))) : null,
     amountRow(xp),
     amtOf(xp) === xp.b.total ? null : h("div", { class: "sub" }, `Bill is ${bill$} \u00b7 the UPI note tells the xerox this is an edited amount.`),
-    upiPay(xp, T$, "xupi"),
-    h("button", { class: "big ghost", "data-act": "xclose" }, "Done"),
+    // 6.3.5 — two full-width buttons stacked read as a wall. The action and the way out sit in one row.
+    h("div", { class: "two" },
+      upiPay(xp, T$, "xupi"),
+      h("button", { class: "big ghost narrow", "data-act": "xclose" }, "Done")),
   ]);
 }
 // The one payment control. It is a plain link to the standard UPI intent, so the phone decides which apps are
@@ -1964,20 +1969,24 @@ function renderPay() {
       h("div", { class: "cartrow" }, h("span", null, "To pay", h("small", null, ` \u00b7 ${p.b.ls.length} item${p.b.ls.length === 1 ? "" : "s"}`)), h("span", null, T$)),
       amountRow(p),
       amtOf(p) === p.b.total ? null : h("div", { class: "sub" }, `Bill is ${bill$} \u00b7 the UPI note tells ${p.who} this is an edited amount. PrintLoop records the bill.`),
-      p.upi ? upiPay(p, T$) : h("div", { class: "warn" }, `${p.who} hasn\u2019t set a UPI ID. Pay cash.`),
-      h("button", { class: "big ghost", "data-act": "cash" }, `Pay ${T$} in cash`)),
+      h("div", { class: "two" },
+        p.upi ? upiPay(p, T$) : h("div", { class: "warn grow" }, `${p.who} hasn\u2019t set a UPI ID. Pay cash.`),
+        h("button", { class: "big ghost narrow", "data-act": "cash" }, "Cash"))),
     h("div", { class: "bar", "data-s": "upi" },
       h("div", { class: "sub center", id: "okh", role: "status" }, "Finish in your UPI app and enter your UPI PIN there. PrintLoop never sees it."),
-      h("button", { class: "big green", id: "ok", "data-act": "sure", disabled: true }, "Payment done"),
-      h("button", { class: "big ghost", "data-act": "again" }, "Back")),
+      h("div", { class: "two" },
+        h("button", { class: "big green", id: "ok", "data-act": "sure", disabled: true }, "Payment done"),
+        h("button", { class: "big ghost narrow", "data-act": "again" }, "Back"))),
     h("div", { class: "bar", "data-s": "sure" },
       h("div", { class: "sub center" }, `Confirm only if the money actually left your account for ${p.who}.`),
-      h("button", { class: "big green", "data-act": "confirm" }, `Yes, I paid ${T$}`),
-      h("button", { class: "big ghost", "data-act": "again" }, "No, not yet")),
+      h("div", { class: "two" },
+        h("button", { class: "big green", "data-act": "confirm" }, `Yes, I paid ${T$}`),
+        h("button", { class: "big ghost narrow", "data-act": "again" }, "Not yet"))),
     h("div", { class: "bar", "data-s": "cash" },
       h("div", { class: "sub center" }, `Hand ${T$} to ${p.who}, then confirm.`),
-      h("button", { class: "big green", "data-act": "confirm" }, `I\u2019ve handed over ${T$}`),
-      h("button", { class: "big ghost", "data-act": "again" }, "Back")),
+      h("div", { class: "two" },
+        h("button", { class: "big green", "data-act": "confirm" }, `Handed over ${T$}`),
+        h("button", { class: "big ghost narrow", "data-act": "again" }, "Back"))),
     h("div", { class: "bar", "data-s": "done" }, h("button", { class: "big", "data-act": "pclose" }, "Done")),
   ]);
 }
