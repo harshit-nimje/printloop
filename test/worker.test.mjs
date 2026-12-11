@@ -1251,3 +1251,33 @@ test("live news of a private print reaches only its owner's and runner's sockets
   await hub.fetch(new Request("https://h/ping?u=a", { method: "POST", body: "{}" }));
   assert.deepEqual(got, ["ua"]);
 });
+
+// A printed print is between the people it concerns. The class chat used to keep every printed print on
+// every phone long after nobody but the owner, the runner and the people who asked for a copy could act
+// on it. The state route withholds it from everyone else.
+test("a printed print leaves the feed of everyone who is not part of it", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "owner@student.sfit.ac.in", prof("Owner", 1));
+  const b = await signup(api, "runner@student.sfit.ac.in", prof("Runner", 1));
+  const c = await signup(api, "receiver@student.sfit.ac.in", prof("Receiver", 1));
+  const d = await signup(api, "stranger@student.sfit.ac.in", prof("Stranger", 1));
+  const id = (await postJob(api, a)).id;
+  assert.ok(id, "no job was created");
+
+  const ids = async tok => (await json(await req(api, api.ctx, "/api/state", { token: tok }))).jobs.map(j => j.id);
+
+  // while it is open, it is in the class chat for everyone
+  for (const tok of [a, b, c, d]) assert.ok((await ids(tok)).includes(id), "an open print is missing from the class chat");
+
+  // the receiver asks for a copy and the runner takes it — still everyone's business
+  api.db.prepare("UPDATE jobs SET wants=? WHERE id=?").run(JSON.stringify({ "receiver-id": 1 }), id);
+  api.db.prepare("UPDATE jobs SET runner=?, status='taken' WHERE id=?").run("runner-id", id);
+  for (const tok of [a, b, c, d]) assert.ok((await ids(tok)).includes(id), "a taken print left the class chat");
+
+  // printed: only the three people it concerns keep it
+  api.db.prepare("UPDATE jobs SET status='printed' WHERE id=?").run(id);
+  for (const [who, tok] of [["owner", a], ["runner", b], ["receiver", c]]) {
+    assert.ok((await ids(tok)).includes(id), `the printed print left the ${who}'s feed`);
+  }
+  assert.ok(!(await ids(d)).includes(id), "a printed print is still in a stranger's feed");
+});

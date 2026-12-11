@@ -146,3 +146,18 @@ test("A3 is two A4 sheets of paper, priced as one sheet at twice the rate", () =
   assert.equal(billed(j({ pages: 10, colour: true, size: "A3" })), 10 * 12, "colour A3: 10 sheets at Rs 6 x 2");
   assert.equal(bill(a3, "o").total, 60, "and the bill follows the rate");
 });
+
+test("a printed print is only visible to the people it concerns", async () => {
+  const { visible, party } = await import("../pages/core.js");
+  const j = { owner: "a", runner: "b", wants: { c: 1 }, status: "open" };
+  // open and taken stay in the class chat: anyone can still take them
+  for (const st of ["open", "taken"]) for (const u of ["a", "b", "c", "d"]) assert.equal(visible({ ...j, status: st }, u), true);
+  // printed and paid are between the owner, the runner and whoever asked for a copy
+  for (const st of ["printed", "paid"]) {
+    for (const u of ["a", "b", "c"]) assert.equal(visible({ ...j, status: st }, u), true, `${u} lost a ${st} print of their own`);
+    assert.equal(visible({ ...j, status: st }, "d"), false, `a stranger keeps a ${st} print`);
+  }
+  // a print nobody asked for still belongs to its owner and its runner
+  assert.equal(party({ owner: "a", runner: "b", wants: {} }, "a"), true);
+  assert.equal(party({ owner: "a", runner: "b", wants: {} }, "d"), false);
+});

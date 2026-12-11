@@ -1,5 +1,5 @@
 // App shell cached, network preferred for pages. API calls (other origin) are never cached.
-const C = "pl-v129";
+const C = "pl-v130";
 const S = ["./", "index.html", "app.css", "fonts/instrument-sans-latin.woff2", "app.js", "opt.js", "ui.js", "core.js", "tools.js", "shop.js", "scan.js", "qr.js", "store.js", "preview.js", "demo.js", "config.js", "share.js", "jsqr.js", "todo.js", "todo.css", "glass.css", "glass.js", "onboarding.js", "coach.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 // What the first paint needs. The rest of S is opened on demand (Share, To-Do, Tools, the QR scanner) and is
 // warmed right after install: pulling 600 kB of it during install put it on the same 50 kB/s link as the shell,

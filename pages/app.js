@@ -1,5 +1,5 @@
 import { startScan } from "./scan.js";
-import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState } from "./core.js";
+import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState, visible } from "./core.js";
 import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 import { createWrites } from "./opt.js";
 if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
@@ -276,7 +276,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v129");
+    const m = await import("./onboarding.js?v=pl-v130");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -288,7 +288,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v129");
+    const m = await import("./coach.js?v=pl-v130");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -687,6 +687,9 @@ function cardV(j) {
 const clock = ts => new Date(ts).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
 function syncFeed() {
   const items = []; let last = "";
+  // the server already withholds prints that are not ours to see; this is the same rule on the copy we
+  // hold, so a saved state from before a print was taken cannot leave a settled print in the feed
+  const mine = jobs.filter(j => visible(j, me.id));
   // other people's stale prints fold away like finished ones; your own stay up top so you can act on them
   // three folds, tightening with age: overdue (12h past due), archive (a week old and still open, whoever owns
   // it), completed (paid). Nothing that old should be pushing a live print down the screen.
@@ -695,9 +698,9 @@ function syncFeed() {
   // owns it. Not fresh (the start) and not paid (the end) — all of it folds into one Stale pile, so it can
   // never push a live print down the screen. Your own used to stay up top; it goes in here with the rest.
   const staleNow = j => j.status === "open" && (stale(j) || (j.created || 0) < Date.now() - WEEK);
-  const live = jobs.filter(j => j.status !== "paid" && !staleNow(j));
-  const done = jobs.filter(j => j.status === "paid");
-  const staleList = jobs.filter(staleNow);
+  const live = mine.filter(j => j.status !== "paid" && !staleNow(j));
+  const done = mine.filter(j => j.status === "paid");
+  const staleList = mine.filter(staleNow);
   for (const j of live.slice().sort((a, b) => a.due - b.due)) {
     const b = bucket(j); if (b !== last) { items.push({ k: "s:" + b, v: h("div", { class: "sep" }, b) }); last = b }
     items.push({ k: "j:" + j.id, v: cardV(j) });
@@ -967,8 +970,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v129";
-const GLASS_V = "?v=pl-v129";
+const GLASS_CSS = "glass.css?v=pl-v130";
+const GLASS_V = "?v=pl-v130";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1349,7 +1352,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v129"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v130"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }

@@ -29,6 +29,12 @@ export const rateOf = j => Math.round(ppOf(j) / sheets(j));   // per sheet, for 
 // themselves. Without this, carrying a job you had also asked a copy of meant paying your own UPI.
 // the runner never pays: carrying a job means handing the xerox the money for your own copies, so there is
 // nobody to pay back — and that holds when the print you carry is your own
+// A print that is printed or settled is between the people it concerns: its owner, its runner, and everyone
+// who asked for a copy. Anyone else can no longer act on it, so it stops being their business — it drops out
+// of their feed. Open and taken prints stay in the class chat, because anybody can still take them.
+export const party = (j, id) => j.owner === id || j.runner === id || !!(j.wants && j.wants[id]);
+export const settled = j => j.status === "printed" || j.status === "paid";
+export const visible = (j, id) => !settled(j) || party(j, id);
 export const payers = j => [j.owner, ...Object.keys(j.wants || {})]
   .filter((u, i, a) => a.indexOf(u) === i && u !== j.runner);
 // The Shop page sells pages the xerox hands over. The list lives here so the worker can price an order
