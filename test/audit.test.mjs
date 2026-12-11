@@ -150,6 +150,22 @@ test("PrintLoop Pro is a joke, and it never reaches for a real payment", () => {
   assert.match(app, /"#pver"/, "nothing listens for the hold");
 });
 
+test("nothing is selectable, the slider is a slider, and the dock sits on a line", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const css = read("pages/app.css"), app = read("pages/app.js");
+  // a long press used to start Android's text selection: the card menu opened with the sheet highlighted, and
+  // the opacity slider selected text instead of sliding
+  assert.match(css, /html\{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none\}/, "text is still selectable app-wide");
+  assert.match(css, /input,textarea,select,\[contenteditable="true"\]\{-webkit-user-select:text/, "a text field cannot be selected in");
+  // the slider is a role="slider" with a value, not a native range styled to look like one
+  assert.match(app, /class: "sld", id: "walla", role: "slider", tabindex: "0"/, "the opacity slider lost its role");
+  assert.match(app, /"aria-valuenow": String\(wallPct\(\)\)/, "the slider has no value for a screen reader");
+  assert.doesNotMatch(app, /type: "range"/, "a native range came back");
+  // and the dock has no invisible margin: the chats clip at the hairline
+  assert.doesNotMatch(css, /html\.md \.dock\{[^}]*margin-top/, "the Android dock has a gap again");
+  assert.match(css, /html\.md \.dock\{[^}]*border-top:1px solid/, "the Android dock has no line where the chat stops");
+});
+
 test("every module the page imports is in the app shell", () => {
   // the page is one static module and its imports are fetched by the service worker: a new one that is not in
   // the shell is a blank screen offline, which is the one thing this app must never do

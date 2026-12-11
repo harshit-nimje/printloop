@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.3.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.3.2-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-169%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -40,28 +40,27 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
 
-## What's new in 6.3.1
+## What's new in 6.3.2
 
-**Light mode stopped washing the wallpaper out.** The chat page laid a fixed 55% of `--bg` over the photo, and
-in light mode `--bg` is near-white — so every wallpaper arrived faded. That veil is gone. What replaces it is
-an **opacity slider** in Appearance: 100% is the photo on its own, and it goes down to 25% for a calmer page
-behind the chat. The value is `pl-wall-a`, applied as `--wall-a` before first paint like the theme, so a
-reload never flashes the un-veiled photo.
+**Nothing in this app is selectable any more.** A long press started Android's text selection wherever it
+landed: the card menu opened with the whole sheet highlighted blue, and dragging the opacity slider selected
+text instead of moving the thumb. `html{user-select:none}` — a field you type in is the only exception. A
+long press now does nothing, or opens the card menu in the chat, which is the only place it ever meant
+anything.
 
-The veil is `color-mix(in srgb, var(--bg) calc((1 - var(--wall-a)) * 100%), transparent)`, so it still uses
-the page colour rather than a hardcoded white: in dark mode it darkens instead of washing out.
+**The opacity slider is a line, not a range input.** 8px at rest — a line, not a hairline — and under a
+finger it opens to 20px, its four divisions appear as dots, and it closes again on release. The puck is
+semi-transparent glass with a hairline ring (real glass over the line when Liquid Glass is on). Geometry is
+one custom property, `--p`, so a frame of dragging writes one number; the gestures are pointer events with
+capture, so a drag that leaves the element still moves the thumb, and Arrow keys, Home and End work when it
+has focus. It is a `role="slider"` with `aria-valuenow`, not a styled div.
 
-**Colour moved to Appearance.** The Android seed picker was the last look-setting stranded on Profile; the
-whole Material palette is derived from it, so it belongs on the page about the look.
+**The dock sits on a line, not in a gap.** 6.3.1 gave the Android dock an 8px top margin, which was the wrong
+reading of "a margin": what was wanted was a thin line where the chat stops. The margin is gone — measured
+`gap: 0` between the feed's last pixel and the dock — and the dock's hairline is a touch firmer (16% ink) so
+it still reads against a 75% dock.
 
-**The preview strip and the category chips are gone.** Five short rows did not need a jump bar, and the tiles
-already show the photo. The wallpaper header now carries the one control the tiles cannot express.
-
-**Android's dock is 75% opaque.** It was a solid slab of `--bg`, which is near-black in dark mode. It is now
-`color-mix(in srgb, var(--bg) 75%, transparent)` with a 14px backdrop blur, and it sits 8px off the content
-instead of butting against it.
-
-**Version.** 6.3.1; asset queries and the cache key move to `pl-v137`.
+**Version.** 6.3.2; asset queries and the cache key move to `pl-v138`.
 
 ## Try it
 
