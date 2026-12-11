@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-6.1.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.1.1-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-155%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,21 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 6.1.1
+
+**Skip meant "jump to the last screen", and the last screen was the trap.** Skip ran
+`show(last)` — it did not finish the tour — so the hand-off screen became the saved position.
+`pl_ob_at` was written on every screen including that one, and `maybe()` reopens the tour whenever
+`pl_ob_done` is unset. A phone that skipped, or that was closed on the hand-off screen, therefore
+reopened the story on that one screen — a headline, a paragraph and a single button — on every
+single load, and never got back to the sign-in screen behind it.
+
+Skip finishes the tour now, the hand-off screen is never persisted as a resume point, and a stored
+position equal to it is ignored on read, so a phone already stuck there starts the story from the
+top. Retaking the tour from Profile also starts at the top instead of resuming.
+
+**Version.** 6.1.1; asset queries and the cache key move to `pl-v126`.
 
 ## What's new in 6.1.0
 

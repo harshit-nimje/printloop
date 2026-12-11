@@ -230,7 +230,10 @@ export function start(o = {}) {
     const s = S[n];
     stage.style.setProperty("--dx", (reduced() ? 0 : dir * 18) + "px");
     stage.replaceChildren(); bar.replaceChildren();
-    set("pl_ob_at", String(n));
+    // The last screen is the hand-off to sign-in, not a step. Persisting it meant a phone that
+    // skipped — or that was closed on it — reopened the tour on that one screen, one button, every
+    // single load, and never got back to the sign-in screen behind it.
+    set("pl_ob_at", n === last ? null : String(n));
 
     const hd = el("div", { class: "hd", "aria-live": "polite" }, el("h1", null, s.t), el("p", { class: "sub" }, s.s));
     stage.append(hd);
@@ -254,15 +257,15 @@ export function start(o = {}) {
 
     back.classList.toggle("hide", !n); back.onclick = () => n && show(n - 1, -1);
     skip.classList.toggle("hide", !!s.end);
-    skip.onclick = () => show(last, 1);
+    skip.onclick = () => leave();
     [...dots.children].forEach((d, k) => { d.className = k === n ? "on" : k < n ? "dn" : "" });
     dots.setAttribute("aria-valuemax", String(S.length));
     dots.setAttribute("aria-valuenow", String(n + 1));
     root.focus({ preventScroll: true });
   }
 
-  const at = Number(get("pl_ob_at"));
-  show(Number.isFinite(at) && at > 0 && at <= last ? at : 0);
+  const at = o.force ? 0 : Number(get("pl_ob_at"));
+  show(Number.isFinite(at) && at > 0 && at < last ? at : 0);
   return true;
 }
 
