@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-6.1.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.1.2-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-155%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,19 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 6.1.2
+
+**The guided tour was "1 of 1" because it resolved its anchors once, on whatever page you opened it
+from.** Replay lives on Profile, and on Profile `#feed`, the dock and the avatar are all
+`display:none` — so four of the five steps were dropped at open and the tour ran as a single
+callout pointing at the Shop tab, the only anchor left on screen.
+
+Each step now says which page it lives on. The tour walks there through the real tab bar, waits for
+the anchor instead of discarding it, and places the callout again once the 260ms page slide has
+landed. It also returns you to the page you started from when it closes.
+
+**Version.** 6.1.2; asset queries and the cache key move to `pl-v127`.
 
 ## What's new in 6.1.1
 

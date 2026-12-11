@@ -276,7 +276,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v126");
+    const m = await import("./onboarding.js?v=pl-v127");
     const opts = {
       google, googleHref: google ? googleHref() : "", force: !!force,
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -288,7 +288,7 @@ async function tour(look, force) {
 // whenever it is asked for, so "show me around" means the app in front of you, not a mock-up of it.
 async function guide(force) {
   try {
-    const m = await import("./onboarding.js?v=pl-v126");
+    const m = await import("./onboarding.js?v=pl-v127");
     return m.coach({ force: !!force });
   } catch (_) { return false }
 }
@@ -951,8 +951,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v126";
-const GLASS_V = "?v=pl-v126";
+const GLASS_CSS = "glass.css?v=pl-v127";
+const GLASS_V = "?v=pl-v127";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1333,7 +1333,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v126"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v127"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }

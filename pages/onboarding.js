@@ -286,31 +286,31 @@ export function maybe(o = {}) {
    nothing — the tour must never be able to strand someone on an empty screen. */
 const G = [
   {
-    sel: "#feed",
+    sel: "#feed", page: "chat",
     t: "This is your class feed",
     s: "Every print anyone posts lands here, newest deadline first. Nothing is private unless its owner says so.",
     place: "in",
   },
   {
-    sel: ".dock .pill.main",
+    sel: ".dock .pill.main", page: "chat",
     t: "Posting takes one tap",
     s: "Add a print: pick the file, choose pages, copies, A4 or A3 and how soon you need it. The price is worked out for you.",
     place: "above",
   },
   {
-    sel: ".dock .runpair",
+    sel: ".dock .runpair", page: "chat",
     t: "Going to the xerox anyway?",
     s: "Say so here. Classmates attach their prints to your run, you carry them all in one trip, and everyone pays you directly.",
     place: "above",
   },
   {
-    sel: '.nb[data-p="shop"]',
+    sel: '.nb[data-p="shop"]', page: null,   // the tab bar is on every screen
     t: "The shop sells paper",
     s: "Sheets, header pages, blank pages. Its PC shows a six-digit code — your phone types it or scans the QR, and the files land on the counter's screen.",
     place: "above",
   },
   {
-    sel: "#hav",
+    sel: "#hav", page: "chat",
     t: "This is you",
     s: "Your name, your UPI ID, your batch, and the switch for Liquid Glass. You can replay this tour from Profile whenever you like.",
     place: "below",
@@ -328,10 +328,29 @@ export function coach(o = {}) {
   const root = el("div", { class: "plcoach" }, spot, say);
   document.body.append(root);
 
-  // resolve the anchors once, at open: a step with nothing to point at is dropped before it can confuse
-  const steps = G.map(s => ({ ...s, node: document.querySelector(s.sel) }))
-    .filter(s => s.node && s.node.getClientRects().length);
+  /* Anchors are resolved per step, not once at open. Resolving at open meant the tour was whatever
+     happened to be on screen at that moment: opened from Profile, #feed, the dock and the avatar are
+     all display:none, so four of the five steps were dropped and the tour ran as "1 of 1" pointing at
+     the only thing left — the Shop tab. Each step now says which page it lives on, the tour walks
+     there first, and waits for the anchor instead of discarding it. */
+  const steps = G.map(s => ({ ...s, node: null }));
   let i = -1, dead = false;
+  const appEl = document.getElementById("app");
+  const startPage = (appEl && appEl.dataset.page) || "chat";
+
+  function goPage(p) {
+    if (!p) return;
+    if (appEl && appEl.dataset.page === p) return;
+    // Profile is not a tab: it opens from the avatar
+    const b = document.querySelector('.nb[data-p="' + p + '"]') ||
+      (p === "profile" ? document.querySelector('[data-act="me"]') : null);
+    if (b) { try { b.click() } catch (_) { } }
+  }
+
+  function anchorOf(s) {
+    const n = document.querySelector(s.sel);
+    return n && n.getClientRects().length ? n : null;
+  }
 
   function close(all = true) {
     if (dead) return;
@@ -339,13 +358,14 @@ export function coach(o = {}) {
     removeEventListener("resize", place); removeEventListener("scroll", place, true);
     document.removeEventListener("keydown", key, true);
     if (all) set("pl_coach", "1");
+    if (startPage) setTimeout(() => goPage(startPage), 0);   // the tour walked them off their page
     root.classList.add("out");
     setTimeout(() => { root.remove(); style.remove() }, 220);
   }
 
   function place() {
     const s = steps[i];
-    if (!s || dead) return;
+    if (!s || !s.node || dead) return;
     const r = s.node.getBoundingClientRect(), pad = 6;
     spot.style.left = (r.left - pad) + "px";
     spot.style.top = (r.top - pad) + "px";
@@ -357,10 +377,19 @@ export function coach(o = {}) {
     say.style.top = (below ? Math.min(r.bottom + 12, innerHeight - 170) : Math.max(12, r.top - 12 - say.offsetHeight)) + "px";
   }
 
-  function show(n) {
+  function show(n, tries) {
     i = n;
     if (n >= steps.length) return close();
+    if (tries === undefined) tries = 14;
     const s = steps[n];
+    goPage(s.page);
+    const node = anchorOf(s);
+    if (!node) {
+      // a page switch is async and slides for 260ms: wait for the anchor rather than dropping the step
+      if (tries > 0) return setTimeout(() => { if (!dead && i === n) show(n, tries - 1) }, 50);
+      return show(n + 1, 14);
+    }
+    s.node = node;
     say.replaceChildren(
       el("h3", null, s.t),
       el("p", null, s.s),
@@ -370,6 +399,7 @@ export function coach(o = {}) {
         el("button", { class: "go", type: "button", "data-x": "next" }, n === steps.length - 1 ? "Done" : "Next")));
     place();
     requestAnimationFrame(place);   // after the callout has a height to measure
+    setTimeout(() => { if (!dead && i === n) { place(); requestAnimationFrame(place) } }, 340);
     vib(6);
   }
 

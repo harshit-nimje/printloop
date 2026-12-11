@@ -437,7 +437,12 @@ test("onboarding is a three-screen story and a guided hand on the real buttons",
   for (const sel of ['#feed', '.dock .pill.main', '.dock .runpair', '#hav']) {
     assert.ok(ob.includes(`sel: "${sel}"`), `the guide has no step for ${sel}`);
   }
-  assert.match(ob, /filter\(s => s\.node && s\.node\.getClientRects\(\)\.length\)/, "a guide step can point at nothing");
+  // 6.1.2: resolving every anchor once, at open, meant the tour was whatever happened to be on
+  // screen — opened from Profile it ran as one callout pointing at the Shop tab. Anchors are resolved
+  // per step now, on the page the step lives on, and a step that still has nothing is skipped.
+  assert.match(ob, /function anchorOf\(s\)/, "the guide has no per-step anchor check");
+  assert.match(ob, /page: "chat"/, "a guide step does not say which page it lives on");
+  assert.match(ob, /return show\(n \+ 1, 14\)/, "a guide step with no anchor is pointed at instead of skipped");
   // a hand on the shoulder, not a modal: the app underneath stays tappable
   assert.match(ob, /\.plcoach\{position:fixed;inset:0;z-index:\d+;pointer-events:none/, "the guide blocks the app it is explaining");
   // and it says true things: the shop PC is paired by a code or its QR
