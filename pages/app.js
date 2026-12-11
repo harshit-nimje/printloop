@@ -267,7 +267,7 @@ async function boot() {
   if (sm) { sharePrefill = sm[1]; sharePrefillKey = sm[2] || ""; try { history.replaceState(null, "", location.pathname + location.search) } catch (_) { } setPage("share") }
   if (/[?&]diag\b/.test(location.search)) diagSheet();   // ?diag: what this phone can see about the share target
   if (await takeShared()) return true;              // a file shared from another app opens the sheet with it
-  if (window.__demo) toast("Demo mode \u00b7 fake data, resets on reload"); return true;
+  if (window.__demo && !/[?&]coach\b/.test(location.search)) toast("Demo mode \u00b7 fake data, resets on reload"); return true;
 }
 // The first-run tour, lazily imported: a phone that has already signed in never downloads it, and it can
 // never block sign-in — a failed import just falls through to the auth screen. `look` is the signed-in
@@ -276,21 +276,21 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v127");
+    const m = await import("./onboarding.js?v=pl-v128");
     const opts = {
-      google, googleHref: google ? googleHref() : "", force: !!force,
+      google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
     };
     return force ? m.start(opts) : m.maybe(opts);
   } catch (_) { return false }
 }
-// The guided hand: the real buttons, one at a time. It runs once after the first sign-in and from Profile
-// whenever it is asked for, so "show me around" means the app in front of you, not a mock-up of it.
-async function guide(force) {
+// The walkthrough: a guiding hand on the real app. Only ever on ?demo&coach, so it runs on fake data held in
+// memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
+async function coach() {
   try {
-    const m = await import("./onboarding.js?v=pl-v127");
-    return m.coach({ force: !!force });
-  } catch (_) { return false }
+    const m = await import("./coach.js?v=pl-v128");
+    m.start({ onDone: () => location.replace(location.pathname) });
+  } catch (_) { location.replace(location.pathname) }
 }
 async function start() {
   if (!cfg) cfg = await run(() => api("/api/config"), 0, true);
@@ -311,9 +311,8 @@ async function start() {
   }
   const ok = await run(boot); if (!ok && token) authRetry();
   painted = true; reveal();
-  // signed in: ?onboarding and ?coach both mean the guided hand, and a first run gets it once on its own
-  if (/[?&](onboarding|coach)\b/.test(location.search)) guide(true);
-  else setTimeout(() => guide(false), 1200);   // after the feed paints, so the spotlight has something to land on
+  if (/[?&]onboarding\b/.test(location.search)) tour(true);   // signed in: ?onboarding is a look-around
+  if (window.__demo && /[?&]coach\b/.test(location.search)) coach();   // the walkthrough: the real app, fake class
 }
 // Google sends the browser back with a one-time code in the hash; swap it for a session and wipe the URL
 async function finishLogin(h) {
@@ -951,8 +950,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v127";
-const GLASS_V = "?v=pl-v127";
+const GLASS_CSS = "glass.css?v=pl-v128";
+const GLASS_V = "?v=pl-v128";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1025,10 +1024,10 @@ function profileV(d) {
     glassCard(),
     // the tour, on demand: it is the only place the whole product is explained in one go
     h("div", { class: "pcard" }, h("h3", null, "The tour"),
-      h("div", { class: "prow" }, h("span", null, "Point at the buttons again"),
-        h("button", { class: "act ghost", "data-act": "tour" }, "Replay")),
+      h("div", { class: "prow" }, h("span", null, "Show me around again"),
+        h("button", { class: "act ghost", "data-act": "tour" }, "Retake")),
       h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
-        "Five callouts on the real app: the feed, Add a print, Run, Shop and your own avatar.")),
+        "Posting a file, taking a run, the shop PC and paying the runner \u2014 the screens from your first day.")),
     h("button", { class: "big ghost", "data-act": "logout" }, "Sign out"),
     // the version the server is actually running, not one written into the page: they used to disagree
     h("div", { class: "pver" }, "PrintLoop " + (cfg?.ver || "")));
@@ -1333,7 +1332,7 @@ async function setPage(p) {
   if (p === "profile") renderProfile();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v127"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v128"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -1776,7 +1775,7 @@ document.addEventListener("click", async e => {
     tint(); themeName(); glassRefresh(); return;
   }
   if (a === "glass") return glassSet(t.getAttribute("aria-checked") !== "true");
-  if (a === "tour") return guide(true);   // forced: this device has already seen it, and asked again
+  if (a === "tour") return tour(true, true);   // forced: this device has already seen it, and asked again
   if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); return }
   if (a === "seed") { document.documentElement.style.setProperty("--seed", t.dataset.v); try { localStorage.setItem("pl-seed", t.dataset.v) } catch (_) { } tint(); renderProfile(); return }
   if (a === "otp" || a === "otp2") {

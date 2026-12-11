@@ -426,42 +426,43 @@ test("first paint: a boot screen before anything else, and a saved copy that bea
   assert.match(mf, /"background_color": "#0F1115"/, "the splash flashes a different colour than the boot screen");
 });
 
-test("onboarding is a three-screen story and a guided hand on the real buttons", () => {
+test("the first-run tour is wired, themed by the app, and namespaced", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const ob = read("pages/onboarding.js"), app = read("pages/app.js"), sw = read("pages/sw.js"), css = read("pages/onboarding.js");
-  // 6.1: the story is three screens, one idea each, instead of eight mock-ups of a product nobody had seen
-  const story = ob.slice(ob.indexOf("const S = ["), ob.indexOf("export function start"));
-  assert.equal((story.match(/\bt: "/g) || []).length, 3, "the story is not three screens");
-  assert.ok(!/mount\(/.test(story), "the story is drawing fake UI again");
-  // the guided hand points at the app's own elements, and a missing anchor is skipped rather than pointed at
-  for (const sel of ['#feed', '.dock .pill.main', '.dock .runpair', '#hav']) {
-    assert.ok(ob.includes(`sel: "${sel}"`), `the guide has no step for ${sel}`);
-  }
-  // 6.1.2: resolving every anchor once, at open, meant the tour was whatever happened to be on
-  // screen — opened from Profile it ran as one callout pointing at the Shop tab. Anchors are resolved
-  // per step now, on the page the step lives on, and a step that still has nothing is skipped.
-  assert.match(ob, /function anchorOf\(s\)/, "the guide has no per-step anchor check");
-  assert.match(ob, /page: "chat"/, "a guide step does not say which page it lives on");
-  assert.match(ob, /return show\(n \+ 1, 14\)/, "a guide step with no anchor is pointed at instead of skipped");
-  // a hand on the shoulder, not a modal: the app underneath stays tappable
-  assert.match(ob, /\.plcoach\{position:fixed;inset:0;z-index:\d+;pointer-events:none/, "the guide blocks the app it is explaining");
-  // and it says true things: the shop PC is paired by a code or its QR
-  assert.match(ob, /six-digit code/, "the guide no longer explains the shop PC pairing");
-  // never its own palette, emoji, or a hardcoded price
+  const ob = read("pages/onboarding.js"), app = read("pages/app.js"), sw = read("pages/sw.js");
+  // it is a module that takes its data and its icons from the app, not a self-contained mock-up
+  assert.match(ob, /from "\.\/core\.js"/, "the tour prices nothing from core.js");
+  assert.match(ob, /from "\.\/ui\.js"/, "the tour draws its own icons instead of ui.js's");
+  for (const fn of ["sheets(", "rate("]) assert.ok(ob.includes(fn), `${fn} is not used: the money on screen is hardcoded`);
+  // the first draft shipped its own palette and emoji; both are gone and must stay gone
   assert.ok(!/--ob-accent|--ob-bg/.test(ob), "the tour carries its own palette again");
   assert.ok(!/[\u{1F300}-\u{1FAFF}\u{1F900}-\u{1F9FF}]/u.test(ob), "the tour is using emoji for icons again");
-  assert.ok(!/Rs \d/.test(ob), "a price is hardcoded in the tour again");
-  // the story is a real modal; the guide is not
-  assert.match(ob, /role: "dialog", "aria-modal": "true"/, "the story is not a modal dialog");
-  assert.ok(ob.includes('setAttribute("inert"'), "the page behind the story is not inert");
-  // lazily imported with the cache key, listed in the service worker, and never able to block sign-in
+  assert.ok(!/Rs 8\b/.test(ob), "a price is hardcoded again");
+  // a real modal, not a div with a high z-index
+  assert.match(ob, /role: "dialog", "aria-modal": "true"/, "the tour is not a modal dialog");
+  assert.ok(ob.includes('setAttribute("inert"') || ob.includes('"inert", ""'), "the page behind is not inert");
+  // every class it paints is namespaced, or app.css leaks in (.card is a feed card: column, min-width 250px)
+  for (const bad of ["card", "pill", "row", "ib", "top", "code", "dock"]) {
+    assert.ok(!new RegExp("\\n\\.plob \\.(" + bad + ")[{ .:]").test(ob), `.plob .${bad} still collides with app.css`);
+  }
+  // lazily imported with the cache key, and in the service worker's list
   assert.match(app, /await import\("\.\/onboarding\.js\?v=pl-v\d+"\)/, "app.js does not import the tour lazily with a cache key");
   assert.match(sw, /"onboarding\.js"/, "onboarding.js is not in the service worker's list");
+  // and it can never block sign-in
   assert.match(app, /catch \(_\) \{ return false \}/, "a failed tour import is not caught");
-  // the guide runs once after the first boot, and from Profile on demand
-  assert.match(app, /m\.coach\(\{ force: !!force \}\)/, "app.js never asks for the guided hand");
-  assert.match(app, /setTimeout\(\(\) => guide\(false\), 1200\)/, "the first run does not get the guide");
-  assert.match(app, /if \(a === "tour"\) return guide\(true\)/, "Profile does not replay the guide");
+  // the hands-on part is the real app in demo mode, pointed at by coach.js, and it tells the truth about pairing
+  const co = read("pages/coach.js");
+  assert.match(ob, /\?demo&coach/, "the story does not hand off to the real-app walkthrough");
+  assert.match(app, /import\("\.\/coach\.js\?v=pl-v\d+"\)/, "app.js does not import the coach lazily with a cache key");
+  assert.match(sw, /"coach\.js"/, "coach.js is not in the service worker's list");
+  assert.ok(/window\.__demo && \/\[\?&\]coach/.test(app), "the coach can run outside demo mode");
+  for (const sel of ['[data-act="add"]', '[data-act="runnew"]', "#runpill", '.nb[data-p="shop"]']) assert.ok(co.includes(sel), `coach no longer points at ${sel}`);
+  assert.ok(read("pages/index.html").includes('data-act="runnew"') && read("pages/index.html").includes('data-p="shop"'), "a button the coach points at is gone from index.html");
+  // the PC shows the code, the phone scans or types it: the first tour showed it the other way round
+  assert.ok(!/This phone/.test(ob), "the tour shows a code on the phone again");
+  assert.ok(/phone never shows a code/i.test(co), "the coach no longer says where the code lives");
+  // retakeable from Profile, not only on the first day
+  assert.match(app, /"data-act": "tour"/, "Profile has no row that reruns the tour");
+  assert.match(app, /if \(a === "tour"\) return tour\(true, true\)/, "the Profile row is not wired to a forced tour");
 });
 
 test("the tab lens is a ball on a spring, one page owner, and cheap where it must be", () => {

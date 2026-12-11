@@ -6,7 +6,7 @@
 Post a file, a classmate carries it to the xerox, everyone collects and pays them directly over UPI
 or cash. No money passes through PrintLoop.
 
-![version](https://img.shields.io/badge/version-6.1.2-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.1.3-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-155%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -21,6 +21,25 @@ or cash. No money passes through PrintLoop.
 | **Backend** | one Worker (`src/worker.js`) + D1 (data) + KV (file bytes) + one Durable Object (realtime + WebRTC signalling) |
 | **Money** | none of it touches the server — the owner pays the runner directly |
 | **Scale** | one class, ~60 students, one shop PC, Rs 200 cap per run |
+
+## What's new in 6.1.3
+
+**The onboarding is rebuilt around the real app.** The story is five short screens — what the shop
+queue costs a class, what pooling it fixes, a door into the real thing, and sign-up — and the
+hands-on part is no longer a spotlight drawn over a live session. "Start the walkthrough" opens the
+app in demo mode (`?demo&coach`), where `coach.js` points a hand at the actual buttons and waits for
+the actual taps: eleven steps, a ring around the real control, a card that says what it does.
+
+Nothing the walkthrough touches is saved or sent — demo.js swaps the backend for data held in
+memory — so a first-time user can press anything without posting a print to their class.
+
+The story prices nothing itself: it reads `sheets()` and `rate()` from `core.js`, so the number on
+screen can never differ from what the shop charges. The phone never shows a pairing code either —
+the shop PC does, and the phone scans or types it, which is the way round it actually works.
+
+**Profile → The tour → Retake** reruns the story, which is where the walkthrough starts.
+
+**Version.** 6.1.3; asset queries and the cache key move to `pl-v128`.
 
 ## What's new in 6.1.2
 
