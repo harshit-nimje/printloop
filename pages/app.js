@@ -308,7 +308,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v144");
+    const m = await import("./onboarding.js?v=pl-v145");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -320,7 +320,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v144");
+    const m = await import("./coach.js?v=pl-v145");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -1075,8 +1075,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v144";
-const GLASS_V = "?v=pl-v144";
+const GLASS_CSS = "glass.css?v=pl-v145";
+const GLASS_V = "?v=pl-v145";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1343,7 +1343,20 @@ function ledger() {
   const tot = m => [...m.values()].reduce((a, e) => a + e.total, 0);
   return { coll, pay, soonC, soonP, cTotal: tot(coll), pTotal: tot(pay), cSoon: tot(soonC), pSoon: tot(soonP) };
 }
-const renderLedger = () => { const el = $("#pgledger"); if (el) mountAll(el, ledgerV()); };
+/* 6.5.2 — the shell can be older than the code. A navigation gets the network for 2.5 s and then the cached
+   index.html (sw.js), while app.js and app.css always come from the network — so a slow first load after a deploy
+   hands the new code an old page. With no #pgledger in the document, renderLedger() found nothing, returned, and
+   setPage had already switched the app to a page that did not exist: a blank screen with the tab bar under it.
+   The page is created instead, the same way #pgtodo is, so a stale shell costs a layout and never a screen. */
+const ledgerHost = () => {
+  let el = $("#pgledger");
+  if (!el) {
+    el = document.createElement("section"); el.id = "pgledger"; el.className = "page"; el.setAttribute("aria-label", "Ledger");
+    $("#app").insertBefore(el, $(".nav"));
+  }
+  return el;
+};
+const renderLedger = () => mountAll(ledgerHost(), ledgerV());
 function ledgerV() {
   const L = ledger(), on = ledTab !== "pay", money = n => "Rs " + n;
   const map = on ? L.coll : L.pay, total = on ? L.cTotal : L.pTotal, soon = on ? L.cSoon : L.pSoon;
@@ -1656,7 +1669,7 @@ let curPage = "chat";
 function pageSlide(from, to) {
   const a = PORDER[from] ?? 0, b = PORDER[to] ?? 0;
   if (a === b) return;
-  const el = to === "chat" ? feedEl : to === "shop" ? $("#pgshop") : to === "tools" ? toolsEl : to === "share" ? $("#pgshare") : to === "todo" ? $("#pgtodo") : to === "profile" ? $("#pgprofile") : to === "appearance" ? $("#pgappearance") : to === "ledger" ? $("#pgledger") : null;
+  const el = to === "chat" ? feedEl : to === "shop" ? $("#pgshop") : to === "tools" ? toolsEl : to === "share" ? $("#pgshare") : to === "todo" ? $("#pgtodo") : to === "profile" ? $("#pgprofile") : to === "appearance" ? $("#pgappearance") : to === "ledger" ? ledgerHost() : null;
   if (!el) return;
   el.classList.remove("in-r", "in-l"); void el.offsetWidth;
   el.classList.add(b > a ? "in-r" : "in-l");
@@ -1804,7 +1817,7 @@ async function setPage(p) {
   if (p === "ledger") renderLedger();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v144"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v145"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }

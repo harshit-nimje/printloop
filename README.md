@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.5.1-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-181%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.5.2-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-182%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -40,7 +40,7 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
 
-## What's new in 6.5.1
+## What's new in 6.5.2
 
 **Two numbers on the run, a bar that fills under your finger, a khatabook, and a photo that runs to the
 edge of the phone.**
@@ -69,8 +69,12 @@ edge of the phone.**
   colour at the very bottom, fading to nothing by the top of the dock, so the photo runs to the edge and no label
   ever sits on a bright ridge of it. The buttons stay solid — down there they are the one thing that has to be
   readable at a glance.
+- **The ledger survives a slow first load.** `app.js` and `app.css` are network-first, but a navigation is not: the
+  shell gets 2.5 s of network and then the cached `index.html`. A load slower than that, right after a deploy,
+  hands the new code an old page — and with no `#pgledger` in the document the ledger opened on an empty screen.
+  The page is now created when the shell has not got it, the way `#pgtodo` already was.
 
-**Version.** 6.5.1; asset queries and the cache key move to `pl-v144`.
+**Version.** 6.5.2; asset queries and the cache key move to `pl-v145`.
 
 ## Try it
 
