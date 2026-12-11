@@ -276,7 +276,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v136");
+    const m = await import("./onboarding.js?v=pl-v137");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -288,7 +288,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v136");
+    const m = await import("./coach.js?v=pl-v137");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -970,8 +970,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v136";
-const GLASS_V = "?v=pl-v136";
+const GLASS_CSS = "glass.css?v=pl-v137";
+const GLASS_V = "?v=pl-v137";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1024,6 +1024,10 @@ const WSECT = [
   ["Abstract", ["iris", "teal", "dawn", "moss", "mint", "neon", "glass"]]
 ];
 const WOWN = "pl-wall-own", WMAX = 6;   // own photos kept on this phone: ~180 kB each, so six fit in localStorage
+// 6.3.1 — how much of the photo shows through. 1 = the photo as it is (no veil at all: light mode used to wash
+// every wallpaper with a 55% white layer), 0.25 = the minimum, which is as flat as the picker will let you go.
+const WALL_A = "pl-wall-a", WALL_AMIN = .25;
+const wallA = () => { const v = parseFloat(ls(WALL_A)); return isFinite(v) ? Math.min(1, Math.max(WALL_AMIN, v)) : 1 };
 const ls = k => { try { return localStorage.getItem(k) } catch (_) { return null } };
 
 /* Your own photos used to be ONE, at pl-wall-own, with the active wallpaper saved as "own". The key holds a list
@@ -1043,7 +1047,16 @@ function setWall(v) {
   try { v ? localStorage.setItem("pl-wall", v) : localStorage.removeItem("pl-wall") } catch (_) { }
   const r = document.documentElement, u = wallUrl(v);
   r.classList.toggle("wall", !!u); u ? r.style.setProperty("--wall", `url("${u}")`) : r.style.removeProperty("--wall");
+  r.style.setProperty("--wall-a", String(wallA()));
   glassRefresh(); renderAppearance();
+}
+// the slider writes the variable and the readout only: a re-render on every input event would fight the thumb
+function setWallAlpha(v) {
+  const a = Math.min(1, Math.max(WALL_AMIN, Math.round(+v * 100) / 100));
+  document.documentElement.style.setProperty("--wall-a", String(a));
+  try { localStorage.setItem(WALL_A, String(a)) } catch (_) { }
+  const o = $("#walla-o"); if (o) o.textContent = Math.round(a * 100) + "%";
+  const i = $("#walla"); if (i && i.value !== String(a)) i.value = String(a);
 }
 // the one-time move from one photo to a list, at module load, before Profile can paint
 (() => {
@@ -1087,9 +1100,8 @@ const wcard = (v, label, src, on) => h("button", { class: "wcard" + (on ? " on" 
   on ? h("span", { class: "wcheck", "aria-hidden": "true" }, "\u2713") : null);
 function appearanceV() {
   const cur = ls("pl-wall") || "", own = ownList(), dark = getComputedStyle(document.documentElement).colorScheme === "dark",
-    amoled = document.documentElement.classList.contains("amoled"), byId = Object.fromEntries(WALLS.map(([id, n]) => [id, n])),
-    curUrl = wallUrl(cur), curName = cur.startsWith("u:") ? "Your photo" : byId[cur] || "";
-  const row = (title, kids) => h("div", { class: "wsec", "data-sec": title }, h("h3", null, title), h("div", { class: "wrow" }, ...kids));
+    amoled = document.documentElement.classList.contains("amoled"), byId = Object.fromEntries(WALLS.map(([id, n]) => [id, n]));
+  const row = (title, kids) => h("div", { class: "wsec" }, h("h3", null, title), h("div", { class: "wrow" }, ...kids));
   return [
     h("header", { class: "top" },
       h("button", { class: "ib", "data-act": "appback", "aria-label": "Back" }, BACK),
@@ -1106,17 +1118,22 @@ function appearanceV() {
         h("div", { class: "opts", style: "margin-top:8px" }, ...[["", "Dark grey"], ["1", "Pure black"]].map(([v, n]) =>
           h("button", { class: "opt" + (amoled === !!v ? " on" : ""), "data-act": "amoled", "data-v": v, disabled: !dark }, n))),
         h("div", { class: "sub", style: "margin-top:8px" }, dark ? "Pure black saves battery on AMOLED screens." : "The two dark styles apply when the theme is dark.")),
+      // 6.3.1 — the colour seeds live here too now: it was the one look-setting still stranded on Profile, and
+      // the whole Material palette is derived from it, so it belongs on the page about the look
+      h("div", { class: "pcard mdonly" }, h("h3", null, "Colour"),
+        h("div", { class: "swatches" }, SEEDS.map(([c, n]) => h("button", { class: "sw", style: "--c:" + c, "data-act": "seed", "data-v": c, "aria-label": n, "aria-pressed": String(seed() === c) }))),
+        h("div", { class: "sub", style: "margin-top:10px;line-height:1.5" }, "Every colour in the app is worked out from this one.")),
       // 6.3.0 — the picker shows the thing it is changing: a strip of the class chat on whatever is on the
       // wall right now, so a tap has an answer on the same screen instead of only on the feed
-      h("div", { class: "wsec", "data-sec": "Wallpaper" }, h("div", { class: "whead" }, h("h3", null, "Wallpaper"),
+      // 6.3.1 — the strip and the category chips are gone: the tiles already show the photo, and five short rows
+      // do not need a jump bar. What the header carries now is the one control the tiles cannot express.
+      h("div", { class: "wsec" }, h("div", { class: "whead" }, h("h3", null, "Wallpaper"),
         h("button", { class: "opt" + (cur ? "" : " on"), "data-act": "wall", "data-v": "" }, "None"))),
-      h("div", { class: "wprev" + (curUrl ? " on" : ""), style: curUrl ? `background-image:url("${curUrl}")` : null },
-        h("span", { class: "wpv-top", "aria-hidden": "true" }),
-        h("span", { class: "wpv-b in", "aria-hidden": "true" }),
-        h("span", { class: "wpv-b out", "aria-hidden": "true" }),
-        h("span", { class: "wpv-lbl" }, curUrl ? curName : "No wallpaper")),
-      h("div", { class: "wchips" }, ...WSECT.map(([t]) => h("button", { class: "wchip", "data-act": "wjump", "data-v": t }, t)),
-        h("button", { class: "wchip", "data-act": "wjump", "data-v": "Yours" }, "Yours")),
+      cur ? h("div", { class: "pcard walpha" },
+        h("div", { class: "prow" }, h("span", null, "Opacity"), h("b", { id: "walla-o" }, Math.round(wallA() * 100) + "%")),
+        h("input", { class: "rng", id: "walla", type: "range", min: String(WALL_AMIN * 100), max: "100", step: "5",
+          value: String(Math.round(wallA() * 100)), "aria-label": "Wallpaper opacity", oninput: e => setWallAlpha(+e.target.value / 100) }),
+        h("div", { class: "sub", style: "margin-top:8px" }, "100% is the photo on its own. Lower it for a calmer page behind the chat.")) : null,
       ...WSECT.map(([title, ids]) => row(title, ids.map(id => wcard(id, byId[id], "wall/" + id + "-t.jpg", cur === id)))),
       row("Yours", [
         h("label", { class: "wcard wadd", "aria-label": "Add a photo of your own" }, "+", h("input", { type: "file", id: "wfi", accept: "image/*", hidden: true })),
@@ -1154,9 +1171,7 @@ function profileV(d) {
       h("input", { type: "text", id: "pfn", value: me.name || "", maxlength: "40", "aria-label": "Full name", placeholder: "Full name" }),
       h("input", { type: "text", id: "pfu", value: me.upi || "", "aria-label": "UPI ID", autocapitalize: "off", placeholder: "UPI ID (name@bank)" }),
       h("button", { class: "big", style: "margin-top:2px", "data-act": "saveprofile" }, "Save")),
-    // Android only (html.md): the whole Material palette is worked out from this one colour
-    h("div", { class: "pcard mdonly" }, h("h3", null, "Colour"),
-      h("div", { class: "swatches" }, SEEDS.map(([c, n]) => h("button", { class: "sw", style: "--c:" + c, "data-act": "seed", "data-v": c, "aria-label": n, "aria-pressed": String(seed() === c) })))),
+    // 6.3.1 — the colour seeds moved to Appearance, with the rest of the look
     // 6.2.4 — glass, theme and wallpaper are one page now, reached from this single row
     h("button", { class: "pcard pnav", "data-act": "appearance" },
       h("div", { class: "grow" }, h("h3", null, "Appearance"), h("div", { class: "sub" }, "Light or dark, Liquid Glass, and the wallpaper")),
@@ -1532,7 +1547,7 @@ async function setPage(p) {
   if (p === "appearance") renderAppearance();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v136"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v137"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -1979,11 +1994,6 @@ document.addEventListener("click", async e => {
   }
   if (a === "wall") return setWall(t.dataset.v);
   if (a === "walldel") return delOwnWall(t.dataset.id);
-  if (a === "wjump") {
-    const s = [...document.querySelectorAll("#pgappearance .wsec")].find(x => x.dataset.sec === t.dataset.v);
-    s?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-    return;
-  }
   // 6.2.4 — Light / Dark are explicit now, not a toggle that flips whatever is showing
   if (a === "themev") {
     const r = document.documentElement, v = t.dataset.v;
