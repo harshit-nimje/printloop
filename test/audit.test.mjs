@@ -829,3 +829,89 @@ test("the ledger pays the person, for the amount the server priced", () => {
   // the collect side keeps one button
   assert.match(fn, /on\s*\n\s*\? h\("button", \{ class: "big", style: "margin-top:14px", "data-act": "close" \}, "Done"\)/, "the collect side grew a pay button");
 });
+
+test("Lite and Liquid Glass cannot both be on", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), boot = read("pages/index.html"), glass = read("pages/glass.js");
+  // one switch at a time, from either side: whichever is turned on stands the other down
+  assert.match(app, /function setLite\(v\) \{\s*if \(v && glassOn\(\)\) glassSet\(false\)/,
+    "turning Lite on does not stand glass down");
+  assert.match(app, /function glassSet\(v\) \{\s*if \(v && liteOn\(\)\) setLite\(false\)/,
+    "turning glass on does not stand Lite down");
+  // and the tie is resolved before anything is painted, or the first frame wears both classes
+  assert.match(boot, /var LI=localStorage\.getItem\("pl-lite"\)==="1",G=localStorage\.getItem\("pl-lg"\)==="1"&&!LI/,
+    "the first-paint script does not resolve glass against Lite");
+  assert.match(boot, /if\(LI\)\{localStorage\.removeItem\("pl-lg"\)/, "Lite does not clear the glass key at boot");
+  // the engine is the second lock, not the only one
+  assert.match(glass, /classList\.contains\("lite"\)\) return Promise\.resolve\(false\)/,
+    "the glass engine starts on a Lite phone");
+});
+
+test("Lite takes the per-frame work out, and keeps the feedback", () => {
+  const css = readFileSync(new URL("../pages/app.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
+  // the one thing a weak GPU cannot afford while the feed scrolls
+  assert.match(css, /html\.lite \*,html\.lite \*::before,html\.lite \*::after\{[^}]*backdrop-filter:none!important/,
+    "Lite still paints a backdrop blur");
+  assert.match(css, /html\.lite \*,html\.lite \*::before,html\.lite \*::after\{[^}]*transition-duration:\.01ms!important/,
+    "Lite still animates its transitions");
+  // a 76% card with no blur behind it is a photo in the words
+  assert.match(css, /html\.lite\{--wall-card:100%\}/, "Lite leaves the wallpaper card fill translucent");
+  // feedback survives: something still fades in, and the skeleton still breathes
+  assert.match(css, /html\.lite \.in,html\.lite #sheet\[open\][^{]*\{animation:litefade/,
+    "nothing fades in under Lite, so an arrival looks like a jump");
+  assert.match(css, /html\.lite \.skel\{animation:liteshade/, "the skeleton freezes under Lite");
+  // the lens is a spring that runs a frame loop: under Lite it must land, not travel
+  assert.match(app, /const still = \(\) => liteOn\(\) \|\| matchMedia\("\(prefers-reduced-motion: reduce\)"\)\.matches;/,
+    "the tab lens still runs its spring under Lite");
+});
+
+test("High refresh rate is measured before it is offered, and shrinks the real cost", () => {
+  const css = readFileSync(new URL("../pages/app.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
+  // measured, not assumed: a 60 Hz screen has no extra frames to give and the switch says so
+  assert.match(app, /const HZ = \[60, 90, 120, 144\];/, "the panel rates are not enumerated");
+  assert.match(app, /if \(!panelHz\) measureHz\(\)\.then\(/, "the screen is never measured");
+  assert.match(app, /panelHz < 90\s*\n?\s*\?/, "a 60 Hz screen is still offered the switch");
+  assert.match(app, /disabled: !!panelHz && panelHz < 90/, "the switch is not disabled on a slow screen");
+  // the two line items that actually cost a frame
+  assert.match(css, /html\.hr \.top,html\.hr \.nav,html\.hr \.dock\{[^}]*blur\(6px\)/, "the chrome blur is not reduced");
+  assert.match(css, /html\.hr\.wall:not\(\.lg\) #app\[data-page=chat\] \.card\{[^}]*backdrop-filter:none/,
+    "a wallpapered feed still blurs behind every card");
+  assert.match(css, /html\.hr #feed>\.line1,html\.hr \.card,html\.hr \.ledrow,html\.hr \.pcard\{contain:content\}/,
+    "repaint scope is not contained per row");
+  // and it gives the budget back on its own
+  assert.match(app, /navigator\.connection/, "Data Saver is not watched");
+  assert.match(app, /navigator\.getBattery/, "the battery is not watched");
+  assert.match(app, /b\.level <= \.15/, "the mode survives a nearly flat battery");
+});
+
+test("the first-paint script resolves Lite against glass before anything is drawn", () => {
+  // the boot script is the only place the tie is settled before the first frame: a phone that boots with both
+  // classes on wears the glass engine over a Lite page, which is the one combination the app forbids
+  const html = readFileSync(new URL("../pages/index.html", import.meta.url), "utf8");
+  const boot = html.match(/<script>try\{var R=document\.documentElement[\s\S]*?<\/script>/)?.[0]
+    ?.replace(/^<script>|<\/script>$/g, "");
+  assert.ok(boot, "the boot script is gone");
+  const run = (keys, search) => {
+    const store = new Map(Object.entries(keys));
+    const cls = new Set(), head = [], doc = { documentElement: { classList: { add: c => cls.add(c) } }, createElement: () => ({ rel: "", href: "", setAttribute() { } }), head: { appendChild: n => head.push(n) } };
+    new Function("document", "localStorage", "location", boot)(doc,
+      { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) },
+      { search: search || "" });
+    return { cls: [...cls].sort(), store, head };
+  };
+  // Lite on, glass was on: Lite wins and the glass key is cleared, so a reload cannot bring it back
+  const a = run({ "pl-lite": "1", "pl-lg": "1" });
+  assert.deepEqual(a.cls, ["lite"], `both looks booted together: ${a.cls}`);
+  assert.ok(!a.store.has("pl-lg"), "the glass key survived a Lite boot");
+  assert.equal(a.head.length, 0, "glass.css was loaded on a Lite boot");
+  // glass alone still works, and Lite alone still works
+  assert.deepEqual(run({ "pl-lg": "1" }).cls, ["lg"], "glass no longer boots on its own");
+  assert.deepEqual(run({ "pl-lite": "1" }).cls, ["lite"], "Lite no longer boots on its own");
+  // the switches are addressable from a link, the way ?lg=1 already was
+  assert.deepEqual(run({}, "?lite=1").cls, ["lite"], "?lite=1 does not turn Lite on");
+  assert.deepEqual(run({ "pl-hr": "1" }).cls, ["hr"], "high refresh rate does not survive a reload");
+  // and nothing at all is the default
+  assert.deepEqual(run({}).cls, [], "a fresh phone boots wearing a look");
+});

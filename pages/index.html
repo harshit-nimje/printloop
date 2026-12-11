@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="PrintLoop">
-<script>try{var q=/[?&]lg=([01])/.exec(location.search);if(q)localStorage.setItem("pl-lg",q[1]);if(localStorage.getItem("pl-lg")==="1"){document.documentElement.classList.add("lg");var l=document.createElement("link");l.rel="stylesheet";l.href="glass.css?v=pl-v147";document.head.appendChild(l)}}catch(_){}</script>
+<script>try{var R=document.documentElement,q=/[?&]lg=([01])/.exec(location.search);if(q)localStorage.setItem("pl-lg",q[1]);var q2=/[?&]lite=([01])/.exec(location.search);if(q2)localStorage.setItem("pl-lite",q2[1]);var LI=localStorage.getItem("pl-lite")==="1",G=localStorage.getItem("pl-lg")==="1"&&!LI;if(LI){localStorage.removeItem("pl-lg");R.classList.add("lite")}if(G){R.classList.add("lg");var l=document.createElement("link");l.rel="stylesheet";l.href="glass.css?v=pl-v148";document.head.appendChild(l)}if(localStorage.getItem("pl-hr")==="1")R.classList.add("hr")}catch(_){}</script>
 <script>try{var d=document.documentElement,t=localStorage.getItem("pl-t");if(t)d.dataset.theme=t;if(localStorage.getItem("pl-amoled"))d.classList.add("amoled");var w=localStorage.getItem("pl-wall"),u="";if(w){if(w.indexOf("u:")===0){try{var L=JSON.parse(localStorage.getItem("pl-wall-own")||"[]"),f=L.filter(function(x){return "u:"+x.id===w})[0];u=f&&f.d||""}catch(_){}}else if(w==="own"){u=localStorage.getItem("pl-wall-own")||""}else if(/^\w+$/.test(w)){u="wall/"+w+".jpg"}if(u){d.classList.add("wall");d.style.setProperty("--wall",'url("'+u+'")')}var wa=parseFloat(localStorage.getItem("pl-wall-a"));if(isFinite(wa))d.style.setProperty("--wall-a",String(Math.min(1,Math.max(.25,wa))))}if(/Android/i.test(navigator.userAgent)){d.classList.add("md");var c=localStorage.getItem("pl-seed");if(c)d.style.setProperty("--seed",c)}}catch(_){}</script>
 <link rel="preload" href="fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <!-- the four modules app.js imports statically: preloaded here so the fetch is parallel, not a waterfall of one -->
@@ -20,8 +20,8 @@
 <link rel="modulepreload" href="scan.js">
 <!-- app.css is not render-blocking: the boot screen below paints on the first packet, and the shell is revealed
      only once this sheet has actually applied (see plCssReady in app.js) -->
-<link rel="stylesheet" href="app.css?v=pl-v147" media="print" onload="this.media='all';window.plCssReady&&window.plCssReady()">
-<noscript><link rel="stylesheet" href="app.css?v=pl-v147"></noscript>
+<link rel="stylesheet" href="app.css?v=pl-v148" media="print" onload="this.media='all';window.plCssReady&&window.plCssReady()">
+<noscript><link rel="stylesheet" href="app.css?v=pl-v148"></noscript>
 <style>
 /* The boot screen. Inline and dependency-free on purpose: it has to paint before a single other file arrives. */
 /* var(--bg, …): the fallback paints before app.css; after it, the app's own palette (Android tint, AMOLED) wins */
@@ -134,5 +134,5 @@ html,body{margin:0;background:var(--bg,#F5F6F8)}
 <dialog id="pv" aria-label="Document preview"></dialog>
 <div id="toast" popover="manual" role="status"></div>
 <script src="config.js"></script>
-<script type="module" src="app.js?v=pl-v147"></script>
+<script type="module" src="app.js?v=pl-v148"></script>
 </body></html>

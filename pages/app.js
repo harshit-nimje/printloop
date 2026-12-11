@@ -308,7 +308,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v147");
+    const m = await import("./onboarding.js?v=pl-v148");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -320,7 +320,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v147");
+    const m = await import("./coach.js?v=pl-v148");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -1079,8 +1079,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v147";
-const GLASS_V = "?v=pl-v147";
+const GLASS_CSS = "glass.css?v=pl-v148";
+const GLASS_V = "?v=pl-v148";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1101,7 +1101,78 @@ function glassEngineDown() {
 // a page swap, a theme flip or a new print changes what sits behind the glass: one call, debounced by the engine
 const glassRefresh = () => { if (glassEngine && glassEngine.refresh) { try { glassEngine.refresh() } catch (_) { } } };
 
+/* ---------- 6.7.0 — Lite, and the switch it cannot share ----------
+   The same app, minus everything the browser has to work out over and over to draw it: the blur behind every bar,
+   the shadow under every card, the spring in the tab bar, the celebration, the transitions. The screens, the rows
+   and the words do not change. It exists for the phone that drops frames on the feed, so it is the opposite of
+   Liquid Glass — glass spends the frame budget on purpose, Lite refuses to spend it. That is why only one of them
+   is ever on: turning either on turns the other off. */
+const liteOn = () => document.documentElement.classList.contains("lite");
+const hrOn = () => document.documentElement.classList.contains("hr");
+function setLite(v) {
+  if (v && glassOn()) glassSet(false);   // the expensive one loses the tie
+  try { v ? localStorage.setItem("pl-lite", "1") : localStorage.removeItem("pl-lite") } catch (_) { }
+  document.documentElement.classList.toggle("lite", !!v);
+  const b = document.querySelector("#litecard .tgl"); if (b) b.setAttribute("aria-checked", String(!!v));
+  renderAppearance();
+}
+
+/* ---------- High refresh rate: measured, not promised ----------
+   Nothing in this app caps the frame rate. A 120 Hz phone already animates at 120; what stops the frames arriving
+   is the cost of one of them, and the two biggest line items are the 14–16 px backdrop blur on the chrome and on
+   every card of a wallpapered feed (recomputed on every frame the content behind it moves) and a repaint scope
+   wider than the card that changed. The mode in app.css shrinks the blur, drops it on the cards and contains each
+   row. Whether that is worth anything depends on the screen, so the screen is measured rather than guessed: a
+   60 Hz panel has no extra frames to give and the switch stays off, with the measured rate written under it. */
+let panelHz = 0;
+const HZ = [60, 90, 120, 144];
+function measureHz() {
+  if (panelHz) return Promise.resolve(panelHz);
+  return new Promise(res => {
+    const t = []; let n = 0;
+    const tick = ts => {
+      t.push(ts);
+      if (++n < 31) { requestAnimationFrame(tick); return }
+      // the fastest frames are the ones the panel could actually produce; a busy main thread only ever makes
+      // a frame longer, so the low end of the deltas is the honest reading and the average is not
+      const d = t.slice(1).map((v, i) => v - t[i]).sort((a, b) => a - b);
+      const p = d[Math.max(0, Math.floor(d.length * 0.1))] || d[0] || 16.7;
+      const raw = 1000 / p;
+      panelHz = HZ.reduce((a, b) => Math.abs(b - raw) < Math.abs(a - raw) ? b : a);
+      res(panelHz);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+/* Browsers do not expose the battery-saver switch, so the closest honest signals are used: Data Saver, and a
+   battery at 15% or less while unplugged. Either one turns the mode off and says which one did it. */
+let hrWhy = "";
+function setHr(v, auto) {
+  try { v ? localStorage.setItem("pl-hr", "1") : localStorage.removeItem("pl-hr") } catch (_) { }
+  document.documentElement.classList.toggle("hr", !!v);
+  if (!auto) hrWhy = "";
+  const b = document.querySelector("#hrcard .tgl"); if (b) b.setAttribute("aria-checked", String(!!v));
+  renderAppearance();
+}
+(() => {
+  const off = why => { if (!hrOn()) return; hrWhy = why; setHr(false, true) };
+  const c = navigator.connection;
+  if (c && c.saveData) off("Data Saver is on");
+  try { if (c && c.addEventListener) c.addEventListener("change", () => { if (c.saveData) off("Data Saver is on") }) } catch (_) { }
+  if (navigator.getBattery) navigator.getBattery().then(b => {
+    const chk = () => { if (!b.charging && b.level <= .15) off("the battery is under 15%") };
+    chk(); b.addEventListener("levelchange", chk); b.addEventListener("chargingchange", chk);
+  }).catch(() => { });
+})();
+const hrNote = () => !panelHz
+  ? "Checking what this screen can do\u2026"
+  : panelHz < 90
+    ? `This screen redraws about ${panelHz} times a second, so there are no extra frames to win. The mode stays off.`
+    : `This screen redraws about ${panelHz} times a second. On, each frame costs less to draw, so more of them arrive: the blur behind the bars shrinks, the cards stop blurring the photo behind them, and a row that changes stops repainting the page around it. `
+      + (hrWhy ? `It turned itself off because ${hrWhy}.` : "Turns itself off on Data Saver and under 15% battery.");
+
 function glassSet(v) {
+  if (v && liteOn()) setLite(false);   // one switch at a time: glass and lite conflict, so lite stands down
   try { localStorage.setItem("pl-lg", v ? "1" : "0") } catch (_) { }
   if (v && !document.querySelector('link[href^="glass.css"]')) {
     const l = document.createElement("link"); l.rel = "stylesheet"; l.href = GLASS_CSS; document.head.appendChild(l);
@@ -1233,13 +1304,24 @@ function appearanceV() {
   return [
     h("header", { class: "top" },
       h("button", { class: "ib", "data-act": "appback", "aria-label": "Back" }, BACK),
-      h("div", null, h("h1", null, "Appearance"), h("p", null, "Theme, glass and wallpaper"))),
+      h("div", null, h("h1", null, "Appearance"), h("p", null, "Theme, glass, motion and wallpaper"))),
     h("div", { class: "apbody" },
       h("div", { class: "pcard", id: "lgcard" }, h("h3", null, "Liquid Glass"),
         h("div", { class: "prow" }, h("span", null, "Glass over the page"),
           h("button", { class: "tgl", role: "switch", "aria-checked": String(glassOn()), "data-act": "glass", "aria-label": "Liquid Glass" })),
         h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
           "The tab bar, the dock and sheets float as glass over the page. Turn it off for the flat design.")),
+      // 6.7.0 — the two answers to "this phone is struggling", and the fact that they cannot both be on
+      h("div", { class: "pcard", id: "litecard" }, h("h3", null, "Lite mode"),
+        h("div", { class: "prow" }, h("span", null, "Drop the motion and the effects"),
+          h("button", { class: "tgl", role: "switch", "aria-checked": String(liteOn()), "data-act": "lite", "aria-label": "Lite mode" })),
+        h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
+          "The same app without the animation, the blur, the shadows and the physics: for a phone that cannot keep up. Turning it on turns Liquid Glass off, and the other way round.")),
+      h("div", { class: "pcard", id: "hrcard" }, h("h3", null, "High refresh rate"),
+        h("div", { class: "prow" }, h("span", null, "Smooth scrolling"),
+          h("button", { class: "tgl", role: "switch", "aria-checked": String(hrOn()), "data-act": "hr", "aria-label": "High refresh rate",
+            disabled: !!panelHz && panelHz < 90 })),
+        h("div", { class: "sub", id: "hrhz", style: "margin-top:8px;line-height:1.5" }, hrNote())),
       h("div", { class: "pcard" }, h("h3", null, "Theme"),
         h("div", { class: "opts" }, ...[["light", "Light"], ["dark", "Dark"]].map(([v, n]) =>
           h("button", { class: "opt" + ((dark ? "dark" : "light") === v ? " on" : ""), "data-act": "themev", "data-v": v }, n))),
@@ -1278,7 +1360,16 @@ function appearanceV() {
         `Your own photos stay on this phone \u00b7 ${own.length} of ${WMAX} used. Presets from Pexels.`)),
   ];
 }
-function renderAppearance() { const el = $("#pgappearance"); if (el) mountAll(el, appearanceV()); }
+function renderAppearance() {
+  const el = $("#pgappearance"); if (!el) return;
+  mountAll(el, appearanceV());
+  // the rate is measured once, on the page that shows it: an rAF sample is free, but it is not free on every
+  // boot for a setting most people never open
+  if (!panelHz) measureHz().then(hz => {
+    const n = $("#hrhz"); if (n) n.textContent = hrNote();
+    const b = $("#hrcard .tgl"); if (b && hz < 90) { b.disabled = true; b.setAttribute("aria-checked", "false") }
+  });
+}
 
 /* 6.3.2 — the opacity slider's own gestures. Pointer capture, so a drag that leaves the element still moves
    the thumb (the old native range selected text instead of sliding, because nothing in the app refused a
@@ -1512,7 +1603,7 @@ function proPay() {
 // this is a burst that appends itself and removes itself, not part of any rendered tree.
 const CONF = ["#2447F5", "#F5B60A", "#0FA36B", "#B93A08", "#6C86FF"];
 function confetti() {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (liteOn() || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const box = document.createElement("div");
   box.className = "confetti"; box.setAttribute("aria-hidden", "true");
   for (let i = 0; i < 26; i++) {
@@ -1715,7 +1806,7 @@ const lens = (() => {
   const bar = $(".navpill"), ind = $(".ind");
   const K = 210, C = 22, SHOVE = 6, MAXV = 2000;   // stiffness, damping, impulse per px of travel, clamp
   let pos = 0, vel = 0, target = 0, raf = 0, last = 0;
-  const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const still = () => liteOn() || matchMedia("(prefers-reduced-motion: reduce)").matches;
   const write = () => bar.style.setProperty("--x", pos.toFixed(2) + "px");
   const stop = () => { if (raf) { cancelAnimationFrame(raf); raf = 0 } };
   const step = t => {
@@ -1834,7 +1925,7 @@ async function setPage(p) {
   if (p === "ledger") renderLedger();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v147"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v148"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -2307,6 +2398,8 @@ document.addEventListener("click", async e => {
   if (a === "propay") return proPay();
   if (a === "pronot") return close();
   if (a === "glass") return glassSet(t.getAttribute("aria-checked") !== "true");
+  if (a === "lite") return setLite(t.getAttribute("aria-checked") !== "true");
+  if (a === "hr") return setHr(t.getAttribute("aria-checked") !== "true");
   if (a === "tour") return tour(true, true);   // forced: this device has already seen it, and asked again
   if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); renderAppearance(); return }
   if (a === "seed") { document.documentElement.style.setProperty("--seed", t.dataset.v); try { localStorage.setItem("pl-seed", t.dataset.v) } catch (_) { } tint(); renderProfile(); renderAppearance(); return }
