@@ -308,7 +308,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v148");
+    const m = await import("./onboarding.js?v=pl-v149");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -320,7 +320,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v148");
+    const m = await import("./coach.js?v=pl-v149");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -1044,10 +1044,12 @@ const PUSH_ROW = {
   blocked: ["Blocked", "Notifications are blocked for this site. Allow them in your browser\u2019s site settings, then reload."],
   "ios-install": ["Add to Home Screen", "iPhone only delivers notifications to an installed app. Tap Share, then Add to Home Screen, and open PrintLoop from that icon."],
   unsupported: ["Not available", "This browser cannot receive notifications."],
+  // 6.7.1 — the row used to be hidden entirely when the server had no push keys, so "notifications do nothing
+  // when the app is closed" looked like a bug in the app instead of a setting nobody had turned on. Say it.
+  off: ["Not set up", "Notifications are not switched on for this class yet, so nothing arrives while PrintLoop is closed. Reminders still ring while it is open."],
 };
 function pushCard() {
   const st = pushNow();
-  if (st === "off") return null;                 // no VAPID secrets on the server: the feature does not exist yet
   const [label, text] = PUSH_ROW[st];
   return h("div", { class: "pcard" }, h("h3", null, "Notifications"),
     h("div", { class: "prow" }, h("span", null, "Status"), h("b", null, label)),
@@ -1079,8 +1081,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v148";
-const GLASS_V = "?v=pl-v148";
+const GLASS_CSS = "glass.css?v=pl-v149";
+const GLASS_V = "?v=pl-v149";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1925,7 +1927,7 @@ async function setPage(p) {
   if (p === "ledger") renderLedger();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v148"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v149"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }

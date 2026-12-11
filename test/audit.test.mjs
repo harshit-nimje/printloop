@@ -915,3 +915,55 @@ test("the first-paint script resolves Lite against glass before anything is draw
   // and nothing at all is the default
   assert.deepEqual(run({}).cls, [], "a fresh phone boots wearing a look");
 });
+
+test("a tap lands on the row the list reads, not on the copy it was drawn from", () => {
+  const todo = readFileSync(new URL("../pages/todo.js", import.meta.url), "utf8");
+  // show() paints the cached copy first and then replaces every object in S.items with the server's. A row whose
+  // data is identical keeps the handler it was drawn with — and that handler closes over the object that was just
+  // thrown away, so Done mutated a row nothing on screen reads and the button looked dead. put() re-anchors first.
+  const put = todo.slice(todo.indexOf("function put(it)"), todo.indexOf("function drop(id)"));
+  assert.match(put, /const live = byId\(it\.id\);/, "put() does not look the live row up by id");
+  assert.match(put, /if \(live && live !== it\) \{ Object\.assign\(live,/, "put() does not carry the change onto the live row");
+  assert.match(put, /it = live/, "put() still writes the object the handler was holding");
+  // and the signatures are cleared once the objects are replaced, so the next draw rewires every row
+  assert.match(todo, /const resig = \(\) => \[els\.taskList, els\.remList, els\.fileList\]/, "there is no signature reset");
+  assert.match(todo, /seed\(S\.items\); resig\(\); cache\(\);/, "load() replaces the objects without resetting the rows drawn from the old ones");
+});
+
+test("a tap is not silently undone by the next request", () => {
+  const todo = readFileSync(new URL("../pages/todo.js", import.meta.url), "utf8");
+  const put = todo.slice(todo.indexOf("function put(it)"), todo.indexOf("function drop(id)"));
+  // a dropped connection is not a refusal: one retry before anything is rolled back
+  assert.match(put, /e && e\.status \? Promise\.reject\(e\) : new Promise/, "a transport error is treated as a refusal");
+  assert.match(put, /setTimeout\(r, 1200\)\)\.then\(send\)/, "there is no retry");
+  // two taps in flight: the older one failing must not restore a snapshot that predates the newer one
+  assert.match(put, /const cur = byId\(it\.id\); if \(cur && cur\.updated !== stamp\) return fail\(e\);/, "a stale failure rolls the row back over a newer change");
+});
+
+test("the reminder pills are big enough to hit", () => {
+  const css = readFileSync(new URL("../pages/todo.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const pill = css.match(/#pgtodo \.pill\{([^}]*)\}/)?.[1] || "";
+  const hit = css.match(/#pgtodo \.pill::after\{([^}]*)\}/)?.[1] || "";
+  assert.match(pill, /height:(\d+)px/, "the pill has no height");
+  const h = Number(pill.match(/height:(\d+)px/)[1]);
+  const inset = hit.match(/inset:(-?\d+)px/) || [null, "0"];
+  const target = h + Math.abs(Number(inset[1])) * 2;
+  assert.ok(target >= 44, `the tap target is ${target}px, under the 44px a thumb needs`);
+});
+
+test("the Received button is a deep green outline, not a slab", () => {
+  const css = readFileSync(new URL("../pages/app.css", import.meta.url), "utf8");
+  assert.doesNotMatch(css, /\.act\.green\{background:var\(--done\);color:#fff\}/, "the solid green slab is back");
+  assert.doesNotMatch(css, /\.big\.green\{background:var\(--done\);color:#fff\}/, "the solid green slab is back");
+  const rule = css.match(/\.act\.green,\.big\.green\{([\s\S]*?)\}/)?.[1] || "";
+  assert.match(rule, /var\(--grain\)/, "the fill has no grain");
+  assert.match(rule, /border:1\.5px solid color-mix\(in srgb,var\(--done\)/, "the outline is not a green hairline");
+  assert.match(rule, /linear-gradient\(color-mix\(in srgb,var\(--done\) 34%,transparent\)/, "the fill is not a translucent wash");
+  assert.match(css, /:root\{--grain:url\("data:image\/svg\+xml,/, "the grain tile is gone");
+});
+
+test("the Notifications row says it is not set up instead of vanishing", () => {
+  const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
+  assert.doesNotMatch(app, /if \(st === "off"\) return null/, "the row is hidden again when the server has no push keys");
+  assert.match(app, /off: \["Not set up",/, "there is no copy for the unconfigured state");
+});
