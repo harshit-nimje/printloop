@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.9.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-218%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.10.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-226%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -40,6 +40,30 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
 
+## What's new in 6.10.0
+
+**A code review said the structure and the docs were the weak part. Three of its points are now guarded by tests
+instead of by comments.**
+
+- **The price lives in one file and is proved equal to `core.js`.** The cap is checked inside a single
+  `UPDATE ... WHERE cost <= 200`, so the database has to price the row itself — that duplication cannot be removed.
+  The drift can: the four SQL builders are `src/lib/price-sql.js`, and `test/price.test.mjs` runs both
+  implementations over 576 shapes (pages × sides × colour × A3 × copies × +1s × a frozen `pp`) and asserts they
+  agree. Change a rate in `core.js` and it fails there.
+- **`schema.sql` is the target and the migrations have to land in it.** Fifteen hand-run `migrate-*.sql` files plus
+  runtime `ALTER`s is three places to go wrong. `test/migrations.test.mjs` reads the statements (not the text):
+  every table, index and column a migration adds must exist in `schema.sql`, the version numbers must sort, and no
+  two may claim the same one. It found a real one on the first run — `jobs_run` was in `migrate-v2.5.sql` and had
+  never reached `schema.sql`, so a database built from `schema.sql` alone was missing it.
+- **A reminder that could not arrive in time is dropped, not delivered stale.** A phone in Doze does not receive
+  the push, the service holds it for the whole TTL, and it lands when the screen comes back — twenty minutes late
+  and no longer news. Reminders now ask for a 15-minute TTL; print events keep 12 hours.
+- **Two headers that pointed at a pull request nobody can open** now say what they mean. The `HOST` shim in
+  `todo.js` is documented as the seam it is: four names, so the module can be read without knowing how `app.js`
+  boots.
+
+**Version.** 6.10.0; asset queries and the cache key move to `pl-v155`.
+
 ## What's new in 6.9.0
 
 **The other eight findings. Every fix has a test, and all eight fail on 6.8.0.**
@@ -73,7 +97,7 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
   they are what lets an older database work. The `changes` table stays too: it holds history, and nothing writes to
   it.
 
-**Version.** 6.9.0; asset queries and the cache key move to `pl-v154`. Apply `migrate-v6.9.0.sql` for `pay_log`.
+**Version.** 6.9.0 (previous); asset queries and the cache key move to `pl-v154`. Apply `migrate-v6.9.0.sql` for `pay_log`.
 
 ## What's new in 6.8.0
 

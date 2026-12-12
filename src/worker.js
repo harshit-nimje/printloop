@@ -1,11 +1,12 @@
 // PrintLoop API: see BACKEND.md for the route table, which is now generated from this file. auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
 import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP, STUN } from "../pages/core.js";
+import { CE, SH, PP } from "./lib/price-sql.js";
 import { handleTodo, runDueRules, runDueReminders } from "./todo.js";
 import { createJob, editJob, postingBlock, EDIT_WINDOW } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "6.9.0";
+const VER = "6.10.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -1103,12 +1104,4 @@ const iceCache = new WeakMap(); // one credential set per isolate for 10 minutes
 const swept = new WeakMap();
 const maySweep = env => { const gap = env.SWEEP_GAP_MS == null ? 20000 : Number(env.SWEEP_GAP_MS), t = swept.get(env) || 0, n = Date.now(); if (n - t < gap) return false; swept.set(env, n); return true };
 
-// server-side copy of the price of one job row, same formula as pages/core.js bill(). The runner's own +1
-// copies are money they hand the xerox, not a bill, so they come out of the sum (and out of the Rs 200 cap).
-const CEW = t => `COALESCE((SELECT CAST(value AS INTEGER) FROM json_each(${t}.wants) WHERE key=${t}.runner),0)`;
-// The cap SQL must price a job exactly like core.js bill(): per sheet, one side or two, and no runner fee.
-// (pages+1)/2 is integer ceil in SQLite, so a 9-page two-side job is 5 sheets, the same 5 the app shows.
-const SH = t => `(CASE ${t}.two WHEN 1 THEN (${t}.pages+1)/2 ELSE ${t}.pages END)`;
-const PP = t => `((CASE ${t}.colour WHEN 1 THEN (CASE ${t}.two WHEN 1 THEN ${RC2} ELSE ${RC} END) ELSE (CASE ${t}.two WHEN 1 THEN ${RB2} ELSE ${RB} END) END) * (CASE ${t}.size WHEN 'A3' THEN 2 ELSE 1 END))`;
-// a posted job carries its own price (pp); the live rates only price rows that predate the column
-const CE = t => `(COALESCE(${t}.pp, ${SH(t)}*${PP(t)})*(${t}.copies+COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${t}.wants)),0)-${CEW(t)}))`;
+// the price of one row as SQL: one file, and test/price.test.mjs proves it equals core.js

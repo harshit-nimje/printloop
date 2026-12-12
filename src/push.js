@@ -9,6 +9,10 @@ const unb64u = s => { const b = atob(String(s).replace(/-/g, "+").replace(/_/g, 
 const cat = (...a) => { const n = a.reduce((s, x) => s + x.length, 0), o = new Uint8Array(n); let i = 0; for (const x of a) { o.set(x, i); i += x.length } return o };
 
 const TTL = 12 * 3600;          // the push service may hold a message for 12h; the job is stale long before that
+// 6.10.0 — a caller may ask for a shorter life. A reminder is the case that needs it: a phone in Doze does not
+// receive the push, the service holds it for the whole TTL, and it lands when the screen comes back — twenty
+// minutes late and no longer news. A print event is still worth 12h; a reminder is not. `ttl` on the message
+// overrides, in seconds, and the To-Do cron sets it to 15 minutes.
 const RS = 4096;                // record size in the aes128gcm header
 const MAX_PAYLOAD = 3000;       // a push service drops a body over 4 KB; the header is 86 bytes and the tag 16
 const DROP_AFTER = 5;           // consecutive failures before an endpoint is considered dead
@@ -86,7 +90,7 @@ export async function pushTo(env, uids, msg) {
       const auth = await vapidHeader(env, s.endpoint);
       const r = await fetch(s.endpoint, {
         method: "POST",
-        headers: { authorization: auth, "content-encoding": "aes128gcm", "content-type": "application/octet-stream", ttl: String(TTL), urgency: msg.urgent ? "high" : "normal" },
+        headers: { authorization: auth, "content-encoding": "aes128gcm", "content-type": "application/octet-stream", ttl: String(Math.max(0, Math.min(TTL, msg.ttl == null ? TTL : msg.ttl | 0))), urgency: msg.urgent ? "high" : "normal" },
         body: payload,
       });
       if (r.ok) { if (s.fails) await env.DB.prepare("UPDATE push_sub SET fails=0 WHERE endpoint=?").bind(s.endpoint).run(); return 1 }

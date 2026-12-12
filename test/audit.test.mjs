@@ -450,12 +450,13 @@ test("prices are per sheet, four of them, and no runner fee exists anywhere", ()
   assert.ok(!/Runner fee/.test(core + app), "a runner fee is still shown");
   assert.match(core, /export const sheets = j => j\.two \? Math\.ceil\(j\.pages \/ 2\) : j\.pages/, "two-side is not half the sheets");
   // the cap SQL must price the same way as the app, sides and all, or the two disagree at the edge
-  assert.match(worker, /const SH = t => `\(CASE \$\{t\}\.two WHEN 1 THEN \(\$\{t\}\.pages\+1\)\/2 ELSE \$\{t\}\.pages END\)`/, "the cap SQL has no sheet count");
-  assert.match(worker, /const CE = t => `\(COALESCE\(\$\{t\}\.pp, \$\{SH\(t\)\}\*\$\{PP\(t\)\}\)\*/, "the cap SQL still prices per page");
-  assert.ok(!/\$\{FEE\}/.test(worker), "the cap SQL still adds a fee");
+  const priceSql = readFileSync(new URL("../src/lib/price-sql.js", import.meta.url), "utf8");
+  assert.match(priceSql, /export const SH = \(t\) => `\(CASE \$\{t\}\.two WHEN 1 THEN \(\$\{t\}\.pages\+1\)\/2 ELSE \$\{t\}\.pages END\)`/, "the cap SQL has no sheet count");
+  assert.match(priceSql, /export const CE = \(t\) =>\s*`\(COALESCE\(\$\{t\}\.pp, \$\{SH\(t\)\}\*\$\{PP\(t\)\}\)\*/, "the cap SQL still prices per page");
+  assert.ok(!/\$\{FEE\}/.test(priceSql), "the cap SQL still adds a fee");
   // a job carries the price it was posted at; the live rates only price rows from before that column
   assert.match(core, /export const ppOf = j => Number\.isFinite\(j\.pp\)/, "no frozen price on the row");
-  assert.match(worker, /COALESCE\(\$\{t\}\.pp, \$\{SH\(t\)\}\*\$\{PP\(t\)\}\)/, "the cap SQL ignores the frozen price");
+  assert.match(readFileSync(new URL("../src/lib/price-sql.js", import.meta.url), "utf8"), /COALESCE\(\$\{t\}\.pp, \$\{SH\(t\)\}\*\$\{PP\(t\)\}\)/, "the cap SQL ignores the frozen price");
   assert.match(readFileSync(new URL("../migrate-v5.23.sql", import.meta.url), "utf8"), /ALTER TABLE jobs ADD COLUMN pp INTEGER/, "no migration for pp");
 });
 
@@ -614,7 +615,7 @@ test("paper size is a chip on the page count, and A3 is priced by the server", (
   assert.match(core, /return j\.size === "A3" \? r \* 2 : r;/, "A3 is not priced");
   assert.match(jobs, /size = o\.size === "A3" \? "A3" : null/, "the job writer drops the size");
   assert.match(worker, /const sizeCol = env =>/, "the column is not added lazily");
-  assert.match(worker, /\(CASE \$\{t\}\.size WHEN 'A3' THEN 2 ELSE 1 END\)/, "the Rs 200 cap SQL does not price A3");
+  assert.match(readFileSync(new URL("../src/lib/price-sql.js", import.meta.url), "utf8"), /\(CASE \$\{t\}\.size WHEN 'A3' THEN 2 ELSE 1 END\)/, "the Rs 200 cap SQL does not price A3");
   assert.match(worker, /const size = m\.size === "A3" \? "A3" : null/, "a posted print cannot carry a size");
 });
 

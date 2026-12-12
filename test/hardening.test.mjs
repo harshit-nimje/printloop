@@ -140,3 +140,12 @@ test("no inline script survives the CSP", { skip }, () => {
   assert.ok(/boot\.js/.test(sw) && /boot-tips\.js/.test(sw), "the boot files are not precached");
   assert.ok(read("pages/boot.js").includes("css.media = \"all\""), "nothing flips the stylesheet on");
 });
+
+test("a reminder that could not arrive in time is dropped, not delivered stale", { skip }, () => {
+  // the phone is in Doze, the push service holds the message for the whole TTL, and it lands when the screen comes
+  // back — twenty minutes late and no longer news. A reminder asks for 15 minutes; a print event keeps 12 hours.
+  const push = read("src/push.js"), todo = read("src/todo.js");
+  assert.match(todo, /ttl: 900/, "the reminder cron still asks for the 12-hour default");
+  assert.match(push, /Math\.min\(TTL, msg\.ttl == null \? TTL : msg\.ttl \| 0\)/, "pushTo ignores a per-message ttl");
+  assert.match(push, /const TTL = 12 \* 3600/, "the default lifetime changed for the print events");
+});
