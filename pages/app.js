@@ -323,7 +323,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v165");
+    const m = await import("./onboarding.js?v=pl-v166");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -335,7 +335,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v165");
+    const m = await import("./coach.js?v=pl-v166");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -1115,8 +1115,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v165";
-const GLASS_V = "?v=pl-v165";
+const GLASS_CSS = "glass.css?v=pl-v166";
+const GLASS_V = "?v=pl-v166";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1355,7 +1355,7 @@ function appearanceV() {
         h("div", { class: "prow" }, h("span", null, "Drop the motion and the effects"),
           h("button", { class: "tgl", role: "switch", "aria-checked": String(liteOn()), "data-act": "lite", "aria-label": "Lite mode" })),
         h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
-          "The same app without the animation, the blur, the shadows and the physics: for a phone that cannot keep up. Turning it on turns Liquid Glass off, and the other way round.")),
+          "The same app without the animation, the blur, the shadows and the physics: for phones lagging currently. Turning it on turns Liquid Glass off, and the other way round.")),
       // 6.7.2 — a switch that cannot be turned on is not a setting, it is a dead control. A 60 Hz panel has no
       // extra frames to give, so the card is not drawn there at all rather than drawn disabled with an apology
       // under it. The rate is measured the first time this page opens; until it is known, nothing is drawn.
@@ -2007,7 +2007,7 @@ async function setPage(p) {
   if (p === "ledger") renderLedger();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v165"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v166"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }

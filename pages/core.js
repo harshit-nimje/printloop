@@ -56,7 +56,7 @@ export const ITEMS = [
   // from: a price belongs to a thing sold, and "pen" is two things. `group` is only the card they share on screen.
   { id: "pen-blue", name: "Pen \u00b7 Blue", price: 10, hue: "#2447F5", img: "", group: "pen", variant: "Blue" },
   { id: "pen-black", name: "Pen \u00b7 Black", price: 10, hue: "#14171C", img: "", group: "pen", variant: "Black" },
-  { id: "file-plastic", name: "File \u00b7 Plastic", price: 20, hue: "#0C8599", img: "", group: "file", variant: "Plastic" },
+  { id: "file-plastic", name: "File \u00b7 Plastic", price: 25, hue: "#0C8599", img: "", group: "file", variant: "Plastic" },
   { id: "file-paper", name: "File \u00b7 Paper", price: 25, hue: "#B26A00", img: "", group: "file", variant: "Paper" },
 ];
 

@@ -1090,7 +1090,7 @@ test("a pen is two things, and the shop knows which one you asked for", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const core = read("pages/core.js"), store = read("pages/store.js");
   // one row per variant, because this list is what the worker prices an order from
-  for (const [id, price] of [["pen-blue", 10], ["pen-black", 10], ["file-plastic", 20], ["file-paper", 25]]) {
+  for (const [id, price] of [["pen-blue", 10], ["pen-black", 10], ["file-plastic", 25], ["file-paper", 25]]) {
     assert.match(core, new RegExp(`id: "${id}", name: "[^"]+", price: ${price},`), `${id} is not a Rs ${price} row`);
   }
   assert.match(core, /id: "pen-blue"[^}]*group: "pen", variant: "Blue"/, "the blue pen has no group or variant");

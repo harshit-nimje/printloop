@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.15.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.15.1-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,16 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.15.1
+
+**A price, and a sentence.** The plastic file is **Rs 25**, the same as paper — the price list in `core.js` is the one
+the worker bills from, so a cart already holding one is priced correctly at checkout. Lite mode's line now reads "for
+phones lagging currently" instead of "for a phone that cannot keep up", which described the phone rather than the
+moment.
+
+**Version.** 6.15.1; `core.js` and `app.js` are both in the shell, so asset queries and the cache key move to
+`pl-v166`.
 
 ## What's new in 6.15.0
 
