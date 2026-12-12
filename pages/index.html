@@ -18,11 +18,11 @@
 <link rel="modulepreload" href="scan.js">
 <!-- app.css is not render-blocking: the boot screen below paints on the first packet, and the shell is revealed
      only once this sheet has actually applied (see plCssReady in app.js) -->
-<link rel="stylesheet" href="app.css?v=pl-v155" media="print" id="plcss">
-<noscript><link rel="stylesheet" href="app.css?v=pl-v155"></noscript>
+<link rel="stylesheet" href="app.css?v=pl-v156" media="print" id="plcss">
+<noscript><link rel="stylesheet" href="app.css?v=pl-v156"></noscript>
 <!-- after the sheet link, so it can flip it to media=all itself: an onload= attribute is an inline script,
      and the CSP no longer allows one. Still in <head>, so the look class lands before anything paints. -->
-<script src="boot.js?v=pl-v155"></script>
+<script src="boot.js?v=pl-v156"></script>
 <style>
 /* The boot screen. Inline and dependency-free on purpose: it has to paint before a single other file arrives. */
 /* var(--bg, …): the fallback paints before app.css; after it, the app's own palette (Android tint, AMOLED) wins */
@@ -61,7 +61,7 @@ html,body{margin:0;background:var(--bg,#F5F6F8)}
     <div class="boot-tip" id="boot-tip">Waking the xerox…</div>
   </div>
 </div>
-<script src="boot-tips.js?v=pl-v155"></script>
+<script src="boot-tips.js?v=pl-v156"></script>
 <div id="app" data-page="chat">
   <header class="top">
     <button class="av" id="hav" data-act="me" aria-label="Profile and UPI ID"></button>
@@ -117,5 +117,5 @@ html,body{margin:0;background:var(--bg,#F5F6F8)}
 <dialog id="pv" aria-label="Document preview"></dialog>
 <div id="toast" popover="manual" role="status"></div>
 <script src="config.js"></script>
-<script type="module" src="app.js?v=pl-v155"></script>
+<script type="module" src="app.js?v=pl-v156"></script>
 </body></html>
