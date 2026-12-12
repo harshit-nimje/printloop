@@ -1,11 +1,11 @@
 // PrintLoop API v5.0: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
 import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP, STUN } from "../pages/core.js";
 import { handleTodo, runDueRules, runDueReminders } from "./todo.js";
-import { createJob, editJob } from "./jobs.js";
+import { createJob, editJob, postingBlock, EDIT_WINDOW } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "6.7.4";
+const VER = "6.8.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -673,6 +673,10 @@ export default {
           const amt = picked.reduce((s, i) => s + i.it.price * i.qty, 0);
           if (amt > CAP) return J({ error: `A single order stays under Rs ${CAP}` }, 400);
           const note = picked.map(i => `${i.qty}\u00d7 ${i.it.name}`).join(", ").slice(0, 120);
+          // 6.8.0 — an order is a post: it lands in the same feed and rings the same phones, so it takes the same
+          // hourly and active-job caps. It used to go straight into jobs and skip both.
+          const blocked = await postingBlock(env, me, limit);
+          if (blocked) return J({ error: blocked.error }, blocked.status);
           await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,amt,hasfile,created,batch) VALUES(?,?,?,'Shop order',1,?,0,0,1,?,'open',?,0,?,?)").bind(id, gid, me.id, due, note, amt, now, batch).run();
           await attachRun(env, gid, id, m, now, batch);
           ping(gid, { k: "new", id, owner: me.id, actor: me.id, b: batch });

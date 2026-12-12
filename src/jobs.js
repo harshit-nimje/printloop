@@ -5,7 +5,17 @@
 // hourly limit and no Rs 200 check, and could put forty prints in the feed in one minute.
 import { cost as costOf, unit as unitOf, L } from "../pages/core.js";
 
-const MAX_ACTIVE = 10, POSTS_PER_HOUR = 40;
+export const MAX_ACTIVE = 10, POSTS_PER_HOUR = 40;
+
+// The two caps that apply to anything a person puts in the feed — a print or a shop order. They live here, and
+// are exported, because the header above has already been wrong about this once: the shop-order branch inserted
+// straight into jobs and skipped both, so one student could put sixty orders in the feed and ring sixty phones.
+export async function postingBlock(env, me, limit) {
+  if (limit && await limit("up:" + me.id, POSTS_PER_HOUR, 3600000)) return { error: "Slow down a little.", status: 429, why: "rate" };
+  const n = (await env.DB.prepare("SELECT COUNT(*) n FROM jobs WHERE owner=? AND status IN ('open','taken','printed')").bind(me.id).first()).n;
+  if (n >= MAX_ACTIVE) return { error: "Too many active jobs", status: 429, why: "active" };
+  return null;
+}
 const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join("");
 
 // returns { id, cost } or { error, status, why } — `why` is a short code the To-Do UI can translate
@@ -19,12 +29,9 @@ export async function createJob(env, me, o) {
   const pp = unitOf({ pages, colour, two, size });
   if (cost > L.CAP) return { error: `That print costs Rs ${cost} and a runner can only front Rs ${L.CAP}. Fewer pages or copies.`, status: 400, why: "cap" };
 
-  // 2. one person cannot flood the feed
-  if (o.limit && await o.limit("up:" + me.id, POSTS_PER_HOUR, 3600000)) return { error: "Slow down a little.", status: 429, why: "rate" };
-
-  // 3. ten active jobs each, counted the same way for both callers
-  const n = (await env.DB.prepare("SELECT COUNT(*) n FROM jobs WHERE owner=? AND status IN ('open','taken','printed')").bind(me.id).first()).n;
-  if (n >= MAX_ACTIVE) return { error: "Too many active jobs", status: 429, why: "active" };
+  // 2. one person cannot flood the feed, and ten active jobs each — the same two caps a shop order takes
+  const blocked = await postingBlock(env, me, o.limit);
+  if (blocked) return blocked;
 
   const id = o.id || hex(6);
   if (o.buf) await env.FILES.put("f:" + id, o.buf, { expirationTtl: o.ttl, metadata: { type: o.type } });
