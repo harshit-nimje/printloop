@@ -4,6 +4,7 @@
 // caller cannot skip a cap the first one enforces. Before this, an automation had no active-jobs cap, no
 // hourly limit and no Rs 200 check, and could put forty prints in the feed in one minute.
 import { cost as costOf, unit as unitOf, L } from "../pages/core.js";
+import { putFile } from "./files.js";
 
 export const MAX_ACTIVE = 10, POSTS_PER_HOUR = 40;
 
@@ -34,7 +35,7 @@ export async function createJob(env, me, o) {
   if (blocked) return blocked;
 
   const id = o.id || hex(6);
-  if (o.buf) await env.FILES.put("f:" + id, o.buf, { expirationTtl: o.ttl, metadata: { type: o.type } });
+  if (o.buf) await putFile(env, id, o.buf, o.ttl, o.type);
   await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created,batch,vis,pp,size) VALUES(?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?,?,?)")
     .bind(id, o.gid, me.id, o.name, pages, o.due, colour ? 1 : 0, o.two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.buf ? 1 : 0, o.now, o.batch || null, o.vis || null, pp, size).run();
   // ping() broadcasts to the group's sockets *and* sends the push; an automation used to do only the first.
@@ -71,7 +72,7 @@ export async function editJob(env, me, o) {
   if (cost > L.CAP) return { error: `That print costs Rs ${cost} and a runner can only front Rs ${L.CAP}. Fewer pages or copies.`, status: 400, why: "cap" };
 
   // a new file replaces the old one in place: same key, so every reader (preview, the shop PC) gets the new bytes
-  if (o.buf) await env.FILES.put("f:" + j.id, o.buf, { expirationTtl: o.ttl, metadata: { type: o.type } });
+  if (o.buf) await putFile(env, j.id, o.buf, o.ttl, o.type);
   await env.DB.prepare("UPDATE jobs SET file=?,pages=?,colour=?,two=?,copies=?,note=?,due=?,hasfile=?,edited=?,pp=?,size=? WHERE id=? AND status='open'")
     .bind(o.name || j.file, pages, colour ? 1 : 0, two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.due, o.buf ? 1 : j.hasfile, o.now, pp, size, j.id).run();
   // a private print rings nobody, on an edit exactly as on a post: that is the whole promise of vis=self

@@ -57,6 +57,17 @@ amount cannot drift.
 | Runner fee | Rs 3, charged to the owner only |
 | Shop order | the cart total, priced on the server from `ITEMS` in `pages/core.js` |
 
+## Schema changes
+
+`npm run db:migrate` applies every `migrate-*.sql` this database has not seen, in order, and records it in
+`pl_migrations` (`--local` for the dev database, `--dry` to see the list). `test/migrations.test.mjs` still holds the
+other half: every migration has to land in `schema.sql`.
+
+## Files
+
+Print bytes go through `src/files.js`, which uses R2 when the `R2` binding exists and KV when it does not. Small
+state (OAuth state, login handoff, Drive tokens) is always KV.
+
 ## API
 
 | Route | What it does |

@@ -6,7 +6,8 @@ import { createJob, editJob, postingBlock, EDIT_WINDOW } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady, pushTo } from "./push.js";
-const VER = "6.14.1";
+const VER = "6.15.0";
+import { putFile, getFile, delFile, fileStore, sweepFiles } from "./files.js";
 /* 6.10.0 — which URL Google is told to return to.
    Google prints the HOST of the redirect URI on "Choose an account to continue to …" whenever the app's brand is
    unverified, and a brand cannot be verified without a domain you own. So the app lived on printloop.pages.dev and
@@ -122,6 +123,31 @@ async function sendCode(env, to, code) {
   }
   return false;
 }
+/* 6.15.0 — an alert, not a log.
+   `wrangler tail` only helps while somebody is watching it, and the failures that matter here are the quiet ones:
+   D1 refusing writes, the file store unreachable, or a TURN key that was never set so every cross-network transfer
+   fails while the app looks fine. Once an hour the cron asks the same questions /api/health answers and emails
+   WORKER_ALERT_TO when one of them is bad. The cooldown lives in KV, so a broken hour is one email, not sixty. */
+async function watchdog(env, now) {
+  const bad = [];
+  try { await env.DB.prepare("SELECT 1 x").first() } catch (e) { bad.push("D1: " + (e && e.message)) }
+  try { await env.FILES.get("health") } catch (e) { bad.push("KV: " + (e && e.message)) }
+  if (env.R2) { try { await env.R2.list({ limit: 1 }) } catch (e) { bad.push("R2: " + (e && e.message)) } }
+  if (!(env.TURN_KEY_ID && env.TURN_KEY_TOKEN)) bad.push("TURN: not configured — a transfer between two networks will fail");
+  const to = env.WORKER_ALERT_TO;
+  if (!bad.length) { try { await env.FILES.delete("al:last") } catch (_) { } return }   // recovered: re-arm
+  console.error("watchdog", bad.join(" | "));
+  if (!to) return;                                                                      // logged, nobody to tell
+  try { if (await env.FILES.get("al:last")) return } catch (_) { }                       // already told this hour
+  try { await env.FILES.put("al:last", String(now), { expirationTtl: 3600 }) } catch (_) { }
+  const subject = "PrintLoop: " + bad.length + (bad.length === 1 ? " problem" : " problems");
+  const text = "Checked at " + new Date(now).toISOString() + ".\n\n" + bad.map(b => "- " + b).join("\n") +
+    "\n\nHealth: " + (env.ALLOW_ORIGIN || "") + "/api/health\nLogs: npx wrangler tail";
+  for (const [name, ready, send] of SENDERS) {
+    if (!ready(env)) continue;
+    try { const r = await send(env, to, subject, text); if (r.ok) return; console.error(name, r.status) } catch (e) { console.error(name, e && e.message) }
+  }
+}
 const meOut = u => ({ id: u.id, email: u.email, name: u.name, upi: u.upi, branch: u.branch, yr: u.yr, sec: u.sec, gid: u.gid, batch: u.batch || null, pfpAt: u.pfp_at || 0 });
 const BATCHES = [1, 2, 3], SELF_GAP = 30 * 864e5; // one name change and one batch change a month, no admin
 const batchOf = v => BATCHES.includes(+v) ? +v : null;
@@ -231,7 +257,7 @@ export default {
       const wsTk = tk.startsWith("wt_");
       if (tk && (!wsTk || p.startsWith("/ws/"))) me = await env.DB.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.hash=? AND s.exp>?").bind(await sha(wsTk ? "ws:" + tk : tk), now).first();
 
-      if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", google: env.GOOGLE_DRIVE_CLIENT_ID || env.GOOGLE_CLIENT_ID || null, branches: BRANCHES, years: YEARS, divs: DIVS, batches: BATCHES, push: pushReady(env) ? env.VAPID_PUBLIC : null, limits: { RB, RB2, RC, RC2, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
+      if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", google: env.GOOGLE_DRIVE_CLIENT_ID || env.GOOGLE_CLIENT_ID || null, branches: BRANCHES, years: YEARS, divs: DIVS, batches: BATCHES, push: pushReady(env) ? env.VAPID_PUBLIC : null, turn: !!(env.TURN_KEY_ID && env.TURN_KEY_TOKEN), limits: { RB, RB2, RC, RC2, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
       // 6.3.3 — before the auth gate on purpose: an <img> cannot send a token
       if (p.startsWith("/api/pfp/") && req.method === "GET") {
         // an <img> cannot send the token, so this one is open: it is a 256px avatar, and the id is random
@@ -256,6 +282,12 @@ export default {
         const out = { ok: true, ver: VER, time: now };
         try { await env.DB.prepare("SELECT 1 x").first(); out.d1 = true } catch { out.d1 = false; out.ok = false }
         try { await env.FILES.get("health"); out.kv = true } catch { out.kv = false; out.ok = false }
+        out.files = fileStore(env);
+        if (env.R2) { try { await env.R2.list({ limit: 1 }); out.r2 = true } catch { out.r2 = false; out.ok = false } }
+        // TURN is the one dependency whose absence is silent: without it a transfer between two networks just
+        // fails. Health says so out loud instead.
+        out.turn = !!(env.TURN_KEY_ID && env.TURN_KEY_TOKEN);
+        out.alert = !!env.WORKER_ALERT_TO;
         try { out.do = !!(await hub("health").fetch("https://h/ping", { method: "POST", body: "{}" })).ok } catch { out.do = false }
         return J(out, out.ok ? 200 : 503);
       }
@@ -795,8 +827,8 @@ export default {
         let real = 0;
         if (buf) real = type === "application/pdf" && buf.byteLength <= 8 << 20 ? pdfPages(new Uint8Array(buf)) : 0;
         else {
-          const old = await env.FILES.getWithMetadata("f:" + ed[1], "arrayBuffer");
-          if (old.value && old.metadata?.type === "application/pdf" && old.value.byteLength <= 8 << 20) real = pdfPages(new Uint8Array(old.value));
+          const old = await getFile(env, ed[1]);
+          if (old.value && old.type === "application/pdf" && old.value.byteLength <= 8 << 20) real = pdfPages(new Uint8Array(old.value));
         }
         const due = now + Math.min(72, Math.max(1, +meta.dueH || 4)) * 36e5;
         // both rules at once: the size column must exist for an A3 edit, and an edit may not price a PDF below
@@ -835,19 +867,19 @@ export default {
       if ((m = p.match(/^\/api\/jobs\/(\w+)\/file$/))) {
         const j = await env.DB.prepare("SELECT * FROM jobs WHERE id=? AND gid=?").bind(m[1], gid).first();
         if (!j || !sees(j, me)) return J({ error: "Not found" }, 404);
-        const { value, metadata } = await env.FILES.getWithMetadata("f:" + j.id, "arrayBuffer");
+        const f = await getFile(env, j.id), value = f.value;
         if (!value) return J({ error: "File expired" }, 404);
-        return new Response(value, { headers: { "content-type": metadata?.type || "application/octet-stream", "content-length": String(value.byteLength), "content-disposition": "inline", "x-content-type-options": "nosniff", "cache-control": "private, max-age=120", ...cors } });
+        return new Response(value, { headers: { "content-type": f.type || "application/octet-stream", "content-length": String(value.byteLength), "content-disposition": "inline", "x-content-type-options": "nosniff", "cache-control": "private, max-age=120", ...cors } });
       }
       // renew a stale print: due again in 24 h, and the file saved again so it lives until the new delete time
       if ((m = p.match(/^\/api\/jobs\/(\w+)\/renew$/)) && req.method === "POST") {
         if (await limit("rn:" + me.id, 20, 3600000)) return J({ error: "Slow down a little." }, 429); // each renew is a KV write
         const j = await env.DB.prepare("SELECT id,owner,file,hasfile,batch,vis FROM jobs WHERE id=? AND gid=? AND owner=? AND status='open'").bind(m[1], gid, me.id).first();
         if (!j) return J({ error: "Only your own open prints can be renewed" }, 409);
-        const f = j.hasfile ? await env.FILES.getWithMetadata("f:" + j.id, "arrayBuffer") : null;
+        const f = j.hasfile ? await getFile(env, j.id) : null;
         if (f && !f.value) return J({ error: "The file has already expired. Post it again." }, 410); // posted before files lived this long
         const due = now + 24 * 36e5;
-        if (f) await env.FILES.put("f:" + j.id, f.value, { expirationTtl: ttl(due, now), metadata: f.metadata });
+        if (f) await putFile(env, j.id, f.value, ttl(due, now), f.type);
         // `created` is reset on purpose: it is the feed's recency clock (LIVE = created > now-7d), so a renewed
         // print has to count as alive again. It is also the edit window's clock, so a renew does buy ten more
         // minutes of editing — bounded by the rule in editJob that refuses an edit once anyone has joined, so it
@@ -860,7 +892,7 @@ export default {
         const was = await env.DB.prepare("SELECT owner,batch,vis FROM jobs WHERE id=? AND gid=?").bind(m[1], gid).first();
         const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND gid=? AND owner=? AND status='open'").bind(m[1], gid, me.id).run();
         if (!r.meta.changes) return J({ error: "Can't withdraw now" }, 409);
-        await env.FILES.delete("f:" + m[1]); ping(gid, { k: "gone", id: m[1], actor: me.id, ...aud(was || {}) }); return J({ ok: true });
+        await delFile(env, m[1]); ping(gid, { k: "gone", id: m[1], actor: me.id, ...aud(was || {}) }); return J({ ok: true });
       }
       // one call for a whole run: taking 6 jobs or finishing them is a single round trip, not six
       // the app reports the classmates' prints that were on screen; only prints this student can see are recorded
@@ -975,6 +1007,10 @@ export default {
       ["todo", "DELETE FROM todo_items WHERE (done=1 AND updated<?) OR (kind='reminder' AND due<?)", [now - 30 * 864e5, now - 30 * 864e5]],
     ];
     ctx.waitUntil(sweep(env, now, ctx).catch(log("sweep")));
+    ctx.waitUntil(sweepFiles(env).catch(log("files")));
+    // 6.15.0 — an app nobody is watching still has to be able to say it is down. This is the cheapest form of
+    // that: one check an hour, one email, at most once an hour, to whoever set WORKER_ALERT_TO.
+    ctx.waitUntil(watchdog(env, now).catch(log("watchdog")));
     ctx.waitUntil(seenDB(env).then(() => env.DB.prepare("DELETE FROM seen WHERE ts<?").bind(now - 35 * 864e5).run()).catch(log("seen"))); // jobs go at 35 days too
     ctx.waitUntil(tidy(env, now, ctx).catch(log("tidy")));
     // Promise.resolve().then(...) so a prepare() that throws synchronously is caught too: a missing table throws
@@ -1036,7 +1072,7 @@ async function actOn(env, gid, me, id, act, b) {
     if (r.meta.changes && !payersOf(j).length) {
       const ps = JSON.parse(j.pays || "{}"); ps._done = Date.now();
       const done = await env.DB.prepare("UPDATE jobs SET pays=?,status='paid',amt=?,hasfile=0 WHERE id=? AND status='printed'").bind(JSON.stringify(ps), cost(j), id).run();
-      if (done.meta.changes) await env.FILES.delete("f:" + id);
+      if (done.meta.changes) await delFile(env, id);
     }
   } else if (act === "paid") { // owner or a +1 classmate pays their own share; the amount is computed here, never taken from the client
     const ws = wantsOf(j), raw = j.pays || "{}", ps = JSON.parse(raw);
@@ -1050,7 +1086,7 @@ async function actOn(env, gid, me, id, act, b) {
       ps._done = Date.now();
       r = await env.DB.prepare("UPDATE jobs SET pays=?,status='paid',amt=?,hasfile=0 WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), total, id, raw).run();
       if (!r.meta.changes) return { error: "Someone else paid at the same time. Refresh.", code: 409 };
-      await env.FILES.delete("f:" + id);
+      await delFile(env, id);
       await payLog(env, id, me.id, "settled", total, "runner", ps._done);
       return { ev: { ...ev, k: "paid", amt: 0, mode: "none" }, settled: true };
     }
@@ -1064,7 +1100,7 @@ async function actOn(env, gid, me, id, act, b) {
     r = await env.DB.prepare("UPDATE jobs SET pays=?,status=?,amt=?,hasfile=? WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), all ? "paid" : "printed", all ? total : null, all ? 0 : j.hasfile, id, raw).run();
     if (r.meta.changes) {
       await payLog(env, id, me.id, "paid", ps[me.id].a, ps[me.id].m, ps[me.id].t);
-      if (all) { await env.FILES.delete("f:" + id); await payLog(env, id, "", "settled", total, "all", Date.now()) }
+      if (all) { await delFile(env, id); await payLog(env, id, "", "settled", total, "all", Date.now()) }
       ev.amt = ps[me.id].a; ev.mode = ps[me.id].m;
     } else return { error: "Someone else paid at the same time. Refresh.", code: 409 };
   } else if (act === "copies") {
@@ -1109,7 +1145,7 @@ async function tidy(env, now, ctx) {
   for (const j of rs) {
     const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND status='open' AND due < ?").bind(j.id, now - KEEP).run(); // not renewed in the meantime
     if (!r.meta.changes) continue;
-    if (j.hasfile) await env.FILES.delete("f:" + j.id);
+    if (j.hasfile) await delFile(env, j.id);
     const ev = { k: "removed", id: j.id, file: j.file, owner: j.owner, actor: "", ...aud(j) };
     try { ctx.waitUntil(hubPing(env, j.gid, ev)) } catch { }
     ctx.waitUntil(pushEvent(env, ev));

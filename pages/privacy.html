@@ -4,26 +4,69 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PrintLoop privacy policy</title>
-<style>body{font:16px/1.6 system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 16px;color:#222}h1{font-size:26px}h2{font-size:18px;margin-top:28px}</style>
+<style>body{font:16px/1.6 system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 16px;color:#222}h1{font-size:26px}h2{font-size:18px;margin-top:28px}li{margin:6px 0}code{background:#f2f3f5;padding:1px 5px;border-radius:4px}</style>
 </head>
 <body>
 <h1>PrintLoop privacy policy</h1>
-<p>PrintLoop is a print-pooling app for SFIT students. This page says what it keeps and why.</p>
+<p>PrintLoop is a print-pooling app for students at St. Francis Institute of Technology. This page says exactly what
+it keeps, who can see it, how long it lives, and how to get it deleted. Last updated 12 December 2026.</p>
 
-<h2>What we store</h2>
+<h2>What is stored</h2>
 <ul>
-<li>Your college email address (@student.sfit.ac.in), and your name, UPI ID, branch, year and division if you enter them.</li>
-<li>The print jobs you post or run: file name, page count, copies, notes, and who has paid.</li>
-<li>Uploaded files, for at most 48 hours. Print jobs are deleted after 35 days.</li>
+<li><b>Your account:</b> your college email (<code>@student.sfit.ac.in</code>), and the name, UPI ID, branch, year,
+division and batch you enter. A Google sign-in gives us your name, email and Google account id — nothing else.</li>
+<li><b>Your prints:</b> the file you upload, its name, page count, copies, colour and sides, your note, the deadline,
+and who has paid whom.</li>
+<li><b>Session and rate-limit rows:</b> a hashed session token (never the token itself), and a counter per action so
+one phone cannot flood the feed.</li>
+<li><b>Crash reports:</b> the error message, the file and line it came from, and a browser string. Never the page
+address — a sign-in or share code can sit in a link, and a log is not the place for it.</li>
 </ul>
 
-<h2>How sign-in works</h2>
-<p>If you sign in with Google, we receive only your name, email address and Google account ID. If you sign in with an email code, we send the code from PrintLoop's own email accounts through Brevo, Gmail or Mailjet. Codes expire after 10 minutes.</p>
+<h2>Who can see a print</h2>
+<ul>
+<li><b>A class print</b> — everyone in your class group can see the card and open the file. That is the point: a
+classmate may be the one carrying it to the xerox.</li>
+<li><b>A batch print</b> — only your batch, plus you and whoever is carrying it.</li>
+<li><b>A private print</b> — only you and your runner. It is never in anyone else's feed, preview, download or
+"seen" list.</li>
+<li><b>Payments</b> — your name and UPI ID are shown to the people paying you, and to nobody else.</li>
+</ul>
 
-<h2>What we don't do</h2>
-<p>We don't sell your data, show ads, or share your details with anyone outside your PrintLoop group. Group members see your name and UPI ID so they can pay you.</p>
+<h2>How long it lives</h2>
+<ul>
+<li><b>Uploaded files: 48 hours</b> from the deadline, then the bytes are deleted. The card stays until the print is
+settled or 35 days pass, without the file.</li>
+<li><b>Print rows: 35 days</b>, then deleted by an hourly sweep.</li>
+<li><b>Sessions: 90 days</b>, or immediately on sign-out.</li>
+<li><b>Crash reports</b> are kept in the platform's log retention (Cloudflare Workers Logs), not in our database.</li>
+</ul>
 
-<h2>Questions or deletion</h2>
-<p>To have your account deleted, or for any question, open an issue at <a href="https://github.com/harshit-nimje/printloop/issues">github.com/harshit-nimje/printloop</a>.</p>
+<h2>Where it lives, and who else touches it</h2>
+<p>PrintLoop runs on Cloudflare: the app on Pages, the API on Workers, the database on D1 and the file bytes in
+Cloudflare's storage. Cloudflare encrypts data at rest and in transit. Nothing is sold, no advertising or analytics
+script is loaded, and no third party receives your file.</p>
+<p><b>Sharing to the shop PC is end-to-end encrypted.</b> The file is sealed in your browser with AES-GCM before it
+leaves the phone; the server relays ciphertext it cannot read, and the key travels only in the QR code or the six
+digits you hand over. Delete the key and the file is unreadable, even to us.</p>
+
+<h2>Your rights</h2>
+<p>Under India's Digital Personal Data Protection Act, 2023 you can ask what is held about you, ask for a correction,
+and ask for your data to be erased. Because the app has no administrator, the practical route is:</p>
+<ul>
+<li><b>Correct your details</b> in Profile (a name or batch change is limited to once a month, on purpose — it is a
+class roster, not a handle).</li>
+<li><b>Withdraw a print</b> at any time before it is carried; that deletes the file immediately.</li>
+<li><b>Erase your account</b> — email <a href="mailto:harshitnimje08@gmail.com">harshitnimje08@gmail.com</a> or open an
+issue at <a href="https://github.com/harshit-nimje/printloop/issues">github.com/harshit-nimje/printloop</a>. Your row
+and your files go within seven days.</li>
+</ul>
+<p>We process this data on the basis of your consent, given when you sign in, and only for running the class print
+queue. If you think it is being handled wrongly, write to the address above first — that is the grievance route, and
+it is answered by a person.</p>
+
+<h2>One honest limit</h2>
+<p>Anyone in your class group who opens a print can save a copy of it, exactly as they could walk away with a sheet
+from the xerox. Post what you are willing to have the class read, and use a private print for anything else.</p>
 </body>
 </html>

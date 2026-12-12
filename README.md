@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.14.1-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-243%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.15.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -39,6 +39,37 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.15.0
+
+**Five things the app could not do for itself, and now can.**
+
+- **Files have a home that fits them.** Print bytes were in KV, where a value is capped at 25 MB and every write
+  spends a daily quota — while a print is written twice and read by everyone who previews it. `src/files.js` is the
+  seam: bind an R2 bucket and the bytes move, unbind and they go back to KV, and nothing else in the code knows
+  which. Small things (OAuth state, login handoff, a Drive token) stay in KV on purpose. R2 has no TTL, so the expiry
+  rides on the object and the hourly cron sweeps it.
+- **A watchdog, not a log.** Once an hour the cron asks the questions `/api/health` answers — D1, KV, R2, and whether
+  a TURN key exists at all — and emails `WORKER_ALERT_TO` when one is bad. One email an hour, not sixty: the cooldown
+  lives in KV and re-arms when the check passes.
+- **TURN says so out loud.** It was already wired (Cloudflare Calls, `TURN_KEY_ID` / `TURN_KEY_TOKEN`) but silent:
+  without the keys, a transfer between two networks just failed. `/api/health` now reports `turn`, `/api/config` tells
+  the page, and the watchdog emails until it is set.
+- **Migrations have a ledger.** The fifteen `migrate-*.sql` files stay where they are — they are the record of what
+  was applied — and `npm run db:migrate` applies the ones this database has not seen, in order, recording each in
+  `pl_migrations`. `--dry` says what would run; a failure stops the run instead of stacking on a half-migrated table.
+- **The page is tested.** `test/browser.test.mjs` serves the real `pages/`, opens it in headless Chromium in demo
+  mode, taps through chat → tools → shop, and asserts what landed on screen: 10 feed cards, 15+ tools, the pen card
+  with its variant slider, and a tap putting Rs 10 in the cart. It skips where there is no Chromium rather than
+  failing. It is **not** a WebRTC test — a peer connection needs two browsers and a signalling path — and that gap is
+  named, not hidden.
+
+**The privacy note is a real one now.** It says who can open your file (the class, your batch, or nobody), that files
+die 48 hours after the deadline, that sharing to the shop PC is AES-GCM end-to-end so the server relays ciphertext it
+cannot read, and how to have your account erased — with the DPDP Act 2023 named and a grievance address a person
+answers.
+
+**Version.** 6.15.0. No frontend asset changed, so the cache key stays `pl-v165`.
 
 ## What's new in 6.14.1
 
