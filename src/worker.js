@@ -161,11 +161,15 @@ const admins = env => String(env.ADMINS || "").toLowerCase().split(",").map(s =>
 
 
 // where to send the browser back to: only an origin we actually serve
+// 6.8.0 — this used to fall back to "*", so an unset ALLOW_ORIGIN accepted any return= URL and the login code
+// (#login=lc_…) was handed to whatever site asked for it, where it could be swapped for a session inside its
+// 120 seconds. A missing variable is a config slip, and a config slip must not become an account takeover.
+const HOME = "https://printloop.pages.dev";
 function safeReturn(req, env, url) {
-  const allow = (env.ALLOW_ORIGIN || "*").split(",").map(s => s.trim()).filter(Boolean);
+  const allow = (env.ALLOW_ORIGIN || HOME).split(",").map(s => s.trim()).filter(Boolean);
   const want = url.searchParams.get("return") || "";
   try { const u = new URL(want); if (allow.includes("*") || allow.includes(u.origin)) return u.origin + u.pathname } catch { }
-  const fallback = allow.find(a => a !== "*") || "https://printloop.pages.dev";
+  const fallback = allow.find(a => a !== "*") || HOME;
   return fallback.replace(/\/$/, "") + "/";
 }
 // Drive grants live in D1, not KV: KV caches a missing key for up to a minute, and the app always asks for the
@@ -184,7 +188,7 @@ async function grantGet(env, uid) {
   return old;
 }
 const back = (env, ret, err, lc, drive) => {
-  const first = (env.ALLOW_ORIGIN || "").split(",").map(s => s.trim()).find(a => a && a !== "*") || "https://printloop.pages.dev";
+  const first = (env.ALLOW_ORIGIN || "").split(",").map(s => s.trim()).find(a => a && a !== "*") || HOME;
   const to = (ret || first.replace(/\/$/, "") + "/").replace(/#.*$/, "");
   const h = lc ? "#login=" + lc : drive ? "#drive=" + drive : err ? "#autherr=" + err : "";
   return new Response(null, { status: 302, headers: { location: to + h, "cache-control": "no-store" } });
@@ -193,7 +197,7 @@ const back = (env, ret, err, lc, drive) => {
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
-    const allow = (env.ALLOW_ORIGIN || "*").split(",").map(s => s.trim()).filter(Boolean);
+    const allow = (env.ALLOW_ORIGIN || HOME).split(",").map(s => s.trim()).filter(Boolean);
     const ro = req.headers.get("origin") || "";
     const origin = allow.includes("*") ? "*" : (allow.includes(ro) ? ro : allow[0] || "*");
     const cors = { "access-control-allow-origin": origin, "access-control-allow-headers": "authorization,content-type", "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS", "access-control-max-age": "86400", "vary": "origin" };
@@ -259,6 +263,9 @@ export default {
       /* ---- sign in with the college Google account: no mail, no code to type ---- */
       if (p === "/api/auth/google/start") {
         if (!env.GOOGLE_CLIENT_ID) return J({ error: "Google sign-in isn't set up on this deployment." }, 503);
+        // 6.8.0 — this route wrote one KV key per hit with no login and no limit, and KV free is about 1,000
+        // writes a day: one loop from anywhere took the whole app's uploads and logins down until midnight.
+        if (await limit("gs:" + ip, 30, 3600000)) return J({ error: "Too many tries" }, 429);
         const ret = safeReturn(req, env, url), state = rnd(16), verifier = rnd(32);
         const challenge = b64u(await crypto.subtle.digest("SHA-256", enc.encode(verifier)));
         await env.FILES.put("gs:" + state, JSON.stringify({ ret, v: verifier }), { expirationTtl: 600 });
@@ -325,6 +332,7 @@ export default {
       /* ---- Google Drive for To-Do files: one grant per account, kept here, so no device and no action asks again ---- */
       if (p === "/api/drive/connect" && req.method === "POST") {
         if (!me) return J({ error: "Sign in first" }, 401);
+        if (await limit("dc:" + me.id, 20, 3600000)) return J({ error: "Too many tries" }, 429); // one KV key per hit
         if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return J({ error: "Google Drive isn't set up on this deployment." }, 503);
         const ret = safeReturn(req, env, url), state = rnd(16), verifier = rnd(32);
         const challenge = b64u(await crypto.subtle.digest("SHA-256", enc.encode(verifier)));
