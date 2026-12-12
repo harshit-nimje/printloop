@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.8.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-210%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.9.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-218%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -39,6 +39,41 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.9.0
+
+**The other eight findings. Every fix has a test, and all eight fail on 6.8.0.**
+
+- **A staged Drive copy lives three days, not thirty-one.** `until` is a number the client chose; at 30 days and
+  20 stages a day one account could park 6 GB in the 1 GB KV that print files need. Three days, 8 stages a day,
+  so the worst case is 240 MB. And the To-Do file limit the page prints (30) is the one the server now enforces —
+  it was enforcing `LIM.rows`, which is 300.
+- **A payment leaves a trail.** The money moves in someone's UPI app; this server only ever heard "a payer tapped a
+  button". There is no gate on that and there should not be one, but there was no record either. `pay_log` keeps
+  who said they paid, how much, in what mode and when, in its own table because `jobs` is swept after 35 days and a
+  dispute outlives the job. `GET /api/jobs/:id/paylog`, owner and runner only.
+- **The cron says what broke.** Eight deletes in one `DB.batch` (one transaction) behind `.catch(() => 0)`: a single
+  bad statement rolled back the other seven and said nothing, so a missing table meant sessions and rate-limit rows
+  piled up until D1's limits hit. Each sweep now runs and fails on its own, and logs `cron <name>`.
+- **Ten wrong codes lock that address for an hour.** The per-code 5-try cap used to stop the counter at five, so
+  ten failures in an hour never arrived. Every failed attempt counts now.
+- **`/api/otp` no longer says which addresses are registered.** A 403 for an unknown address, a 200 for a known one,
+  was an enumeration oracle. Both get `{ok:true}`; an unknown address simply gets no email, which is also what
+  protects the senders' quota.
+- **TURN is a ten-minute credential behind a ten-an-hour limit**, down from an hour and 300. STUN is still never
+  withheld — a limited request gets STUN back, never a 429, because a 429 there used to reach the browser as an
+  empty `iceServers` list and kill cross-network transfers.
+- **`BACKEND.md` is rebuilt from the routes the code serves.** Three admin routes that return 404 are gone, the
+  session lifetime matches `SESSION`, about fifteen undocumented routes are in the table, and the `ADMINS` block in
+  `wrangler.toml` is gone with the routes it guarded.
+- **The CSP stops allowing inline scripts.** The three inline blocks in `index.html` are `boot.js` and
+  `boot-tips.js`, the `onload=` on the stylesheet is a handler in `boot.js`, and `script-src` is `'self'` plus the
+  three CDNs it needs. Both files are precached, and the boot was verified in a browser under the real header.
+- **Dead code:** `admins()` (no callers) is gone. The lazy-ALTER helpers stay — they have 2–4 call sites each and
+  they are what lets an older database work. The `changes` table stays too: it holds history, and nothing writes to
+  it.
+
+**Version.** 6.9.0; asset queries and the cache key move to `pl-v154`. Apply `migrate-v6.9.0.sql` for `pay_log`.
 
 ## What's new in 6.8.0
 
@@ -84,7 +119,7 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 audit record, no gate), cron logging (10), OTP lockout and enumeration (11), `BACKEND.md` (12), dead code (13),
 `'unsafe-inline'` in the CSP (18), and TURN exposure (19).
 
-**Version.** 6.8.0; asset queries and the cache key move to `pl-v153`.
+**Version.** 6.8.0 (previous); asset queries and the cache key move to `pl-v153`.
 
 ## What's new in 6.7.4
 
