@@ -6,7 +6,7 @@ import { createJob, editJob, postingBlock, EDIT_WINDOW } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady, pushTo } from "./push.js";
-const VER = "6.12.1";
+const VER = "6.13.0";
 /* 6.10.0 — which URL Google is told to return to.
    Google prints the HOST of the redirect URI on "Choose an account to continue to …" whenever the app's brand is
    unverified, and a brand cannot be verified without a domain you own. So the app lived on printloop.pages.dev and
@@ -241,6 +241,16 @@ export default {
         if (!m) return new Response("", { status: 404 });
         const bin = Uint8Array.from(atob(m[2]), c => c.charCodeAt(0));
         return new Response(bin, { headers: { "Content-Type": "image/" + m[1], "Cache-Control": "public, max-age=604800" } });
+      }
+      // 6.13.0 — the page's own crashes. A phone has no console anyone reads, so pages/err.js beacons the message
+      // here and it lands in Workers Logs under "client-error" (filter the log on that word). No session on purpose:
+      // a page that died during sign-in still has to be able to say so. Nothing is stored — the row is the log line,
+      // and the same 30-an-hour per-IP limiter /api/pair uses keeps a render loop from becoming a D1 bill.
+      if (p === "/api/err" && req.method === "POST") {
+        if (await limit("err:" + ip, 30, 3600000)) return J({ ok: true });
+        const m = (await req.text()).slice(0, 600);
+        if (m) console.error("client-error", m);
+        return J({ ok: true });
       }
       if (p === "/api/health") {
         const out = { ok: true, ver: VER, time: now };

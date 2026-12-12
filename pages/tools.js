@@ -365,7 +365,7 @@ const CSS = `
 @media (min-width:720px){.tg{grid-template-columns:repeat(3,minmax(0,1fr))}}
 `;
 
-export function mount(root, { onPrint, toast, preview, onBack, pushLayer, popLayer }) {
+export function mount(root, { onPrint, toast, preview, onBack, pushLayer, popLayer, seed }) {
   if (!document.getElementById("tools-css")) { const s = document.createElement("style"); s.id = "tools-css"; s.textContent = CSS; document.head.appendChild(s) }
   let tool = null, files = [], o = {}, busy = false, err = "", out = null, outUrl = "", hubY = 0, drawing = false;
   const $ = s => root.querySelector(s), col = t => CATS[t.cat][1];
@@ -500,6 +500,16 @@ export function mount(root, { onPrint, toast, preview, onBack, pushLayer, popLay
     if (tool === "organize" && files.length && !ordImg.length && !ordDead) ordInit();
     if (tool === "blackout" && files.length && bxPage !== bPage && !bxDead) renderBk();
   };
+  // 6.13.0 — a handoff from the print sheet: a file over the 20 MB cap sends its person here, to the tool that can
+  // make it smaller, with the file already in place and the engine already running. One file, one run, no taps
+  // between the refusal and the answer. `seed` hands it over once, so a second visit opens a clean tool.
+  const seedTool = () => {
+    const s = seed && seed();
+    if (!s || !s.tool || !BY[s.tool] || !s.file) return false;
+    open(s.tool); files = [s.file]; reset(); draw();
+    if (BY[s.tool].run) work(() => lib().then(L => BY[s.tool].run(L, files, o, root)));
+    return true;
+  };
   const work = async fn => {
     if (busy) return;
     busy = true; err = ""; out = null; draw();
@@ -579,6 +589,6 @@ export function mount(root, { onPrint, toast, preview, onBack, pushLayer, popLay
     if (r.w > .01 && r.h > .01) { bx.push(r); reset() }
     drawBk();
   };
-  draw();
-  return { back, home, isOpen: () => !!tool };
+  if (!seedTool()) draw();
+  return { back, home, isOpen: () => !!tool, seed: seedTool };
 }
