@@ -1123,3 +1123,21 @@ test("the chat dock is nearly solid, and the dead band above it is gone", () => 
   assert.match(css, /#feed\{flex:1;overflow-y:auto;padding:6px 16px 8px/, "the feed's top padding grew back");
   assert.match(css, /\.dock\{border-top:0;padding-top:6px;padding-bottom:9px\}/, "the dock grew back");
 });
+
+test("the shelf is one colour: ink prices, one accent, a sliding variant", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const css = read("pages/app.css"), store = read("pages/store.js"), glass = read("pages/glass.css");
+  // the price is never a hue: it is the ink, at 700, on every card
+  assert.match(css, /\.sprice\{font-weight:700;font-size:14\.5px;color:var\(--ink\)/, "the price is coloured again");
+  assert.match(css, /\.sadd\{width:34px;height:34px;border-radius:99px;background:var\(--accent\)/, "the add button is per-item again");
+  // the variant control is a slider: a track, a thumb that translates, and no chip background
+  assert.match(store, /<span class="svthumb" aria-hidden="true"><\/span>/, "the slider has no thumb");
+  assert.match(store, /style="--n:\$\{g\.list\.length\};--i:\$\{g\.list\.findIndex/, "the thumb is not told which half is on");
+  assert.match(css, /\.svthumb\{position:absolute;[^}]*transform:translateX\(calc\(var\(--i,0\) \* 100%\)\)/, "the thumb does not slide");
+  // and it adapts to glass instead of being left as the light-theme chip
+  assert.match(glass, /html\.lg \.svthumb\{background:var\(--g-shine\),var\(--g-tint-strong\)/, "the glass thumb was not restyled");
+  assert.match(glass, /html\.lg \.sprice,html\.lg \.ctot\{color:var\(--ink\)\}/, "glass lost the ink price");
+  // compact: cards size to their own content, and the art is not a 4:3 poster
+  assert.match(css, /\.sgrid\{[^}]*align-items:start\}/, "cards stretch to the tallest in the row again");
+  assert.match(css, /\.simg\{aspect-ratio:16\/10/, "the art grew back");
+});

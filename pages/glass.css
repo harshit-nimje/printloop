@@ -298,3 +298,17 @@ html.lg-lite.lg-svg .pl-glass.pl-glass{
   box-shadow:inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow)}
 html.lg-lite.lg-svg .pl-glass.pl-lens{
   -webkit-backdrop-filter:saturate(1.6) brightness(1.06);backdrop-filter:saturate(1.6) brightness(1.06)}
+
+/* ---------- 6.14.1 shop, on glass ----------
+   The variant control is the one thing that must still read as a control here: a hairline track, and a thumb with
+   a tint and a top edge, so the slide is visible over a wallpaper. Everything stays neutral — the two inks are the
+   only colour in the card, and the price is ink like it is everywhere else. */
+html.lg .svar{background:color-mix(in srgb,var(--ink) 8%,transparent);box-shadow:inset 0 0 0 1px var(--g-hair)}
+html.lg .svthumb{background:var(--g-shine),var(--g-tint-strong);
+  box-shadow:inset 0 1px 0 var(--g-hi),0 0 0 1px var(--g-rim),0 2px 6px -3px rgba(20,23,28,.4);
+  transition:transform .42s var(--spring)}
+html.lg .simg{background:color-mix(in srgb,var(--ink) 6%,transparent);box-shadow:inset 0 0 0 1px var(--g-hair)}
+html.lg .sadd{background:var(--g-shine),color-mix(in srgb,var(--accent) 84%,transparent);color:var(--on);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.42),inset 0 -1px 0 rgba(255,255,255,.12),0 8px 18px -10px color-mix(in srgb,var(--accent) 75%,transparent)}
+html.lg .sprice,html.lg .ctot{color:var(--ink)}
+html.lg .cthumb{background:color-mix(in srgb,var(--ink) 6%,transparent);box-shadow:inset 0 0 0 1px var(--g-hair)}
