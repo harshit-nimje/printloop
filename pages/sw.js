@@ -1,5 +1,5 @@
 // App shell cached, network preferred for pages. API calls (other origin) are never cached.
-const C = "pl-v161";
+const C = "pl-v162";
 const S = ["./", "index.html", "boot.js", "boot-tips.js", "app.css", "fonts/instrument-sans-latin.woff2", "app.js", "opt.js", "ui.js", "core.js", "tools.js", "shop.js", "scan.js", "qr.js", "store.js", "preview.js", "demo.js", "config.js", "share.js", "jsqr.js", "todo.js", "todo.css", "glass.css", "glass.js", "onboarding.js", "coach.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 // What the first paint needs. The rest of S is opened on demand (Share, To-Do, Tools, the QR scanner) and is
 // warmed right after install: pulling 600 kB of it during install put it on the same 50 kB/s link as the shell,
@@ -109,14 +109,6 @@ self.addEventListener("push", e => {
   let m = {};
   try { m = e.data ? e.data.json() : {} } catch (_) { }
   e.waitUntil(show(m));
-});
-
-/* 6.11.2 — the app asks which version of this worker is running. A fix that is deployed is not a fix that is
-   active: an installed app can sit on an old worker for days, and there was no way to tell from the phone.
-   Profile → Notifications prints this, so "the code is live" and "the code is running" stop being the same guess. */
-self.addEventListener("message", e => {
-  const d = e.data || {};
-  if (d.t === "version" && e.source) { try { e.source.postMessage({ t: "version", v: C, at: Date.now() }) } catch (_) { } }
 });
 
 self.addEventListener("notificationclick", e => {
