@@ -7,6 +7,16 @@ import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
 const VER = "6.10.0";
+/* 6.10.0 — which URL Google is told to return to.
+   Google prints the HOST of the redirect URI on "Choose an account to continue to …" whenever the app's brand is
+   unverified, and a brand cannot be verified without a domain you own. So the app lived on printloop.pages.dev and
+   the sign-in screen said harshitnimje08.workers.dev — the owner's personal Cloudflare account, which is the one
+   thing a student is being asked to trust.
+   Set OAUTH_REDIRECT to a URL on the site the students actually use and that host is what they see. The file
+   behind it (pages/auth/callback.html) is a forwarder: Google's code is passed straight on to this worker, so
+   nothing about the exchange changes — only the host on the consent screen. Unset, this is exactly what it was. */
+const redirectUri = (env, url) => String(env.OAUTH_REDIRECT || "").trim() || url.origin + "/api/auth/google/callback";
+
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -273,7 +283,7 @@ export default {
         const challenge = b64u(await crypto.subtle.digest("SHA-256", enc.encode(verifier)));
         await env.FILES.put("gs:" + state, JSON.stringify({ ret, v: verifier }), { expirationTtl: 600 });
         const q = new URLSearchParams({
-          client_id: env.GOOGLE_CLIENT_ID, redirect_uri: url.origin + "/api/auth/google/callback",
+          client_id: env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri(env, url),
           response_type: "code", scope: "openid email profile", state, code_challenge: challenge,
           code_challenge_method: "S256", prompt: "select_account", access_type: "online",
         });
@@ -289,7 +299,7 @@ export default {
         if (!code || !env.GOOGLE_CLIENT_SECRET) return drive ? back(env, ret, "", "", "failed") : back(env, ret, "nogoogle");
         const tr = await fetch(GOOGLE_TOKEN, {
           method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: url.origin + "/api/auth/google/callback", grant_type: "authorization_code", code_verifier: v }),
+          body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: redirectUri(env, url), grant_type: "authorization_code", code_verifier: v }),
         });
         if (!tr.ok) { console.error("google token", tr.status, await tr.text().catch(() => "")); return drive ? back(env, ret, "", "", "failed") : back(env, ret, "token") }
         const tj = await tr.json().catch(() => ({}));
@@ -341,7 +351,7 @@ export default {
         const challenge = b64u(await crypto.subtle.digest("SHA-256", enc.encode(verifier)));
         await env.FILES.put("gs:" + state, JSON.stringify({ ret, v: verifier, drive: me.id }), { expirationTtl: 600 });
         const q = new URLSearchParams({
-          client_id: env.GOOGLE_CLIENT_ID, redirect_uri: url.origin + "/api/auth/google/callback",
+          client_id: env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri(env, url),
           response_type: "code", scope: "openid email https://www.googleapis.com/auth/drive.file", state, code_challenge: challenge,
           code_challenge_method: "S256", access_type: "offline", prompt: "consent", login_hint: me.email || "",
         });

@@ -44,6 +44,25 @@ Everything below is served by the single Worker in `src/worker.js`. Bindings: `D
 | GET/POST | `/api/todo`, `/api/todo/items`, `/api/todo/rules/:id/(toggle\|fire)`, `/api/todo/files/...` | session | the To-Do room, in `src/todo.js` |
 | POST | `/api/drops` | session | 6-digit transfer code, 5 minutes |
 
+### The host on Google's consent screen
+
+While the OAuth brand is unverified, Google prints the **redirect URI's host** on "Choose an account to continue
+to …", and a brand cannot be verified without a domain you own. On a `pages.dev` + `workers.dev` deployment that
+means the screen names the worker — `harshitnimje08.workers.dev` — which reads as a personal Cloudflare account.
+
+Set `OAUTH_REDIRECT` to a URL on the host students already use:
+
+```toml
+OAUTH_REDIRECT = "https://printloop.pages.dev/auth/callback"
+```
+
+`pages/auth/callback.html` forwards the query string unchanged to `POST /api/auth/google/callback`, so the state,
+the PKCE verifier and the exchange all stay on the worker that holds the client secret. The same exact URL must be
+added to the OAuth client's **Authorized redirect URIs** in Google Cloud. Unset, the redirect is the worker's own
+origin, exactly as before — this is opt-in and cannot break a deployment that ignores it.
+
+The app name itself ("PrintLoop" rather than a host) still needs a domain you own and Google's brand verification.
+
 ## How sign-in works
 
 ```

@@ -61,6 +61,11 @@ instead of by comments.**
 - **Two headers that pointed at a pull request nobody can open** now say what they mean. The `HOST` shim in
   `todo.js` is documented as the seam it is: four names, so the module can be read without knowing how `app.js`
   boots.
+- **The Google sign-in screen can name your site, not your Cloudflare account.** While the OAuth brand is
+  unverified Google prints the redirect URI's host, and the brand cannot be verified without a domain you own — so
+  on `pages.dev` + `workers.dev` the screen said `harshitnimje08.workers.dev`. Set `OAUTH_REDIRECT` to
+  `https://printloop.pages.dev/auth/callback` and it says that instead: `pages/auth/callback.html` forwards the code
+  straight on, so the exchange is untouched. Opt-in; unset, nothing changes.
 
 **Version.** 6.10.0; asset queries and the cache key move to `pl-v155`.
 
