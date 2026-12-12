@@ -1756,7 +1756,7 @@ function tooBig(f) {
     h("h2", null, "That file is over " + max + " MB"),
     h("div", { class: "sub" }, f.name + " is " + Math.round(f.size / 1048576) + " MB. Compress it first, then pick the smaller file here \u2014 a compressed PDF usually lands under " + max + " MB."),
     h("div", { class: "two", style: "margin-top:16px" },
-      h("button", { class: "big ghost", "data-act": "close" }, "Cancel"),
+      h("button", { class: "big ghost", "data-act": "bigback" }, "Cancel"),
       h("button", { class: "big", "data-act": "compress" }, "Compress it")),
   ]);
   return true;
@@ -2702,6 +2702,11 @@ document.addEventListener("click", async e => {
       if (draft === null) { draft = mine; mine.busy = false; addSheet() }
       toast((e.message || "Couldn\u2019t post that print") + (e.tries > 1 ? " \u00b7 " + e.tries + " tries" : ""));
     }
+    return;
+  }
+  if (a === "bigback") {
+    // the refusal borrowed the sheet: Cancel puts the print back exactly where it was
+    bigF = null; close(); if (draft) addSheet();
     return;
   }
   if (a === "compress") {
