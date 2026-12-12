@@ -220,7 +220,7 @@ async function indexPdf(L, o) {
 
 /* ---------- catalogue ---------- */
 // state for the two tools that need a canvas: the page grid and the blackout sheet
-let ord = [], ordImg = [], ordSel = -1, ordBusy = false, ordDead = false, bx = [], bPage = 0, bxImg = null, bxPage = -1, bxDrag = null, bxBusy = false, bxDead = false;
+let ord = [], ordImg = [], ordSel = -1, ordBusy = false, ordDead = false, ordHist = [], bx = [], bPage = 0, bxImg = null, bxPage = -1, bxDrag = null, bxBusy = false, bxDead = false;
 const bxRect = d => ({ x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1), w: Math.abs(d.x1 - d.x0), h: Math.abs(d.y1 - d.y0) });
 const CATS = { pdf: ["PDF tools", "var(--accent)"], img: ["Images & photos", "var(--done)"], doc: ["Print-ready pages", "var(--urgent)"] };
 const RG = { k: "rg", t: "text", l: "Pages (e.g. 1-3,5)", ph: "1-3,5", def: "" };
@@ -315,10 +315,40 @@ const TL = [
   { id: "p2jpg", cat: "pdf", name: "PDF \u2192 JPG", desc: "One image per page, zipped.", ic: "M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4", acc: "application/pdf", noPrint: 1,
     f: [{ k: "d", t: "pick", l: "Quality", c: [["Screen \u00b7 96 dpi", 96], ["Print \u00b7 150 dpi", 150], ["Sharp \u00b7 200 dpi", 200]], def: 150 }],
     run: async (_L, [f], o) => pdfJpg(f, +o.d) },
-  { id: "squeeze", cat: "pdf", name: "Compress PDF", desc: "Re-saves and drops junk. Small savings.", ic: "M12 3v6M12 21v-6M5 12h4M15 12h4M9 6l3 3 3-3M9 18l3-3 3 3", acc: "application/pdf",
-    run: async (L, [f]) => {
-      const d = await load(L, f), b = await d.save({ useObjectStreams: true, addDefaultPage: false }), blob = new Blob([b], { type: "application/pdf" });
-      return { blob, name: f.name.replace(/\.pdf$/i, "") + "-small.pdf", note: kb(f.size) + " \u2192 " + kb(blob.size) };
+  { id: "squeeze", cat: "pdf", name: "Compress PDF", desc: "Rebuilds every page as a sharp image.", ic: "M12 3v6M12 21v-6M5 12h4M15 12h4M9 6l3 3 3-3M9 18l3-3 3 3", acc: "application/pdf",
+    f: [{ k: "q", t: "pick", l: "How small", c: [["Smallest", 110], ["Balanced", 150], ["Sharp", 200], ["Keep text", 0]], def: 150 }],
+    // 6.14.0 — this used to be a re-save: object streams, same pixels, so on a scan it saved nothing. A real
+    // compressor has to throw pixels away, so each page is rendered once and re-embedded as a JPEG at the chosen
+    // resolution. "Keep text" is the old pass, kept for the one case it wins: a text PDF that is already tight,
+    // where an image would be both bigger and no longer selectable.
+    run: async (L, [f], o, root, prog) => {
+      const dpi = +o.q, name = f.name.replace(/\.pdf$/i, "") + "-small.pdf";
+      const lossless = async () => {
+        const d = await load(L, f), b = await d.save({ useObjectStreams: true, addDefaultPage: false });
+        return new Blob([b], { type: "application/pdf" });
+      };
+      if (!dpi) { const blob = await lossless(); return { blob, name, note: kb(f.size) + " \u2192 " + kb(blob.size) + " \u00b7 text kept" } }
+      const src = await openPdf(f), out = await L.PDFDocument.create(), n = src.numPages, scale = Math.min(3, dpi / 72);
+      try {
+        for (let i = 1; i <= n; i++) {
+          prog && prog((i - 1) / n);
+          const vp = (await src.getPage(i)).getViewport({ scale: 1 });
+          const c = await pageCanvas(src, i, scale);
+          const jpg = await new Promise(r => c.toBlob(r, "image/jpeg", 0.62 + dpi / 700));
+          const im = await out.embedJpg(new Uint8Array(await jpg.arrayBuffer()));
+          out.addPage([vp.width, vp.height]).drawImage(im, { x: 0, y: 0, width: vp.width, height: vp.height });
+          c.width = 0; c.height = 0;   // a phone holding sixty canvases loses the tab
+        }
+      } catch (e) { throw new Error("Couldn\u2019t read every page \u2014 " + (e.message || "try another file")) }
+      prog && prog(1);
+      const blob = await pdfBlob(out);
+      // never hand back something bigger than what went in: fall to the re-save, and say so
+      if (blob.size >= f.size) {
+        const b2 = await lossless();
+        if (b2.size < f.size) return { blob: b2, name, note: kb(f.size) + " \u2192 " + kb(b2.size) + " \u00b7 already tight, re-saved instead" };
+        throw new Error("Already compressed \u2014 " + kb(f.size) + " is as small as this file goes");
+      }
+      return { blob, name, note: kb(f.size) + " \u2192 " + kb(blob.size) + " \u00b7 " + n + (n === 1 ? " page" : " pages") + " at " + dpi + " dpi" };
     } },
   { id: "blackout", cat: "pdf", name: "Black out", desc: "Cover an area with a solid box.", ic: "M4 5h16v14H4zM8 9h8v4H8z", acc: "application/pdf",
     run: async (L, [f]) => { if (!bx.length) throw new Error("Drag a box on the page first"); return blackoutPdf(L, f, bx) } },
@@ -362,18 +392,20 @@ const CSS = `
 .tdone{display:flex;align-items:center;gap:10px;font-weight:600;color:var(--done)}.tdone .ck{width:28px;height:28px;border-radius:99px;background:var(--dbg);display:grid;place-items:center;flex:none}
 .tnote{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .tres{border-color:color-mix(in srgb,var(--done) 40%,var(--line));animation:cardIn .22s var(--ease) both}
+/* 6.14.0 — a run that can count its pages fills the bar instead of sweeping it */
+.prog.det i{width:0;animation:none;transition:width .28s linear}
 @media (min-width:720px){.tg{grid-template-columns:repeat(3,minmax(0,1fr))}}
 `;
 
 export function mount(root, { onPrint, toast, preview, onBack, pushLayer, popLayer, seed }) {
   if (!document.getElementById("tools-css")) { const s = document.createElement("style"); s.id = "tools-css"; s.textContent = CSS; document.head.appendChild(s) }
-  let tool = null, files = [], o = {}, busy = false, err = "", out = null, outUrl = "", hubY = 0, drawing = false;
+  let tool = null, files = [], o = {}, busy = false, err = "", out = null, outUrl = "", hubY = 0, drawing = false, pct = 0;
   const $ = s => root.querySelector(s), col = t => CATS[t.cat][1];
 
   const setOut = r => { if (outUrl) URL.revokeObjectURL(outUrl); outUrl = URL.createObjectURL(r.blob); out = { blob: r.blob, name: r.name, url: outUrl, size: r.blob.size, note: r.note || "" } };
   const open = id => {
     hubY = $("#runbody")?.scrollTop || 0; tool = id; files = []; o = defaults(BY[id]); out = null; err = "";
-    ord = []; ordImg = []; ordSel = -1; ordBusy = false; ordDead = false; bx = []; bPage = 0; bxImg = null; bxPage = -1; bxDrag = null; bxBusy = false; bxDead = false;
+    ord = []; ordImg = []; ordSel = -1; ordBusy = false; ordDead = false; ordHist = []; bx = []; bPage = 0; bxImg = null; bxPage = -1; bxDrag = null; bxBusy = false; bxDead = false;
     try { const k = JSON.parse(localStorage.getItem("pl-tools") || "[]").filter(x => x !== id); k.unshift(id); localStorage.setItem("pl-tools", JSON.stringify(k.slice(0, 3))) } catch (_) { }
     draw(); const rb = $("#runbody"); if (rb) rb.scrollTop = 0;
     if (pushLayer) pushLayer("tool", home); // the gesture and the header button then do the same thing
@@ -448,20 +480,23 @@ export function mount(root, { onPrint, toast, preview, onBack, pushLayer, popLay
           h("div", { class: "og" }, ord.length ? ord.map((p, i) => h("button", { class: "ogp" + (ordSel === i ? " on" : ""), "data-oi": i, "aria-label": "Page " + (p + 1) + (ordSel === i ? ", selected" : "") },
             h("img", { src: ordImg[p] || "", alt: "" }), h("span", null, String(p + 1)))) : h("div", { class: "sub" }, "Reading pages\u2026")),
           h("div", { class: "two" }, h("button", { class: "act ghost", "data-omv": "-1", disabled: ordSel < 1 }, "Move left"), h("button", { class: "act ghost", "data-omv": "1", disabled: ordSel < 0 || ordSel >= ord.length - 1 }, "Move right")),
-          h("div", { class: "two" }, h("button", { class: "act ghost", "data-orm": "1", disabled: ordSel < 0 }, "Drop page"), h("button", { class: "act ghost", "data-ores": "1" }, "Undo all"))] : null,
+          h("div", { class: "two" }, h("button", { class: "act ghost", "data-orm": "1", disabled: ordSel < 0 }, "Drop page"), h("button", { class: "act ghost", "data-oundo": "1", disabled: !ordHist.length }, "Undo")),
+          h("div", { class: "two" }, h("span", { class: "tnote" }, ord.length + " of " + ordImg.length + " pages"), h("button", { class: "act ghost", "data-ores": "1" }, "Undo all"))] : null,
         t.id === "blackout" && files.length ? [step("Drag a box over what to hide"),
           h("div", { class: "sgw" }, h("canvas", { id: "bk", width: "600", height: "800", "aria-label": "Page preview: drag to draw a black box" })),
           h("div", { class: "two" }, h("button", { class: "act ghost", "data-bpg": "-1", disabled: bPage < 1 }, "Previous page"), h("button", { class: "act ghost", "data-bpg": "1" }, "Next page")),
+          h("div", { class: "two" }, h("button", { class: "act ghost", "data-bundo": "1", disabled: !bx.length }, "Undo last box"), h("button", { class: "act ghost", "data-bclr": "1", disabled: !bx.length }, "Clear boxes")),
           h("div", { class: "warn" }, "The box sits on top of the text \u2014 the words are still in the file underneath.")] : null,
         t.f && t.f.length ? [step("Options"), ...t.f.flatMap(field)] : null,
         h("button", { class: "big", id: "go", style: "margin-top:12px", disabled: busy || (t.acc && !files.length) }, busy ? "Working\u2026" : t.verb || "Run"),
-        busy ? h("div", { class: "prog" }, h("i")) : null,
+        busy ? h("div", { class: "prog det" }, h("i", { style: "width:" + Math.round(pct * 100) + "%" })) : null,
         err ? h("div", { class: "warn" }, err) : null,
         out ? h("div", { class: "job tres" },
           h("div", { class: "tdone" }, h("span", { class: "ck" }, svg("M5 12l5 5 9-10", 16, 2.4)), "Done"),
           h("div", { class: "file" }, fileIco(out.name), h("div", { class: "grow" }, h("div", { class: "fn" }, out.name), h("div", { class: "tnote" }, [kb(out.size), out.note].filter(Boolean).join(" \u00b7 ")))),
           h("div", { class: "two" }, h("a", { class: "big green", href: out.url, download: out.name }, "Download"), h("button", { class: "big ghost", "data-preview": "1" }, "Preview")),
-          t.noPrint ? null : h("button", { class: "big", "data-print": "1" }, "Send to print")) : null),
+          t.noPrint ? null : h("button", { class: "big", "data-print": "1" }, "Send to print"),
+          h("button", { class: "act ghost", "data-newf": "1", style: "align-self:flex-start" }, "Start over")) : null),
     ];
   };
 
@@ -512,9 +547,13 @@ export function mount(root, { onPrint, toast, preview, onBack, pushLayer, popLay
   };
   const work = async fn => {
     if (busy) return;
-    busy = true; err = ""; out = null; draw();
-    try { setOut(await fn()) } catch (e) { err = e.message || "Something failed" }
+    busy = true; err = ""; out = null; pct = 0; draw();
+    // 6.14.0 — a run can say how far it is: the compress engine walks pages one at a time, and a bar that moves is
+    // the difference between "working" and "stuck" on a phone. A tool that cannot say leaves it indeterminate.
+    try { setOut(await fn(p => { pct = Math.max(0, Math.min(1, p)); const i = root.querySelector(".prog i"); if (i) i.style.width = Math.round(pct * 100) + "%" })) }
+    catch (e) { err = e.message || "Something failed" }
     busy = false; draw();
+    if (out) try { root.querySelector(".tres")?.scrollIntoView({ block: "nearest" }) } catch (_) { }
   };
   const mv = (i, j) => { [files[i], files[j]] = [files[j], files[i]]; reset(); draw() };
 
@@ -529,8 +568,12 @@ export function mount(root, { onPrint, toast, preview, onBack, pushLayer, popLay
     if (d.dn) return mv(+d.dn, +d.dn + 1);
     if (d.rm) { files.splice(+d.rm, 1); reset(); return draw() }
     if (d.oi !== undefined) { ordSel = +d.oi; return draw() }
-    if (d.omv) { const j = ordSel + (+d.omv); if (j < 0 || j >= ord.length) return; [ord[ordSel], ord[j]] = [ord[j], ord[ordSel]]; ordSel = j; reset(); return draw() }
-    if (d.orm) { ord.splice(ordSel, 1); ordSel = -1; reset(); return draw() }
+    if (d.oundo) { if (ordHist.length) { ord = ordHist.pop(); ordSel = -1; reset(); draw() } return }
+    if (d.omv) { const j = ordSel + (+d.omv); if (j < 0 || j >= ord.length) return; ordHist.push(ord.slice()); [ord[ordSel], ord[j]] = [ord[j], ord[ordSel]]; ordSel = j; reset(); return draw() }
+    if (d.orm) { if (ordSel < 0) return; ordHist.push(ord.slice()); ord.splice(ordSel, 1); ordSel = -1; reset(); return draw() }
+    if (d.bundo) { bx.pop(); reset(); draw(); return drawBk() }
+    if (d.bclr) { bx = []; reset(); draw(); return drawBk() }
+    if (d.newf) { files = []; reset(); return draw() }
     if (d.ores) { ord = ordImg.map((_, i) => i); ordSel = -1; reset(); return draw() }
     if (d.bpg) { bPage = Math.max(0, bPage + (+d.bpg)); bx = []; bxImg = null; bxPage = -1; return draw() }
     if (d.preview) { const f = out ? new File([out.blob], out.name, { type: out.blob.type }) : files[0]; return f && preview && preview(f) }
@@ -538,7 +581,7 @@ export function mount(root, { onPrint, toast, preview, onBack, pushLayer, popLay
     if (b.id === "clr") { const c = $("#sg"); c.getContext("2d").clearRect(0, 0, c.width, c.height); return }
     if (b.id !== "go") return;
     const t = BY[tool];
-    work(async () => { const L = await lib(), r = await t.run(L, files, o, root); return r });
+    work(async p => { const L = await lib(), r = await t.run(L, files, o, root, p); return r });
   };
   root.onchange = async e => {
     const i = e.target, k = i.dataset.fi; if (!k) return;

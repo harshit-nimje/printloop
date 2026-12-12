@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.13.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-239%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.14.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-242%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -39,6 +39,40 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.14.0
+
+**Compress PDF is a compressor now, not a re-save.**
+
+- **It throws pixels away, because that is the only way a scan gets smaller.** Each page is rendered once at the
+  chosen resolution and re-embedded as a JPEG: Smallest (110 dpi), Balanced (150, the default), Sharp (200).
+  A 20 MB scan of 30 pages lands around 2 MB instead of staying at 20.
+- **"Keep text" is the old pass, kept for the one case it wins** — a text PDF that is already tight, where an image
+  would be bigger and no longer selectable.
+- **It never hands back something bigger.** If the rebuild comes out larger than the input, it falls to the re-save
+  and says so; if even that is not smaller, it says the file is already compressed instead of wasting a download.
+- **The bar moves.** A run reports how far it is (`prog`), so the progress bar fills per page rather than sweeping,
+  and the result scrolls itself into view.
+
+**Tools, tidier to use.** Organize pages keeps a one-step **Undo** beside Undo all and shows `n of m pages`; Black out
+gained **Undo last box** and **Clear boxes**; every result card ends with **Start over**, so the file picker is one tap
+away instead of a trip back to the hub.
+
+**The shop is a shelf, and two of the things on it come in two.**
+
+- **Pen** — blue or black, **Rs 10**. **File** — plastic **Rs 20**, paper **Rs 25**. One card each, with the variant
+  picked inside it; the price, the button colour and the cart line all follow the variant.
+- **Each variant is its own row in `core.js` `ITEMS`**, because that is the list the worker prices an order from: a
+  price belongs to a thing sold. `group` is only the card they share, and the cart holds the variant you asked for.
+- **Card pass:** the art sits in a tinted well of the item's own colour, the name is a touch heavier, the price carries
+  that colour, and the add button is the colour of the thing rather than the app's accent. Price rows line up across
+  the grid whatever the name length.
+
+**The chat loses its dead band.** `#feed` top padding and the run strip's margin are tighter, the dock is tighter
+still, and the Android dock went from 75% to 94% opaque: the feed showing through it was the "transparent margin"
+above **Add a print**.
+
+**Version.** 6.14.0; asset queries and the cache key move to `pl-v164`.
 
 ## What's new in 6.13.0
 

@@ -52,6 +52,12 @@ export const ITEMS = [
   { id: "blank", name: "SFIT One-Side Blank Sheets", price: 10, hue: "#7048E8", img: "" },
   { id: "cert", name: "Certificate Page", price: 1, hue: "#D9480F", img: "" },
   { id: "index", name: "Index Page", price: 1, hue: "#0C8599", img: "" },
+  // 6.14.0 — things that come in two. One SKU per variant, because this list is what the worker prices an order
+  // from: a price belongs to a thing sold, and "pen" is two things. `group` is only the card they share on screen.
+  { id: "pen-blue", name: "Pen \u00b7 Blue", price: 10, hue: "#2447F5", img: "", group: "pen", variant: "Blue" },
+  { id: "pen-black", name: "Pen \u00b7 Black", price: 10, hue: "#14171C", img: "", group: "pen", variant: "Black" },
+  { id: "file-plastic", name: "File \u00b7 Plastic", price: 20, hue: "#0C8599", img: "", group: "file", variant: "Plastic" },
+  { id: "file-paper", name: "File \u00b7 Paper", price: 25, hue: "#B26A00", img: "", group: "file", variant: "Paper" },
 ];
 
 // amt on a live row is a cart price; on a paid row it is the settled total, unless the row is a shop order
