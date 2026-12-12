@@ -77,6 +77,15 @@ Also in this release: `showNotification` is retried without the icon if it rejec
 `waitUntil` loses the notification just as completely as the old `visibilityState` bug), and `pushTo` logs a
 successful send, which it never did.
 
+**And the To-Do page stops flashing unstyled.** `todo.css` was fetched on the first tap of that tab, so the rows
+painted before the sheet applied and then snapped. Two things made it worse: `import.meta.url` carries the `?v=`
+the module was imported with, so the request never matched the worker's precached `todo.css` — two cache keys, and
+the precached copy was never used — and `build()` ran in the same tick as the link. The sheet ships with the shell
+now (`media="print"`, flipped by `boot.js` like `app.css`), `todo.js` reuses that link instead of adding a second,
+and the page is built behind a hidden host that is revealed when the sheet is in, with a 1.5 s timeout so a slow
+stylesheet can never hold the page hostage. Verified in a browser: the sheet is `applied=true` before the tab can be
+tapped.
+
 **Version.** 6.11.2; asset queries and the cache key move to `pl-v159`.
 
 ## What's new in 6.11.1

@@ -863,7 +863,24 @@ export async function show(tab, who = '') {
 let booted = false;
 function init(host) {
   if (booted) return; booted = true;
-  const href = new URL('todo.css', import.meta.url).href; if (!document.querySelector(`link[href="${href}"]`)) document.head.append(h('link', { rel: 'stylesheet', href }));
+  /* 6.11.2 — two bugs made this flash unstyled rows on the first tap.
+     1. `import.meta.url` carries the `?v=pl-…` the module was imported with, so this asked for `todo.css?v=pl-…`
+        while the service worker precaches `todo.css` — two cache keys, so the precached copy was never used.
+     2. `build()` ran in the same tick as the link, so the rows painted before the sheet applied.
+     The sheet is part of the shell now (index.html) and is found by prefix here; the hidden host is the belt to
+     that braces, for a cached shell whose link has not applied yet. */
+  const css = new URL('todo.css', import.meta.url); css.search = ''; css.hash = '';
+  const href = css.href;
+  let link = document.querySelector('link[href*="todo.css"]');
+  const sheetReady = link && link.sheet ? Promise.resolve() : new Promise((res) => {
+    if (!link) { link = h('link', { rel: 'stylesheet', href }); document.head.append(link) }
+    const done = () => res();
+    link.addEventListener('load', done, { once: true });
+    link.addEventListener('error', done, { once: true });   // offline: show it unstyled rather than not at all
+    setTimeout(done, 1500);                                  // never hold the page hostage to a stylesheet
+  });
+  host.style.visibility = 'hidden';
+  sheetReady.then(() => { host.style.visibility = '' });
   try { localStorage.removeItem('pl_todo_cache'); } catch {} // old shared cache, from before it was per account
   build(host);
   document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || !sheets.length) return; sheets[sheets.length - 1].close(); });
