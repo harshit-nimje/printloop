@@ -11,6 +11,11 @@ CREATE INDEX IF NOT EXISTS jobs_g ON jobs(gid, status);
 -- whole table on every open. Fine at sixty students, and it only grows.
 CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(owner);
 CREATE INDEX IF NOT EXISTS jobs_runner ON jobs(runner);
+-- 6.9.0 — the payment trail. A payment is a claim the server cannot verify, so it keeps the claim: who said they
+-- paid, how much, in what mode, and when. In its own table because `jobs` is swept after 35 days and a dispute
+-- outlives the job it is about.
+CREATE TABLE IF NOT EXISTS pay_log(id INTEGER PRIMARY KEY AUTOINCREMENT, jid TEXT NOT NULL, uid TEXT, act TEXT NOT NULL, amt INTEGER, mode TEXT, ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS pay_log_j ON pay_log(jid, ts);
 CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, gid TEXT, runner TEXT, starts INTEGER, note TEXT, status TEXT DEFAULT 'open', created INTEGER);
 CREATE INDEX IF NOT EXISTS runs_g ON runs(gid, status, starts);
 CREATE TABLE IF NOT EXISTS drops(code TEXT PRIMARY KEY, uid TEXT, gid TEXT, exp INTEGER, used INTEGER DEFAULT 0);

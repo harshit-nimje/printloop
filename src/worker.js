@@ -894,6 +894,16 @@ export default {
         ping(gid, { k: "runstart", id: r.id, runner: me.id, actor: me.id });
         return J({ done, failed });
       }
+      // GET /api/jobs/:id/paylog — who said they paid, how much, and when. Owner and runner only: it is their
+      // disagreement, not the class's.
+      if ((m = p.match(/^\/api\/jobs\/(\w+)\/paylog$/)) && req.method === "GET") {
+        const j = await env.DB.prepare("SELECT owner,runner FROM jobs WHERE id=? AND gid=?").bind(m[1], gid).first();
+        if (!j) return J({ error: "Not found" }, 404);
+        if (me.id !== j.owner && me.id !== j.runner) return J({ error: "Not found" }, 404);
+        let rows = [];
+        try { rows = (await env.DB.prepare("SELECT uid,act,amt,mode,ts FROM pay_log WHERE jid=? ORDER BY ts").bind(m[1]).all()).results || [] } catch { }
+        return J({ log: rows });
+      }
       if ((m = p.match(/^\/api\/jobs\/(\w+)\/(take|release|printed|paid|copies|wants)$/)) && req.method === "POST") {
         const [, id, act] = m, b = await req.json().catch(() => ({}));
         const r = await actOn(env, gid, me, id, act, b);
@@ -932,6 +942,17 @@ async function attachRun(env, gid, id, m, now, batch) {
     const r = await env.DB.prepare("SELECT r.id, u.batch FROM runs r JOIN users u ON u.id=r.runner WHERE r.id=? AND r.gid=? AND r.status='open' AND r.starts>?").bind(runId, gid, now).first();
     if (r && (!batch || r.batch === batch)) await env.DB.prepare("UPDATE jobs SET run_id=? WHERE id=?").bind(runId, id).run();
   } catch (e) { console.error("run join", e && e.message) }
+}
+
+/* 6.9.0 — a payment is a claim, not a fact: the money moves in someone's UPI app and this server only hears
+   that a payer tapped a button. There is no gate on that and there should not be one — a runner standing at the
+   xerox is not going to approve six payments before the file unlocks. What was missing was a record: who said
+   they paid, how much, in what mode, and when. That is what makes a disagreement resolvable afterwards instead
+   of one person's word against another's. Written on every payment and on every settle; never deleted by the
+   sweeps, which is why it lives in its own table rather than inside the job row that tidy eventually removes. */
+async function payLog(env, jid, uid, act, amt, mode, ts) {
+  try { await env.DB.prepare("INSERT INTO pay_log(jid,uid,act,amt,mode,ts) VALUES(?,?,?,?,?,?)").bind(jid, uid, act, amt | 0, mode || null, ts).run() }
+  catch (e) { console.error("pay_log", e && e.message) } // an un-migrated database must not fail a payment
 }
 
 // one job action, used by both the single route and the batch route
@@ -979,15 +1000,22 @@ async function actOn(env, gid, me, id, act, b) {
       r = await env.DB.prepare("UPDATE jobs SET pays=?,status='paid',amt=?,hasfile=0 WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), total, id, raw).run();
       if (!r.meta.changes) return { error: "Someone else paid at the same time. Refresh.", code: 409 };
       await env.FILES.delete("f:" + id);
+      await payLog(env, id, me.id, "settled", total, "runner", ps._done);
       return { ev: { ...ev, k: "paid", amt: 0, mode: "none" }, settled: true };
     }
     if (!(me.id === j.owner || ws[me.id]) || ps[me.id]) return { error: "Nothing to pay on this one", code: 409 };
-    ps[me.id] = { a: share(j, me.id), m: b.mode === "cash" ? "cash" : "upi" };
+    // `t` is the payer's own timestamp: the job row is swept eventually, and "when" is the first thing anyone
+    // asks in a disagreement
+    ps[me.id] = { a: share(j, me.id), m: b.mode === "cash" ? "cash" : "upi", t: Date.now() };
     const owed = payersOf(j), all = owed.every(u => ps[u]);
     const total = owed.reduce((s, u) => s + ((ps[u] && ps[u].a) || 0), 0); // only real payers, before _done joins the map
     if (all) ps._done = Date.now();
     r = await env.DB.prepare("UPDATE jobs SET pays=?,status=?,amt=?,hasfile=? WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), all ? "paid" : "printed", all ? total : null, all ? 0 : j.hasfile, id, raw).run();
-    if (r.meta.changes) { if (all) await env.FILES.delete("f:" + id); ev.amt = ps[me.id].a; ev.mode = ps[me.id].m } else return { error: "Someone else paid at the same time. Refresh.", code: 409 };
+    if (r.meta.changes) {
+      await payLog(env, id, me.id, "paid", ps[me.id].a, ps[me.id].m, ps[me.id].t);
+      if (all) { await env.FILES.delete("f:" + id); await payLog(env, id, "", "settled", total, "all", Date.now()) }
+      ev.amt = ps[me.id].a; ev.mode = ps[me.id].m;
+    } else return { error: "Someone else paid at the same time. Refresh.", code: 409 };
   } else if (act === "copies") {
     const n = Math.min(50, Math.max(1, b.n | 0));
     // the cap is checked at posting too, but more copies or +1s later can push a print past what any runner may front
