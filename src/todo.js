@@ -1,12 +1,13 @@
 // To-Do room backend. One user = one private room: tasks, reminders, notes, files, automations.
-// Wired into src/worker.js with a 4-line hook (see PR description). Nothing here touches other tables
+// Wired into src/worker.js with a 4-line hook. Nothing here touches another module's tables
 // except `jobs` (when an automation posts a file to the class group) and `users` (to find the group).
 import { looks } from './sniff.js';
 import { createJob } from './jobs.js';
 import { pushEvent, pushReady, pushTo } from './push.js';
 import { pdfPages } from './pdf.js';
 
-// ── HOST: the only names that depend on how worker.js is set up. Verify with the grep commands in the PR. ──
+// ── HOST: the only names that depend on how worker.js is set up. The seam exists so this file can be tested
+//    without a Worker; anything added here is a dependency on the host, so keep it this small. ──
 export const HOST = {
   db: (env) => env.DB,            // D1 binding         (grep -n "binding" wrangler.toml)
   kv: (env) => env.FILES,         // KV binding         (same)
@@ -269,7 +270,9 @@ export async function runDueReminders(env, limit = 100) {
       .bind(t, r.id, r.uid).run();
     if (c.meta?.changes !== 1) continue; // another run claimed it, or the student finished it meanwhile
     const title = String(r.title || 'Reminder');
-    const sent = await pushTo(env, [r.uid], { k: 'reminder', id: r.id, title, body: 'Reminder', tag: 'pl-' + title, urgent: true, url: './' });
+    // ttl 15 minutes: a reminder that could not reach the phone in a quarter of an hour is a stale notification
+    // arriving at the worst moment. It is still in the To-Do list, marked overdue, when the app is opened.
+    const sent = await pushTo(env, [r.uid], { k: 'reminder', id: r.id, title, body: 'Reminder', tag: 'pl-' + title, urgent: true, url: './', ttl: 900 });
     // nothing reached a device (the endpoint is gone, or the push service refused): un-claim, so the app can
     // still ring it. pushTo has already deleted a dead row, so the EXISTS filter above stops this from looping.
     if (sent) n++;

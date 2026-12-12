@@ -1,11 +1,22 @@
 // PrintLoop API: see BACKEND.md for the route table, which is now generated from this file. auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
 import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP, STUN } from "../pages/core.js";
+import { CE, SH, PP } from "./lib/price-sql.js";
 import { handleTodo, runDueRules, runDueReminders } from "./todo.js";
 import { createJob, editJob, postingBlock, EDIT_WINDOW } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "6.9.0";
+const VER = "6.10.0";
+/* 6.10.0 — which URL Google is told to return to.
+   Google prints the HOST of the redirect URI on "Choose an account to continue to …" whenever the app's brand is
+   unverified, and a brand cannot be verified without a domain you own. So the app lived on printloop.pages.dev and
+   the sign-in screen said harshitnimje08.workers.dev — the owner's personal Cloudflare account, which is the one
+   thing a student is being asked to trust.
+   Set OAUTH_REDIRECT to a URL on the site the students actually use and that host is what they see. The file
+   behind it (pages/auth/callback.html) is a forwarder: Google's code is passed straight on to this worker, so
+   nothing about the exchange changes — only the host on the consent screen. Unset, this is exactly what it was. */
+const redirectUri = (env, url) => String(env.OAUTH_REDIRECT || "").trim() || url.origin + "/api/auth/google/callback";
+
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -272,7 +283,7 @@ export default {
         const challenge = b64u(await crypto.subtle.digest("SHA-256", enc.encode(verifier)));
         await env.FILES.put("gs:" + state, JSON.stringify({ ret, v: verifier }), { expirationTtl: 600 });
         const q = new URLSearchParams({
-          client_id: env.GOOGLE_CLIENT_ID, redirect_uri: url.origin + "/api/auth/google/callback",
+          client_id: env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri(env, url),
           response_type: "code", scope: "openid email profile", state, code_challenge: challenge,
           code_challenge_method: "S256", prompt: "select_account", access_type: "online",
         });
@@ -288,7 +299,7 @@ export default {
         if (!code || !env.GOOGLE_CLIENT_SECRET) return drive ? back(env, ret, "", "", "failed") : back(env, ret, "nogoogle");
         const tr = await fetch(GOOGLE_TOKEN, {
           method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: url.origin + "/api/auth/google/callback", grant_type: "authorization_code", code_verifier: v }),
+          body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: redirectUri(env, url), grant_type: "authorization_code", code_verifier: v }),
         });
         if (!tr.ok) { console.error("google token", tr.status, await tr.text().catch(() => "")); return drive ? back(env, ret, "", "", "failed") : back(env, ret, "token") }
         const tj = await tr.json().catch(() => ({}));
@@ -340,7 +351,7 @@ export default {
         const challenge = b64u(await crypto.subtle.digest("SHA-256", enc.encode(verifier)));
         await env.FILES.put("gs:" + state, JSON.stringify({ ret, v: verifier, drive: me.id }), { expirationTtl: 600 });
         const q = new URLSearchParams({
-          client_id: env.GOOGLE_CLIENT_ID, redirect_uri: url.origin + "/api/auth/google/callback",
+          client_id: env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri(env, url),
           response_type: "code", scope: "openid email https://www.googleapis.com/auth/drive.file", state, code_challenge: challenge,
           code_challenge_method: "S256", access_type: "offline", prompt: "consent", login_hint: me.email || "",
         });
@@ -1103,12 +1114,4 @@ const iceCache = new WeakMap(); // one credential set per isolate for 10 minutes
 const swept = new WeakMap();
 const maySweep = env => { const gap = env.SWEEP_GAP_MS == null ? 20000 : Number(env.SWEEP_GAP_MS), t = swept.get(env) || 0, n = Date.now(); if (n - t < gap) return false; swept.set(env, n); return true };
 
-// server-side copy of the price of one job row, same formula as pages/core.js bill(). The runner's own +1
-// copies are money they hand the xerox, not a bill, so they come out of the sum (and out of the Rs 200 cap).
-const CEW = t => `COALESCE((SELECT CAST(value AS INTEGER) FROM json_each(${t}.wants) WHERE key=${t}.runner),0)`;
-// The cap SQL must price a job exactly like core.js bill(): per sheet, one side or two, and no runner fee.
-// (pages+1)/2 is integer ceil in SQLite, so a 9-page two-side job is 5 sheets, the same 5 the app shows.
-const SH = t => `(CASE ${t}.two WHEN 1 THEN (${t}.pages+1)/2 ELSE ${t}.pages END)`;
-const PP = t => `((CASE ${t}.colour WHEN 1 THEN (CASE ${t}.two WHEN 1 THEN ${RC2} ELSE ${RC} END) ELSE (CASE ${t}.two WHEN 1 THEN ${RB2} ELSE ${RB} END) END) * (CASE ${t}.size WHEN 'A3' THEN 2 ELSE 1 END))`;
-// a posted job carries its own price (pp); the live rates only price rows that predate the column
-const CE = t => `(COALESCE(${t}.pp, ${SH(t)}*${PP(t)})*(${t}.copies+COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${t}.wants)),0)-${CEW(t)}))`;
+// the price of one row as SQL: one file, and test/price.test.mjs proves it equals core.js

@@ -11,6 +11,9 @@ CREATE INDEX IF NOT EXISTS jobs_g ON jobs(gid, status);
 -- whole table on every open. Fine at sixty students, and it only grows.
 CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(owner);
 CREATE INDEX IF NOT EXISTS jobs_runner ON jobs(runner);
+-- 6.10.0 — this was in migrate-v2.5.sql and never reached schema.sql, so a database built from this file alone
+-- was missing it and only a hand-run migration ever added it. test/migrations.test.mjs is why it is here now.
+CREATE INDEX IF NOT EXISTS jobs_run ON jobs(run_id);
 -- 6.9.0 — the payment trail. A payment is a claim the server cannot verify, so it keeps the claim: who said they
 -- paid, how much, in what mode, and when. In its own table because `jobs` is swept after 35 days and a dispute
 -- outlives the job it is about.

@@ -17,6 +17,15 @@ GOOGLE_CLIENT_ID = "1095108634062-q8m0884d3kjuedu3l441m5o5a00neu0c.apps.googleus
 GOOGLE_DRIVE_CLIENT_ID = "1095108634062-v4piraqrrli85oofgm6v3r8iuoooruu0.apps.googleusercontent.com"
 # "1" = only accounts Google itself hosts for the college (Workspace); "0" = any verified @student.sfit.ac.in Google account
 REQUIRE_HD = "0"
+# 6.10.0 — the host Google shows on "Choose an account to continue to …". While the OAuth brand is unverified,
+# Google prints the redirect URI's host, and the brand cannot be verified without a domain you own — so on a
+# pages.dev + workers.dev deployment the sign-in screen names the worker, which reads as someone's personal account.
+# Point this at the site students use and that is what they see. pages/auth/callback.html forwards the code straight
+# on to this worker, so nothing about the exchange changes. Leave it unset and the redirect is the worker's own
+# origin, exactly as before.
+# OAUTH_REDIRECT = "https://printloop.pages.dev/auth/callback"
+# ^ that exact URL must also be added to the OAuth client's Authorized redirect URIs in Google Cloud.
+
 # 6.9.0 — the ADMINS variable is gone with the admin-approval routes it guarded (they have returned 404 since
 # 6.3.3). A class or batch is now the roster's to grant, and the one change a student can make themselves is
 # capped at one a month. Setting ADMINS here would do nothing.

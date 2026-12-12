@@ -4,7 +4,8 @@
 
 import { swipeDown } from './ui.js';
 
-// ── HOST: the only things this file needs from the rest of the app. Verify with the grep commands in the PR. ──
+// ── HOST: the only things this file needs from the rest of the app. Four names, so this module can be read (and
+//    tested) without knowing how app.js boots. Anything added here is a dependency on the shell. ──
 const HOST = {
   api: () => String(window.PL_API || window.API || window.CONFIG?.API || window.PL?.API || '').replace(/\/$/, ''),
   token: () => { try { return localStorage.getItem('pl-token') || '' } catch { return '' } },

@@ -140,3 +140,35 @@ test("no inline script survives the CSP", { skip }, () => {
   assert.ok(/boot\.js/.test(sw) && /boot-tips\.js/.test(sw), "the boot files are not precached");
   assert.ok(read("pages/boot.js").includes("css.media = \"all\""), "nothing flips the stylesheet on");
 });
+
+test("a reminder that could not arrive in time is dropped, not delivered stale", { skip }, () => {
+  // the phone is in Doze, the push service holds the message for the whole TTL, and it lands when the screen comes
+  // back — twenty minutes late and no longer news. A reminder asks for 15 minutes; a print event keeps 12 hours.
+  const push = read("src/push.js"), todo = read("src/todo.js");
+  assert.match(todo, /ttl: 900/, "the reminder cron still asks for the 12-hour default");
+  assert.match(push, /Math\.min\(TTL, msg\.ttl == null \? TTL : msg\.ttl \| 0\)/, "pushTo ignores a per-message ttl");
+  assert.match(push, /const TTL = 12 \* 3600/, "the default lifetime changed for the print events");
+});
+
+test("Google is told to come back to the host students trust", { skip }, async () => {
+  // Google prints the redirect URI's host on "Choose an account to continue to …" while the brand is unverified,
+  // and a brand cannot be verified without a domain you own. So the redirect can be moved to the site the students
+  // actually use, and the host on that screen moves with it.
+  const api = await load({ google: true });
+  const start = async () => {
+    const r = await req(api, api.ctx, "/api/auth/google/start");
+    assert.equal(r.status, 302, await r.clone().text());
+    return new URL(r.headers.get("location")).searchParams.get("redirect_uri");
+  };
+  // unset: exactly what it always was — the worker's own origin
+  assert.equal(await start(), "https://api.test/api/auth/google/callback");
+  // set: the host on the consent screen, and the exchange has to use the same one or Google refuses the code
+  api.env.OAUTH_REDIRECT = "https://printloop.pages.dev/auth/callback";
+  assert.equal(await start(), "https://printloop.pages.dev/auth/callback");
+  const src = read("src/worker.js");
+  assert.equal((src.match(/redirect_uri: redirectUri\(env, url\)/g) || []).length, 3,
+    "the authorize, the exchange and the drive trip must all name the same redirect_uri");
+  // the forwarder exists and hands the query string on untouched
+  assert.match(read("pages/auth/callback.js"), /\/api\/auth\/google\/callback" \+ location\.search/, "the forwarder drops the code");
+  assert.match(read("pages/auth/callback.html"), /<script src="\/auth\/callback\.js">/, "the forwarder is not loaded as a file (the CSP has no 'unsafe-inline')");
+});
