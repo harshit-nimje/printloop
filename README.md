@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.10.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.11.0-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-228%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,19 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.11.0
+
+**A new mark.** The plain white P is replaced by the ribbon P: one continuous stroke that leaves the page,
+loops, and comes back — the letter is the cycle. Same blue `#2447F5`, same white, nothing else in the app
+changes. `icon-192.png` and `icon-512.png` are replaced in place, so the manifest, the `<link rel="icon">` and
+the service-worker precache list all keep pointing at the two filenames they already name.
+
+**The cache key is the part that matters.** Both icons sit in the service worker's `CORE` list, so an install
+holding `pl-v156` would have gone on serving the old P for as long as that cache lived — the new file would have
+looked like a failed deploy. `pl-v157` drops it on next activation.
+
+**Version.** 6.11.0; asset queries and the cache key move to `pl-v157`.
 
 ## What's new in 6.10.1
 
