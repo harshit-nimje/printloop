@@ -62,7 +62,8 @@
 #pgtodo .row .t{font-weight:600;letter-spacing:-.005em;overflow-wrap:anywhere;transition:color .2s}
 #pgtodo .row .m{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
 #pgtodo .row .m:empty{display:none}
-#pgtodo .row .x{opacity:0;width:30px;height:30px;margin:-4px -6px 0 0;border-radius:50%;display:grid;place-items:center;color:var(--mut);transition:.2s}
+#pgtodo .row .x{position:relative;opacity:0;width:32px;height:32px;margin:-5px -7px 0 0;border-radius:50%;display:grid;place-items:center;color:var(--mut);transition:.2s}
+#pgtodo .row .x::after{content:"";position:absolute;inset:-6px;border-radius:50%}
 #pgtodo .row:hover .x,#pgtodo .row:focus-within .x{opacity:1}
 @media(hover:none){#pgtodo .row .x{opacity:.5}
 }
@@ -72,7 +73,11 @@
 #pgtodo .chip.warn{color:var(--warn);background:color-mix(in srgb,var(--warn) 13%,transparent)}
 #pgtodo .chip.ok{color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,transparent)}
 #pgtodo .chip.acc{color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)}
-#pgtodo .chk{width:25px;height:25px;margin-top:-1px;border-radius:50%;border:1.8px solid var(--mut2);display:grid;place-items:center;flex:none;color:var(--acc-ink);transition:background .25s var(--ease),border-color .25s var(--ease),transform .25s var(--ease)}
+/* 6.12.0 — a thumb is not a cursor: the ring is 28px of paint with a 44px target under it, and the × in the
+   corner gets the same, because both sit inside a row that is itself a tap target and missing by three pixels used
+   to open the task instead of ticking it. */
+#pgtodo .chk{position:relative;width:28px;height:28px;margin-top:-2px;border-radius:50%;border:1.8px solid var(--mut2);display:grid;place-items:center;flex:none;color:var(--acc-ink);transition:background .25s var(--ease),border-color .25s var(--ease),transform .25s var(--ease)}
+#pgtodo .chk::after{content:"";position:absolute;inset:-8px;border-radius:50%}
 #pgtodo .chk:active{transform:scale(.88)}
 #pgtodo .chk.p1{border-color:var(--warn)}
 #pgtodo .chk.p2{border-color:var(--bad)}

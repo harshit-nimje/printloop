@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.11.3-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-234%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.12.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-240%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -52,6 +52,25 @@ holding `pl-v156` would have gone on serving the old P for as long as that cache
 looked like a failed deploy. `pl-v157` drops it on next activation.
 
 **Version.** 6.11.0; asset queries and the cache key move to `pl-v157`.
+
+## What's new in 6.12.0
+
+**Deleting a task asks first, and the two small controls in a row are big enough to hit.**
+
+- **A confirmation, in the shape the rest of the room uses.** A task used to be deleted by a tap on a 30px × in the
+  corner of a row, with no way back — `drop()` removed the row and the server copy and the only trace was a toast.
+  Deleting the wrong one meant retyping it. Both delete paths now go through one question: the row's ×, and the
+  Delete inside the task sheet. It names the task, offers `Delete task` and `Keep it`, and nothing is removed until
+  the first is tapped.
+- **Thumb-sized targets.** The tick ring was 25px and the × was 30px, both inside a row that is itself a tap target,
+  so a miss by three pixels opened the task instead of ticking it, or ticked it instead of opening it. Both are
+  44px targets now — 28px and 32px of paint with an invisible inset under them, the same treatment the reminder
+  pills got.
+
+Verified in a browser: the sheet names the task, `Keep it` leaves the row and sends no request, `Delete task`
+removes it and sends the DELETE.
+
+**Version.** 6.12.0; asset queries and the cache key move to `pl-v161`.
 
 ## What's new in 6.11.3
 

@@ -281,6 +281,26 @@ function drop(id) {
 const mk = (kind, p = {}) => ({ id: uid(), kind, title: '', body: '', due: null, done: 0, meta: {}, created: Date.now(), updated: Date.now(), ...p });
 
 // ── sheets, fields ───────────────────────────────────────────────────────────────────────────────────────────
+/* 6.12.0 — a task is deleted with a tap on a 30px × in the corner of a row, and there was no way back: drop()
+   removes the row and the server copy, and the only trace is a toast. Deleting the wrong one meant retyping it.
+   Everything destructive in this room goes through here now, so the question is asked once, in one shape. */
+function confirmSheet(title, text, okLabel, onOk) {
+  const sh = sheet(title,
+    h('p', { style: 'margin:0 0 16px;color:var(--mut);line-height:1.5' }, text),
+    h('button', { class: 'btn danger', onclick: () => { sh.close(); onOk(); } }, okLabel),
+    h('button', { class: 'btn ghost', style: 'margin-top:8px', onclick: () => sh.close() }, 'Keep it'));
+  return sh;
+}
+function askDeleteTask(id, row) {
+  const t = byId(id); if (!t) return;
+  const title = String(t.title || 'This task');
+  confirmSheet('Delete this task?', `“${title}” will be removed for good. There is no undo.`, 'Delete task', () => {
+    if (row) { row.style.transition = '.25s'; row.style.opacity = 0; row.style.transform = 'translateX(30px)'; setTimeout(() => drop(id), 220) }
+    else drop(id);
+    toast('Task deleted');
+  });
+}
+
 function sheet(title, ...body) {
   const scrim = h('div', { class: 'scrim' });
   const sh = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('div', { class: 'grab' }),
@@ -322,7 +342,7 @@ function taskSheet(t) {
   } }, t ? 'Save' : 'Add task');
   const sh = sheet(t ? 'Edit task' : 'New task', fld('Task', title), h('div', { class: 'two' }, fld('Due date', date), fld('Time (optional)', time)),
     fld('Priority', seg([[0, 'Normal'], [1, 'Medium'], [2, 'High']], pri, (v) => (pri = v))), fld('Tag', tag), save,
-    t && h('button', { class: 'btn danger', onclick: () => { drop(it.id); sh.close(); } }, 'Delete'));
+    t && h('button', { class: 'btn danger', onclick: () => { sh.close(); askDeleteTask(it.id, null); } }, 'Delete'));
   title.addEventListener('keydown', (e) => e.key === 'Enter' && save.click());
 }
 function taskGroups() {
@@ -364,7 +384,7 @@ function drawTasks() {
       const t = byId(row._id); t.done = t.done ? 0 : 1; row.classList.toggle('done', !!t.done); setTimeout(() => put(t), t.done ? 420 : 0);
     };
     row.querySelector('.main').onclick = () => (S.tSelOn ? pickTask(row._id, row) : taskSheet(byId(row._id)));
-    row.querySelector('.x').onclick = () => { row.style.transition = '.25s'; row.style.opacity = 0; row.style.transform = 'translateX(30px)'; setTimeout(() => drop(row._id), 220); };
+    row.querySelector('.x').onclick = () => askDeleteTask(row._id, row);
     return row;
   }, (el, e) => {
     if (e.kind === 'h') { el.className = 'gh' + (e.bad ? ' bad' : ''); el.replaceChildren(...[h('span', {}, e.label), e.toggle && h('button', { onclick: () => { S.showDone = !S.showDone; render(); } }, S.showDone ? 'Hide' : 'Show')].filter(Boolean)); return; }
