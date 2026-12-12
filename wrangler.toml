@@ -20,7 +20,7 @@ REQUIRE_HD = "0"
 # Point this at the site students use and that is what they see. pages/auth/callback.html forwards the code straight
 # on to this worker, so nothing about the exchange changes. Leave it unset and the redirect is the worker's own
 # origin, exactly as before.
-# OAUTH_REDIRECT = "https://printloop.pages.dev/auth/callback"
+OAUTH_REDIRECT = "https://printloop.pages.dev/auth/callback"
 # ^ that exact URL must also be added to the OAuth client's Authorized redirect URIs in Google Cloud.
 
 # 6.9.0 — the ADMINS variable is gone with the admin-approval routes it guarded (they have returned 404 since
