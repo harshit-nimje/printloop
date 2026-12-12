@@ -372,7 +372,7 @@ export default {
         return J({ token: t, me: meOut(u), needsProfile: !u.name || !u.gid, needsBatch: !u.batch });
       }
       if (p === "/api/otp" && req.method === "POST") {
-        const e = String((await req.json()).email || "").trim().toLowerCase();
+        const e = String((await req.json().catch(() => ({}))).email || "").trim().toLowerCase();
         if (!DOMAIN.test(e)) return J({ error: "Use your @student.sfit.ac.in email" }, 400);
         // a whole class arrives behind one campus NAT, so the tight limit is per address and the IP
         // budget only exists to stop a single machine walking through the domain
@@ -392,7 +392,7 @@ export default {
         return J({ ok: true });
       }
       if (p === "/api/verify" && req.method === "POST") {
-        const b = await req.json(), e = String(b.email || "").trim().toLowerCase();
+        const b = await req.json().catch(() => ({})), e = String(b.email || "").trim().toLowerCase();
         // no per-email limit: anyone could lock a classmate out with wrong codes. Guessing is already capped:
         // 5 tries a code, 3 codes per 10 minutes
         if (await limit("vfip:" + ip, 600, 600000)) return J({ error: "Too many tries from this network. Wait a few minutes." }, 429);
@@ -679,7 +679,10 @@ export default {
         return J({ since, rows });
       }
       if (p === "/api/jobs" && req.method === "POST") {
-        const f = await req.formData(), m = JSON.parse(f.get("meta") || "{}"), file = f.get("file");
+        // 6.8.0 — formData() reads the whole body into memory first, so the size check below only ever saw a file
+        // the Worker had already loaded. A 100 MB post was a 1102 before it was a 400.
+        if (+(req.headers.get("content-length") || 0) > MAXFILE + 65536) return J({ error: "Pick a file under 20 MB" }, 413);
+        const f = await req.formData(), m = JSON.parse(f.get("meta") || "{}") || {}, file = f.get("file");
         const id = rnd(6), due = now + Math.min(72, Math.max(1, +m.dueH || 4)) * 36e5;
         // for the whole class (no batch) or for your own batch only
         const batch = m.batch == null || m.batch === "" ? null : batchOf(m.batch);
@@ -733,9 +736,18 @@ export default {
       const ed = p.match(/^\/api\/jobs\/(\w+)$/);
       if (ed && req.method === "PATCH") {
         if (await limit("ed:" + me.id, 20, 3600000)) return J({ error: "Slow down a little." }, 429);
+        if (+(req.headers.get("content-length") || 0) > MAXFILE + 65536) return J({ error: "Pick a file under 20 MB" }, 413);
+        // 6.8.0 — the ownership check lived inside editJob, which runs after the old file has been read out of KV
+        // and parsed for a page count. Any student could make the Worker do that for any job id they liked; the
+        // same three answers, given before the work instead of after it.
+        const own = await env.DB.prepare("SELECT owner,status,created FROM jobs WHERE id=? AND gid=?").bind(ed[1], gid).first();
+        if (!own) return J({ error: "Not found" }, 404);
+        if (own.owner !== me.id) return J({ error: "Only the owner can edit a print" }, 403);
+        if (own.status !== "open") return J({ error: "Someone already took this print. Ask them to release it first." }, 409);
+        if (now - (own.created || 0) > EDIT_WINDOW) return J({ error: "A print can only be edited in the first 10 minutes." }, 409);
         const multipart = /multipart\/form-data/i.test(req.headers.get("content-type") || "");
         const f = multipart ? await req.formData() : null;
-        const meta = f ? JSON.parse(f.get("meta") || "{}") : await req.json().catch(() => ({}));
+        const meta = f ? (JSON.parse(f.get("meta") || "{}") || {}) : await req.json().catch(() => ({}));
         const file = f ? f.get("file") : null;
         let buf = null, type = null, name = String(meta.file || "").slice(0, 120);
         if (file && typeof file !== "string") {
@@ -803,6 +815,10 @@ export default {
         if (f && !f.value) return J({ error: "The file has already expired. Post it again." }, 410); // posted before files lived this long
         const due = now + 24 * 36e5;
         if (f) await env.FILES.put("f:" + j.id, f.value, { expirationTtl: ttl(due, now), metadata: f.metadata });
+        // `created` is reset on purpose: it is the feed's recency clock (LIVE = created > now-7d), so a renewed
+        // print has to count as alive again. It is also the edit window's clock, so a renew does buy ten more
+        // minutes of editing — bounded by the rule in editJob that refuses an edit once anyone has joined, so it
+        // can only ever be reopened against your own print, with nobody to reprice.
         await env.DB.prepare("UPDATE jobs SET created=?,due=? WHERE id=? AND status='open'").bind(now, due, j.id).run();
         ping(gid, { k: "renew", id: j.id, file: j.file, owner: me.id, actor: me.id, ...aud(j) });
         return J({ ok: true, due, created: now });
@@ -833,7 +849,7 @@ export default {
         return J({ seen, not });
       }
       if (p === "/api/jobs/batch" && req.method === "POST") {
-        const b = await req.json(), act = String(b.act || ""), ids = [...new Set((b.ids || []).slice(0, 25).map(String))];
+        const b = await req.json().catch(() => ({})), act = String(b.act || ""), ids = [...new Set((b.ids || []).slice(0, 25).map(String))];
         if (!["take", "release", "printed"].includes(act)) return J({ error: "Unknown action" }, 400);
         if (!ids.length) return J({ error: "Nothing selected" }, 400);
         const done = [], failed = [];
