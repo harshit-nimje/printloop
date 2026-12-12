@@ -63,6 +63,7 @@ amount cannot drift.
 |---|---|
 | `GET /api/config` | version, sign-in mode, branches/years/divisions, limits |
 | `GET /api/health` | checks D1, KV and the Durable Object in one call |
+| `POST /api/err` | public, 30/h/IP. A client crash as `text/plain`; logged as `client-error`, never stored |
 | `POST /api/auth/google/start` · `/callback` · `POST /api/auth/exchange` | college Google sign-in with PKCE, single-use handoff code |
 | `POST /api/otp` · `POST /api/verify` | email-code fallback (Brevo → Gmail API → Mailjet), only for addresses already in `users` or `roster`; 90-day session, same as Google |
 | `PUT /api/profile` · `GET /api/profile` | name, UPI, class and batch (checked against the roster, then fixed); your own numbers |

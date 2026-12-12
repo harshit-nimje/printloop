@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.12.1-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-237%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.13.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-239%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -39,6 +39,39 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.13.0
+
+**You find out about a crash before a classmate tells you.**
+
+- **A phone has no console anyone reads.** An uncaught throw on the upload button left no trace: the worker logs
+  what the worker does, and the page's own crashes died with the tab. `pages/err.js` is 20 lines and no dependency —
+  two listeners, one `sendBeacon`, and the report lands in Workers Logs under the word `client-error`, which is what
+  you filter on. Twenty distinct messages per page load, so a render loop cannot become a thousand beacons.
+- **What it deliberately does not send.** Never `location`: the hash can hold `#login=<code>` or `#share=<code>`, and
+  a log is not the place for either. The body is `text/plain` on the API origin the page already talks to, so it is a
+  simple request with no preflight and no CSP change. `POST /api/err` sits above every sign-in check — a page that
+  died during sign-in still has to be able to say so — and is capped at 30 an hour per IP, answering `{ok:true}` even
+  when it drops the report, so nothing retries.
+- **No Sentry, on purpose.** The browser SDK would mean a third-party script and a looser CSP for a page that holds
+  the session token in `localStorage`. The worker side is already covered by `[observability]`. Revisit only when you
+  want email alerts.
+
+**An upload survives campus Wi-Fi, and a file just over the cap has a way out.**
+
+- **Four tries, not one.** The 20 MB scan that died at 80% used to cost the file, the sheet and the tap. The same
+  `FormData` now goes again after 1.5 s, 4 s and 9 s, and the block in the chat says so: `No connection · retrying
+  (2 of 4)…` with the bar emptied, because the next try sends those bytes from zero. A 4xx is the server's answer and
+  is never retried; a 5xx, a 429 and a dead socket are. A final refusal still gives the sheet and the File back, so
+  Send is the retry.
+- **20–40 MB is a detour, not a wall.** The refusal now names the file and offers **Compress it**, which opens the
+  tools page on that file with the engine already running — Compress PDF for a PDF, Shrink image for a photo. Download
+  the smaller file and pick it here. Above 40 MB, or for a Word or Excel file these tools cannot read, the plain
+  sentence stays: sending someone into a tool that fails would be worse than saying nothing.
+- **The handoff is one call.** `toolSeed` in `pages/app.js` carries `{tool, file}` into `tools.mount()`, which takes it
+  once through `seed()` and runs it. A second visit to Tools opens a clean tool.
+
+**Version.** 6.13.0; asset queries and the cache key move to `pl-v163`.
 
 ## What's new in 6.11.0
 

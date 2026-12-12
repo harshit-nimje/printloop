@@ -40,27 +40,42 @@ async function api(p, o = {}) {
 }
 const run = async (f, msg, silent) => { try { return await f() } catch (e) { if (!silent) toast(msg || e.message); return null } };
 /* The file goes up on an XHR, not fetch: only XHR says how many bytes have left the phone, and that number is
-   the bar in the chat. Same answers as api() — the server's own sentence, and a 401 that signs you out. */
-function upload(p, body, onp) {
+   the bar in the chat. Same answers as api() — the server's own sentence, and a 401 that signs you out.
+   6.13.0 — one attempt became four. Campus Wi-Fi drops mid-body, and a 20 MB scan that died at 80% used to cost
+   the file, the sheet and the tap; the same FormData goes again with a growing wait between tries. A 4xx is the
+   server's answer and is never retried — that is not a bad connection — while a 5xx, a 429 and a dead socket are. */
+const TRIES = [0, 1500, 4000, 9000];   // ms to wait before attempts 2, 3 and 4
+function postOnce(p, body, onp) {
   return new Promise((res, rej) => {
     const x = new XMLHttpRequest();
     x.open("POST", API + p);
     if (token) x.setRequestHeader("Authorization", "Bearer " + token);
     x.upload.onprogress = e => { if (e.lengthComputable && e.total) onp(e.loaded / e.total) };
+    const fail = (msg, final) => rej(Object.assign(new Error(msg), { final }));
     x.onload = () => {
       let d = {}; try { d = JSON.parse(x.responseText) } catch (_) { }
-      if (x.status === 401 && token) { logout(); return rej(new Error("Signed out")) }
-      if (x.status < 200 || x.status >= 300) return rej(new Error(d.error || "Something went wrong"));
+      if (x.status === 401 && token) { logout(); return fail("Signed out", true) }
+      if (x.status < 200 || x.status >= 300) return fail(d.error || "Something went wrong", x.status < 500 && x.status !== 429);
       res(d);
     };
-    x.onerror = () => rej(new Error("No connection"));
-    x.onabort = () => rej(new Error("Upload cancelled"));
+    x.onerror = () => fail("No connection", false);
+    x.onabort = () => fail("Upload cancelled", true);
     x.send(body);
   });
 }
+async function upload(p, body, onp, onwait) {
+  let last = new Error("No connection"), n = 0;
+  for (let i = 0; i < TRIES.length; i++) {
+    if (i) { onwait && onwait(i + 1, TRIES[i]); await new Promise(r => setTimeout(r, TRIES[i])) }
+    n++;
+    try { return await postOnce(p, body, onp) } catch (e) { last = e; if (e.final) break }
+  }
+  last.tries = n;
+  throw last;
+}
 // the demo has no server to send to: the bar fills on a clock, so the walkthrough shows the same thing
-const sendFile = async (body, onp) => {
-  if (!window.__demo) return upload("/api/jobs", body, onp);
+const sendFile = async (body, onp, onwait) => {
+  if (!window.__demo) return upload("/api/jobs", body, onp, onwait);
   for (const p of [.18, .42, .66, .88]) { onp(p); await new Promise(r => setTimeout(r, 150)) }
   return api("/api/jobs", { method: "POST", body });
 };
@@ -308,7 +323,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v162");
+    const m = await import("./onboarding.js?v=pl-v163");
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -320,7 +335,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v162");
+    const m = await import("./coach.js?v=pl-v163");
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -760,8 +775,9 @@ function rowV(a) {
    acts on a print — take, pay, a run, the counts in the header — may see it. */
 const ups = new Map();   // tmp id -> { id, pct, done, real, j }
 const upText = u => u.done ? "Posted \u00b7 the class can see it"
-  : u.pct >= 1 ? "Saving on the server\u2026"
-    : "Uploading " + Math.round(u.pct * 100) + "%";
+  : u.wait ? "No connection \u00b7 retrying (" + u.try + " of " + TRIES.length + ")\u2026"
+    : u.pct >= 1 ? "Saving on the server\u2026"
+      : "Uploading " + Math.round(u.pct * 100) + "%";
 const upMeta = j => [j.pages === 1 ? "1 page" : j.pages + " pages", j.copies === 1 ? "1 copy" : j.copies + " copies",
   j.colour ? "Colour" : "B&W", j.two ? "2-sided" : "1-sided"].join(" \u00b7 ");
 function upCardV(u) {
@@ -789,7 +805,7 @@ function upPaint(u) {
   if (txt) txt.textContent = upText(u);
 }
 function upStart(d) {
-  const u = { id: "u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), pct: 0, done: false, real: "",
+  const u = { id: "u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), pct: 0, done: false, wait: 0, try: 0, real: "",
     // the same deadline arithmetic the server does, so the block is in the bucket its card will land in
     j: { file: d.file, pages: d.pages, copies: d.copies, colour: !!d.colour, two: !!d.two, note: d.note || "",
       due: Date.now() + Math.min(72, Math.max(1, +d.due || 4)) * 36e5 } };
@@ -798,7 +814,11 @@ function upStart(d) {
   try { feedEl.querySelector('[data-id="' + u.id + '"]')?.scrollIntoView({ block: "nearest" }) } catch (_) { }
   return u;
 }
-const upProgress = (u, p) => { u.pct = Math.max(0, Math.min(1, p)); upPaint(u) };
+const upProgress = (u, p) => { u.wait = 0; u.pct = Math.max(0, Math.min(1, p)); upPaint(u) };
+// 6.13.0 — the wait between tries is on the block, not in a toast: the file is still there, and a person who can
+// see the attempt number knows the app is working rather than stuck. The bar empties, because the next try is
+// sending those bytes from zero.
+const upWait = (u, n, ms) => { u.try = n; u.wait = ms; u.pct = 0; upPaint(u) };
 function upDone(u, id) { u.pct = 1; u.done = true; u.real = id || ""; syncFeed() }
 function upFail(u) { ups.delete(u.id); syncFeed() }
 // the row has arrived from the server: the block was its stand-in and it is the row now
@@ -1095,8 +1115,8 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v162";
-const GLASS_V = "?v=pl-v162";
+const GLASS_CSS = "glass.css?v=pl-v163";
+const GLASS_V = "?v=pl-v163";
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1719,6 +1739,28 @@ async function countPages(f) {
   if (!/pdf$/i.test(f.name)) return 1;
   try { return clamp(await (await import("./tools.js")).pdfPages(f), 1, L.maxPages) } catch (_) { return 1 }
 }
+/* 6.13.0 — a file over the cap is no longer a dead end. Between 20 and 40 MB the refusal offers the one thing that
+   can fix it here: the compress tool, opened on that file with the engine already running, so the person downloads
+   the smaller file and picks it here. Above 40 MB it is not a compression problem, and a Word or Excel file is not
+   something these tools can read, so both keep the plain sentence — sending someone into a tool that fails would
+   be worse than saying nothing. */
+const BIG = 40 * 1024 * 1024;
+let bigF = null;   // the file the refusal is about: a File cannot ride on a data- attribute
+const canShrink = f => /pdf$/i.test(f.name) || /^image\//.test(f.type || "");
+function tooBig(f) {
+  const max = Math.round(L.maxFile / 1048576);
+  if (f.size <= L.maxFile) return false;
+  if (f.size > BIG || !canShrink(f)) { toast("Max " + max + " MB"); return true }
+  bigF = f;
+  open([
+    h("h2", null, "That file is over " + max + " MB"),
+    h("div", { class: "sub" }, f.name + " is " + Math.round(f.size / 1048576) + " MB. Compress it first, then pick the smaller file here \u2014 a compressed PDF usually lands under " + max + " MB."),
+    h("div", { class: "two", style: "margin-top:16px" },
+      h("button", { class: "big ghost", "data-act": "close" }, "Cancel"),
+      h("button", { class: "big", "data-act": "compress" }, "Compress it")),
+  ]);
+  return true;
+}
 // A file shared into the app from Android's share sheet. The service worker parked it in its own cache and sent
 // the page to /?shared=<key>; this reads it, starts a print with it, and clears both. Safari has no share target,
 // so on iOS this branch simply never runs.
@@ -1732,7 +1774,7 @@ async function takeShared() {
     if (!hit) return false;
     const blob = await hit.blob(), name = decodeURIComponent(hit.headers.get("x-pl-name") || "shared");
     await c.delete(key);
-    if (blob.size > L.maxFile) { toast("That file is over " + Math.round(L.maxFile / 1048576) + " MB"); return true }
+    if (blob.size > L.maxFile) { tooBig(new File([blob], name, { type: blob.type || "application/octet-stream" })); return true }
     draft = null;                                    // a share always starts a new print, never an edit
     await startDraft(new File([blob], name, { type: blob.type || "application/octet-stream" }));
     return true;
@@ -1807,6 +1849,7 @@ const showRun = () => { runEl.classList.add("on"); pushLayer("run", () => runEl.
 const hideRun = () => { slideClear(); if (!popLayer("run")) runEl.classList.remove("on") };
 /* bottom-nav pages: chat | shop | tools. Overlays (run, pay, sheet, preview) still sit on top of whichever page is open. */
 let toolsReady = false, toolsMod = null, shopMod = null, shopLoading = false, cartReady = false;
+let toolSeed = null;   // { tool, file }: a handoff from the print sheet into a tool, taken once by mount() or seed()
 let shareMod = null, shareReady = false, sharePrefill = "", sharePrefillKey = ""; // a scanned QR arrives as #share=123456&k=…
 let todoReady = false, todoMod = null;
 const PORDER = { chat: 0, shop: 1, tools: 2, share: 3, todo: 4, profile: 5, appearance: 6, ledger: 7 };
@@ -1956,14 +1999,15 @@ async function setPage(p) {
   if (p === "tools" && !toolsReady) {
     const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (my !== pageSeq) return; if (!m) return;
     toolsMod = m;
-    m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat"), pushLayer, popLayer }); toolsReady = true;
+    m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat"), pushLayer, popLayer,
+      seed: () => { const s = toolSeed; toolSeed = null; return s } }); toolsReady = true;
   }
   if (p === "profile") renderProfile();
   if (p === "appearance") renderAppearance();
   if (p === "ledger") renderLedger();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v162"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import("./todo.js?v=pl-v163"), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -2646,17 +2690,27 @@ document.addEventListener("click", async e => {
     const u = upStart(mine);
     draft = null; close();
     try {
-      const d = await sendFile(fd, p => upProgress(u, p));
+      const d = await sendFile(fd, p => upProgress(u, p), (n, ms) => upWait(u, n, ms));
       upDone(u, d.id);
       await refresh();          // syncFeed settles the block into the card the state carries
       // the first thing they will want to hear about is this print being accepted: ask now, from a tap they made
       if (pushNow() === "ask") askPush();
     } catch (e) {
       upFail(u);
-      // the file is still in the sheet: a refusal must not cost the person the upload they just made
+      // the file is still in the sheet: a refusal must not cost the person the upload they just made, and the
+      // sheet is where the next try starts — it kept the File, so Send is the retry
       if (draft === null) { draft = mine; mine.busy = false; addSheet() }
-      toast(e.message || "Couldn\u2019t post that print");
+      toast((e.message || "Couldn\u2019t post that print") + (e.tries > 1 ? " \u00b7 " + e.tries + " tries" : ""));
     }
+    return;
+  }
+  if (a === "compress") {
+    // the refusal's way out: the tool for what the file actually is — a PDF is re-saved, a photo is redrawn smaller
+    const f = bigF; bigF = null; close();
+    if (!f) return;
+    toolSeed = { tool: /pdf$/i.test(f.name) ? "squeeze" : "shrink", file: f };
+    setPage("tools");
+    if (toolsReady && toolsMod?.seed) { toolsMod.seed(toolSeed); toolSeed = null }
     return;
   }
   if (a === "take") {
@@ -2803,7 +2857,7 @@ document.addEventListener("keydown", e => {
 document.addEventListener("change", async e => {
   if (e.target.id === "fi" && e.target.files[0]) {
     const f = e.target.files[0];
-    if (f.size > L.maxFile) return toast("Max " + Math.round(L.maxFile / 1048576) + " MB");
+    if (tooBig(f)) return;
     draft.note = $("#nt")?.value ?? draft.note;
     draft.file = f.name; draft.fileObj = f; draft.pages = 1; draft.counting = /pdf$/i.test(f.name); addSheet();
     const d = draft, n = await countPages(f);

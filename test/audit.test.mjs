@@ -1055,3 +1055,33 @@ test("the feed card counts in words, and its action row is two groups", () => {
   assert.match(css, /\.row \.acts\{display:flex;align-items:center;gap:8px;margin-left:auto/, "the buttons are not grouped");
   assert.match(css, /\.fn\.one\{[^}]*text-overflow:ellipsis/, "a long file name breaks mid-word again");
 });
+
+test("a crash on a student's phone has somewhere to go", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const html = read("pages/index.html"), err = read("pages/err.js"), worker = read("src/worker.js"), sw = read("pages/sw.js");
+  // the reporter has to be listening before app.js runs, or a throw during the first paint is never heard
+  assert.ok(html.indexOf("err.js") > 0 && html.indexOf("err.js") < html.indexOf("app.js?v="), "err.js does not load before app.js");
+  assert.ok(sw.includes('"err.js"'), "the reporter is not in the app shell");
+  assert.match(err, /sendBeacon/, "the report is not a beacon");
+  assert.match(err, /unhandledrejection/, "a rejected promise says nothing");
+  // a hash can hold a sign-in or a share code, and a log is not the place for either
+  assert.ok(!/location\.(href|hash|search)/.test(err), "the page's own location is being sent with the report");
+  assert.match(worker, /p === "\/api\/err" && req\.method === "POST"/, "the worker has no /api/err");
+  assert.match(worker, /limit\("err:" \+ ip, 30, 3600000\)/, "the reporter is not rate limited");
+  assert.match(worker, /console\.error\("client-error"/, "the report never reaches the log");
+  // above the sign-in checks on purpose: a page that died during sign-in still has to be able to say so
+  assert.ok(worker.indexOf('"/api/err"') < worker.indexOf("if (!me) return J("), "the reporter is behind a sign-in check");
+});
+
+test("a dropped connection costs a try, not the file, and a file just over the cap is not a dead end", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), tools = read("pages/tools.js");
+  assert.match(app, /const TRIES = \[0, 1500, 4000, 9000\]/, "one attempt is all a dropped upload gets");
+  assert.match(app, /if \(e\.final\) break/, "a 4xx would be retried as if it were a bad connection");
+  assert.match(app, /u\.wait \? "No connection/, "the wait between tries is invisible on the block");
+  assert.match(app, /function tooBig\(f\)/, "the over-cap refusal has no way out");
+  assert.match(app, /"data-act": "compress"/, "the refusal offers no compress button");
+  assert.match(app, /toolSeed = \{ tool: \/pdf\$\/i\.test\(f\.name\) \? "squeeze" : "shrink", file: f \}/, "the compress button picks no tool");
+  assert.match(tools, /const seedTool = \(\)/, "the tools page takes no file from the print sheet");
+  assert.match(tools, /if \(BY\[s\.tool\]\.run\) work\(/, "a seeded tool does not start on its own");
+});
