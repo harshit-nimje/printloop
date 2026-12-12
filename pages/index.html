@@ -19,6 +19,11 @@
 <!-- app.css is not render-blocking: the boot screen below paints on the first packet, and the shell is revealed
      only once this sheet has actually applied (see plCssReady in app.js) -->
 <link rel="stylesheet" href="app.css?v=pl-v159" media="print" id="plcss">
+<!-- 6.11.2 — todo.css used to be fetched on the first tap of that tab, so that first tap painted unstyled rows for
+     a frame and then snapped into place. The dock offers To-Do to everyone, every selector in this sheet is scoped
+     under #pgtodo, and it is 20 KB: it belongs with the shell. media=print for the same reason as app.css — it must
+     not block the boot screen — and boot.js flips it. -->
+<link rel="stylesheet" href="todo.css?v=pl-v159" media="print" id="todocss">
 <noscript><link rel="stylesheet" href="app.css?v=pl-v159"></noscript>
 <!-- after the sheet link, so it can flip it to media=all itself: an onload= attribute is an inline script,
      and the CSP no longer allows one. Still in <head>, so the look class lands before anything paints. -->

@@ -16,4 +16,11 @@ try {
     var shown = function () { css.media = "all"; if (window.plCssReady) window.plCssReady() };
     if (css.sheet) shown(); else css.addEventListener("load", shown, { once: true });
   }
+  /* 6.11.2 — the To-Do sheet rides with the shell now (see index.html), so it is applied before that tab can be
+     tapped. Nothing waits on it: if it is slow the app is already on screen and the tab is not open yet. */
+  var tcss = document.getElementById("todocss");
+  if (tcss) {
+    var tshow = function () { tcss.media = "all" };
+    if (tcss.sheet) tshow(); else tcss.addEventListener("load", tshow, { once: true });
+  }
 } catch (_) { }

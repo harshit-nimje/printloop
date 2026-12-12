@@ -252,3 +252,18 @@ test("every act in the click chain is reachable", { skip }, () => {
   const acts = new Set(branches.map((b) => b.act));
   for (const a of ["pushon", "pushtest", "pushsend"]) assert.ok(acts.has(a), `${a} has no branch at all`);
 });
+
+test("the To-Do sheet arrives with the shell, not with the first tap", { skip }, () => {
+  // It used to be fetched the first time that tab was opened, so the rows painted before the sheet applied — a
+  // flash of unstyled HTML that snapped. Two things made it worse: `import.meta.url` carried the ?v= so the request
+  // never matched the worker's precached `todo.css`, and `build()` ran in the same tick as the link.
+  const html = read("pages/index.html"), boot = read("pages/boot.js"), todo = read("pages/todo.js");
+  assert.match(html, /<link rel="stylesheet" href="todo\.css\?v=pl-v\d+" media="print" id="todocss">/, "the To-Do sheet is not in the shell");
+  assert.ok(html.indexOf('id="todocss"') < html.indexOf('<div id="app"'), "the sheet is loaded after the app markup");
+  assert.match(boot, /getElementById\("todocss"\)/, "nothing flips the To-Do sheet to media=all");
+  assert.match(boot, /tcss\.media = "all"/, "the To-Do sheet stays media=print");
+  // the module must reuse that link rather than adding a second, and must not wait on a stylesheet forever
+  assert.match(todo, /querySelector\('link\[href\*="todo\.css"\]'\)/, "todo.js does not reuse the shell's link");
+  assert.match(todo, /setTimeout\(done, 1500\)/, "a slow stylesheet can hold the page hostage");
+  assert.match(todo, /host\.style\.visibility = 'hidden'/, "the page can still paint before its sheet applies");
+});
