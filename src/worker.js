@@ -126,6 +126,12 @@ const sees = (j, me) => j.vis === "self"
 const PARTY = "(j.status NOT IN ('printed','paid') OR j.owner=? OR j.runner=? OR EXISTS(SELECT 1 FROM json_each(COALESCE(j.wants,'{}')) WHERE json_each.key=?))";
 const SEES = "((j.vis='self' AND (j.owner=? OR j.runner=?)) OR (COALESCE(j.vis,'')<>'self' AND (j.batch IS NULL OR j.batch=? OR j.owner=? OR j.runner=?)))";
 const seesParams = me => [me.id, me.id, me.batch || 0, me.id, me.id];
+// 6.8.0 — three different lifetimes, and the cap has to cut the right ones. An open print is stale after a week;
+// a printed one stays until it is paid, because the money is still owed (it used to fall out of the feed at seven
+// days and the runner simply lost it); a paid one leaves a day later. All of that is in the WHERE now, so the
+// 300-row LIMIT counts live prints instead of a month of finished ones — a busy week used to push new prints out
+// of the feed entirely.
+const LIVE = "j.status IN ('open','taken') AND j.created>?";
 // who has had a print on their screen: one row per classmate per print. The table makes itself, so nobody runs a migration.
 // `edited` arrived after the table shipped. Same lazy ensure as the seen table: a deploy must not need a manual
 // migration step on a database that already has rows, and a second run has to be harmless.
@@ -615,12 +621,11 @@ export default {
         let pfps = {};
         try { for (const r of (await env.DB.prepare("SELECT id,pfp_at FROM users WHERE gid=? AND pfp_at>0").bind(gid).all()).results) pfps[r.id] = r.pfp_at } catch (_) { }
         const hidden = new Set((me.hide || "").split(",").filter(Boolean));
-        const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND ${PARTY} AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, me.id, me.id, me.id, ...seesParams(me)).all();
+        const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND ((${LIVE}) OR j.status='printed' OR (j.status='paid' AND COALESCE(json_extract(j.pays,'$._done'),j.created)>?)) AND ${PARTY} AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, now - 864e5, me.id, me.id, me.id, ...seesParams(me)).all();
         // one row over the cap says the feed was cut, without a second COUNT: a silent cut looks like prints never posted
         const truncated = js.results.length > 300;
         // a finished run is only worth showing for a day; the row stays for the leaderboard
-        const live = js.results.slice(0, 300).map(r => pj(r, me.id)).filter(j => j.status !== "paid" || (j.done || j.created || 0) > now - 864e5)
-          .filter(j => !hidden.has(j.id));   // 6.3.3 — "delete for me" is a filter on your own window, not a delete
+        const live = js.results.slice(0, 300).map(r => pj(r, me.id)).filter(j => !hidden.has(j.id));   // 6.3.3 — "delete for me" is a filter on your own window, not a delete
         // your own prints carry who has seen them, oldest first; nobody else's do
         try {
           await seenDB(env); const sn = {};
