@@ -2511,7 +2511,11 @@ document.addEventListener("click", async e => {
   if (a === "ledopen") return ledPerson(t.dataset.id, t.dataset.on === "1");
   if (a === "appback") return setPage("profile");
   if (a === "pushon") {
-
+    t.disabled = true;
+    const ok = await askPush();
+    profD = null; await renderProfile();          // re-read, so the row shows the new state
+    return toast(ok ? "Notifications on" : "Notifications were not allowed");
+  }
   // hop 1: the phone shows it. If this appears and the server one does not, the push path is the fault; if
   // neither appears, it is permission or the app's notification channel in Android settings.
   if (a === "pushtest") {
@@ -2531,11 +2535,6 @@ document.addEventListener("click", async e => {
     if (d.note) parts.push(d.note);
     pushDiagLine(parts.join(" \u00b7 ") + (d.sent ? " \u2014 if nothing appeared, the phone dropped it." : " \u2014 nothing was sent."));
     return;
-  }
-    t.disabled = true;
-    const ok = await askPush();
-    profD = null; await renderProfile();          // re-read, so the row shows the new state
-    return toast(ok ? "Notifications on" : "Notifications were not allowed");
   }
   if (a === "board") return openBoard();
   if (a === "saveupi") {
