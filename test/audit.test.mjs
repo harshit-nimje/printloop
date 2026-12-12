@@ -529,7 +529,7 @@ test("the first-run tour is wired, themed by the app, and namespaced", () => {
   assert.match(app, /import\("\.\/coach\.js\?v=pl-v\d+"\)/, "app.js does not import the coach lazily with a cache key");
   assert.match(sw, /"coach\.js"/, "coach.js is not in the service worker's list");
   assert.ok(/window\.__demo && \/\[\?&\]coach/.test(app), "the coach can run outside demo mode");
-  for (const sel of ['[data-act="add"]', '[data-act="runnew"]', "#runpill", '.nb[data-p="shop"]', '.nb[data-p="tools"]', '.nb[data-p="share"]', '.nb[data-p="todo"]']) assert.ok(co.includes(sel), `coach no longer points at ${sel}`);
+  for (const sel of ['[data-act="add"]', '[data-act="runnew"]', "#runpill", "#feed"]) assert.ok(co.includes(sel), `coach no longer points at ${sel}`);
   // 6.1.4: the walk advances on a real outcome, not on a tap. The app publishes the counts; the coach
   // gates on them, and a gated step's Next stays dead until the thing actually happened.
   assert.match(app, /window\.__plState = \{/, "the app publishes no state for the walkthrough");
@@ -541,6 +541,9 @@ test("the first-run tour is wired, themed by the app, and namespaced", () => {
   // the PC shows the code, the phone scans or types it: the first tour showed it the other way round
   assert.ok(!/This phone/.test(ob), "the tour shows a code on the phone again");
   assert.ok(/phone never shows a code/i.test(co), "the coach no longer says where the code lives");
+  // 6.16.0 (from #135): short on purpose — two story screens, five walkthrough steps (post, run, carry, pay, done)
+  assert.ok((ob.match(/^  \{(\n| end: 1)/gm) || []).length === 2, "the story grew past two screens");
+  assert.ok((co.match(/^  \{ (sel|do|end)/gm) || []).length <= 6, "the walkthrough grew past six steps");
   // retakeable from Profile, not only on the first day
   assert.match(app, /"data-act": "tour"/, "Profile has no row that reruns the tour");
   assert.match(app, /if \(a === "tour"\) return tour\(true, true\)/, "the Profile row is not wired to a forced tour");

@@ -6,7 +6,7 @@ import { createJob, editJob, postingBlock, EDIT_WINDOW } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady, pushTo } from "./push.js";
-const VER = "6.15.2";
+const VER = "6.16.0";
 import { putFile, getFile, delFile, fileStore, sweepFiles } from "./files.js";
 /* 6.10.0 — which URL Google is told to return to.
    Google prints the HOST of the redirect URI on "Choose an account to continue to …" whenever the app's brand is

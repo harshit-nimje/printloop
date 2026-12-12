@@ -98,11 +98,7 @@ html.amoled .plob{background:#000}
 @keyframes obPop{from{opacity:0;scale:.9;translate:0 10px}}
 .plob .tick{color:var(--done,#15703F);font-weight:700;margin-left:auto}
 
-/* ---- story: the queue, and the three beats ---- */
-.plob .ob-q{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:6px 4px}
-.plob .ob-q i{width:26px;height:34px;border-radius:6px;background:var(--ob-chip);border:1px solid var(--ob-line);
-  animation:obQ 1.8s var(--ob-ease) infinite both;animation-delay:calc(var(--k)*.09s)}
-@keyframes obQ{0%,100%{translate:0 0;opacity:.55}50%{translate:6px 0;opacity:1}}
+/* ---- story: the three beats ---- */
 .plob .ob-big{font-size:34px;font-weight:800;letter-spacing:-.03em;text-align:center;line-height:1.05;font-variant-numeric:tabular-nums}
 .plob .ob-n{flex:none;width:26px;height:26px;border-radius:9px;display:grid;place-items:center;font-size:13px;font-weight:750;
   background:color-mix(in srgb,var(--ob-ac) 14%,transparent);color:var(--ob-ac)}
@@ -163,18 +159,8 @@ const tile = () => mk(h("div", { class: "ico" },
    the person will tap tomorrow. */
 const J = { pages: 4, copies: 1, two: false, colour: false };
 const S = [
-  { hero: 1, t: "PrintLoop", s: "Your class prints together." },
-
   {
-    t: "One shop. A whole class walking to it.", s: "Everyone queues for a few pages. Everyone loses a break.",
-    mount(box) {
-      box.append(el("div", { class: "ob-q", "aria-hidden": "true" }, ...Array.from({ length: 18 }, (_, k) => { const n = el("i"); n.style.setProperty("--k", k); return n })),
-        el("p", { class: "fine" }, "About 60 students. One xerox shop. 60 trips."));
-    },
-  },
-
-  {
-    t: "One person goes. Everyone else posts.", s: "Post, carry, pay. None of it is a trip.",
+    hero: 1, go: 1, t: "PrintLoop", s: "Your class prints together. One person goes to the shop, everyone else posts.",
     mount(box) {
       const beat = (n, b, d) => el("div", { class: "ob-card pop" }, el("span", { class: "ob-n" }, n), el("div", null, el("b", null, b), el("small", null, d)));
       box.append(
@@ -182,13 +168,6 @@ const S = [
         beat("2", "A classmate carries it", "They announce a xerox run and take the jobs."),
         beat("3", "Pay them back", `UPI or cash. ${sheets(J)} sheets of B&W is ${money(rate(J))} a sheet.`),
         el("p", { class: "fine" }, "PrintLoop never touches your money."));
-    },
-  },
-
-  {
-    go: 1, t: "Now try it for real", s: "A one-minute walk through the actual app, with a practice class. Fake classmates, nothing is saved.",
-    mount(box) {
-      box.append(...["Chat", "Add a print", "Run", "Shop", "Pay"].map((x, k) => el("div", { class: "ob-card" }, el("span", { class: "ob-n" }, String(k + 1)), el("b", null, x))));
     },
   },
 
@@ -280,14 +259,9 @@ export function start(o = {}) {
       try { s.mount(box, ctx) } catch (_) { next.classList.add("ready") }
     }
 
-    if (s.hero) {
-      next.textContent = "Show me around"; next.onclick = () => show(1, 1);
-      const all = el("button", { class: "skl", type: "button" }, "Skip all this, take me to sign up →");
-      all.onclick = () => show(last, 1);
-      stage.append(all);
-    } else if (s.go) {
+    if (s.go) {
       // the hands-on part runs on the real app in demo mode; coach.js finishes the tour and hands back to sign-in
-      next.textContent = "Start the walkthrough"; next.classList.add("ready");
+      next.textContent = "Try it, one minute"; next.classList.add("ready");
       next.onclick = () => { set("pl_ob_at", null); location.href = location.pathname + "?demo&coach" };
       const all = el("button", { class: "skl", type: "button" }, "Skip, take me to sign up →");
       all.onclick = () => show(last, 1);
@@ -317,7 +291,7 @@ export function start(o = {}) {
 
   // a tour that was left half-finished picks up where it stopped
   const at = Number(get("pl_ob_at"));
-  show(Number.isFinite(at) && at > 0 && at <= last ? at : 0);
+  show(Number.isFinite(at) && at > 0 && at < last ? at : 0);
   return true;
 }
 

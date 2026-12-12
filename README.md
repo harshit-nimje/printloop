@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.15.2-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.16.0-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,22 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.16.0
+
+**A first run that is shorter than the tour it replaced** — from @someonevro (#135).
+
+- **Two story screens, not four.** The idea, then the door into the demo and sign-in. The two screens that explained
+  the shop and the To-Do before a student had seen either are gone; both are reachable in one tap once you are in.
+- **Five walkthrough steps, not thirteen:** post, run, carry, pay, done. The tab sightseeing and the pairing card left
+  with them — pairing is taught by the shop PC, at the moment a person actually pairs.
+- **A tour parked on a removed screen restarts from the top** instead of resuming into nothing.
+
+The audit test now pins the shape: two story screens, no more than six walkthrough steps, and a coach that still
+points at `[data-act="add"]`, `[data-act="runnew"]`, `#runpill` and `#feed`.
+
+**Version.** 6.16.0; `onboarding.js` and `coach.js` are in the shell, so asset queries and the cache key move to
+`pl-v168`.
 
 ## What's new in 6.15.2
 
