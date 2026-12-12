@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.12.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-240%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.12.1-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-237%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -52,6 +52,20 @@ holding `pl-v156` would have gone on serving the old P for as long as that cache
 looked like a failed deploy. `pl-v157` drops it on next activation.
 
 **Version.** 6.11.0; asset queries and the cache key move to `pl-v157`.
+
+## What's new in 6.12.1
+
+**The notification diagnostics are out of the settings.**
+
+The three buttons on Profile → Notifications existed to find one broken hop. They found it, and then they stayed: a
+student opening their settings was shown an instrument, not a setting. Gone with them are the readouts they needed —
+the inline result line, the service-worker version, the `POST /api/push/test` endpoint and the worker's version ping.
+
+What the card is for survives untouched: the status row, the sentence explaining it, and **Turn on notifications**.
+The push path itself is unchanged — the 15-minute reminder TTL, the always-shown notification and the `push sent` log
+line all stay.
+
+**Version.** 6.12.1; asset queries and the cache key move to `pl-v162`.
 
 ## What's new in 6.12.0
 
