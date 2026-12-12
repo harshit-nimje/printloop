@@ -10,8 +10,6 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="PrintLoop">
-<script>try{var R=document.documentElement,q=/[?&]lg=([01])/.exec(location.search);if(q)localStorage.setItem("pl-lg",q[1]);var q2=/[?&]lite=([01])/.exec(location.search);if(q2)localStorage.setItem("pl-lite",q2[1]);var LI=localStorage.getItem("pl-lite")==="1",G=localStorage.getItem("pl-lg")==="1"&&!LI;if(LI){localStorage.removeItem("pl-lg");R.classList.add("lite")}if(G){R.classList.add("lg");var l=document.createElement("link");l.rel="stylesheet";l.href="glass.css?v=pl-v153";document.head.appendChild(l)}if(localStorage.getItem("pl-hr")==="1")R.classList.add("hr")}catch(_){}</script>
-<script>try{var d=document.documentElement,t=localStorage.getItem("pl-t");if(t)d.dataset.theme=t;if(localStorage.getItem("pl-amoled"))d.classList.add("amoled");var w=localStorage.getItem("pl-wall"),u="";if(w){if(w.indexOf("u:")===0){try{var L=JSON.parse(localStorage.getItem("pl-wall-own")||"[]"),f=L.filter(function(x){return "u:"+x.id===w})[0];u=f&&f.d||""}catch(_){}}else if(w==="own"){u=localStorage.getItem("pl-wall-own")||""}else if(/^\w+$/.test(w)){u="wall/"+w+".jpg"}if(u){d.classList.add("wall");d.style.setProperty("--wall",'url("'+u+'")')}var wa=parseFloat(localStorage.getItem("pl-wall-a"));if(isFinite(wa))d.style.setProperty("--wall-a",String(Math.min(1,Math.max(.25,wa))))}if(/Android/i.test(navigator.userAgent)){d.classList.add("md");var c=localStorage.getItem("pl-seed");if(c)d.style.setProperty("--seed",c)}}catch(_){}</script>
 <link rel="preload" href="fonts/instrument-sans-latin.woff2" as="font" type="font/woff2" crossorigin>
 <!-- the four modules app.js imports statically: preloaded here so the fetch is parallel, not a waterfall of one -->
 <link rel="modulepreload" href="core.js">
@@ -20,8 +18,11 @@
 <link rel="modulepreload" href="scan.js">
 <!-- app.css is not render-blocking: the boot screen below paints on the first packet, and the shell is revealed
      only once this sheet has actually applied (see plCssReady in app.js) -->
-<link rel="stylesheet" href="app.css?v=pl-v153" media="print" onload="this.media='all';window.plCssReady&&window.plCssReady()">
-<noscript><link rel="stylesheet" href="app.css?v=pl-v153"></noscript>
+<link rel="stylesheet" href="app.css?v=pl-v154" media="print" id="plcss">
+<noscript><link rel="stylesheet" href="app.css?v=pl-v154"></noscript>
+<!-- after the sheet link, so it can flip it to media=all itself: an onload= attribute is an inline script,
+     and the CSP no longer allows one. Still in <head>, so the look class lands before anything paints. -->
+<script src="boot.js?v=pl-v154"></script>
 <style>
 /* The boot screen. Inline and dependency-free on purpose: it has to paint before a single other file arrives. */
 /* var(--bg, …): the fallback paints before app.css; after it, the app's own palette (Android tint, AMOLED) wins */
@@ -60,25 +61,7 @@ html,body{margin:0;background:var(--bg,#F5F6F8)}
     <div class="boot-tip" id="boot-tip">Waking the xerox…</div>
   </div>
 </div>
-<script>
-/* tips, and a way out if the app never arrives: a spinner that lies is worse than one that admits it */
-(function(){
-  var t=document.getElementById("boot-tip"), i=0, id=0;
-  var tips=["Tip: +1 a print before the runner leaves.",
-            "Tip: two-side saves a sheet and a rupee.",
-            "Tip: the UPI note carries the bill, so an edited amount shows both numbers.",
-            "Tip: long-press a card for the full details.",
-            "Tip: the shop PC prints the whole run in one go.",
-            "Tip: your file is only visible to your class.",
-            "Tip: carrying a print earns nothing now — you just pay the xerox."];
-  setTimeout(function(){
-    t.textContent=tips[0]; i=1;
-    id=setInterval(function(){ t.textContent=tips[i++%tips.length] },1900);
-    window.plBootTipStop=function(){ clearInterval(id) };
-  },1300);
-  setTimeout(function(){ if(!window.plBootDone) t.textContent="Still loading… this connection is slow. Hang on." },12000);
-})();
-</script>
+<script src="boot-tips.js?v=pl-v154"></script>
 <div id="app" data-page="chat">
   <header class="top">
     <button class="av" id="hav" data-act="me" aria-label="Profile and UPI ID"></button>
