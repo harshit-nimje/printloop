@@ -497,26 +497,29 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 #app[data-page=ledger] #pgledger{display:flex}
 #app:not([data-page=chat])>:is(.top,#feed,.dock,#pinwrap){display:none}
 #app[data-page=shop] #pgshop .top{display:flex}
-/* shop cards — 6.14.0: each card carries its own colour, so the shelf reads as things rather than tiles */
+/* shop cards — 6.14.0, 6.14.1: the shelf is one colour. The drawing keeps the item's own ink, and nothing else
+   does: price in ink, one accent on the add button, a neutral track for the variants. Six hues at once read as a
+   toy, not as a shop. */
 .scard{--t:var(--accent);position:relative;transition:border-color .22s,box-shadow .26s var(--ease),transform .16s var(--ease)}
 .scard:active{transform:scale(.985)}
-.scard.has{border-color:color-mix(in srgb,var(--t) 50%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--t) 40%,transparent),0 12px 26px -20px color-mix(in srgb,var(--t) 85%,transparent)}
-.simg{overflow:hidden;border-radius:14px;background:radial-gradient(130% 110% at 22% 0%,color-mix(in srgb,var(--t) 20%,var(--surface)),color-mix(in srgb,var(--t) 8%,var(--surface)));color:var(--t);display:grid;place-items:center}
+.scard.has{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 32%,transparent)}
+.simg{overflow:hidden;border-radius:12px;background:var(--chip);color:var(--t);display:grid;place-items:center}
 .simg svg,.simg img{width:100%;height:100%;display:block;object-fit:cover}
-.sname{font-weight:600;font-size:14.5px;line-height:1.3;letter-spacing:-.01em;min-height:36px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.sprice{font-weight:700;font-size:15px;color:var(--t);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-/* the variant chooser: a segmented pill, and the dot on each half is the thing itself — blue ink, black ink,
-   a plastic cover, a paper one */
-.svar{display:flex;gap:3px;padding:3px;border-radius:99px;background:var(--chip)}
-.sv{flex:1;min-width:0;height:30px;border-radius:99px;font-size:12px;font-weight:600;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;gap:5px;transition:background .18s,color .18s,transform .12s var(--ease),box-shadow .18s}
-.sv i{width:9px;height:9px;border-radius:99px;background:var(--v);flex:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 14%,transparent)}
-.sv.on{background:var(--surface);color:var(--ink);box-shadow:0 1px 3px rgba(20,23,28,.14)}
-.sv:active{transform:scale(.94)}
-.sctl{display:flex;justify-content:flex-end;align-items:center;min-width:96px;height:38px}
-.sadd{width:38px;height:38px;border-radius:99px;background:var(--t);color:#fff;font-size:22px;line-height:1;display:grid;place-items:center;box-shadow:0 8px 16px -10px color-mix(in srgb,var(--t) 95%,transparent);transition:transform .12s var(--ease)}
+.sname{font-weight:600;font-size:14px;line-height:1.28;letter-spacing:-.01em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.sprice{font-weight:700;font-size:14.5px;color:var(--ink);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+/* the variant chooser: a slider, not two chips. One thumb slides to the half you picked — the motion is the
+   answer, and the dot on each half still says which ink or cover it is. */
+.svar{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;padding:3px;border-radius:99px;background:color-mix(in srgb,var(--ink) 7%,transparent)}
+.svthumb{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / var(--n,2));border-radius:99px;background:var(--surface);box-shadow:0 1px 2px rgba(20,23,28,.18),0 0 0 1px color-mix(in srgb,var(--ink) 6%,transparent);transform:translateX(calc(var(--i,0) * 100%));transition:transform .3s var(--ease)}
+.sv{position:relative;z-index:1;min-width:0;height:28px;font-size:12px;font-weight:600;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;gap:5px;transition:color .2s}
+.sv i{width:8px;height:8px;border-radius:99px;background:var(--v);flex:none;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 14%,transparent)}
+.sv.on{color:var(--ink)}
+.sv:active{transform:scale(.96)}
+.sctl{display:flex;justify-content:flex-end;align-items:center;min-width:86px;height:34px}
+.sadd{width:34px;height:34px;border-radius:99px;background:var(--accent);color:var(--on);font-size:20px;line-height:1;display:grid;place-items:center;transition:transform .12s var(--ease)}
 .sadd:active{transform:scale(.9)}
 .sq{display:none;align-items:center;background:var(--chip);border-radius:99px;padding:2px}
-.sq button{width:34px;height:34px;border-radius:99px;font-size:18px;line-height:1;transition:background .12s,transform .12s var(--ease)}
+.sq button{width:30px;height:30px;border-radius:99px;font-size:17px;line-height:1;transition:background .12s,transform .12s var(--ease)}
 .sq button:active{background:var(--line);transform:scale(.92)}
 .sq button:disabled{opacity:.35}
 .sq b{min-width:24px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
@@ -534,11 +537,11 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .cinfo{flex:1;min-width:0}.cinfo .sname{min-height:0}
 .cside{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex:none}
 .cside .sq{display:inline-flex}
-.ctot{font-weight:600}
+.ctot{font-weight:700;color:var(--ink)}
 /* shop grid skeleton */
-.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(156px,1fr));gap:14px}
-.scard{background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:11px;display:flex;flex-direction:column;gap:9px}
-.simg{aspect-ratio:4/3;height:auto;border-radius:14px}
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:10px;align-items:start}
+.scard{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:9px;display:flex;flex-direction:column;gap:7px}
+.simg{aspect-ratio:16/10;height:auto;border-radius:12px}
 .sl{height:12px;border-radius:99px}
 .srow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto}
 .sstep{width:76px;height:36px;border-radius:99px}

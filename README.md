@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.14.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-242%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.14.1-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-243%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -39,6 +39,27 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.14.1
+
+**One colour, and it is the ink.** The first cut of the shop gave every card its own hue — price, add button, variant
+track — and six of those side by side read as a toy. Now the drawing keeps the item's own ink and nothing else does:
+**the price is `var(--ink)` at 700** (white on dark, near-black on light, never a hue), one accent on the add button,
+a neutral well behind the art.
+
+**The variants are a slider.** One thumb slides to the half you picked, so the motion is the answer; each half still
+carries a dot of the actual ink or cover. The track is `color-mix(var(--ink) 7%)`, not the theme's warm chip, and on
+glass it becomes a hairline with a tinted thumb that catches its top edge.
+
+**Cards are tighter.** Art 16:11 → 16:10, padding 11 → 9, gap 14 → 10, radius 20 → 18, add button 38 → 34, and the
+grid aligns cards to their own content instead of stretching every card to the tallest in the row — which is what left
+a band of empty card under a one-line name.
+
+**Two drawings redrawn for dark.** The pen was solid `currentColor`, so the black pen was a black shape on a dark
+card: it is a white barrel with the ink as cap and nib now. The file's 20%-opacity wash of brown vanished on dark; its
+cover is solid in the variant's colour with a white sheet on it.
+
+**Version.** 6.14.1; asset queries and the cache key move to `pl-v165`.
 
 ## What's new in 6.14.0
 
