@@ -55,13 +55,17 @@ export async function editJob(env, me, o) {
   if (j.owner !== me.id) return { error: "Only the owner can edit a print", status: 403, why: "owner" };
   if (j.status !== "open") return { error: "Someone already took this print. Ask them to release it first.", status: 409, why: "taken" };
   if (o.now - (j.created || 0) > EDIT_WINDOW) return { error: "A print can only be edited in the first 10 minutes.", status: 409, why: "window" };
+  // 6.8.0 — a classmate who joined this print agreed to a price. Editing the pages afterwards repriced their +1
+  // with no say in it: a one-page print at Rs 5 became a twenty-page print at Rs 50, still carrying their name.
+  // An edit with riders is a new print, so it is withdrawn and posted again.
+  let riders = {};
+  try { riders = JSON.parse(j.wants || "{}") || {} } catch (_) { }
+  if (Object.keys(riders).length) return { error: "Others joined this print. Withdraw it and post again.", status: 409, why: "joined" };
 
   const pages = Math.min(500, Math.max(1, o.pages | 0)), copies = Math.min(50, Math.max(1, o.copies | 0));
   const colour = !!o.colour, two = !!o.two, size = o.size === "A3" ? "A3" : null;
-  // what a runner would have to front for it now, with the classmates who already joined counted in
-  let wants = {};
-  try { wants = JSON.parse(j.wants || "{}") || {} } catch (_) { }
-  const cost = costOf({ owner: j.owner, pages, copies, colour, two, size, wants });
+  // what a runner would have to front for it now; there is nobody riding along, so it is the owner's own copies
+  const cost = costOf({ owner: j.owner, pages, copies, colour, two, size, wants: riders });
   // an edit is a new print at today's prices, so the frozen price moves with it
   const pp = unitOf({ pages, colour, two, size });
   if (cost > L.CAP) return { error: `That print costs Rs ${cost} and a runner can only front Rs ${L.CAP}. Fewer pages or copies.`, status: 400, why: "cap" };
