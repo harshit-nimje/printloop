@@ -918,18 +918,36 @@ export default {
     }
   },
   async scheduled(ev, env, ctx) {
+    // 6.9.0 — this used to be eight deletes in ONE DB.batch (one transaction) behind `.catch(() => 0)`. A single
+    // bad statement rolled the whole thing back and said nothing, so a missing table meant sessions, rate-limit
+    // rows and old jobs piled up with no warning until D1's limits hit. Each one now runs and fails on its own,
+    // and says so. They are unrelated sweeps: there is no reason for them to share a fate.
+    const log = (what) => (e) => console.error("cron", what, e && e.message);
     // two crons share this handler: the hourly one sweeps the whole database, the every-minute one
     // only fires due To-Do rules, so sweep/tidy keep running at their old rate
-    ctx.waitUntil(runDueRules(env).catch(() => 0));
+    ctx.waitUntil(runDueRules(env).catch(log("rules")));
     // reminders are pushed from here, not rung by the page: the every-minute cron is the only thing that
     // knows a reminder is due while the phone is in a pocket
-    ctx.waitUntil(runDueReminders(env).catch(() => 0));
+    ctx.waitUntil(runDueReminders(env).catch(log("reminders")));
     if (ev.cron && ev.cron !== "17 * * * *") return;
     const now = Date.now();
-    ctx.waitUntil(sweep(env, now, ctx).catch(() => 0));
-    ctx.waitUntil(seenDB(env).then(() => env.DB.prepare("DELETE FROM seen WHERE ts<?").bind(now - 35 * 864e5).run()).catch(() => 0)); // jobs go at 35 days too
-    ctx.waitUntil(tidy(env, now, ctx).catch(() => 0));
-    ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM shares WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM jobs WHERE created<? AND status!='printed'").bind(now - 35 * 864e5), env.DB.prepare("UPDATE runs SET status='done' WHERE status='open' AND starts<?").bind(now - 18e5), env.DB.prepare("DELETE FROM todo_items WHERE (done=1 AND updated<?) OR (kind='reminder' AND due<?)").bind(now - 30 * 864e5, now - 30 * 864e5)]));
+    const kill = [
+      ["otps", "DELETE FROM otps WHERE exp<?", [now]],
+      ["sessions", "DELETE FROM sessions WHERE exp<?", [now]],
+      ["drops", "DELETE FROM drops WHERE exp<?", [now - 3600000]],
+      ["shares", "DELETE FROM shares WHERE exp<?", [now]],
+      ["rl", "DELETE FROM rl WHERE ts<?", [now - 86400000]],
+      ["jobs", "DELETE FROM jobs WHERE created<? AND status!='printed'", [now - 35 * 864e5]],
+      ["runs", "UPDATE runs SET status='done' WHERE status='open' AND starts<?", [now - 18e5]],
+      ["todo", "DELETE FROM todo_items WHERE (done=1 AND updated<?) OR (kind='reminder' AND due<?)", [now - 30 * 864e5, now - 30 * 864e5]],
+    ];
+    ctx.waitUntil(sweep(env, now, ctx).catch(log("sweep")));
+    ctx.waitUntil(seenDB(env).then(() => env.DB.prepare("DELETE FROM seen WHERE ts<?").bind(now - 35 * 864e5).run()).catch(log("seen"))); // jobs go at 35 days too
+    ctx.waitUntil(tidy(env, now, ctx).catch(log("tidy")));
+    // Promise.resolve().then(...) so a prepare() that throws synchronously is caught too: a missing table throws
+    // from prepare, not from run, and that used to escape the whole waitUntil
+    ctx.waitUntil(Promise.all(kill.map(([what, sql, args]) =>
+      Promise.resolve().then(() => env.DB.prepare(sql).bind(...args).run()).catch(log(what)))));
   }
 };
 
