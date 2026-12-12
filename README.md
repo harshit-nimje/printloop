@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.10.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-226%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.10.1-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-228%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -40,6 +40,16 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
 
+## What's new in 6.10.1
+
+**The OAuth forwarder did not load `config.js`, so it had nowhere to send the code.** `pages/auth/callback.html`
+read `window.PL.API` from a file it never included, and fell back to "Sign-in is not configured on this
+deployment" — which points at the worker when the fault was a missing `<script>` tag on that page. It loads
+`config.js` now, before the forwarder, and says which file is missing if it ever fails again. Verified in a browser:
+the page lands on `…workers.dev/api/auth/google/callback?state=…&code=…` with the query string intact.
+
+**Version.** 6.10.1; asset queries and the cache key move to `pl-v156`.
+
 ## What's new in 6.10.0
 
 **A code review said the structure and the docs were the weak part. Three of its points are now guarded by tests
@@ -67,7 +77,7 @@ instead of by comments.**
   `https://printloop.pages.dev/auth/callback` and it says that instead: `pages/auth/callback.html` forwards the code
   straight on, so the exchange is untouched. Opt-in; unset, nothing changes.
 
-**Version.** 6.10.0; asset queries and the cache key move to `pl-v155`.
+**Version.** 6.10.0 (previous); asset queries and the cache key move to `pl-v155`.
 
 ## What's new in 6.9.0
 

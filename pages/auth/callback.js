@@ -6,7 +6,9 @@
 (function () {
   var api = (window.PL && window.PL.API) || "";
   var tip = document.getElementById("tip");
-  if (!api) { if (tip) tip.textContent = "Sign-in is not configured on this deployment."; return }
+  // config.js sets window.PL.API. If it did not load, say which file is missing — "not configured" sent the owner
+  // looking at the worker when the fault was a <script> tag on this page.
+  if (!api) { if (tip) tip.textContent = "config.js did not load, so there is nowhere to send this sign-in."; return }
   // the error Google sends back (?error=access_denied) has to travel too, or a cancelled sign-in looks like a hang
   location.replace(api.replace(/\/$/, "") + "/api/auth/google/callback" + location.search);
 })();

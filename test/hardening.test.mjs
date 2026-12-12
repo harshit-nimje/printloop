@@ -172,3 +172,13 @@ test("Google is told to come back to the host students trust", { skip }, async (
   assert.match(read("pages/auth/callback.js"), /\/api\/auth\/google\/callback" \+ location\.search/, "the forwarder drops the code");
   assert.match(read("pages/auth/callback.html"), /<script src="\/auth\/callback\.js">/, "the forwarder is not loaded as a file (the CSP has no 'unsafe-inline')");
 });
+
+test("the OAuth forwarder can find the worker", { skip }, () => {
+  // the forwarder reads window.PL.API, which config.js sets. Shipping the page without that <script> left it with
+  // nowhere to send the code, and it said "not configured" — pointing the owner at the worker for a missing tag.
+  const html = read("pages/auth/callback.html");
+  const js = html.indexOf("/config.js"), fwd = html.indexOf("/auth/callback.js");
+  assert.ok(js >= 0, "callback.html does not load config.js, so window.PL.API is undefined");
+  assert.ok(js < fwd, "config.js has to load before the forwarder reads window.PL.API");
+  assert.match(read("pages/config.js"), /window\.PL = \{ API: "https:\/\//, "config.js no longer defines the worker URL");
+});

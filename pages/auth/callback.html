@@ -8,5 +8,7 @@
      worker that can exchange it, so the only thing this page changes is the host on Google's consent screen. -->
 <div id="boot"><div class="boot-in"><div class="boot-logo">PrintLoop</div>
 <div class="boot-bar"><i></i></div><div class="boot-tip" id="tip">Finishing sign-in…</div></div></div>
+<!-- config.js is where the worker's URL lives; without it the forwarder has nowhere to send the code -->
+<script src="/config.js"></script>
 <script src="/auth/callback.js"></script>
 </body></html>
