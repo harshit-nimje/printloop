@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.11.2-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-232%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.11.3-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-234%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -52,6 +52,22 @@ holding `pl-v156` would have gone on serving the old P for as long as that cache
 looked like a failed deploy. `pl-v157` drops it on next activation.
 
 **Version.** 6.11.0; asset queries and the cache key move to `pl-v157`.
+
+## What's new in 6.11.3
+
+**Two fixes that missed the deploy.** Both were committed to the 6.11.2 branch *after* that PR had already merged, so
+neither ever reached `main` — the deployed app still had the broken versions. Same mistake twice; this branch is off
+current `main` and nothing is pushed to a merged branch.
+
+- **The two diagnostic buttons fire.** They had been inserted inside `if (a === "pushon") {`, so `a` could never be
+  `"pushtest"` there and the click fell through. They are branches of the click chain now, and a new test parses that
+  chain and fails if any `if (a === "…")` sits deeper than the rest — a string search passed on the broken code.
+- **The To-Do page no longer flashes unstyled.** `todo.css` is fetched on the first tap of that tab, so the rows
+  painted before the sheet applied. Worse, `import.meta.url` carries the `?v=` the module was imported with, so the
+  request never matched the worker's precached `todo.css`. The sheet ships with the shell now, `todo.js` reuses that
+  link, and the page is built behind a hidden host revealed when the sheet is in (1.5 s timeout).
+
+**Version.** 6.11.3; asset queries and the cache key move to `pl-v160`.
 
 ## What's new in 6.11.2
 
