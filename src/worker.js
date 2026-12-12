@@ -382,7 +382,10 @@ export default {
         // a Google-linked account can use a code too: the code proves the inbox, and that is one account, two doors
         let known = await env.DB.prepare("SELECT 1 x FROM users WHERE email=?").bind(e).first();
         if (!known) try { known = await env.DB.prepare("SELECT 1 x FROM roster WHERE email=?").bind(e).first() } catch { } // database older than v2.4
-        if (!known) return J({ error: "Email codes are for students already signed up. Use the college Google sign-in, or ask your class admin to add you." }, 403);
+        // 6.9.0 — a 403 here told a stranger which college addresses are registered. The answer is the same
+        // either way now; an unknown address simply gets no email, which is also what protects the senders'
+        // daily quota and the Gmail sender's reputation.
+        if (!known) return J({ ok: true });
         const c = await env.DB.prepare("SELECT COUNT(*) n FROM otps WHERE email=? AND created>?").bind(e, now - 600000).first();
         if (c.n >= 3) return J({ error: "Too many codes. Try again in 10 minutes." }, 429);
         const code = num();
@@ -396,9 +399,16 @@ export default {
         // no per-email limit: anyone could lock a classmate out with wrong codes. Guessing is already capped:
         // 5 tries a code, 3 codes per 10 minutes
         if (await limit("vfip:" + ip, 600, 600000)) return J({ error: "Too many tries from this network. Wait a few minutes." }, 429);
+        // 6.9.0 — 15 guesses per ten minutes per address, forever, is a slow brute force. Ten wrong codes in an
+        // hour locks that address for an hour. It is per address and not per IP so one classmate cannot lock out
+        // a whole class, and it costs an attacker a whole hour per ten guesses instead of ten minutes.
+        if (await recent("vfe:" + e, 3600000) >= 10) return J({ error: "Too many wrong codes. Try again in an hour." }, 429);
         const o = await env.DB.prepare("SELECT rowid r,* FROM otps WHERE email=? AND exp>? ORDER BY created DESC LIMIT 1").bind(e, now).first();
-        if (!o || o.tries >= 5) return J({ error: "Code expired. Ask for a new one." }, 400);
-        if (o.hash !== await sha(String(b.code || "") + ":" + e)) { await env.DB.prepare("UPDATE otps SET tries=tries+1 WHERE rowid=?").bind(o.r).run(); return J({ error: "Wrong code" }, 400) }
+        // every way an attempt can fail counts towards the lockout, not only the wrong-hash one: the per-code
+        // 5-try cap used to stop the counter at five, so ten failures in an hour never arrived
+        const no = async (msg) => { await limit("vfe:" + e, 10, 3600000); return J({ error: msg }, 400) };
+        if (!o || o.tries >= 5) return no("Code expired. Ask for a new one.");
+        if (o.hash !== await sha(String(b.code || "") + ":" + e)) { await env.DB.prepare("UPDATE otps SET tries=tries+1 WHERE rowid=?").bind(o.r).run(); return no("Wrong code") }
         await env.DB.prepare("DELETE FROM otps WHERE email=?").bind(e).run();
         await env.DB.prepare("INSERT OR IGNORE INTO users(id,email,created) VALUES(?,?,?)").bind(rnd(8), e, now).run();
         const u = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(e).first();
