@@ -46,10 +46,10 @@ export const payers = j => [j.owner, ...Object.keys(j.wants || {})]
 // The Shop page sells pages the xerox hands over. The list lives here so the worker can price an order
 // itself instead of trusting a total sent by the browser.
 export const ITEMS = [
-  { id: "sheets", name: "SFIT Sheets", price: 10, hue: "#2447F5", img: "" },
-  { id: "assign", name: "Assignment Header Page", price: 10, hue: "#E8590C", img: "" },
-  { id: "exp", name: "Experiment Header Page", price: 10, hue: "#1B7F4B", img: "" },
-  { id: "blank", name: "SFIT One-Side Blank Sheets", price: 10, hue: "#7048E8", img: "" },
+  { id: "sheets", name: "SFIT Sheets (10N)", price: 10, hue: "#2447F5", img: "" },
+  { id: "assign", name: "Assignment Header (10N)", price: 10, hue: "#E8590C", img: "" },
+  { id: "exp", name: "Experiment Header (10N)", price: 10, hue: "#1B7F4B", img: "" },
+  { id: "blank", name: "SFIT One-Side Sheets", price: 10, hue: "#7048E8", img: "" },
   { id: "cert", name: "Certificate Page", price: 1, hue: "#D9480F", img: "" },
   { id: "index", name: "Index Page", price: 1, hue: "#0C8599", img: "" },
   // 6.14.0 — things that come in two. One SKU per variant, because this list is what the worker prices an order

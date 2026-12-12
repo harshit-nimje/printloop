@@ -70,11 +70,10 @@ const ART = {
 const art = it => it.img ? `<img src="${it.img}" alt="" loading="lazy">` : `<svg viewBox="0 0 160 120" aria-hidden="true">${ART[it.group || it.id] || ""}</svg>`;
 
 const inner = (g, it) => `
-  <div class="simg">${art(it)}</div>
-  <div class="sname">${esc(it.name)}</div>
-  ${g.list.length > 1 ? `<div class="svar" role="group" aria-label="${esc(g.key)} variant" style="--n:${g.list.length};--i:${g.list.findIndex(v => v.id === it.id)}">
+  <div class="simg">${art(it)}${g.list.length > 1 ? `<div class="svar" role="group" aria-label="${esc(g.key)} variant" style="--n:${g.list.length};--i:${g.list.findIndex(v => v.id === it.id)}">
     <span class="svthumb" aria-hidden="true"></span>${g.list.map(v =>
-    `<button class="sv${v.id === it.id ? " on" : ""}" data-v="${v.id}" aria-pressed="${v.id === it.id}"><i style="--v:${v.hue}"></i>${esc(v.variant || v.name)}</button>`).join("")}</div>` : ""}
+    `<button class="sv${v.id === it.id ? " on" : ""}" data-v="${v.id}" aria-pressed="${v.id === it.id}"><i style="--v:${v.hue}"></i>${esc(v.variant || v.name)}</button>`).join("")}</div>` : ""}</div>
+  <div class="sname">${esc(it.name)}</div>
   <div class="srow"><span class="sprice">Rs ${it.price}</span>
     <div class="sctl"><button class="sadd splus" data-d="1" aria-label="Add ${esc(it.name)}">+</button>
       <div class="sq" role="group" aria-label="${esc(it.name)} quantity"><button class="sminus" data-d="-1" aria-label="One less">\u2212</button><b aria-live="polite">0</b><button class="splus" data-d="1" aria-label="One more">+</button></div>

@@ -303,7 +303,8 @@ html.lg-lite.lg-svg .pl-glass.pl-lens{
    The variant control is the one thing that must still read as a control here: a hairline track, and a thumb with
    a tint and a top edge, so the slide is visible over a wallpaper. Everything stays neutral — the two inks are the
    only colour in the card, and the price is ink like it is everywhere else. */
-html.lg .svar{background:color-mix(in srgb,var(--ink) 8%,transparent);box-shadow:inset 0 0 0 1px var(--g-hair)}
+html.lg .svar{background:var(--g-shine),color-mix(in srgb,var(--surface) 76%,transparent);
+  box-shadow:inset 0 1px 0 var(--g-hi),0 0 0 1px var(--g-rim),0 3px 10px -6px rgba(20,23,28,.5)}
 html.lg .svthumb{background:var(--g-shine),var(--g-tint-strong);
   box-shadow:inset 0 1px 0 var(--g-hi),0 0 0 1px var(--g-rim),0 2px 6px -3px rgba(20,23,28,.4);
   transition:transform .42s var(--spring)}

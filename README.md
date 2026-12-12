@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.15.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.15.2-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,24 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.15.2
+
+**Two cards side by side are the same card.** The pen and the file were 34px taller than their neighbours, because the
+variant slider was a row only they had — so a row's prices sat at two different heights. The control now floats over
+the art, which is the one band every card has exactly one of, and the grid stretches again: equal heights, prices on
+one line, one name block of two lines whatever the name's length.
+
+**Names say what you get.** `SFIT Sheets (10N)`, `Assignment Header (10N)`, `Experiment Header (10N)` — the pack of ten
+is in the name, not inferred from a price. `SFIT One-Side Blank Sheets` is `SFIT One-Side Sheets`.
+
+**A frontend audit, wired in.** `test/browser.test.mjs` now taps through chat → tools → a tool → shop → the cart → the
+Add a print sheet while listening for `error`, `unhandledrejection` and `console.error`, and fails on any of them. It
+also measures every card on the shelf and fails if the heights disagree. That is the regression test for the
+discrepancy above: it cannot come back unnoticed.
+
+**Version.** 6.15.2; `core.js`, `store.js`, `app.css` and `glass.css` are all in the shell, so asset queries and the
+cache key move to `pl-v167`.
 
 ## What's new in 6.15.1
 

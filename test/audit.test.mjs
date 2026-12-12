@@ -1137,8 +1137,11 @@ test("the shelf is one colour: ink prices, one accent, a sliding variant", () =>
   // and it adapts to glass instead of being left as the light-theme chip
   assert.match(glass, /html\.lg \.svthumb\{background:var\(--g-shine\),var\(--g-tint-strong\)/, "the glass thumb was not restyled");
   assert.match(glass, /html\.lg \.sprice,html\.lg \.ctot\{color:var\(--ink\)\}/, "glass lost the ink price");
-  // compact: cards size to their own content, and the art is not a 4:3 poster
-  assert.match(css, /\.sgrid\{[^}]*align-items:start\}/, "cards stretch to the tallest in the row again");
+  // compact, and equal: the grid stretches, the name block is always two lines, and the variant control is an
+  // overlay — a row that only some cards carry is what made two neighbours 34px apart
+  assert.match(css, /\.sgrid\{[^}]*align-items:stretch\}/, "the grid went ragged again");
+  assert.match(css, /\.sname\{[^}]*min-height:2\.56em/, "a one-line name makes its card shorter than its neighbour");
+  assert.match(css, /\.svar\{position:absolute;left:5px;right:5px;bottom:5px/, "the variant row is back in flow: it will resize the card");
   assert.match(css, /\.simg\{aspect-ratio:16\/10/, "the art grew back");
 });
 

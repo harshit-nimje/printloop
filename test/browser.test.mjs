@@ -36,19 +36,44 @@ const DRIVE = `
 (() => {
   const q = s => document.querySelector(s);
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const res = { ok: false };
+  const res = { ok: false, errs: [] };
+  // a frontend audit, not just a screenshot: anything the page throws, rejects or logs as an error is a failure
+  addEventListener("error", e => res.errs.push("error: " + (e.message || "") + " @" + (e.filename || "").split("/").pop() + ":" + e.lineno));
+  addEventListener("unhandledrejection", e => res.errs.push("rejection: " + String((e.reason && e.reason.message) || e.reason)));
+  const ce = console.error.bind(console);
+  console.error = (...a) => { res.errs.push("console: " + a.map(String).join(" ").slice(0, 200)); ce(...a) };
+  const tap = async (sel, ms = 500) => { const el = q(sel); if (!el) throw new Error("missing " + sel); el.click(); await wait(ms) };
   setTimeout(async () => {
     try {
       res.feed = document.querySelectorAll("#feed .line1").length;
       res.sep = !!q("#feed .sep");
-      q('[data-p="tools"]').click(); await wait(1100);
+
+      await tap('[data-p="tools"]', 1100);
       res.tools = document.querySelectorAll("#tools [data-open]").length;
-      q('[data-p="shop"]').click(); await wait(700);
+      await tap('#tools [data-open="squeeze"]', 600);
+      res.toolOpts = document.querySelectorAll("#tools .opt").length;
+      await tap('#tools [id="hb"]', 500);
+
+      await tap('[data-p="shop"]', 700);
       res.cards = document.querySelectorAll("#pgshop .scard").length;
       res.pen = !!q('.scard[data-group="pen"]');
-      q('.scard[data-group="pen"] .sadd').click(); await wait(250);
-      res.cart = (q(".cartbar .cbt") || {}).textContent || "";
       res.variant = !!q('.scard[data-group="pen"] .svthumb');
+      // every card in a row has to be the same height: a control only some cards carry must not resize the card
+      const row = [...document.querySelectorAll("#pgshop .scard")].slice(0, 2).map(c => Math.round(c.getBoundingClientRect().height));
+      res.rowH = row;
+      const col = [...document.querySelectorAll("#pgshop .scard")].map(c => Math.round(c.getBoundingClientRect().height));
+      res.heights = [...new Set(col)];
+      await tap('.scard[data-group="pen"] .sadd', 250);
+      res.cart = (q(".cartbar .cbt") || {}).textContent || "";
+
+      await tap('[data-act="cart"]', 600);
+      res.cartRows = document.querySelectorAll("#cart .crow").length;
+      await tap('#cart [data-c="back"]', 500);
+
+      await tap('[data-p="chat"]', 500);
+      await tap('[data-act="add"]', 700);
+      res.sheet = !!q("#sheet[open]");
+
       res.ok = true;
     } catch (e) { res.err = String(e && e.message || e) }
     document.title = JSON.stringify(res);
@@ -99,14 +124,26 @@ test("the page boots, renders the feed, and a tap reaches the store", { skip, ti
     assert.ok(res.feed >= 3, `the feed rendered ${res.feed} cards`);
     assert.equal(res.sep, true, "no day separator: the feed is not the chat");
 
-    // tools: the hub is a list of tools you can open
+    // tools: the hub is a list of tools, and a tool opens with its options
     assert.ok(res.tools >= 15, `the tools hub listed ${res.tools} tools`);
+    assert.ok(res.toolOpts >= 2, `Compress PDF rendered ${res.toolOpts} options`);
 
-    // shop: every group has a card, the pen is one of them, and the tap lands in the cart
+    // shop: every group has a card, the pen has its slider, and a tap lands in the cart
     assert.ok(res.cards >= 8, `the shop rendered ${res.cards} cards`);
     assert.equal(res.pen, true, "the pen card is not on the shelf");
     assert.equal(res.variant, true, "the pen card has no variant slider");
     assert.match(res.cart, /Rs 10/, `the cart bar says "${res.cart}" after adding a Rs 10 pen`);
+
+    // no size discrepancy: the cards in a row are the same height, and so is every card on the shelf
+    assert.equal(res.rowH[0], res.rowH[1], `two cards in a row are ${res.rowH.join(" and ")}px tall`);
+    assert.equal(res.heights.length, 1, `the shelf has cards of ${res.heights.join(", ")}px — the grid is ragged`);
+
+    // the cart page and the print sheet open without throwing
+    assert.ok(res.cartRows >= 1, "the cart page rendered no rows for a cart with one item");
+    assert.equal(res.sheet, true, "the Add a print sheet did not open");
+
+    // the audit itself
+    assert.deepEqual(res.errs, [], "the page threw while being used:\n  " + res.errs.join("\n  "));
   } finally {
     await new Promise(r => server.close(r));
   }
