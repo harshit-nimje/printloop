@@ -7,6 +7,10 @@ CREATE TABLE IF NOT EXISTS groups(id TEXT PRIMARY KEY, name TEXT);
 CREATE TABLE IF NOT EXISTS roster(email TEXT PRIMARY KEY, gid TEXT, batch INTEGER);
 CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, gid TEXT, owner TEXT, file TEXT, pages INTEGER, due INTEGER, colour INTEGER, two INTEGER, copies INTEGER, note TEXT, status TEXT, runner TEXT, sent INTEGER DEFAULT 0, wants TEXT DEFAULT '{}', pays TEXT DEFAULT '{}', pp INTEGER, amt INTEGER, hasfile INTEGER DEFAULT 0, lease INTEGER, run_id TEXT, created INTEGER, batch INTEGER, edited INTEGER, vis TEXT, size TEXT);
 CREATE INDEX IF NOT EXISTS jobs_g ON jobs(gid, status);
+-- 6.8.0 — the profile page asks for every job you own or carried, and neither column had an index: it read the
+-- whole table on every open. Fine at sixty students, and it only grows.
+CREATE INDEX IF NOT EXISTS jobs_owner ON jobs(owner);
+CREATE INDEX IF NOT EXISTS jobs_runner ON jobs(runner);
 CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, gid TEXT, runner TEXT, starts INTEGER, note TEXT, status TEXT DEFAULT 'open', created INTEGER);
 CREATE INDEX IF NOT EXISTS runs_g ON runs(gid, status, starts);
 CREATE TABLE IF NOT EXISTS drops(code TEXT PRIMARY KEY, uid TEXT, gid TEXT, exp INTEGER, used INTEGER DEFAULT 0);

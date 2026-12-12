@@ -5,7 +5,17 @@
 // hourly limit and no Rs 200 check, and could put forty prints in the feed in one minute.
 import { cost as costOf, unit as unitOf, L } from "../pages/core.js";
 
-const MAX_ACTIVE = 10, POSTS_PER_HOUR = 40;
+export const MAX_ACTIVE = 10, POSTS_PER_HOUR = 40;
+
+// The two caps that apply to anything a person puts in the feed — a print or a shop order. They live here, and
+// are exported, because the header above has already been wrong about this once: the shop-order branch inserted
+// straight into jobs and skipped both, so one student could put sixty orders in the feed and ring sixty phones.
+export async function postingBlock(env, me, limit) {
+  if (limit && await limit("up:" + me.id, POSTS_PER_HOUR, 3600000)) return { error: "Slow down a little.", status: 429, why: "rate" };
+  const n = (await env.DB.prepare("SELECT COUNT(*) n FROM jobs WHERE owner=? AND status IN ('open','taken','printed')").bind(me.id).first()).n;
+  if (n >= MAX_ACTIVE) return { error: "Too many active jobs", status: 429, why: "active" };
+  return null;
+}
 const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join("");
 
 // returns { id, cost } or { error, status, why } — `why` is a short code the To-Do UI can translate
@@ -19,12 +29,9 @@ export async function createJob(env, me, o) {
   const pp = unitOf({ pages, colour, two, size });
   if (cost > L.CAP) return { error: `That print costs Rs ${cost} and a runner can only front Rs ${L.CAP}. Fewer pages or copies.`, status: 400, why: "cap" };
 
-  // 2. one person cannot flood the feed
-  if (o.limit && await o.limit("up:" + me.id, POSTS_PER_HOUR, 3600000)) return { error: "Slow down a little.", status: 429, why: "rate" };
-
-  // 3. ten active jobs each, counted the same way for both callers
-  const n = (await env.DB.prepare("SELECT COUNT(*) n FROM jobs WHERE owner=? AND status IN ('open','taken','printed')").bind(me.id).first()).n;
-  if (n >= MAX_ACTIVE) return { error: "Too many active jobs", status: 429, why: "active" };
+  // 2. one person cannot flood the feed, and ten active jobs each — the same two caps a shop order takes
+  const blocked = await postingBlock(env, me, o.limit);
+  if (blocked) return blocked;
 
   const id = o.id || hex(6);
   if (o.buf) await env.FILES.put("f:" + id, o.buf, { expirationTtl: o.ttl, metadata: { type: o.type } });
@@ -48,13 +55,17 @@ export async function editJob(env, me, o) {
   if (j.owner !== me.id) return { error: "Only the owner can edit a print", status: 403, why: "owner" };
   if (j.status !== "open") return { error: "Someone already took this print. Ask them to release it first.", status: 409, why: "taken" };
   if (o.now - (j.created || 0) > EDIT_WINDOW) return { error: "A print can only be edited in the first 10 minutes.", status: 409, why: "window" };
+  // 6.8.0 — a classmate who joined this print agreed to a price. Editing the pages afterwards repriced their +1
+  // with no say in it: a one-page print at Rs 5 became a twenty-page print at Rs 50, still carrying their name.
+  // An edit with riders is a new print, so it is withdrawn and posted again.
+  let riders = {};
+  try { riders = JSON.parse(j.wants || "{}") || {} } catch (_) { }
+  if (Object.keys(riders).length) return { error: "Others joined this print. Withdraw it and post again.", status: 409, why: "joined" };
 
   const pages = Math.min(500, Math.max(1, o.pages | 0)), copies = Math.min(50, Math.max(1, o.copies | 0));
   const colour = !!o.colour, two = !!o.two, size = o.size === "A3" ? "A3" : null;
-  // what a runner would have to front for it now, with the classmates who already joined counted in
-  let wants = {};
-  try { wants = JSON.parse(j.wants || "{}") || {} } catch (_) { }
-  const cost = costOf({ owner: j.owner, pages, copies, colour, two, size, wants });
+  // what a runner would have to front for it now; there is nobody riding along, so it is the owner's own copies
+  const cost = costOf({ owner: j.owner, pages, copies, colour, two, size, wants: riders });
   // an edit is a new print at today's prices, so the frozen price moves with it
   const pp = unitOf({ pages, colour, two, size });
   if (cost > L.CAP) return { error: `That print costs Rs ${cost} and a runner can only front Rs ${L.CAP}. Fewer pages or copies.`, status: 400, why: "cap" };

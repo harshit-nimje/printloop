@@ -1,11 +1,11 @@
 // PrintLoop API v5.0: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
 import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP, STUN } from "../pages/core.js";
 import { handleTodo, runDueRules, runDueReminders } from "./todo.js";
-import { createJob, editJob } from "./jobs.js";
+import { createJob, editJob, postingBlock, EDIT_WINDOW } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "6.7.4";
+const VER = "6.8.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -126,6 +126,12 @@ const sees = (j, me) => j.vis === "self"
 const PARTY = "(j.status NOT IN ('printed','paid') OR j.owner=? OR j.runner=? OR EXISTS(SELECT 1 FROM json_each(COALESCE(j.wants,'{}')) WHERE json_each.key=?))";
 const SEES = "((j.vis='self' AND (j.owner=? OR j.runner=?)) OR (COALESCE(j.vis,'')<>'self' AND (j.batch IS NULL OR j.batch=? OR j.owner=? OR j.runner=?)))";
 const seesParams = me => [me.id, me.id, me.batch || 0, me.id, me.id];
+// 6.8.0 — three different lifetimes, and the cap has to cut the right ones. An open print is stale after a week;
+// a printed one stays until it is paid, because the money is still owed (it used to fall out of the feed at seven
+// days and the runner simply lost it); a paid one leaves a day later. All of that is in the WHERE now, so the
+// 300-row LIMIT counts live prints instead of a month of finished ones — a busy week used to push new prints out
+// of the feed entirely.
+const LIVE = "j.status IN ('open','taken') AND j.created>?";
 // who has had a print on their screen: one row per classmate per print. The table makes itself, so nobody runs a migration.
 // `edited` arrived after the table shipped. Same lazy ensure as the seen table: a deploy must not need a manual
 // migration step on a database that already has rows, and a second run has to be harmless.
@@ -155,11 +161,15 @@ const admins = env => String(env.ADMINS || "").toLowerCase().split(",").map(s =>
 
 
 // where to send the browser back to: only an origin we actually serve
+// 6.8.0 — this used to fall back to "*", so an unset ALLOW_ORIGIN accepted any return= URL and the login code
+// (#login=lc_…) was handed to whatever site asked for it, where it could be swapped for a session inside its
+// 120 seconds. A missing variable is a config slip, and a config slip must not become an account takeover.
+const HOME = "https://printloop.pages.dev";
 function safeReturn(req, env, url) {
-  const allow = (env.ALLOW_ORIGIN || "*").split(",").map(s => s.trim()).filter(Boolean);
+  const allow = (env.ALLOW_ORIGIN || HOME).split(",").map(s => s.trim()).filter(Boolean);
   const want = url.searchParams.get("return") || "";
   try { const u = new URL(want); if (allow.includes("*") || allow.includes(u.origin)) return u.origin + u.pathname } catch { }
-  const fallback = allow.find(a => a !== "*") || "https://printloop.pages.dev";
+  const fallback = allow.find(a => a !== "*") || HOME;
   return fallback.replace(/\/$/, "") + "/";
 }
 // Drive grants live in D1, not KV: KV caches a missing key for up to a minute, and the app always asks for the
@@ -178,7 +188,7 @@ async function grantGet(env, uid) {
   return old;
 }
 const back = (env, ret, err, lc, drive) => {
-  const first = (env.ALLOW_ORIGIN || "").split(",").map(s => s.trim()).find(a => a && a !== "*") || "https://printloop.pages.dev";
+  const first = (env.ALLOW_ORIGIN || "").split(",").map(s => s.trim()).find(a => a && a !== "*") || HOME;
   const to = (ret || first.replace(/\/$/, "") + "/").replace(/#.*$/, "");
   const h = lc ? "#login=" + lc : drive ? "#drive=" + drive : err ? "#autherr=" + err : "";
   return new Response(null, { status: 302, headers: { location: to + h, "cache-control": "no-store" } });
@@ -187,7 +197,7 @@ const back = (env, ret, err, lc, drive) => {
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
-    const allow = (env.ALLOW_ORIGIN || "*").split(",").map(s => s.trim()).filter(Boolean);
+    const allow = (env.ALLOW_ORIGIN || HOME).split(",").map(s => s.trim()).filter(Boolean);
     const ro = req.headers.get("origin") || "";
     const origin = allow.includes("*") ? "*" : (allow.includes(ro) ? ro : allow[0] || "*");
     const cors = { "access-control-allow-origin": origin, "access-control-allow-headers": "authorization,content-type", "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS", "access-control-max-age": "86400", "vary": "origin" };
@@ -253,6 +263,9 @@ export default {
       /* ---- sign in with the college Google account: no mail, no code to type ---- */
       if (p === "/api/auth/google/start") {
         if (!env.GOOGLE_CLIENT_ID) return J({ error: "Google sign-in isn't set up on this deployment." }, 503);
+        // 6.8.0 — this route wrote one KV key per hit with no login and no limit, and KV free is about 1,000
+        // writes a day: one loop from anywhere took the whole app's uploads and logins down until midnight.
+        if (await limit("gs:" + ip, 30, 3600000)) return J({ error: "Too many tries" }, 429);
         const ret = safeReturn(req, env, url), state = rnd(16), verifier = rnd(32);
         const challenge = b64u(await crypto.subtle.digest("SHA-256", enc.encode(verifier)));
         await env.FILES.put("gs:" + state, JSON.stringify({ ret, v: verifier }), { expirationTtl: 600 });
@@ -319,6 +332,7 @@ export default {
       /* ---- Google Drive for To-Do files: one grant per account, kept here, so no device and no action asks again ---- */
       if (p === "/api/drive/connect" && req.method === "POST") {
         if (!me) return J({ error: "Sign in first" }, 401);
+        if (await limit("dc:" + me.id, 20, 3600000)) return J({ error: "Too many tries" }, 429); // one KV key per hit
         if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return J({ error: "Google Drive isn't set up on this deployment." }, 503);
         const ret = safeReturn(req, env, url), state = rnd(16), verifier = rnd(32);
         const challenge = b64u(await crypto.subtle.digest("SHA-256", enc.encode(verifier)));
@@ -358,7 +372,7 @@ export default {
         return J({ token: t, me: meOut(u), needsProfile: !u.name || !u.gid, needsBatch: !u.batch });
       }
       if (p === "/api/otp" && req.method === "POST") {
-        const e = String((await req.json()).email || "").trim().toLowerCase();
+        const e = String((await req.json().catch(() => ({}))).email || "").trim().toLowerCase();
         if (!DOMAIN.test(e)) return J({ error: "Use your @student.sfit.ac.in email" }, 400);
         // a whole class arrives behind one campus NAT, so the tight limit is per address and the IP
         // budget only exists to stop a single machine walking through the domain
@@ -378,7 +392,7 @@ export default {
         return J({ ok: true });
       }
       if (p === "/api/verify" && req.method === "POST") {
-        const b = await req.json(), e = String(b.email || "").trim().toLowerCase();
+        const b = await req.json().catch(() => ({})), e = String(b.email || "").trim().toLowerCase();
         // no per-email limit: anyone could lock a classmate out with wrong codes. Guessing is already capped:
         // 5 tries a code, 3 codes per 10 minutes
         if (await limit("vfip:" + ip, 600, 600000)) return J({ error: "Too many tries from this network. Wait a few minutes." }, 429);
@@ -511,16 +525,24 @@ export default {
         return new Response(r.body, { status: r.status, headers: hd });
       }
       if (p === "/api/profile" && req.method === "PUT") {
-        const b = await req.json(), name = String(b.name || "").trim(), upi = String(b.upi || "").trim();
+        const b = await req.json().catch(() => ({})), name = String(b.name || "").trim(), upi = String(b.upi || "").trim();
         if (name.length < 2 || name.length > 40) return J({ error: "Enter your name" }, 400);
         if (!UPI.test(upi)) return J({ error: "That doesn't look like a UPI ID" }, 400);
         if (!BRANCHES.includes(b.branch) || !YEARS.includes(b.yr) || !DIVS.includes(b.sec)) return J({ error: "Pick branch, year and division" }, 400);
         const gid = `${b.yr}-${b.branch}-${b.sec}`;
-        // membership is not a dropdown: the admin's roster decides it, and without one a group is
-        // chosen once and then fixed — otherwise anyone with a college account joins any class
-        let enrolled = null;
-        try { enrolled = await env.DB.prepare("SELECT gid,batch FROM roster WHERE email=?").bind(me.email).first() } catch { } // database older than v2.4
+        // 6.8.0 — membership is not a dropdown, and the comment here has claimed that while the code allowed it:
+        // a college email proved you were a student, not that you were in this class, so any SFIT account could
+        // read another class's feed and download its files. The roster decides. The one exception is a deployment
+        // whose roster has never been seeded — locking a whole live class out would be the worse failure, so that
+        // case stays open and says so in the log. Saving the class you already have is always allowed.
+        let enrolled = null, seeded = false;
+        try {
+          enrolled = await env.DB.prepare("SELECT gid,batch FROM roster WHERE email=?").bind(me.email).first();
+          seeded = ((await env.DB.prepare("SELECT COUNT(*) n FROM roster").first()).n || 0) > 0;
+        } catch { } // database older than v2.4: no roster, nothing to enforce
         if (enrolled && enrolled.gid !== gid) return J({ error: `You are enrolled in ${enrolled.gid}. Request a change from your profile.` }, 403);
+        if (!enrolled && seeded && me.gid !== gid) return J({ error: "You are not on this class's roster yet. Ask your class rep to add you." }, 403);
+        if (!enrolled && !seeded) console.warn("roster is empty: class selection is open to any college account");
         if (!enrolled && me.gid && me.gid !== gid) return J({ error: "Your class is fixed once you join. Request a change from your profile." }, 403);
         // batch: the roster's if it names one, else picked once. A move to a new class (promotion) clears it.
         const moved = !!me.gid && me.gid !== gid, want = b.batch == null || b.batch === "" ? null : batchOf(b.batch);
@@ -615,12 +637,11 @@ export default {
         let pfps = {};
         try { for (const r of (await env.DB.prepare("SELECT id,pfp_at FROM users WHERE gid=? AND pfp_at>0").bind(gid).all()).results) pfps[r.id] = r.pfp_at } catch (_) { }
         const hidden = new Set((me.hide || "").split(",").filter(Boolean));
-        const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND j.created>? AND ${PARTY} AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, me.id, me.id, me.id, ...seesParams(me)).all();
+        const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND ((${LIVE}) OR j.status='printed' OR (j.status='paid' AND COALESCE(json_extract(j.pays,'$._done'),j.created)>?)) AND ${PARTY} AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, now - 864e5, me.id, me.id, me.id, ...seesParams(me)).all();
         // one row over the cap says the feed was cut, without a second COUNT: a silent cut looks like prints never posted
         const truncated = js.results.length > 300;
         // a finished run is only worth showing for a day; the row stays for the leaderboard
-        const live = js.results.slice(0, 300).map(r => pj(r, me.id)).filter(j => j.status !== "paid" || (j.done || j.created || 0) > now - 864e5)
-          .filter(j => !hidden.has(j.id));   // 6.3.3 — "delete for me" is a filter on your own window, not a delete
+        const live = js.results.slice(0, 300).map(r => pj(r, me.id)).filter(j => !hidden.has(j.id));   // 6.3.3 — "delete for me" is a filter on your own window, not a delete
         // your own prints carry who has seen them, oldest first; nobody else's do
         try {
           await seenDB(env); const sn = {};
@@ -658,7 +679,10 @@ export default {
         return J({ since, rows });
       }
       if (p === "/api/jobs" && req.method === "POST") {
-        const f = await req.formData(), m = JSON.parse(f.get("meta") || "{}"), file = f.get("file");
+        // 6.8.0 — formData() reads the whole body into memory first, so the size check below only ever saw a file
+        // the Worker had already loaded. A 100 MB post was a 1102 before it was a 400.
+        if (+(req.headers.get("content-length") || 0) > MAXFILE + 65536) return J({ error: "Pick a file under 20 MB" }, 413);
+        const f = await req.formData(), m = JSON.parse(f.get("meta") || "{}") || {}, file = f.get("file");
         const id = rnd(6), due = now + Math.min(72, Math.max(1, +m.dueH || 4)) * 36e5;
         // for the whole class (no batch) or for your own batch only
         const batch = m.batch == null || m.batch === "" ? null : batchOf(m.batch);
@@ -673,6 +697,10 @@ export default {
           const amt = picked.reduce((s, i) => s + i.it.price * i.qty, 0);
           if (amt > CAP) return J({ error: `A single order stays under Rs ${CAP}` }, 400);
           const note = picked.map(i => `${i.qty}\u00d7 ${i.it.name}`).join(", ").slice(0, 120);
+          // 6.8.0 — an order is a post: it lands in the same feed and rings the same phones, so it takes the same
+          // hourly and active-job caps. It used to go straight into jobs and skip both.
+          const blocked = await postingBlock(env, me, limit);
+          if (blocked) return J({ error: blocked.error }, blocked.status);
           await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,amt,hasfile,created,batch) VALUES(?,?,?,'Shop order',1,?,0,0,1,?,'open',?,0,?,?)").bind(id, gid, me.id, due, note, amt, now, batch).run();
           await attachRun(env, gid, id, m, now, batch);
           ping(gid, { k: "new", id, owner: me.id, actor: me.id, b: batch });
@@ -708,9 +736,18 @@ export default {
       const ed = p.match(/^\/api\/jobs\/(\w+)$/);
       if (ed && req.method === "PATCH") {
         if (await limit("ed:" + me.id, 20, 3600000)) return J({ error: "Slow down a little." }, 429);
+        if (+(req.headers.get("content-length") || 0) > MAXFILE + 65536) return J({ error: "Pick a file under 20 MB" }, 413);
+        // 6.8.0 — the ownership check lived inside editJob, which runs after the old file has been read out of KV
+        // and parsed for a page count. Any student could make the Worker do that for any job id they liked; the
+        // same three answers, given before the work instead of after it.
+        const own = await env.DB.prepare("SELECT owner,status,created FROM jobs WHERE id=? AND gid=?").bind(ed[1], gid).first();
+        if (!own) return J({ error: "Not found" }, 404);
+        if (own.owner !== me.id) return J({ error: "Only the owner can edit a print" }, 403);
+        if (own.status !== "open") return J({ error: "Someone already took this print. Ask them to release it first." }, 409);
+        if (now - (own.created || 0) > EDIT_WINDOW) return J({ error: "A print can only be edited in the first 10 minutes." }, 409);
         const multipart = /multipart\/form-data/i.test(req.headers.get("content-type") || "");
         const f = multipart ? await req.formData() : null;
-        const meta = f ? JSON.parse(f.get("meta") || "{}") : await req.json().catch(() => ({}));
+        const meta = f ? (JSON.parse(f.get("meta") || "{}") || {}) : await req.json().catch(() => ({}));
         const file = f ? f.get("file") : null;
         let buf = null, type = null, name = String(meta.file || "").slice(0, 120);
         if (file && typeof file !== "string") {
@@ -778,6 +815,10 @@ export default {
         if (f && !f.value) return J({ error: "The file has already expired. Post it again." }, 410); // posted before files lived this long
         const due = now + 24 * 36e5;
         if (f) await env.FILES.put("f:" + j.id, f.value, { expirationTtl: ttl(due, now), metadata: f.metadata });
+        // `created` is reset on purpose: it is the feed's recency clock (LIVE = created > now-7d), so a renewed
+        // print has to count as alive again. It is also the edit window's clock, so a renew does buy ten more
+        // minutes of editing — bounded by the rule in editJob that refuses an edit once anyone has joined, so it
+        // can only ever be reopened against your own print, with nobody to reprice.
         await env.DB.prepare("UPDATE jobs SET created=?,due=? WHERE id=? AND status='open'").bind(now, due, j.id).run();
         ping(gid, { k: "renew", id: j.id, file: j.file, owner: me.id, actor: me.id, ...aud(j) });
         return J({ ok: true, due, created: now });
@@ -808,7 +849,7 @@ export default {
         return J({ seen, not });
       }
       if (p === "/api/jobs/batch" && req.method === "POST") {
-        const b = await req.json(), act = String(b.act || ""), ids = [...new Set((b.ids || []).slice(0, 25).map(String))];
+        const b = await req.json().catch(() => ({})), act = String(b.act || ""), ids = [...new Set((b.ids || []).slice(0, 25).map(String))];
         if (!["take", "release", "printed"].includes(act)) return J({ error: "Unknown action" }, 400);
         if (!ids.length) return J({ error: "Nothing selected" }, 400);
         const done = [], failed = [];

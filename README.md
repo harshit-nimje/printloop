@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.7.4-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-199%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.8.0-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-210%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -40,6 +40,52 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
 
+## What's new in 6.8.0
+
+**Eleven audit findings, the ones that needed no product decision. Every fix has a test that fails on 6.7.4.**
+
+- **A shop order takes the same posting caps a print takes.** The order branch inserted straight into `jobs` and
+  skipped both, so one student could put sixty orders in the feed and ring sixty phones. `createJob`'s two caps are
+  now `postingBlock()` in `src/jobs.js` — exported, and called by both paths, because that header comment had
+  already been wrong about this once.
+- **An unpaid debt no longer disappears after a week.** The feed returned only jobs created in the last 7 days, so
+  a print that was printed but not yet paid fell out of `/api/state` — the runner's "to collect" and the payer's Pay
+  button both lost it, and the runner ate the cost. Three lifetimes now, all in SQL: open/taken for 7 days, printed
+  until it is paid, paid for one more day.
+- **The 300-row cap cuts finished work, not the newest print.** The paid-and-old filter ran in JS *after* `LIMIT`,
+  so a busy month of finished jobs filled the cap and new prints never appeared. The filter is in the `WHERE` now,
+  before the `LIMIT`.
+- **An edit is refused once a classmate has joined.** A one-page print at Rs 5 became a twenty-page print at Rs 50
+  with the classmate's `+1` still attached. An edit with riders is a new print: withdraw and post again. (`renew`
+  still resets `created`, which is the feed's recency clock; after this rule the reopened edit window can only ever
+  affect your own print with nobody riding along.)
+- **A class needs a roster row.** A college email proved you were a student, not that you were in this class — any
+  SFIT account could read another class's feed and download its files. The roster decides now. One exception, on
+  purpose: if the `roster` table is entirely empty the deployment is not seeded, and locking a live class out is the
+  worse failure, so that case stays open and says so in the log. Saving the class you already have is always allowed.
+- **The sign-in start route cannot burn the KV quota.** One key per hit, no login, no limit — about 1,000 requests
+  took the app's uploads and logins down until midnight. 30 an hour per IP now, and the same on `/api/drive/connect`.
+- **A missing `ALLOW_ORIGIN` fails closed.** It fell back to `"*"`, which made `safeReturn` accept any `return=`
+  URL and hand the login code to it. It falls back to the Pages origin now.
+- **An oversized body is refused before it is read.** `formData()` loaded the whole body first, so the 20 MB check
+  only ever saw a file already in memory and a 100 MB post was a 1102. A `content-length` guard runs first, on both
+  the post and the edit route.
+- **Bad JSON is a 400, not a 500 with a stack trace.** Five routes now `.catch(() => ({}))` like the others.
+- **An edit checks who owns the print before it reads the file.** The check lived inside `editJob`, which runs after
+  the old file has been fetched from KV and parsed for a page count — for any job id a student cared to send.
+- **The profile page has an index to read.** `WHERE owner=? OR runner=?` had neither indexed.
+  `migrate-v6.8.0.sql` adds both:
+
+  ```bash
+  npx wrangler d1 execute printloop --remote --file=migrate-v6.8.0.sql
+  ```
+
+**Still open, next pass:** the KV staging cap and `LIM.files` (7), the payment dispute trail (8 — decision made: an
+audit record, no gate), cron logging (10), OTP lockout and enumeration (11), `BACKEND.md` (12), dead code (13),
+`'unsafe-inline'` in the CSP (18), and TURN exposure (19).
+
+**Version.** 6.8.0; asset queries and the cache key move to `pl-v153`.
+
 ## What's new in 6.7.4
 
 **The card that said "1 pages", and a row of four things pretending to be two.**
@@ -57,7 +103,7 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
   beside a 44 px icon. The full name is still in the tooltip and behind Preview; the card is a summary.
 - Nothing else about the card moved: same chips, same timeline, same order of actions.
 
-**Version.** 6.7.4; asset queries and the cache key move to `pl-v152`.
+**Version.** 6.7.4 (previous); asset queries and the cache key move to `pl-v152`.
 
 ## What's new in 6.7.3
 
