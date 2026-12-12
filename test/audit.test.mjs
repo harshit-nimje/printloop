@@ -1085,3 +1085,41 @@ test("a dropped connection costs a try, not the file, and a file just over the c
   assert.match(tools, /const seedTool = \(\)/, "the tools page takes no file from the print sheet");
   assert.match(tools, /if \(BY\[s\.tool\]\.run\) work\(/, "a seeded tool does not start on its own");
 });
+
+test("a pen is two things, and the shop knows which one you asked for", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const core = read("pages/core.js"), store = read("pages/store.js");
+  // one row per variant, because this list is what the worker prices an order from
+  for (const [id, price] of [["pen-blue", 10], ["pen-black", 10], ["file-plastic", 20], ["file-paper", 25]]) {
+    assert.match(core, new RegExp(`id: "${id}", name: "[^"]+", price: ${price},`), `${id} is not a Rs ${price} row`);
+  }
+  assert.match(core, /id: "pen-blue"[^}]*group: "pen", variant: "Blue"/, "the blue pen has no group or variant");
+  assert.match(core, /id: "file-paper"[^}]*group: "file", variant: "Paper"/, "the paper file has no group or variant");
+  // one card per group, and the variant chosen inside it
+  assert.match(store, /const k = it\.group \|\| it\.id/, "cards are not grouped");
+  assert.match(store, /data-v="\$\{v\.id\}"/, "there is no variant control on the card");
+  assert.match(store, /card\.dataset\.id = it\.id/, "switching a variant does not move the card's own id");
+});
+
+test("compress rebuilds the pages instead of re-saving them", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const tools = read("pages/tools.js");
+  const i = tools.indexOf('id: "squeeze"');
+  assert.ok(i > 0, "Compress PDF is gone");
+  const run = tools.slice(i, i + 2600);
+  assert.match(run, /openPdf\(f\)/, "the pages are never rendered");
+  assert.match(run, /embedJpg/, "the page is not re-embedded as an image");
+  assert.match(run, /c\.width = 0; c\.height = 0/, "a phone holding sixty canvases loses the tab");
+  assert.match(run, /if \(!dpi\)/, "the Keep text pass is gone");
+  // never hand back a bigger file
+  assert.match(run, /if \(blob\.size >= f\.size\)/, "a bigger output would be offered as a compression");
+  assert.match(run, /prog && prog\(\(i - 1\) \/ n\)/, "the run cannot say how far it is");
+});
+
+test("the chat dock is nearly solid, and the dead band above it is gone", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const css = read("pages/app.css");
+  assert.match(css, /html\.md \.dock\{background:color-mix\(in srgb,var\(--bg\) 9[0-9]%,transparent\)/, "the Android dock is see-through again");
+  assert.match(css, /#feed\{flex:1;overflow-y:auto;padding:6px 16px 8px/, "the feed's top padding grew back");
+  assert.match(css, /\.dock\{border-top:0;padding-top:6px;padding-bottom:9px\}/, "the dock grew back");
+});

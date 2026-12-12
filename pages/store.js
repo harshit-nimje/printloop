@@ -4,8 +4,24 @@ import { ITEMS } from "./core.js";
 // Cart lives here (in memory); the cart page and "Send to group" read it through getCart().
 // The items and their prices live in core.js, so the worker can price an order from the same list.
 // Set `img` on an item to a path (e.g. "img/sheets.jpg") to use a real photo instead of the drawing.
+//
+// 6.14.0 — an item can now come in variants (a pen in blue or black, a file in plastic or paper). Each variant is
+// its own row in core.js ITEMS, because that is the list the worker prices an order from, and a price is per thing
+// sold. What the page draws is one card per group, with the variant picked inside it: two taps for two pens in two
+// colours, and a cart line that says which one you asked for.
 const MAX = 50, cart = new Map(), subs = new Set();
 let root = null;
+
+// a group is a card; a group of one is just the item
+const GROUPS = (() => {
+  const m = new Map();
+  for (const it of ITEMS) { const k = it.group || it.id; if (!m.has(k)) m.set(k, []); m.get(k).push(it) }
+  return [...m.entries()].map(([key, list]) => ({ key, list }));
+})();
+const shown = new Map(GROUPS.map(g => [g.key, g.list[0].id]));   // group -> the variant on screen
+const skuOf = g => g.list.find(i => i.id === shown.get(g.key)) || g.list[0];
+const groupOf = id => GROUPS.find(g => g.list.some(i => i.id === id));
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 export const getCart = () => ITEMS.filter(i => cart.get(i.id)).map(i => ({ ...i, qty: cart.get(i.id) }));
 export const count = () => [...cart.values()].reduce((a, b) => a + b, 0);
@@ -40,24 +56,47 @@ const ART = {
   blank: `<rect x="40" y="20" width="64" height="92" rx="5" fill="#fff" stroke="#14171C" stroke-opacity=".08"/><rect x="46" y="15" width="64" height="92" rx="5" fill="#fff" stroke="#14171C" stroke-opacity=".1"/><rect x="52" y="10" width="64" height="92" rx="5" fill="#fff" stroke="#14171C" stroke-opacity=".14"/><circle cx="62" cy="21" r="3.4" fill="currentColor"/><rect x="69" y="19.3" width="16" height="3.4" rx="1.7" fill="currentColor" fill-opacity=".35"/>`,
   cert: `<rect x="20" y="22" width="120" height="82" rx="6" fill="#fff" stroke="#14171C" stroke-opacity=".12"/><rect x="27" y="29" width="106" height="68" rx="3" fill="none" stroke="currentColor" stroke-opacity=".5" stroke-dasharray="3 3"/><rect x="52" y="38" width="56" height="7" rx="3.5" fill="currentColor"/>${ln("M60 54h40M66 62h28", .3)}${ln("M40 86h32", .35)}<path d="M104 90l-4 12 8-4 8 4-4-12z" fill="currentColor" fill-opacity=".6"/><circle cx="108" cy="82" r="10" fill="currentColor"/><path d="M108 76.5l1.7 3.5 3.8.5-2.8 2.6.7 3.8-3.4-1.8-3.4 1.8.7-3.8-2.8-2.6 3.8-.5z" fill="#fff"/>`,
   index: `${PG}<rect x="56" y="20" width="30" height="7" rx="3.5" fill="currentColor"/><rect x="56" y="34" width="48" height="64" rx="3" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.4"/><rect x="56" y="34" width="48" height="12" rx="3" fill="currentColor" fill-opacity=".18"/>${ln("M56 58h48M56 70h48M56 82h48", .3)}<path d="M66 34v64M92 34v64" stroke="currentColor" stroke-opacity=".3" stroke-width="1.4"/>`,
+  // a pen, laid on a slant, in the ink you picked: the card's --t is the variant's colour, so the same drawing
+  // reads blue or black without a second file
+  pen: `<g transform="rotate(-34 80 60)"><rect x="71" y="14" width="18" height="74" rx="9" fill="currentColor"/><rect x="71" y="14" width="18" height="24" rx="9" fill="currentColor" fill-opacity=".55"/><rect x="69" y="34" width="22" height="7" rx="3.5" fill="#fff" fill-opacity=".6"/><path d="M71 88h18l-9 16z" fill="#14171C" fill-opacity=".82"/><path d="M80 104l-2.6-6h5.2z" fill="currentColor"/><rect x="74" y="18" width="4" height="52" rx="2" fill="#fff" fill-opacity=".3"/></g>`,
+  // a document file: the folder behind, the sheet in front
+  file: `<path d="M38 24h32l9 11h43a5 5 0 0 1 5 5v58a5 5 0 0 1-5 5H38a5 5 0 0 1-5-5V29a5 5 0 0 1 5-5z" fill="currentColor" fill-opacity=".2"/><rect x="33" y="40" width="94" height="58" rx="5" fill="currentColor" fill-opacity=".34"/><rect x="58" y="26" width="44" height="42" rx="3.5" fill="#fff" stroke="currentColor" stroke-opacity=".35"/>${ln("M66 38h28M66 47h28M66 56h18", .45)}<path d="M58 52h44v6H58z" fill="currentColor" fill-opacity=".12"/>`,
 };
 
-const card = it => {
-  const art = it.img ? `<img src="${it.img}" alt="" loading="lazy">` : `<svg viewBox="0 0 160 120" aria-hidden="true">${ART[it.id] || ""}</svg>`;
-  return `<article class="scard" data-id="${it.id}" data-q="0" style="--t:${it.hue}">
-  <div class="simg">${art}</div>
-  <div class="sname">${it.name}</div>
+const art = it => it.img ? `<img src="${it.img}" alt="" loading="lazy">` : `<svg viewBox="0 0 160 120" aria-hidden="true">${ART[it.group || it.id] || ""}</svg>`;
+
+const inner = (g, it) => `
+  <div class="simg">${art(it)}</div>
+  <div class="sname">${esc(it.name)}</div>
+  ${g.list.length > 1 ? `<div class="svar" role="group" aria-label="${esc(g.key)} variant">${g.list.map(v =>
+    `<button class="sv${v.id === it.id ? " on" : ""}" data-v="${v.id}" aria-pressed="${v.id === it.id}"><i style="--v:${v.hue}"></i>${esc(v.variant || v.name)}</button>`).join("")}</div>` : ""}
   <div class="srow"><span class="sprice">Rs ${it.price}</span>
-    <div class="sctl"><button class="sadd splus" data-d="1" aria-label="Add ${it.name}">+</button>
-      <div class="sq" role="group" aria-label="${it.name} quantity"><button class="sminus" data-d="-1" aria-label="One less">\u2212</button><b aria-live="polite">0</b><button class="splus" data-d="1" aria-label="One more">+</button></div>
-    </div></div></article>`;
+    <div class="sctl"><button class="sadd splus" data-d="1" aria-label="Add ${esc(it.name)}">+</button>
+      <div class="sq" role="group" aria-label="${esc(it.name)} quantity"><button class="sminus" data-d="-1" aria-label="One less">\u2212</button><b aria-live="polite">0</b><button class="splus" data-d="1" aria-label="One more">+</button></div>
+    </div></div>`;
+
+const cardHTML = g => {
+  const it = skuOf(g);
+  return `<article class="scard" data-id="${it.id}" data-group="${g.key}" data-q="0" style="--t:${it.hue}">${inner(g, it)}</article>`;
 };
+
+// switching a variant swaps the whole card body: the price, the add button's colour and the cart line all follow
+// the thing being sold, and the count that stays on screen is that variant's own
+function drawCard(g) {
+  const card = root?.querySelector(`.scard[data-group="${g.key}"]`); if (!card) return;
+  const it = skuOf(g);
+  card.dataset.id = it.id; card.style.setProperty("--t", it.hue);
+  card.innerHTML = inner(g, it);
+  paint(card);
+}
 
 export function mount(host) {
   root = host;
-  host.innerHTML = `<div class="sgrid">${ITEMS.map(card).join("")}</div>`;
+  host.innerHTML = `<div class="sgrid">${GROUPS.map(cardHTML).join("")}</div>`;
   host.querySelectorAll(".scard").forEach(paint);
   host.onclick = e => {
+    const v = e.target.closest("[data-v]");
+    if (v) { const g = groupOf(v.dataset.v); if (g) { shown.set(g.key, v.dataset.v); drawCard(g) } return }
     const b = e.target.closest("[data-d]"); if (!b || b.disabled) return;
     const id = b.closest(".scard").dataset.id;
     setQty(id, (cart.get(id) || 0) + +b.dataset.d);
@@ -74,7 +113,7 @@ function sprite() {
   document.body.appendChild(d.firstChild);
 }
 const thumb = it => h("div", { class: "cthumb", style: `--t:${it.hue}` },
-  it.img ? h("img", { src: it.img, alt: "" }) : h("svg", { viewBox: "0 0 160 120", "aria-hidden": "true" }, h("use", { href: "#art-" + it.id })));
+  it.img ? h("img", { src: it.img, alt: "" }) : h("svg", { viewBox: "0 0 160 120", "aria-hidden": "true" }, h("use", { href: "#art-" + (it.group || it.id) })));
 const row = it => h("div", { class: "crow", style: `--t:${it.hue}` },
   thumb(it),
   h("div", { class: "cinfo" }, h("div", { class: "sname" }, it.name), h("div", { class: "sub" }, R(it.price) + " each")),
