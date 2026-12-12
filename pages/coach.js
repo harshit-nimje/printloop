@@ -12,8 +12,8 @@
    it inert, which would kill this card's buttons. The walk stays on pages; the Add-a-print step describes the
    sheet instead of opening it.
 
-   FACTS. Every line below is checked against the README's flow: the shop PC shows the QR and six digits, the
-   phone scans or types them, the phone never shows a code.                                           */
+   FACTS. Every line below is checked against the README's flow. Pairing at the shop PC is left to the Shop tab:
+   the PC shows the QR and six digits, the phone scans or types them, the phone never shows a code.                                           */
 
 const css = `
 .plco{position:fixed;inset:0;z-index:950;pointer-events:none;font:500 15px/1.35 "Instrument Sans",system-ui,sans-serif;color:var(--ink,#14171C)}
@@ -42,10 +42,6 @@ const css = `
   font-size:13px;font-weight:650}
 .plco .cd .mv.done{background:color-mix(in srgb,#15703F 14%,transparent);color:#15703F}
 .plco .cd .mv i{font-style:normal;font-size:15px;line-height:1}
-.plco .pc{display:flex;gap:8px;margin-top:10px}
-.plco .pc div{flex:1;border:1.5px solid var(--line,#E4E7EC);border-radius:14px;padding:9px 8px;text-align:center;font-size:12.5px;color:var(--muted,#5B6270);font-weight:600}
-.plco .pc div b{font-size:12.5px;color:var(--ink,#14171C);margin:0 0 3px}
-.plco .pc div i{display:block;font:700 15px ui-monospace,monospace;letter-spacing:.1em;color:var(--ink,#14171C);font-style:normal}
 @media (prefers-reduced-motion:reduce){.plco *{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 `;
 
@@ -59,8 +55,7 @@ const HAND = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="#14171C" stro
             only advance on an outcome (a print posted, a run announced, a job taken), never on a tap.
    A step whose element is missing is skipped, so a changed layout shortens the walk instead of breaking it. */
 const STEPS = [
-  { t: "Welcome to a practice class", x: "Fake classmates, fake prints, nothing is saved. Do what each card asks \u2014 the app does the rest." },
-  { sel: "#feed", t: "This is your class chat", x: "Every print a classmate posts lands here. You can preview a file before you take it." },
+  { sel: "#feed", t: "A practice class", x: "Fake classmates and prints, nothing is saved. This is your class chat: every print a classmate posts lands here. Do what each card asks." },
 
   { sel: '[data-act="add"]', do: "Post a print of your own", t: "Post a print",
     x: "Tap Add a print, then \u201cUse a practice file\u201d. Set copies, check the price, post it.",
@@ -74,33 +69,11 @@ const STEPS = [
     x: "Open the run, tick one of their prints and take it. You front the money at the counter; they pay you back.",
     gate: (a, b) => b.carried > a.carried },
 
-  { sel: '.nb[data-p="shop"]', do: "Visit the Shop", t: "The shop sells paper",
-    x: "Paper, header pages, blank pages. The shop PC shows a QR and six digits; your phone scans or types them.",
-    gate: (a, b) => b.page === "shop" },
-
-  { sel: '.nb[data-p="tools"]', do: "Visit Tools", t: "Tools work on the phone",
-    x: "Preview, split, merge, compress \u2014 all on the phone, nothing uploaded.",
-    gate: (a, b) => b.page === "tools" },
-
-  { sel: '.nb[data-p="share"]', do: "Visit Share", t: "Share sends a file",
-    x: "Send a file straight to a classmate or to the shop PC. No account needed on the other end.",
-    gate: (a, b) => b.page === "share" },
-
-  { sel: '.nb[data-p="todo"]', do: "Visit To-Do", t: "Your own list",
-    x: "Your own list: \u201cread ch3 tomorrow 5pm #physics\u201d. It sorts itself.",
-    gate: (a, b) => b.page === "todo" },
-
-  { sel: '.nb[data-p="chat"]', do: "Back to the chat", t: "Back to the chat",
-    x: "Everything you posted is waiting here.",
-    gate: (a, b) => b.page === "chat" },
-
-  { pc: 1, t: "At the shop PC", x: "Open PrintLoop on the counter's PC with #shop on the end. The PC shows the code; your phone scans it or types the digits. The phone never shows a code." },
-
   { do: "Pay the runner", t: "When it is printed, pay the runner",
     x: "Tap Pay on the print you carried: your UPI app opens, or choose cash. The money goes to the person, never through PrintLoop.",
     gate: (a, b) => b.paid > a.paid },
 
-  { end: 1, t: "That is the whole loop", x: "Post, carry, pay. Next: sign up with your college account." },
+  { end: 1, t: "That is the whole loop", x: "Post, carry, pay. The Shop, Tools, Share and To-Do tabs are there when you want them. Next: sign up with your college account." },
 ];
 
 export function start(o = {}) {
@@ -164,11 +137,6 @@ export function start(o = {}) {
     const b = document.createElement("b"); b.textContent = s.t;
     const p = document.createElement("p"); p.textContent = s.x;
     card.append(b, p);
-    if (s.pc) {
-      const pc = document.createElement("div"); pc.className = "pc";
-      pc.innerHTML = "<div><b>Shop PC</b>shows the QR<i>• • • • • •</i></div><div><b>Your phone</b>Scan or type<i>Send to PC</i></div>";
-      card.append(pc);
-    }
     const row = document.createElement("div"); row.className = "row";
     const st = document.createElement("span"); st.className = "st"; st.textContent = `${i + 1} of ${STEPS.length}`;
     const sk = document.createElement("button"); sk.className = "sk"; sk.type = "button"; sk.textContent = s.end ? "" : "Skip";
