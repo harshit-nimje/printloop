@@ -182,3 +182,23 @@ test("the OAuth forwarder can find the worker", { skip }, () => {
   assert.ok(js < fwd, "config.js has to load before the forwarder reads window.PL.API");
   assert.match(read("pages/config.js"), /window\.PL = \{ API: "https:\/\//, "config.js no longer defines the worker URL");
 });
+
+test("the push handler always shows the notification", { skip }, () => {
+  // A reminder that the server sent, the push service accepted and the phone received was thrown away: the worker
+  // posted a message to any window it thought was visible, and nothing in the app ever listened for one. So the
+  // notification is unconditional now.
+  const sw = read("pages/sw.js");
+  const handler = sw.slice(sw.indexOf('self.addEventListener("push"'), sw.indexOf('self.addEventListener("notificationclick"'));
+  assert.match(handler, /showNotification/, "the push handler does not show a notification");
+  assert.ok(!/visibilityState/.test(handler), "the handler still decides whether to show it based on a window it cannot see");
+  assert.ok(!/postMessage/.test(handler), "the handler still posts to a listener that does not exist");
+  // and nothing in the app handles a service-worker message, which is why posting one was always a no-op
+  assert.ok(!/serviceWorker\.addEventListener\("message"/.test(read("pages/app.js")), "the app grew a message listener: posting to it is viable again, but only with a fallback");
+});
+
+test("a delivered push says so in the log", { skip }, () => {
+  // `wrangler tail` could not tell "delivered" from "never ran": pushTo logged failures only.
+  const push = read("src/push.js");
+  assert.match(push, /console\.log\("push sent"/, "a successful send is still invisible in the tail");
+  assert.match(push, /console\.error\("push", r\.status/, "a failed send stopped logging");
+});

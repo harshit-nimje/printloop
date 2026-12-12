@@ -1,5 +1,5 @@
 // App shell cached, network preferred for pages. API calls (other origin) are never cached.
-const C = "pl-v157";
+const C = "pl-v158";
 const S = ["./", "index.html", "boot.js", "boot-tips.js", "app.css", "fonts/instrument-sans-latin.woff2", "app.js", "opt.js", "ui.js", "core.js", "tools.js", "shop.js", "scan.js", "qr.js", "store.js", "preview.js", "demo.js", "config.js", "share.js", "jsqr.js", "todo.js", "todo.css", "glass.css", "glass.js", "onboarding.js", "coach.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 // What the first paint needs. The rest of S is opened on demand (Share, To-Do, Tools, the QR scanner) and is
 // warmed right after install: pulling 600 kB of it during install put it on the same 50 kB/s link as the shell,
@@ -76,22 +76,28 @@ self.addEventListener("fetch", e => {
   }));
 });
 
-/* ---- Web Push: the OS wakes this worker with no tab open. If a window is already in front of the user the
-   in-app toast has said it, so stay quiet instead of ringing twice. ---- */
+/* ---- Web Push: the OS wakes this worker with no tab open.
+   6.11.1 — this used to check whether a window was "visible" and, if one was, post it a message instead of showing
+   a notification. Both halves of that were wrong:
+     · `visibilityState` is "visible" for an installed app sitting in the recents stack on Android, so a phone with
+       PrintLoop closed still looked like a phone looking at PrintLoop;
+     · nothing in the app ever listened for that message — there is no `serviceWorker.addEventListener("message")`
+       anywhere — so it was dropped on the floor.
+   Between them, a reminder that the server sent, the push service accepted and the phone received was thrown away
+   without a trace, and the row still said `fired: 0` in the page's cached copy, which is why it rang later when the
+   app was opened.
+   So: always show the notification. Ringing twice while the app is in front is a small annoyance; losing the one
+   notification the feature exists for is not. ---- */
 self.addEventListener("push", e => {
   let m = {};
   try { m = e.data ? e.data.json() : {} } catch (_) { }
-  e.waitUntil((async () => {
-    const cs = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    if (cs.some(c => c.visibilityState === "visible")) { cs.forEach(c => { try { c.postMessage({ t: "push", m }) } catch (_) { } }); return }
-    await self.registration.showNotification(m.title || "PrintLoop", {
-      body: m.body || "",
-      tag: m.tag || m.id || "pl",          // one line per print: a second event replaces the first, never stacks
-      icon: "icon-192.png",
-      badge: "icon-192.png",
-      data: { url: m.url || "./", id: m.id || "" },
-    });
-  })());
+  e.waitUntil(self.registration.showNotification(m.title || "PrintLoop", {
+    body: m.body || "",
+    tag: m.tag || m.id || "pl",            // one line per print: a second event replaces the first, never stacks
+    icon: "icon-192.png",
+    badge: "icon-192.png",
+    data: { url: m.url || "./", id: m.id || "" },
+  }));
 });
 
 self.addEventListener("notificationclick", e => {
