@@ -27,6 +27,17 @@ OAUTH_REDIRECT = "https://printloop.pages.dev/auth/callback"
 # 6.3.3). A class or batch is now the roster's to grant, and the one change a student can make themselves is
 # capped at one a month. Setting ADMINS here would do nothing.
 
+# 6.15.0 — TURN. The worker already mints Cloudflare Calls TURN credentials when these two are set, and returns
+# STUN-only when they are not. Without them a transfer between two networks — a phone on campus wifi and a shop PC on
+# another — fails, and it fails silently: the app looks fine and the file never arrives. Set them:
+#   wrangler secret put TURN_KEY_ID
+#   wrangler secret put TURN_KEY_TOKEN
+# /api/health reports "turn": false until you do, and the hourly watchdog emails about it.
+
+# 6.15.0 — where the hourly watchdog sends its one email when something is down (D1, KV, R2, or that missing TURN
+# key). Unset, it only logs — which is what nobody reads at 3 a.m.
+# WORKER_ALERT_TO = "you@example.com"
+
 # Email codes try each sender in turn (src/worker.js SENDERS); one without its secrets is skipped.
 #   Brevo (~300/day):  wrangler secret put BREVO_API_KEY, plus MAIL_FROM (a Brevo-verified sender)
 #   Gmail (~500/day):  wrangler secret put GMAIL_REFRESH_TOKEN, a refresh token with the gmail.send scope.
@@ -44,6 +55,17 @@ database_id = "66d81aad-d113-42cb-badf-4a3289bebbfa"
 [[kv_namespaces]]
 binding = "FILES"
 id = "1e9c353a4a86423da73e7738ddada969"
+
+# 6.15.0 — FILES above holds the small stuff: an OAuth state, a login handoff, a Drive token, the alert cooldown.
+# It also holds print bytes today, and that is the weak part: a KV value is capped at 25 MB (a print is capped at 20)
+# and every write spends a daily quota, while a print is written twice — post and renew — and read by every classmate
+# who previews it. R2 is the right home for bytes. Bind it and src/files.js moves them, with nothing else changed:
+#   npx wrangler r2 bucket create printloop-files
+# then uncomment these three lines and deploy. R2 needs a payment method on the account, even on the free tier;
+# until it is bound the KV path keeps working exactly as before.
+# [[r2_buckets]]
+# binding = "R2"
+# bucket_name = "printloop-files"
 
 [durable_objects]
 bindings = [{ name = "HUB", class_name = "Hub" }]

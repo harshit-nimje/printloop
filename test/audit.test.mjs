@@ -1141,3 +1141,47 @@ test("the shelf is one colour: ink prices, one accent, a sliding variant", () =>
   assert.match(css, /\.sgrid\{[^}]*align-items:start\}/, "cards stretch to the tallest in the row again");
   assert.match(css, /\.simg\{aspect-ratio:16\/10/, "the art grew back");
 });
+
+test("print bytes go through one seam, and the watchdog is wired to the cron", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const worker = read("src/worker.js"), jobs = read("src/jobs.js"), files = read("src/files.js"), wr = read("wrangler.toml");
+  // no file byte may touch KV directly any more: one seam, so R2 is a binding and not a rewrite
+  for (const [name, src] of [["src/worker.js", worker], ["src/jobs.js", jobs]]) {
+    assert.ok(!/env\.FILES\.(put|getWithMetadata|delete)\(\s*"f:/.test(src), `${name} still touches the file store directly`);
+  }
+  assert.match(files, /export const fileStore = env => \(env\.R2 \? "r2" : "kv"\)/, "the store is not chosen by binding");
+  assert.match(files, /customMetadata: \{ type: t, until: String\(until\) \}/, "an R2 object carries no expiry");
+  assert.match(files, /export async function sweepFiles/, "nothing sweeps the R2 objects KV used to expire");
+  // the hourly cron runs the sweep and the watchdog
+  assert.match(worker, /ctx\.waitUntil\(sweepFiles\(env\)/, "the file sweep is not in the cron");
+  assert.match(worker, /ctx\.waitUntil\(watchdog\(env, now\)/, "the watchdog is not in the cron");
+  // the watchdog alerts once an hour, and re-arms
+  assert.match(worker, /await env\.FILES\.put\("al:last", String\(now\), \{ expirationTtl: 3600 \}\)/, "the alert has no cooldown");
+  assert.match(worker, /env\.FILES\.delete\("al:last"\)/, "the cooldown never re-arms after a recovery");
+  // TURN is reported, not assumed
+  assert.match(worker, /out\.turn = !!\(env\.TURN_KEY_ID && env\.TURN_KEY_TOKEN\)/, "health does not report TURN");
+  assert.match(worker, /turn: !!\(env\.TURN_KEY_ID && env\.TURN_KEY_TOKEN\)/, "config does not tell the page about TURN");
+  // and the two seams are documented where they are switched on
+  assert.match(wr, /\[\[r2_buckets\]\]/, "wrangler.toml does not show how to bind R2");
+  assert.match(wr, /WORKER_ALERT_TO/, "wrangler.toml does not name the alert address");
+});
+
+test("the privacy note names the retention, the audience and the law", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const p = read("pages/privacy.html");
+  assert.match(p, /48 hours/, "the 48-hour file retention is not stated");
+  assert.match(p, /35 days/, "the job retention is not stated");
+  assert.match(p, /AES-GCM/, "the end-to-end encryption of a share is not stated");
+  assert.match(p, /Digital Personal Data Protection Act, 2023/, "the law is not named");
+  assert.match(p, /Erase your account/, "there is no deletion route");
+  assert.match(p, /private print/, "the private-print audience is not explained");
+});
+
+test("migrations can be applied without a human reading the folder", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const s = read("scripts/migrate.mjs"), pkg = JSON.parse(read("package.json"));
+  assert.match(s, /pl_migrations/, "the runner keeps no ledger");
+  assert.match(s, /--dry/, "there is no dry run");
+  assert.match(s, /process\.exit\(1\)/, "a failed migration does not stop the run");
+  assert.equal(pkg.scripts["db:migrate"], "node scripts/migrate.mjs", "npm run db:migrate is not wired");
+});
