@@ -1090,7 +1090,7 @@ test("a pen is two things, and the shop knows which one you asked for", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const core = read("pages/core.js"), store = read("pages/store.js");
   // one row per variant, because this list is what the worker prices an order from
-  for (const [id, price] of [["pen-blue", 10], ["pen-black", 10], ["file-plastic", 20], ["file-paper", 25]]) {
+  for (const [id, price] of [["pen-blue", 10], ["pen-black", 10], ["file-plastic", 25], ["file-paper", 25]]) {
     assert.match(core, new RegExp(`id: "${id}", name: "[^"]+", price: ${price},`), `${id} is not a Rs ${price} row`);
   }
   assert.match(core, /id: "pen-blue"[^}]*group: "pen", variant: "Blue"/, "the blue pen has no group or variant");
@@ -1137,8 +1137,11 @@ test("the shelf is one colour: ink prices, one accent, a sliding variant", () =>
   // and it adapts to glass instead of being left as the light-theme chip
   assert.match(glass, /html\.lg \.svthumb\{background:var\(--g-shine\),var\(--g-tint-strong\)/, "the glass thumb was not restyled");
   assert.match(glass, /html\.lg \.sprice,html\.lg \.ctot\{color:var\(--ink\)\}/, "glass lost the ink price");
-  // compact: cards size to their own content, and the art is not a 4:3 poster
-  assert.match(css, /\.sgrid\{[^}]*align-items:start\}/, "cards stretch to the tallest in the row again");
+  // compact, and equal: the grid stretches, the name block is always two lines, and the variant control is an
+  // overlay — a row that only some cards carry is what made two neighbours 34px apart
+  assert.match(css, /\.sgrid\{[^}]*align-items:stretch\}/, "the grid went ragged again");
+  assert.match(css, /\.sname\{[^}]*min-height:2\.56em/, "a one-line name makes its card shorter than its neighbour");
+  assert.match(css, /\.svar\{position:absolute;left:5px;right:5px;bottom:5px/, "the variant row is back in flow: it will resize the card");
   assert.match(css, /\.simg\{aspect-ratio:16\/10/, "the art grew back");
 });
 
