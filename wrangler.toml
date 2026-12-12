@@ -8,6 +8,8 @@ ALLOW_ORIGIN = "https://printloop.pages.dev"   # your Pages URL(s), comma separa
 # committed file would let anyone sign in as any known student. Put it in .dev.vars (gitignored) for local work:
 #   DEV_OTP=1
 
+OAUTH_REDIRECT = "https://printloop.pages.dev/auth/callback"
+
 # Sign in with Google. Leave GOOGLE_CLIENT_ID empty and the app falls back to emailed codes.
 # The secret goes in with: npx wrangler secret put GOOGLE_CLIENT_SECRET
 GOOGLE_CLIENT_ID = "1095108634062-q8m0884d3kjuedu3l441m5o5a00neu0c.apps.googleusercontent.com"
