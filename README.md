@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.11.2-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-232%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.11.3-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-234%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -53,6 +53,22 @@ looked like a failed deploy. `pl-v157` drops it on next activation.
 
 **Version.** 6.11.0; asset queries and the cache key move to `pl-v157`.
 
+## What's new in 6.11.3
+
+**Two fixes that missed the deploy.** Both were committed to the 6.11.2 branch *after* that PR had already merged, so
+neither ever reached `main` — the deployed app still had the broken versions. Same mistake twice; this branch is off
+current `main` and nothing is pushed to a merged branch.
+
+- **The two diagnostic buttons fire.** They had been inserted inside `if (a === "pushon") {`, so `a` could never be
+  `"pushtest"` there and the click fell through. They are branches of the click chain now, and a new test parses that
+  chain and fails if any `if (a === "…")` sits deeper than the rest — a string search passed on the broken code.
+- **The To-Do page no longer flashes unstyled.** `todo.css` is fetched on the first tap of that tab, so the rows
+  painted before the sheet applied. Worse, `import.meta.url` carries the `?v=` the module was imported with, so the
+  request never matched the worker's precached `todo.css`. The sheet ships with the shell now, `todo.js` reuses that
+  link, and the page is built behind a hidden host revealed when the sheet is in (1.5 s timeout).
+
+**Version.** 6.11.3; asset queries and the cache key move to `pl-v160`.
+
 ## What's new in 6.11.2
 
 **Notifications are now a three-hop instrument instead of a guess.**
@@ -76,6 +92,15 @@ Profile → Notifications now answers each hop separately:
 Also in this release: `showNotification` is retried without the icon if it rejects (a rejected promise inside
 `waitUntil` loses the notification just as completely as the old `visibilityState` bug), and `pushTo` logs a
 successful send, which it never did.
+
+**And the To-Do page stops flashing unstyled.** `todo.css` was fetched on the first tap of that tab, so the rows
+painted before the sheet applied and then snapped. Two things made it worse: `import.meta.url` carries the `?v=`
+the module was imported with, so the request never matched the worker's precached `todo.css` — two cache keys, and
+the precached copy was never used — and `build()` ran in the same tick as the link. The sheet ships with the shell
+now (`media="print"`, flipped by `boot.js` like `app.css`), `todo.js` reuses that link instead of adding a second,
+and the page is built behind a hidden host that is revealed when the sheet is in, with a 1.5 s timeout so a slow
+stylesheet can never hold the page hostage. Verified in a browser: the sheet is `applied=true` before the tab can be
+tapped.
 
 **Version.** 6.11.2; asset queries and the cache key move to `pl-v159`.
 

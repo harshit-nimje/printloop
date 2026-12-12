@@ -234,3 +234,36 @@ test("a delivered push says so in the log", { skip }, () => {
   assert.match(push, /console\.log\("push sent"/, "a successful send is still invisible in the tail");
   assert.match(push, /console\.error\("push", r\.status/, "a failed send stopped logging");
 });
+
+test("every act in the click chain is reachable", { skip }, () => {
+  // 6.11.2 shipped two buttons that did nothing: the handlers were inserted inside `if (a === "pushon") {`, so
+  // `a` could never be "pushtest" there. A string search found them and passed. Indentation is the cheap proof
+  // that an `if (a === …)` is a branch of the chain and not a branch of a branch.
+  const app = read("pages/app.js");
+  // the first click listener is the tiny sign-in one; the act chain is the last
+  const start = app.lastIndexOf('document.addEventListener("click"');
+  assert.ok(start > 0, "the click handler moved");
+  const body = app.slice(start, app.indexOf("\n});", start));
+  const branches = [...body.matchAll(/^(\s*)if \(a === "([\w]+)"\)/gm)].map((m) => ({ indent: m[1].length, act: m[2] }));
+  assert.ok(branches.length > 20, `only ${branches.length} branches found, so this proves nothing`);
+  const base = Math.min(...branches.map((b) => b.indent));
+  const nested = branches.filter((b) => b.indent !== base);
+  assert.deepEqual(nested, [], `these acts are nested and can never fire: ${nested.map((b) => b.act).join(", ")}`);
+  const acts = new Set(branches.map((b) => b.act));
+  for (const a of ["pushon", "pushtest", "pushsend"]) assert.ok(acts.has(a), `${a} has no branch at all`);
+});
+
+test("the To-Do sheet arrives with the shell, not with the first tap", { skip }, () => {
+  // It used to be fetched the first time that tab was opened, so the rows painted before the sheet applied — a
+  // flash of unstyled HTML that snapped. Two things made it worse: `import.meta.url` carried the ?v= so the request
+  // never matched the worker's precached `todo.css`, and `build()` ran in the same tick as the link.
+  const html = read("pages/index.html"), boot = read("pages/boot.js"), todo = read("pages/todo.js");
+  assert.match(html, /<link rel="stylesheet" href="todo\.css\?v=pl-v\d+" media="print" id="todocss">/, "the To-Do sheet is not in the shell");
+  assert.ok(html.indexOf('id="todocss"') < html.indexOf('<div id="app"'), "the sheet is loaded after the app markup");
+  assert.match(boot, /getElementById\("todocss"\)/, "nothing flips the To-Do sheet to media=all");
+  assert.match(boot, /tcss\.media = "all"/, "the To-Do sheet stays media=print");
+  // the module must reuse that link rather than adding a second, and must not wait on a stylesheet forever
+  assert.match(todo, /querySelector\('link\[href\*="todo\.css"\]'\)/, "todo.js does not reuse the shell's link");
+  assert.match(todo, /setTimeout\(done, 1500\)/, "a slow stylesheet can hold the page hostage");
+  assert.match(todo, /host\.style\.visibility = 'hidden'/, "the page can still paint before its sheet applies");
+});
