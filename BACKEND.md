@@ -1,5 +1,8 @@
 # PrintLoop API — endpoints and hosting checklist
 
+> Rebuilt from the routes `src/worker.js` actually serves (6.9.0). It had drifted: three admin routes that return
+> 404, a session lifetime the table got wrong, and about fifteen routes that were never written down.
+
 Everything below is served by the single Worker in `src/worker.js`. Bindings: `DB` (D1), `FILES` (KV),
 `HUB` (Durable Object). CORS is locked to `ALLOW_ORIGIN` (comma-separated list allowed).
 
@@ -10,9 +13,9 @@ Everything below is served by the single Worker in `src/worker.js`. Bindings: `D
 | GET | `/api/ice` | – | STUN + TURN credentials for WebRTC |
 | GET | `/api/auth/google/start` | – | 302 to Google with PKCE + single-use state |
 | GET | `/api/auth/google/callback` | – | verifies the ID token, 302 back with a one-time `#login=` code |
-| POST | `/api/auth/exchange` | – | handoff code → 1-year session token (code burned on use) |
-| POST | `/api/otp` | – | fallback: email a 6-digit code, only to an address already in `users` or `roster` (IP + email rate limited) |
-| POST | `/api/verify` | – | fallback: code → 90-day session token |
+| POST | `/api/auth/exchange` | – | handoff code → 90-day session token (code burned on use) |
+| POST | `/api/otp` | – | fallback: email a 6-digit code, only to an address already in `users` or `roster`. Answers `{ok:true}` either way, so it never says which addresses are registered |
+| POST | `/api/verify` | – | fallback: code → 90-day session token. 5 tries a code, 3 codes per 10 minutes, 10 wrong codes on one address locks it for an hour |
 | POST | `/api/ws-ticket` | session | 2-minute WebSocket ticket |
 | WS | `/ws/g?t=<ticket>` | ticket | group socket, server push only |
 | WS | `/ws/d?code=<6 digits>&role=phone\|pc` | phone: session | transfer signalling, max 2 peers |
@@ -21,9 +24,6 @@ Everything below is served by the single Worker in `src/worker.js`. Bindings: `D
 | WS | `/ws/s?code=<6 digits>&role=s\|r` | sender: session | device-to-device transfer signalling, max 2 peers, one receiver |
 | PUT | `/api/profile` | session | name, UPI, branch, year, div → group; `batch` (1–3), a move you make yourself once a month. Replies `{me, needsBatch, nameAt, batchAt}` — the two clocks ride along, so the app knows the month is spent without a second GET |
 | GET | `/api/profile` | session | `{me, since, stats: {posted, carried, pagesCarried, spent, collected}, change, canRequestAt}` |
-| POST | `/api/profile/change` | session | `{branch, yr, sec, batch, note}`: ask an admin to move you. One request a month, one waiting at a time (409 / 429) |
-| GET | `/api/admin/changes` | admin | waiting change requests (admins = `ADMINS` emails in `wrangler.toml`) |
-| POST | `/api/admin/changes/:id` | admin | `{approve: true\|false}`; approval moves class + batch and writes it to `roster` |
 | GET | `/api/state` | session | me, `needsBatch`, group, members, jobs (7 days, max 300, batch-filtered) |
 | POST | `/api/jobs` | session | multipart: `meta` JSON + `file`; `meta.batch` = your batch for a batch-only print, empty for the whole class |
 | GET | `/api/jobs/:id/file` | session | file bytes, any member of the group who can see the job |
@@ -31,6 +31,17 @@ Everything below is served by the single Worker in `src/worker.js`. Bindings: `D
 | POST | `/api/jobs/:id/renew` | session | owner, open job: due again in 24 h, file kept until 3 days past the new due |
 | POST | `/api/jobs/:id/:act` | session | `take`, `release`, `printed`, `paid`, `copies`, `wants` |
 | POST | `/api/jobs/batch` | session | `{act, ids}` for a whole run in one call |
+| GET | `/api/jobs/:id/paylog` | owner or runner | the payment trail: who said they paid, how much, in what mode, and when |
+| GET | `/api/state` | session | also carries `truncated` when the 300-row cap cut the feed |
+| POST | `/api/seen` · `GET /api/jobs/:id/seen` | session | who has looked at a print |
+| POST | `/api/runs` · `/api/runs/:id/(start\|cancel)` | session | announce a xerox run, start it, cancel it |
+| GET | `/api/leaderboard` | session | 30-day totals per classmate |
+| POST | `/api/hide` | session | "delete for me" — a filter on your own window, never a delete |
+| GET/POST | `/api/push/sub` | session | one row per device; 503 when the VAPID secrets are unset |
+| GET | `/api/pfp/:id` | – | a classmate's picture |
+| POST | `/api/drive/connect` · `GET /api/drive/token` | session | link the student's own Drive, then mint an hour's token |
+| POST | `/api/pair` | session | pair a shop PC with a 6-digit code |
+| GET/POST | `/api/todo`, `/api/todo/items`, `/api/todo/rules/:id/(toggle\|fire)`, `/api/todo/files/...` | session | the To-Do room, in `src/todo.js` |
 | POST | `/api/drops` | session | 6-digit transfer code, 5 minutes |
 
 ## How sign-in works
@@ -46,7 +57,7 @@ Google ──302 /api/auth/google/callback?code&state──▶ worker
                                                        email_verified/domain
                                                        upserts users row keyed on `sub`
      ◀──302 <pages url>#login=lc_…──                    one-time code in KV, 120 s
-app  ──POST /api/auth/exchange {code}──▶ worker ──▶ 1-year session token
+app  ──POST /api/auth/exchange {code}──▶ worker ──▶ 90-day session token
 ```
 
 The ID token is read straight from Google's token endpoint over TLS, so per OIDC Core 3.1.3.7 its
@@ -67,7 +78,8 @@ updates go only to sockets tagged with that batch.
   already had burns the month, and the lock comes back as `batchAt` on both the GET and the PUT. The app hides
   the Save button while that lock is live, and while the chip on screen is the batch already saved.
 - Promotion: when the roster moves a student to a new class, their batch clears and they pick again.
-- Any other change is a request (`POST /api/profile/change`), at most one a month, approved by an admin.
+- Any other change is a request you make yourself, at most once a month — there is no admin to approve it. The
+  `changes` table is kept only for the history it already holds; nothing writes to it.
 
 ## Correctness that lives in the SQL
 
