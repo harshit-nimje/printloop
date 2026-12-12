@@ -1,11 +1,11 @@
-// PrintLoop API v5.0: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
+// PrintLoop API: see BACKEND.md for the route table, which is now generated from this file. auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
 import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP, STUN } from "../pages/core.js";
 import { handleTodo, runDueRules, runDueReminders } from "./todo.js";
 import { createJob, editJob, postingBlock, EDIT_WINDOW } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "6.8.0";
+const VER = "6.9.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -157,8 +157,6 @@ const hubPing = (env, gid, ev) => env.HUB.get(env.HUB.idFromName("g:" + gid)).fe
 // it lands. A write to a column that is not there yet must not 500 the profile page: it falls back to the columns
 // that have always existed, and the two new features say so instead of throwing.
 const colMiss = e => /no such column/i.test(String((e && e.message) || e));
-const admins = env => String(env.ADMINS || "").toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
-
 
 // where to send the browser back to: only an origin we actually serve
 // 6.8.0 — this used to fall back to "*", so an unset ALLOW_ORIGIN accepted any return= URL and the login code
@@ -247,13 +245,17 @@ export default {
         // made every cross-network transfer fail with "add a TURN key".)
         const stun = STUN; // one list, in pages/core.js, so the page and the worker cannot disagree
         if (!(env.TURN_KEY_ID && env.TURN_KEY_TOKEN)) return J({ iceServers: stun, turn: false });
-        if (await limit("ice:" + ip, 300, 3600000)) return J({ iceServers: stun, turn: false, limited: true });
+        // 6.9.0 — 300 an hour from one address is a bandwidth bill waiting to happen, and each credential lived
+        // an hour. A transfer needs one or two; ten an hour is generous, and the credential now dies in ten
+        // minutes. The shop PC has no account and cannot be asked to sign in, so this stays open — it is the
+        // limit and the lifetime that bound the exposure.
+        if (await limit("ice:" + ip, 10, 3600000)) return J({ iceServers: stun, turn: false, limited: true });
         let iceServers = stun;
         const cached = iceCache.get(env);
         if (cached && cached.until > now) iceServers = cached.iceServers;
         else try {
-          const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`, { method: "POST", headers: { authorization: "Bearer " + env.TURN_KEY_TOKEN, "content-type": "application/json" }, body: JSON.stringify({ ttl: 3600 }) });
-          if (r.ok) { iceServers = (await r.json()).iceServers || stun; iceCache.set(env, { iceServers, until: now + 600000 }) }
+          const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`, { method: "POST", headers: { authorization: "Bearer " + env.TURN_KEY_TOKEN, "content-type": "application/json" }, body: JSON.stringify({ ttl: 600 }) });
+          if (r.ok) { iceServers = (await r.json()).iceServers || stun; iceCache.set(env, { iceServers, until: now + 240000 }) } // the cache must outlive nothing: 4 min against a 10 min credential
         } catch { }
         // a TURN answer that came back without its stun entries still gets them: the relay is the bonus, not the base
         const has = Array.isArray(iceServers) && iceServers.some(s => String(s.urls).includes("stun:"));
