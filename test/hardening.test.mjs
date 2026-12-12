@@ -197,37 +197,6 @@ test("the push handler always shows the notification", { skip }, () => {
   assert.match(push, /e\.waitUntil\(show\(m\)\)/, "the push handler does not go through show()");
 });
 
-test("the app can ask which service worker is running", { skip }, () => {
-  // A fix that is deployed is not a fix that is running: an installed app can sit on an old worker for days. The
-  // worker answers with its cache version and the profile card prints it.
-  const sw = read("pages/sw.js"), app = read("pages/app.js");
-  assert.match(sw, /self\.addEventListener\("message"/, "the worker cannot be asked its version");
-  assert.match(sw, /e\.source\.postMessage\(\{ t: "version", v: C/, "the worker does not answer with its cache version");
-  assert.match(app, /navigator\.serviceWorker\.controller/, "the app never asks the controlling worker anything");
-  assert.match(app, /c\.postMessage\(\{ t: "version" \}\)/, "the app does not send the version ping");
-  assert.match(app, /id: "swver"/, "the version is not printed anywhere");
-});
-
-test("there is a way to send one push without waiting for a cron", { skip }, async () => {
-  // Three rounds of "it doesn't work" had to guess between no subscription, a refusal, and the phone swallowing it.
-  const api = await load({ google: true });
-  api.env.VAPID_PUBLIC = "BOiu-8pNVsoj1mxskWjKjnELBEutXuLHcGHIrKBt-pBZdgI6C6NQlqSd2BH6kxuZDhnDySHKZt9bXMUCvj_or28";
-  api.env.VAPID_PRIVATE = "3yTgrkCdw669hVv2W0Pc5AvJffeihflqfY27YGp5SO8";
-  const t = await signup(api, "a@student.sfit.ac.in");
-  const anon = await json(await req(api, api.ctx, "/api/push/test", { method: "POST" }));
-  assert.equal(anon.status, 401, "the test endpoint is open to anyone");
-  const none = await json(await req(api, api.ctx, "/api/push/test", { method: "POST", token: t }));
-  assert.equal(none.status, 200, JSON.stringify(none));
-  assert.equal(none.ready, true, "the keys are set and it still says not ready");
-  assert.equal(none.subs, 0, "it invented a device");
-  assert.equal(none.sent, 0, "it claims to have sent to a device that does not exist");
-  // with a subscription row it must actually try, and say how many the push service accepted
-  api.db.prepare("INSERT INTO push_sub(uid,endpoint,p256dh,auth,created,fails) VALUES('a-id','https://fcm.googleapis.com/fcm/send/x','bad','bad',?,0)").run(Date.now());
-  const one = await json(await req(api, api.ctx, "/api/push/test", { method: "POST", token: t }));
-  assert.equal(one.subs, 1, "it cannot count the device it has");
-  assert.equal(one.sent, 0, "a device with unusable keys was counted as delivered");
-});
-
 test("a delivered push says so in the log", { skip }, () => {
   // `wrangler tail` could not tell "delivered" from "never ran": pushTo logged failures only.
   const push = read("src/push.js");
@@ -235,38 +204,6 @@ test("a delivered push says so in the log", { skip }, () => {
   assert.match(push, /console\.error\("push", r\.status/, "a failed send stopped logging");
 });
 
-test("every act in the click chain is reachable", { skip }, () => {
-  // 6.11.2 shipped two buttons that did nothing: the handlers were inserted inside `if (a === "pushon") {`, so
-  // `a` could never be "pushtest" there. A string search found them and passed. Indentation is the cheap proof
-  // that an `if (a === …)` is a branch of the chain and not a branch of a branch.
-  const app = read("pages/app.js");
-  // the first click listener is the tiny sign-in one; the act chain is the last
-  const start = app.lastIndexOf('document.addEventListener("click"');
-  assert.ok(start > 0, "the click handler moved");
-  const body = app.slice(start, app.indexOf("\n});", start));
-  const branches = [...body.matchAll(/^(\s*)if \(a === "([\w]+)"\)/gm)].map((m) => ({ indent: m[1].length, act: m[2] }));
-  assert.ok(branches.length > 20, `only ${branches.length} branches found, so this proves nothing`);
-  const base = Math.min(...branches.map((b) => b.indent));
-  const nested = branches.filter((b) => b.indent !== base);
-  assert.deepEqual(nested, [], `these acts are nested and can never fire: ${nested.map((b) => b.act).join(", ")}`);
-  const acts = new Set(branches.map((b) => b.act));
-  for (const a of ["pushon", "pushtest", "pushsend"]) assert.ok(acts.has(a), `${a} has no branch at all`);
-});
-
-test("the To-Do sheet arrives with the shell, not with the first tap", { skip }, () => {
-  // It used to be fetched the first time that tab was opened, so the rows painted before the sheet applied — a
-  // flash of unstyled HTML that snapped. Two things made it worse: `import.meta.url` carried the ?v= so the request
-  // never matched the worker's precached `todo.css`, and `build()` ran in the same tick as the link.
-  const html = read("pages/index.html"), boot = read("pages/boot.js"), todo = read("pages/todo.js");
-  assert.match(html, /<link rel="stylesheet" href="todo\.css\?v=pl-v\d+" media="print" id="todocss">/, "the To-Do sheet is not in the shell");
-  assert.ok(html.indexOf('id="todocss"') < html.indexOf('<div id="app"'), "the sheet is loaded after the app markup");
-  assert.match(boot, /getElementById\("todocss"\)/, "nothing flips the To-Do sheet to media=all");
-  assert.match(boot, /tcss\.media = "all"/, "the To-Do sheet stays media=print");
-  // the module must reuse that link rather than adding a second, and must not wait on a stylesheet forever
-  assert.match(todo, /querySelector\('link\[href\*="todo\.css"\]'\)/, "todo.js does not reuse the shell's link");
-  assert.match(todo, /setTimeout\(done, 1500\)/, "a slow stylesheet can hold the page hostage");
-  assert.match(todo, /host\.style\.visibility = 'hidden'/, "the page can still paint before its sheet applies");
-});
 
 test("deleting a task asks first, and both delete paths go through the same question", { skip }, () => {
   // A task was deleted by a tap on a 30px × in the corner of a row, with no way back — the only trace was a toast.
@@ -299,19 +236,11 @@ test("the task row's two small controls have a thumb-sized target", { skip }, ()
   }
 });
 
-test("a delivered push says so in the log", { skip }, () => {
-  // `wrangler tail` could not tell "delivered" from "never ran": pushTo logged failures only.
-  const push = read("src/push.js");
-  assert.match(push, /console\.log\("push sent"/, "a successful send is still invisible in the tail");
-  assert.match(push, /console\.error\("push", r\.status/, "a failed send stopped logging");
-});
-
 test("every act in the click chain is reachable", { skip }, () => {
   // 6.11.2 shipped two buttons that did nothing: the handlers were inserted inside `if (a === "pushon") {`, so
   // `a` could never be "pushtest" there. A string search found them and passed. Indentation is the cheap proof
   // that an `if (a === …)` is a branch of the chain and not a branch of a branch.
   const app = read("pages/app.js");
-  // the first click listener is the tiny sign-in one; the act chain is the last
   const start = app.lastIndexOf('document.addEventListener("click"');
   assert.ok(start > 0, "the click handler moved");
   const body = app.slice(start, app.indexOf("\n});", start));
@@ -321,7 +250,9 @@ test("every act in the click chain is reachable", { skip }, () => {
   const nested = branches.filter((b) => b.indent !== base);
   assert.deepEqual(nested, [], `these acts are nested and can never fire: ${nested.map((b) => b.act).join(", ")}`);
   const acts = new Set(branches.map((b) => b.act));
-  for (const a of ["pushon", "pushtest", "pushsend"]) assert.ok(acts.has(a), `${a} has no branch at all`);
+  assert.ok(acts.has("pushon"), "pushon has no branch at all");
+  // the diagnostic pair is gone on purpose: they were for a one-off investigation, not for a student's settings
+  for (const a of ["pushtest", "pushsend"]) assert.ok(!acts.has(a), `${a} is back in the click chain`);
 });
 
 test("the To-Do sheet arrives with the shell, not with the first tap", { skip }, () => {
@@ -333,21 +264,47 @@ test("the To-Do sheet arrives with the shell, not with the first tap", { skip },
   assert.ok(html.indexOf('id="todocss"') < html.indexOf('<div id="app"'), "the sheet is loaded after the app markup");
   assert.match(boot, /getElementById\("todocss"\)/, "nothing flips the To-Do sheet to media=all");
   assert.match(boot, /tcss\.media = "all"/, "the To-Do sheet stays media=print");
-  // the module must reuse that link rather than adding a second, and must not wait on a stylesheet forever
   assert.match(todo, /querySelector\('link\[href\*="todo\.css"\]'\)/, "todo.js does not reuse the shell's link");
   assert.match(todo, /setTimeout\(done, 1500\)/, "a slow stylesheet can hold the page hostage");
   assert.match(todo, /host\.style\.visibility = 'hidden'/, "the page can still paint before its sheet applies");
 });
 
 test("deleting a task asks first, and both delete paths go through the same question", { skip }, () => {
-  // A task was deleted by a tap on a 30px × in the corner of a row, with no way back — the only trace was a toast.
   const todo = read("pages/todo.js");
   assert.match(todo, /function confirmSheet\(title, text, okLabel, onOk\)/, "there is no confirmation sheet");
   assert.match(todo, /function askDeleteTask\(id, row\)/, "the delete is not behind a question");
-  // the row's × and the task sheet's Delete both route through it, or one of them is still a single tap
-  assert.match(todo, /row\.querySelector\('\.x'\)\.onclick = \(\) => askDeleteTask\(row\._id, row\)/, "the row × deletes without asking");
+  assert.match(todo, /row\.querySelector\('\.x'\)\.onclick = \(\) => askDeleteTask\(row\._id, row\)/, "the row x deletes without asking");
   assert.match(todo, /class: 'btn danger', onclick: \(\) => \{ sh\.close\(\); askDeleteTask\(it\.id, null\); \}/, "the task sheet's Delete deletes without asking");
   assert.ok(!/setTimeout\(\(\) => drop\(row\._id\), 220\)/.test(todo), "a bare delete survived somewhere");
   assert.match(todo, /Keep it/, "there is no way to back out of the question");
 });
 
+test("the task row's two small controls have a thumb-sized target", { skip }, () => {
+  const css = read("pages/todo.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  const body = (sel) => {
+    const i = css.indexOf(sel + "{");
+    return i < 0 ? "" : css.slice(i + sel.length + 1, css.indexOf("}", i));
+  };
+  const target = (sel) => {
+    const w = Number((body(sel).match(/width:(\d+)px/) || [0, 0])[1]);
+    const inset = Number((body(sel + "::after").match(/inset:(-?\d+)px/) || [0, 0])[1]);
+    return w + Math.abs(inset) * 2;
+  };
+  for (const [name, sel] of [["the tick ring", "#pgtodo .chk"], ["the delete x", "#pgtodo .row .x"]]) {
+    const px = target(sel);
+    assert.ok(px >= 44, `${name} is a ${px}px target, under the 44px a thumb needs`);
+  }
+});
+
+test("the notification diagnostics are out of a student's settings", { skip }, () => {
+  // The buttons existed to find one broken hop. They did that; they are not a setting, and the card a student opens
+  // should say what notifications do, not instrument them.
+  const app = read("pages/app.js"), sw = read("pages/sw.js"), worker = read("src/worker.js");
+  for (const gone of ['data-act": "pushtest"', 'data-act": "pushsend"', 'id: "pushdiag"', 'id: "swver"', "askSwVer", "pushDiagLine"]) {
+    assert.ok(!app.includes(gone), `${gone} is still in the profile card`);
+  }
+  assert.ok(!worker.includes("/api/push/test"), "the test endpoint is still served");
+  assert.ok(!/t: "version"/.test(sw), "the worker still answers a version ping nothing asks for");
+  assert.match(app, /"data-act": "pushon"/, "the way to turn notifications on is gone too");
+  assert.match(app, /PUSH_ROW\[st\]/, "the status row is gone too");
+});

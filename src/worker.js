@@ -454,22 +454,6 @@ export default {
         await env.DB.prepare("DELETE FROM push_sub WHERE uid=? AND endpoint NOT IN (SELECT endpoint FROM push_sub WHERE uid=? ORDER BY created DESC LIMIT 5)").bind(me.id, me.id).run();
         return J({ ok: true });
       }
-      /* 6.11.2 — send one push to me, right now, and say what happened at each hop.
-         Every round of "it doesn't work" so far has had to guess between three different failures: no subscription
-         stored, the push service refusing, or the phone swallowing it. This removes the guess. It does not touch a
-         reminder, the cron or `meta.fired`; it calls the same pushTo the cron calls and reports the count. */
-      if (p === "/api/push/test" && req.method === "POST") {
-        if (!me) return J({ error: "Sign in first" }, 401);
-        if (await limit("pt:" + me.id, 10, 3600000)) return J({ error: "Slow down a little." }, 429);
-        const ready = pushReady(env);
-        let subs = 0, note = null;
-        try { subs = (await env.DB.prepare("SELECT COUNT(*) n FROM push_sub WHERE uid=?").bind(me.id).first()).n || 0 }
-        catch (e) { note = "push_sub is missing from this database" }   // the 6.9.0 table that never got created
-        const sent = ready && subs
-          ? await pushTo(env, [me.id], { k: "test", id: "test", title: "PrintLoop", body: "If you can see this, notifications reach this phone.", tag: "pl-test", url: "./", ttl: 300 })
-          : 0;
-        return J({ ready, subs, sent, note });
-      }
       if (p === "/api/push/sub" && req.method === "DELETE") {
         if (!me) return J({ error: "Please sign in" }, 401);
         const b = await req.json().catch(() => ({}));

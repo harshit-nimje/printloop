@@ -1060,36 +1060,13 @@ const PUSH_ROW = {
 /* 6.11.2 — three hops, three answers. "It doesn't work" has meant "no subscription", "the push service refused"
    and "the phone swallowed it" in the same week, and the app could not tell them apart. These two buttons can, and
    they print what each hop said. Neither is on the path of a real reminder. */
-let pushDiag = "", swVer = "";
-const pushDiagLine = (t) => { pushDiag = t; const el = document.querySelector("#pushdiag"); if (el) el.textContent = t };
-/* A fix that is deployed is not a fix that is running: an installed app can sit on an old service worker for days,
-   and there was no way to see that from the phone. The worker answers with its cache version, so the app can print
-   which one is actually in charge. */
-function askSwVer() {
-  const c = navigator.serviceWorker && navigator.serviceWorker.controller;
-  if (!c) { swVer = "none registered"; return }
-  const on = (e) => {
-    const d = e.data || {};
-    if (d.t !== "version") return;
-    swVer = d.v; navigator.serviceWorker.removeEventListener("message", on);
-    const el = document.querySelector("#swver"); if (el) el.textContent = "Running worker " + swVer;
-  };
-  navigator.serviceWorker.addEventListener("message", on);
-  try { c.postMessage({ t: "version" }) } catch (_) { swVer = "unreachable" }
-}
 function pushCard() {
   const st = pushNow();
   const [label, text] = PUSH_ROW[st];
   return h("div", { class: "pcard" }, h("h3", null, "Notifications"),
     h("div", { class: "prow" }, h("span", null, "Status"), h("b", null, label)),
     h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" }, text),
-    st === "ask" ? h("button", { class: "big", style: "margin-top:12px", "data-act": "pushon" }, "Turn on notifications") : null,
-    // hop 1: the phone alone. No server, no push — proves the permission, the worker and the OS channel.
-    st === "on" ? h("button", { class: "big ghost", style: "margin-top:12px", "data-act": "pushtest" }, "Show one now (no server)") : null,
-    // hops 2 and 3: the worker sends a real push and reports what the push service said.
-    st === "on" ? h("button", { class: "big", style: "margin-top:8px", "data-act": "pushsend" }, "Send one from the server") : null,
-    h("div", { class: "sub", id: "pushdiag", style: "margin-top:10px;line-height:1.5;font-variant-numeric:tabular-nums" }, pushDiag),
-    h("div", { class: "sub", id: "swver", style: "margin-top:6px;line-height:1.5" }, swVer ? "Running worker " + swVer : ""));
+    st === "ask" ? h("button", { class: "big", style: "margin-top:12px", "data-act": "pushon" }, "Turn on notifications") : null);
 }
 let profD = null, cf = {};
 const chipCf = (k, arr, cur) => h("div", { class: "opts" }, ...arr.map(v =>
@@ -1693,7 +1670,6 @@ function confetti() {
 async function renderProfile() {
   const el = $("#pgprofile"); if (!el) return;
   mountAll(el, profileV(profD));
-  askSwVer();   // the card is on screen now, so the answer has somewhere to land
   if (profD === null) {
     try { profD = await api("/api/profile") } catch (e) { profD = { error: e.message } }
     mountAll(el, profileV(profD));
@@ -2515,26 +2491,6 @@ document.addEventListener("click", async e => {
     const ok = await askPush();
     profD = null; await renderProfile();          // re-read, so the row shows the new state
     return toast(ok ? "Notifications on" : "Notifications were not allowed");
-  }
-  // hop 1: the phone shows it. If this appears and the server one does not, the push path is the fault; if
-  // neither appears, it is permission or the app's notification channel in Android settings.
-  if (a === "pushtest") {
-    try {
-      const reg = await navigator.serviceWorker.ready;
-      await reg.showNotification("PrintLoop", { body: "This one never left the phone.", tag: "pl-test" });
-      pushDiagLine("The browser accepted it. If nothing appeared, the app's notification channel is off in Android settings.");
-    } catch (e) { pushDiagLine("The browser refused: " + ((e && e.message) || e)) }
-    return;
-  }
-  // hops 2 and 3: the worker pushes to every device on this account and reports what came back.
-  if (a === "pushsend") {
-    pushDiagLine("Sending\u2026");
-    const d = await run(() => api("/api/push/test", { method: "POST" }));
-    if (!d) return pushDiagLine("The server did not answer.");
-    const parts = ["keys " + (d.ready ? "set" : "MISSING"), "devices " + d.subs, "accepted by the push service " + d.sent];
-    if (d.note) parts.push(d.note);
-    pushDiagLine(parts.join(" \u00b7 ") + (d.sent ? " \u2014 if nothing appeared, the phone dropped it." : " \u2014 nothing was sent."));
-    return;
   }
   if (a === "board") return openBoard();
   if (a === "saveupi") {
