@@ -93,7 +93,13 @@ export async function pushTo(env, uids, msg) {
         headers: { authorization: auth, "content-encoding": "aes128gcm", "content-type": "application/octet-stream", ttl: String(Math.max(0, Math.min(TTL, msg.ttl == null ? TTL : msg.ttl | 0))), urgency: msg.urgent ? "high" : "normal" },
         body: payload,
       });
-      if (r.ok) { if (s.fails) await env.DB.prepare("UPDATE push_sub SET fails=0 WHERE endpoint=?").bind(s.endpoint).run(); return 1 }
+      if (r.ok) {
+        if (s.fails) await env.DB.prepare("UPDATE push_sub SET fails=0 WHERE endpoint=?").bind(s.endpoint).run();
+        // 6.11.1 — a send that worked used to log nothing at all, so `wrangler tail` could not tell "delivered" from
+        // "never ran". The device is named by the last six characters of its endpoint, never in full.
+        console.log("push sent", msg.k || "?", String(s.endpoint).slice(-6));
+        return 1;
+      }
       // 404/410 is the browser saying this device is gone (app uninstalled, site data cleared): forget it now
       if (r.status === 404 || r.status === 410) { await env.DB.prepare("DELETE FROM push_sub WHERE endpoint=?").bind(s.endpoint).run(); return 0 }
       console.error("push", r.status, s.endpoint.slice(0, 60), (await r.text().catch(() => "")).slice(0, 120));

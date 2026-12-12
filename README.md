@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.11.0-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-228%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.11.1-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-230%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -52,6 +52,32 @@ holding `pl-v156` would have gone on serving the old P for as long as that cache
 looked like a failed deploy. `pl-v157` drops it on next activation.
 
 **Version.** 6.11.0; asset queries and the cache key move to `pl-v157`.
+
+## What's new in 6.11.1
+
+**A notification the server sent, the push service accepted and the phone received was thrown away in the service
+worker.**
+
+`sw.js` asked whether any window was `visibilityState === "visible"` and, if one was, posted it a `{t:"push"}`
+message instead of showing a notification. Both halves were wrong:
+
+- On Android, an installed app sitting in the recents stack reports `"visible"`. So a phone with PrintLoop closed
+  looked like a phone looking at PrintLoop.
+- Nothing in the app ever listened for that message — there is no `serviceWorker.addEventListener("message")`
+  anywhere in `pages/`. It was dropped on the floor.
+
+That is why `meta.fired` came back `1` while nothing appeared: the server did its part. And it is why the reminder
+rang later, stale, when the app was opened — the page's cached copy still said `fired: 0`, so the To-Do tick rang it
+locally.
+
+The notification is unconditional now. Ringing twice while the app is in front is a small annoyance; losing the one
+notification the feature exists for is not.
+
+**A delivered push now says so.** `pushTo` logged failures only, so `wrangler tail` could not tell "delivered" from
+"never ran" — which is exactly the ambiguity that made this take three rounds. It logs `push sent <kind> <device>`,
+naming the device by the last six characters of its endpoint.
+
+**Version.** 6.11.1; asset queries and the cache key move to `pl-v158`.
 
 ## What's new in 6.10.1
 
