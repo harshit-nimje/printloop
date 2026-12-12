@@ -58,9 +58,13 @@ const ART = {
   index: `${PG}<rect x="56" y="20" width="30" height="7" rx="3.5" fill="currentColor"/><rect x="56" y="34" width="48" height="64" rx="3" fill="none" stroke="currentColor" stroke-opacity=".45" stroke-width="1.4"/><rect x="56" y="34" width="48" height="12" rx="3" fill="currentColor" fill-opacity=".18"/>${ln("M56 58h48M56 70h48M56 82h48", .3)}<path d="M66 34v64M92 34v64" stroke="currentColor" stroke-opacity=".3" stroke-width="1.4"/>`,
   // a pen, laid on a slant, in the ink you picked: the card's --t is the variant's colour, so the same drawing
   // reads blue or black without a second file
-  pen: `<g transform="rotate(-34 80 60)"><rect x="71" y="14" width="18" height="74" rx="9" fill="currentColor"/><rect x="71" y="14" width="18" height="24" rx="9" fill="currentColor" fill-opacity=".55"/><rect x="69" y="34" width="22" height="7" rx="3.5" fill="#fff" fill-opacity=".6"/><path d="M71 88h18l-9 16z" fill="#14171C" fill-opacity=".82"/><path d="M80 104l-2.6-6h5.2z" fill="currentColor"/><rect x="74" y="18" width="4" height="52" rx="2" fill="#fff" fill-opacity=".3"/></g>`,
+  // 6.14.1 — a white barrel with the ink as the cap and the nib. The old drawing was solid currentColor, so the
+  // black pen was a black shape on a dark card and simply disappeared.
+  pen: `<g transform="rotate(-34 80 60)"><rect x="71" y="14" width="18" height="74" rx="9" fill="#fff" stroke="currentColor" stroke-width="2"/><rect x="71" y="14" width="18" height="25" rx="9" fill="currentColor"/><rect x="69" y="33" width="22" height="7" rx="3.5" fill="currentColor" fill-opacity=".9"/><path d="M71 88h18l-9 15z" fill="#fff" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M80 105l-2.8-6h5.6z" fill="currentColor"/><rect x="75" y="20" width="3.6" height="46" rx="1.8" fill="#fff" fill-opacity=".5"/></g>`,
   // a document file: the folder behind, the sheet in front
-  file: `<path d="M38 24h32l9 11h43a5 5 0 0 1 5 5v58a5 5 0 0 1-5 5H38a5 5 0 0 1-5-5V29a5 5 0 0 1 5-5z" fill="currentColor" fill-opacity=".2"/><rect x="33" y="40" width="94" height="58" rx="5" fill="currentColor" fill-opacity=".34"/><rect x="58" y="26" width="44" height="42" rx="3.5" fill="#fff" stroke="currentColor" stroke-opacity=".35"/>${ln("M66 38h28M66 47h28M66 56h18", .45)}<path d="M58 52h44v6H58z" fill="currentColor" fill-opacity=".12"/>`,
+  // the cover is solid in the variant's colour, the sheet on it is white: a 20%-opacity wash of brown vanished
+  // on a dark card
+  file: `<path d="M38 26h30l9 11h45a6 6 0 0 1 6 6v52a6 6 0 0 1-6 6H38a6 6 0 0 1-6-6V32a6 6 0 0 1 6-6z" fill="currentColor" fill-opacity=".9"/><path d="M32 50h96v45a6 6 0 0 1-6 6H38a6 6 0 0 1-6-6z" fill="currentColor"/><rect x="58" y="24" width="44" height="40" rx="3.5" fill="#fff"/><path d="M66 36h28M66 45h28M66 54h18" stroke="currentColor" stroke-opacity=".55" stroke-width="2" stroke-linecap="round"/>`,
 };
 
 const art = it => it.img ? `<img src="${it.img}" alt="" loading="lazy">` : `<svg viewBox="0 0 160 120" aria-hidden="true">${ART[it.group || it.id] || ""}</svg>`;
@@ -68,7 +72,8 @@ const art = it => it.img ? `<img src="${it.img}" alt="" loading="lazy">` : `<svg
 const inner = (g, it) => `
   <div class="simg">${art(it)}</div>
   <div class="sname">${esc(it.name)}</div>
-  ${g.list.length > 1 ? `<div class="svar" role="group" aria-label="${esc(g.key)} variant">${g.list.map(v =>
+  ${g.list.length > 1 ? `<div class="svar" role="group" aria-label="${esc(g.key)} variant" style="--n:${g.list.length};--i:${g.list.findIndex(v => v.id === it.id)}">
+    <span class="svthumb" aria-hidden="true"></span>${g.list.map(v =>
     `<button class="sv${v.id === it.id ? " on" : ""}" data-v="${v.id}" aria-pressed="${v.id === it.id}"><i style="--v:${v.hue}"></i>${esc(v.variant || v.name)}</button>`).join("")}</div>` : ""}
   <div class="srow"><span class="sprice">Rs ${it.price}</span>
     <div class="sctl"><button class="sadd splus" data-d="1" aria-label="Add ${esc(it.name)}">+</button>
