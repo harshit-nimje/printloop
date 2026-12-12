@@ -124,7 +124,9 @@ export async function handleTodo(req, env, user) {
   if (path[0] === 'files' && path[1] === 'gdrive' && M === 'POST') {
     const b = await req.json().catch(() => ({}));
     if (!DRIVE_ID.test(b.id || '')) return err('bad-drive-id');
-    if (await rows(db, user.id) >= LIM.rows) return err('too-many-files', 409);
+    // 6.9.0 — the page says "of 30" because it prints LIM.files; the route enforced LIM.rows, which is 300.
+    // A limit nobody enforces and a limit enforced ten times over are the same bug from both ends.
+    if (await rows(db, user.id) >= LIM.files) return err('too-many-files', 409);
     const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
     const row = { id, name: str(b.name, 120).replace(/[\\/\r\n"]/g, '_') || 'file', mime: str(b.mime, 80), size: int(b.size, 0, 1e12), src: 'gdrive', ref: b.id, created: now() };
     await db.prepare('INSERT INTO todo_files(id,uid,name,mime,size,src,ref,created) VALUES(?,?,?,?,?,?,?,?)')
@@ -133,7 +135,7 @@ export async function handleTodo(req, env, user) {
   }
   if (path[0] === 'files' && path[1] === 'link' && M === 'POST') {
     const b = await req.json().catch(() => ({}));
-    if (await rows(db, user.id) >= LIM.rows) return err('too-many-files', 409);
+    if (await rows(db, user.id) >= LIM.files) return err('too-many-files', 409);
     let u; try { u = new URL(b.url); } catch { return err('bad-url'); }
     if (u.protocol !== 'https:' || !/(^|\.)google\.com$/.test(u.hostname)) return err('drive-links-only');
     const id = crypto.randomUUID().replace(/-/g, '').slice(0, 20);
@@ -153,10 +155,12 @@ export async function handleTodo(req, env, user) {
       const bytes = await req.arrayBuffer();
       if (!bytes.byteLength) return err('empty');
       if (bytes.byteLength > LIM.file) return err('too-big', 413);
-      // each copy is up to 10 MB of the 1 GB KV that print files need: a day's budget per student
-      if (await limit(env, 'stage:' + user.id, 20, 864e5)) return err('rate', 429);
-      const until = int(url.searchParams.get('until'), 0, now() + 30 * 864e5, now());
-      // shortcut: one copy per file, kept a day past the post; enough while staging only happens on a tap
+      // 6.9.0 — each copy is up to 10 MB of the 1 GB KV that print files need, and `until` is a number the
+      // client chooses. At 30 days and 20 stages a day one account could park 6 GB here. A staged copy exists
+      // for one reason — the cron posts it a minute later — so three days is already generous, and 8 a day
+      // puts the worst case at 240 MB instead of 6 GB.
+      if (await limit(env, 'stage:' + user.id, 8, 864e5)) return err('rate', 429);
+      const until = int(url.searchParams.get('until'), 0, now() + 3 * 864e5, now());
       await kv.put(`tf:${user.id}:${f.id}`, bytes, { expirationTtl: Math.max(3600, Math.ceil((until - now()) / 1000) + 86400) });
       return J({ ok: true });
     }
@@ -166,6 +170,7 @@ export async function handleTodo(req, env, user) {
       return J({ ok: true });
     }
     if (M === 'GET' && path[2] === 'raw' && f.src === 'kv') {
+      // kept only so a row written before 6.9.0 still answers 404 instead of 500; nothing creates `src='kv'` now
       const bytes = await kv.get(`tf:${user.id}:${f.id}`, 'arrayBuffer');
       if (!bytes) return err('gone', 404);
       const safe = /^(image\/(png|jpeg|gif|webp)|application\/pdf|text\/plain)$/.test(f.mime) ? f.mime : 'application/octet-stream';

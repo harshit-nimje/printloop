@@ -762,14 +762,17 @@ test("pair: the phone joins an adopted room, GET reports the room, and both rout
   assert.equal(last, 429);
 });
 
-test("email codes go only to known addresses", { skip }, async () => {
+test("email codes go only to known addresses, and the answer says nothing either way", { skip }, async () => {
   const api = await load();
   const made = await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email: "made.up.name@student.sfit.ac.in" } }));
-  assert.equal(made.status, 403, "a made-up name on the college domain gets no email");
-  assert.equal(api.db.prepare("SELECT COUNT(*) n FROM otps").get().n, 0, "and no code is stored");
+  // 6.9.0 — a 403 here told a stranger which college addresses are registered, so an unknown address now gets
+  // the same 200 and simply no email. What protects the senders' quota is the silence, not the status code.
+  assert.equal(made.status, 200, "an unknown address is told the same thing as a known one");
+  assert.equal(api.db.prepare("SELECT COUNT(*) n FROM otps").get().n, 0, "and no code is stored for it");
   api.db.prepare("INSERT INTO roster(email,gid) VALUES(?,?)").run("new@student.sfit.ac.in", "SE-COMP-A");
   const rostered = await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email: "new@student.sfit.ac.in" } }));
   assert.equal(rostered.status, 200, "a student the admin added gets a code before ever signing in");
+  assert.equal(api.db.prepare("SELECT COUNT(*) n FROM otps").get().n, 1, "a rostered address really does get one");
 });
 
 test("an email-code session lasts 90 days (auth.test checks the Google door)", { skip }, async () => {

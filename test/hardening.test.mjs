@@ -1,0 +1,142 @@
+// 6.9.0 — the second half of the audit: staging, the payment trail, the cron, the OTP door, TURN, docs and the CSP.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { hasSqlite, makeEnv, req, json, PDF } from "./harness.mjs";
+
+const skip = hasSqlite ? false : "run `npm i -D better-sqlite3` to test the backend";
+const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+async function load(opts) {
+  const { env, db, kv, ctx } = makeEnv(opts);
+  const w = await import("../src/worker.js");
+  return { default: w.default, env, ctx, db, kv };
+}
+const known = (api, email) => api.db.prepare("INSERT OR IGNORE INTO users(id,email,created) VALUES(?,?,0)").run(email.split("@")[0] + "-id", email);
+async function signup(api, email) {
+  known(api, email);
+  const o = await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email } }));
+  const v = await json(await req(api, api.ctx, "/api/verify", { method: "POST", body: { email, code: o.dev_code } }));
+  assert.equal(v.status, 200, JSON.stringify(v));
+  return v.token;
+}
+const me = { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" };
+const profile = async (api, token, p) => json(await req(api, api.ctx, "/api/profile", { method: "PUT", token, body: p }));
+async function postJob(api, token, { name = "notes.pdf", pages = 4 } = {}) {
+  const fd = new FormData();
+  fd.append("meta", JSON.stringify({ file: name, pages, dueH: 4, colour: false, two: true, copies: 1, note: "", run: "" }));
+  fd.append("file", new Blob([PDF()], { type: "application/pdf" }), name);
+  return json(await req(api, api.ctx, "/api/jobs", { method: "POST", token, body: fd, raw: true }));
+}
+
+test("a staged Drive copy lives three days, not thirty-one", { skip }, async () => {
+  const api = await load();
+  const t = await signup(api, "a@student.sfit.ac.in");
+  assert.equal((await profile(api, t, me)).status, 200);
+  const made = await json(await req(api, api.ctx, "/api/todo/files/gdrive", { method: "POST", token: t, body: { id: "1AbCdEfGhIjKlMnOpQrStUvWxYz012345", name: "n.pdf", mime: "application/pdf", size: 1024 } }));
+  assert.equal(made.id !== undefined, true, JSON.stringify(made));
+  // the client asks for a month; the route has to refuse to believe it
+  const until = Date.now() + 30 * 864e5;
+  const r = await req(api, api.ctx, "/api/todo/files/" + made.id + "/stage?until=" + until, { method: "POST", token: t, raw: true, body: new Uint8Array([1, 2, 3]) });
+  assert.equal(r.status, 200, await r.clone().text());
+  const held = api.kv.get("tf:a-id:" + made.id);
+  const days = (held.exp - Date.now()) / 864e5;
+  assert.ok(days <= 4.1, `a staged copy is held for ${days.toFixed(1)} days, and the cap is 3 + 1`);
+});
+
+test("the To-Do file limit the page prints is the one the server enforces", { skip }, async () => {
+  const api = await load();
+  const t = await signup(api, "a@student.sfit.ac.in");
+  const ins = api.db.prepare("INSERT INTO todo_files(id,uid,name,mime,size,src,ref,created) VALUES(?,?,?,?,?,?,?,?)");
+  for (let i = 0; i < 30; i++) ins.run("f" + String(i).padStart(4, "0"), "a-id", "x.pdf", "application/pdf", 1, "gdrive", "ref", Date.now());
+  const over = await json(await req(api, api.ctx, "/api/todo/files/gdrive", { method: "POST", token: t, body: { id: "1AbCdEfGhIjKlMnOpQrStUvWxYz012345", name: "n.pdf", mime: "application/pdf", size: 1 } }));
+  assert.equal(over.status, 409, JSON.stringify(over));
+  assert.match(over.error, /too-many-files/);
+});
+
+test("a payment leaves a trail the owner and the runner can read", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in");
+  const b = await signup(api, "b@student.sfit.ac.in");
+  assert.equal((await profile(api, a, me)).status, 200);
+  assert.equal((await profile(api, b, { ...me, name: "Riya", upi: "riya@okbank" })).status, 200);
+  const made = await postJob(api, a);
+  assert.equal(made.status, 200, JSON.stringify(made));
+  assert.equal((await req(api, api.ctx, "/api/jobs/" + made.id + "/take", { method: "POST", token: b })).status, 200);
+  assert.equal((await req(api, api.ctx, "/api/jobs/" + made.id + "/printed", { method: "POST", token: b })).status, 200);
+  const paid = await json(await req(api, api.ctx, "/api/jobs/" + made.id + "/paid", { method: "POST", token: a, body: { mode: "upi" } }));
+  assert.equal(paid.status, 200, JSON.stringify(paid));
+  const log = await json(await req(api, api.ctx, "/api/jobs/" + made.id + "/paylog", { token: b }));
+  assert.equal(log.status, 200, JSON.stringify(log));
+  const mine = log.log.filter((r) => r.act === "paid");
+  assert.equal(mine.length, 1, "the payer's claim is not in the trail");
+  assert.equal(mine[0].uid, "a-id");
+  assert.ok(mine[0].ts > 0, "no timestamp on the claim");
+  assert.equal(mine[0].mode, "upi");
+  // the trail is the two people's, not the class's
+  const c = await signup(api, "c@student.sfit.ac.in");
+  assert.equal((await profile(api, c, { ...me, name: "Dev", upi: "dev@okbank" })).status, 200);
+  assert.equal((await req(api, api.ctx, "/api/jobs/" + made.id + "/paylog", { token: c })).status, 404);
+});
+
+test("the cron logs a failure and the other sweeps still run", { skip }, async () => {
+  const api = await load();
+  await signup(api, "a@student.sfit.ac.in");
+  // a database with one broken statement: the otps sweep throws, everything else must still happen
+  const real = api.env.DB.prepare.bind(api.env.DB);
+  const errs = [];
+  const origError = console.error;
+  console.error = (...a) => errs.push(a.join(" "));
+  try {
+    api.env.DB = { ...api.env.DB, prepare: (sql) => { if (/DELETE FROM otps/.test(sql)) throw new Error("no such table: otps"); return real(sql) } };
+    api.db.prepare("INSERT INTO sessions(hash,uid,exp) VALUES('dead','a-id',1)").run();
+    const waits = [];
+    await api.default.scheduled({ cron: "17 * * * *" }, api.env, { waitUntil: (p) => waits.push(p) });
+    await Promise.all(waits);
+    assert.equal(api.db.prepare("SELECT COUNT(*) n FROM sessions WHERE hash='dead'").get().n, 0, "one broken delete rolled back the rest");
+    assert.ok(errs.some((e) => /cron otps/.test(e)), `nothing was logged: ${JSON.stringify(errs)}`);
+  } finally { console.error = origError }
+});
+
+test("ten wrong codes lock that address for an hour", { skip }, async () => {
+  const api = await load();
+  await signup(api, "a@student.sfit.ac.in");
+  const wrong = () => req(api, api.ctx, "/api/verify", { method: "POST", body: { email: "a@student.sfit.ac.in", code: "000000" } });
+  let last = 0;
+  for (let i = 0; i < 10; i++) last = (await wrong()).status;
+  assert.equal(last, 400, "the tenth wrong code is still just wrong");
+  const locked = await json(await wrong());
+  assert.equal(locked.status, 429, JSON.stringify(locked));
+  assert.match(locked.error, /hour/);
+});
+
+test("TURN is a short-lived credential behind a tight limit", { skip }, () => {
+  const src = read("src/worker.js");
+  assert.match(src, /limit\("ice:" \+ ip, 10, 3600000\)/, "the TURN endpoint is still handing out 300 an hour");
+  assert.match(src, /body: JSON\.stringify\(\{ ttl: 600 \}\)/, "a TURN credential still lives an hour");
+  // STUN is never withheld: a limited request gets STUN back, never a 429
+  assert.match(src, /iceServers: stun, turn: false, limited: true/);
+});
+
+test("the docs describe the routes that exist", { skip }, () => {
+  const doc = read("BACKEND.md");
+  for (const gone of ["/api/admin/changes", "/api/profile/change"])
+    assert.ok(!doc.includes(gone), `${gone} is documented and returns 404`);
+  assert.ok(!/1-year session/.test(doc), "the session is 90 days, not a year");
+  for (const real of ["/api/jobs/:id/paylog", "/api/runs", "/api/push/sub", "/api/leaderboard"])
+    assert.ok(doc.includes(real), `${real} is served and undocumented`);
+  assert.ok(!/^\s*#?\s*ADMINS\s*=/m.test(read("wrangler.toml")), "wrangler.toml still offers an ADMINS that does nothing");
+  assert.ok(!/const admins = env =>/.test(read("src/worker.js")), "admins() is still there with no callers");
+});
+
+test("no inline script survives the CSP", { skip }, () => {
+  const html = read("pages/index.html"), hd = read("pages/_headers"), sw = read("pages/sw.js");
+  assert.match(hd, /script-src 'self' https:\/\/cdnjs/, "script-src still allows 'unsafe-inline'");
+  assert.ok(!/script-src[^;]*'unsafe-inline'/.test(hd), "script-src still allows 'unsafe-inline'");
+  // every <script> tag has a src
+  for (const m of html.matchAll(/<script([^>]*)>/g)) assert.match(m[1], /src=/, `an inline script survived: ${m[0]}`);
+  // and no inline event handler, which is an inline script wearing a hat
+  assert.ok(!/\son[a-z]+="/i.test(html), "an on*= attribute survived, and script-src will block it");
+  // the two files that replaced them have to survive offline, or the app boots unstyled
+  assert.ok(/boot\.js/.test(sw) && /boot-tips\.js/.test(sw), "the boot files are not precached");
+  assert.ok(read("pages/boot.js").includes("css.media = \"all\""), "nothing flips the stylesheet on");
+});

@@ -1,11 +1,11 @@
-// PrintLoop API v5.0: auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
+// PrintLoop API: see BACKEND.md for the route table, which is now generated from this file. auth (college Google SSO, email-code fallback), groups, jobs, file storage (KV), realtime + WebRTC signalling (Durable Object)
 import { ITEMS, L, T, bill, cost as costOf, KEEP, DONE_KEEP, STUN } from "../pages/core.js";
 import { handleTodo, runDueRules, runDueReminders } from "./todo.js";
 import { createJob, editJob, postingBlock, EDIT_WINDOW } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { pushEvent, pushReady } from "./push.js";
-const VER = "6.8.0";
+const VER = "6.9.0";
 const GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth", GOOGLE_TOKEN = "https://oauth2.googleapis.com/token";
 const GOOGLE_ISS = ["accounts.google.com", "https://accounts.google.com"];
 const BRANCHES = ["COMP", "IT", "EXTC", "MECH", "AIDS"], YEARS = ["FE", "SE", "TE", "BE"], DIVS = ["A", "B", "C", "D"]; // edit to match SFIT
@@ -157,8 +157,6 @@ const hubPing = (env, gid, ev) => env.HUB.get(env.HUB.idFromName("g:" + gid)).fe
 // it lands. A write to a column that is not there yet must not 500 the profile page: it falls back to the columns
 // that have always existed, and the two new features say so instead of throwing.
 const colMiss = e => /no such column/i.test(String((e && e.message) || e));
-const admins = env => String(env.ADMINS || "").toLowerCase().split(",").map(s => s.trim()).filter(Boolean);
-
 
 // where to send the browser back to: only an origin we actually serve
 // 6.8.0 — this used to fall back to "*", so an unset ALLOW_ORIGIN accepted any return= URL and the login code
@@ -247,13 +245,17 @@ export default {
         // made every cross-network transfer fail with "add a TURN key".)
         const stun = STUN; // one list, in pages/core.js, so the page and the worker cannot disagree
         if (!(env.TURN_KEY_ID && env.TURN_KEY_TOKEN)) return J({ iceServers: stun, turn: false });
-        if (await limit("ice:" + ip, 300, 3600000)) return J({ iceServers: stun, turn: false, limited: true });
+        // 6.9.0 — 300 an hour from one address is a bandwidth bill waiting to happen, and each credential lived
+        // an hour. A transfer needs one or two; ten an hour is generous, and the credential now dies in ten
+        // minutes. The shop PC has no account and cannot be asked to sign in, so this stays open — it is the
+        // limit and the lifetime that bound the exposure.
+        if (await limit("ice:" + ip, 10, 3600000)) return J({ iceServers: stun, turn: false, limited: true });
         let iceServers = stun;
         const cached = iceCache.get(env);
         if (cached && cached.until > now) iceServers = cached.iceServers;
         else try {
-          const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`, { method: "POST", headers: { authorization: "Bearer " + env.TURN_KEY_TOKEN, "content-type": "application/json" }, body: JSON.stringify({ ttl: 3600 }) });
-          if (r.ok) { iceServers = (await r.json()).iceServers || stun; iceCache.set(env, { iceServers, until: now + 600000 }) }
+          const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`, { method: "POST", headers: { authorization: "Bearer " + env.TURN_KEY_TOKEN, "content-type": "application/json" }, body: JSON.stringify({ ttl: 600 }) });
+          if (r.ok) { iceServers = (await r.json()).iceServers || stun; iceCache.set(env, { iceServers, until: now + 240000 }) } // the cache must outlive nothing: 4 min against a 10 min credential
         } catch { }
         // a TURN answer that came back without its stun entries still gets them: the relay is the bonus, not the base
         const has = Array.isArray(iceServers) && iceServers.some(s => String(s.urls).includes("stun:"));
@@ -382,7 +384,10 @@ export default {
         // a Google-linked account can use a code too: the code proves the inbox, and that is one account, two doors
         let known = await env.DB.prepare("SELECT 1 x FROM users WHERE email=?").bind(e).first();
         if (!known) try { known = await env.DB.prepare("SELECT 1 x FROM roster WHERE email=?").bind(e).first() } catch { } // database older than v2.4
-        if (!known) return J({ error: "Email codes are for students already signed up. Use the college Google sign-in, or ask your class admin to add you." }, 403);
+        // 6.9.0 — a 403 here told a stranger which college addresses are registered. The answer is the same
+        // either way now; an unknown address simply gets no email, which is also what protects the senders'
+        // daily quota and the Gmail sender's reputation.
+        if (!known) return J({ ok: true });
         const c = await env.DB.prepare("SELECT COUNT(*) n FROM otps WHERE email=? AND created>?").bind(e, now - 600000).first();
         if (c.n >= 3) return J({ error: "Too many codes. Try again in 10 minutes." }, 429);
         const code = num();
@@ -396,9 +401,16 @@ export default {
         // no per-email limit: anyone could lock a classmate out with wrong codes. Guessing is already capped:
         // 5 tries a code, 3 codes per 10 minutes
         if (await limit("vfip:" + ip, 600, 600000)) return J({ error: "Too many tries from this network. Wait a few minutes." }, 429);
+        // 6.9.0 — 15 guesses per ten minutes per address, forever, is a slow brute force. Ten wrong codes in an
+        // hour locks that address for an hour. It is per address and not per IP so one classmate cannot lock out
+        // a whole class, and it costs an attacker a whole hour per ten guesses instead of ten minutes.
+        if (await recent("vfe:" + e, 3600000) >= 10) return J({ error: "Too many wrong codes. Try again in an hour." }, 429);
         const o = await env.DB.prepare("SELECT rowid r,* FROM otps WHERE email=? AND exp>? ORDER BY created DESC LIMIT 1").bind(e, now).first();
-        if (!o || o.tries >= 5) return J({ error: "Code expired. Ask for a new one." }, 400);
-        if (o.hash !== await sha(String(b.code || "") + ":" + e)) { await env.DB.prepare("UPDATE otps SET tries=tries+1 WHERE rowid=?").bind(o.r).run(); return J({ error: "Wrong code" }, 400) }
+        // every way an attempt can fail counts towards the lockout, not only the wrong-hash one: the per-code
+        // 5-try cap used to stop the counter at five, so ten failures in an hour never arrived
+        const no = async (msg) => { await limit("vfe:" + e, 10, 3600000); return J({ error: msg }, 400) };
+        if (!o || o.tries >= 5) return no("Code expired. Ask for a new one.");
+        if (o.hash !== await sha(String(b.code || "") + ":" + e)) { await env.DB.prepare("UPDATE otps SET tries=tries+1 WHERE rowid=?").bind(o.r).run(); return no("Wrong code") }
         await env.DB.prepare("DELETE FROM otps WHERE email=?").bind(e).run();
         await env.DB.prepare("INSERT OR IGNORE INTO users(id,email,created) VALUES(?,?,?)").bind(rnd(8), e, now).run();
         const u = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(e).first();
@@ -894,6 +906,16 @@ export default {
         ping(gid, { k: "runstart", id: r.id, runner: me.id, actor: me.id });
         return J({ done, failed });
       }
+      // GET /api/jobs/:id/paylog — who said they paid, how much, and when. Owner and runner only: it is their
+      // disagreement, not the class's.
+      if ((m = p.match(/^\/api\/jobs\/(\w+)\/paylog$/)) && req.method === "GET") {
+        const j = await env.DB.prepare("SELECT owner,runner FROM jobs WHERE id=? AND gid=?").bind(m[1], gid).first();
+        if (!j) return J({ error: "Not found" }, 404);
+        if (me.id !== j.owner && me.id !== j.runner) return J({ error: "Not found" }, 404);
+        let rows = [];
+        try { rows = (await env.DB.prepare("SELECT uid,act,amt,mode,ts FROM pay_log WHERE jid=? ORDER BY ts").bind(m[1]).all()).results || [] } catch { }
+        return J({ log: rows });
+      }
       if ((m = p.match(/^\/api\/jobs\/(\w+)\/(take|release|printed|paid|copies|wants)$/)) && req.method === "POST") {
         const [, id, act] = m, b = await req.json().catch(() => ({}));
         const r = await actOn(env, gid, me, id, act, b);
@@ -908,18 +930,36 @@ export default {
     }
   },
   async scheduled(ev, env, ctx) {
+    // 6.9.0 — this used to be eight deletes in ONE DB.batch (one transaction) behind `.catch(() => 0)`. A single
+    // bad statement rolled the whole thing back and said nothing, so a missing table meant sessions, rate-limit
+    // rows and old jobs piled up with no warning until D1's limits hit. Each one now runs and fails on its own,
+    // and says so. They are unrelated sweeps: there is no reason for them to share a fate.
+    const log = (what) => (e) => console.error("cron", what, e && e.message);
     // two crons share this handler: the hourly one sweeps the whole database, the every-minute one
     // only fires due To-Do rules, so sweep/tidy keep running at their old rate
-    ctx.waitUntil(runDueRules(env).catch(() => 0));
+    ctx.waitUntil(runDueRules(env).catch(log("rules")));
     // reminders are pushed from here, not rung by the page: the every-minute cron is the only thing that
     // knows a reminder is due while the phone is in a pocket
-    ctx.waitUntil(runDueReminders(env).catch(() => 0));
+    ctx.waitUntil(runDueReminders(env).catch(log("reminders")));
     if (ev.cron && ev.cron !== "17 * * * *") return;
     const now = Date.now();
-    ctx.waitUntil(sweep(env, now, ctx).catch(() => 0));
-    ctx.waitUntil(seenDB(env).then(() => env.DB.prepare("DELETE FROM seen WHERE ts<?").bind(now - 35 * 864e5).run()).catch(() => 0)); // jobs go at 35 days too
-    ctx.waitUntil(tidy(env, now, ctx).catch(() => 0));
-    ctx.waitUntil(env.DB.batch([env.DB.prepare("DELETE FROM otps WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM sessions WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM drops WHERE exp<?").bind(now - 3600000), env.DB.prepare("DELETE FROM shares WHERE exp<?").bind(now), env.DB.prepare("DELETE FROM rl WHERE ts<?").bind(now - 86400000), env.DB.prepare("DELETE FROM jobs WHERE created<? AND status!='printed'").bind(now - 35 * 864e5), env.DB.prepare("UPDATE runs SET status='done' WHERE status='open' AND starts<?").bind(now - 18e5), env.DB.prepare("DELETE FROM todo_items WHERE (done=1 AND updated<?) OR (kind='reminder' AND due<?)").bind(now - 30 * 864e5, now - 30 * 864e5)]));
+    const kill = [
+      ["otps", "DELETE FROM otps WHERE exp<?", [now]],
+      ["sessions", "DELETE FROM sessions WHERE exp<?", [now]],
+      ["drops", "DELETE FROM drops WHERE exp<?", [now - 3600000]],
+      ["shares", "DELETE FROM shares WHERE exp<?", [now]],
+      ["rl", "DELETE FROM rl WHERE ts<?", [now - 86400000]],
+      ["jobs", "DELETE FROM jobs WHERE created<? AND status!='printed'", [now - 35 * 864e5]],
+      ["runs", "UPDATE runs SET status='done' WHERE status='open' AND starts<?", [now - 18e5]],
+      ["todo", "DELETE FROM todo_items WHERE (done=1 AND updated<?) OR (kind='reminder' AND due<?)", [now - 30 * 864e5, now - 30 * 864e5]],
+    ];
+    ctx.waitUntil(sweep(env, now, ctx).catch(log("sweep")));
+    ctx.waitUntil(seenDB(env).then(() => env.DB.prepare("DELETE FROM seen WHERE ts<?").bind(now - 35 * 864e5).run()).catch(log("seen"))); // jobs go at 35 days too
+    ctx.waitUntil(tidy(env, now, ctx).catch(log("tidy")));
+    // Promise.resolve().then(...) so a prepare() that throws synchronously is caught too: a missing table throws
+    // from prepare, not from run, and that used to escape the whole waitUntil
+    ctx.waitUntil(Promise.all(kill.map(([what, sql, args]) =>
+      Promise.resolve().then(() => env.DB.prepare(sql).bind(...args).run()).catch(log(what)))));
   }
 };
 
@@ -932,6 +972,17 @@ async function attachRun(env, gid, id, m, now, batch) {
     const r = await env.DB.prepare("SELECT r.id, u.batch FROM runs r JOIN users u ON u.id=r.runner WHERE r.id=? AND r.gid=? AND r.status='open' AND r.starts>?").bind(runId, gid, now).first();
     if (r && (!batch || r.batch === batch)) await env.DB.prepare("UPDATE jobs SET run_id=? WHERE id=?").bind(runId, id).run();
   } catch (e) { console.error("run join", e && e.message) }
+}
+
+/* 6.9.0 — a payment is a claim, not a fact: the money moves in someone's UPI app and this server only hears
+   that a payer tapped a button. There is no gate on that and there should not be one — a runner standing at the
+   xerox is not going to approve six payments before the file unlocks. What was missing was a record: who said
+   they paid, how much, in what mode, and when. That is what makes a disagreement resolvable afterwards instead
+   of one person's word against another's. Written on every payment and on every settle; never deleted by the
+   sweeps, which is why it lives in its own table rather than inside the job row that tidy eventually removes. */
+async function payLog(env, jid, uid, act, amt, mode, ts) {
+  try { await env.DB.prepare("INSERT INTO pay_log(jid,uid,act,amt,mode,ts) VALUES(?,?,?,?,?,?)").bind(jid, uid, act, amt | 0, mode || null, ts).run() }
+  catch (e) { console.error("pay_log", e && e.message) } // an un-migrated database must not fail a payment
 }
 
 // one job action, used by both the single route and the batch route
@@ -979,15 +1030,22 @@ async function actOn(env, gid, me, id, act, b) {
       r = await env.DB.prepare("UPDATE jobs SET pays=?,status='paid',amt=?,hasfile=0 WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), total, id, raw).run();
       if (!r.meta.changes) return { error: "Someone else paid at the same time. Refresh.", code: 409 };
       await env.FILES.delete("f:" + id);
+      await payLog(env, id, me.id, "settled", total, "runner", ps._done);
       return { ev: { ...ev, k: "paid", amt: 0, mode: "none" }, settled: true };
     }
     if (!(me.id === j.owner || ws[me.id]) || ps[me.id]) return { error: "Nothing to pay on this one", code: 409 };
-    ps[me.id] = { a: share(j, me.id), m: b.mode === "cash" ? "cash" : "upi" };
+    // `t` is the payer's own timestamp: the job row is swept eventually, and "when" is the first thing anyone
+    // asks in a disagreement
+    ps[me.id] = { a: share(j, me.id), m: b.mode === "cash" ? "cash" : "upi", t: Date.now() };
     const owed = payersOf(j), all = owed.every(u => ps[u]);
     const total = owed.reduce((s, u) => s + ((ps[u] && ps[u].a) || 0), 0); // only real payers, before _done joins the map
     if (all) ps._done = Date.now();
     r = await env.DB.prepare("UPDATE jobs SET pays=?,status=?,amt=?,hasfile=? WHERE id=? AND status='printed' AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), all ? "paid" : "printed", all ? total : null, all ? 0 : j.hasfile, id, raw).run();
-    if (r.meta.changes) { if (all) await env.FILES.delete("f:" + id); ev.amt = ps[me.id].a; ev.mode = ps[me.id].m } else return { error: "Someone else paid at the same time. Refresh.", code: 409 };
+    if (r.meta.changes) {
+      await payLog(env, id, me.id, "paid", ps[me.id].a, ps[me.id].m, ps[me.id].t);
+      if (all) { await env.FILES.delete("f:" + id); await payLog(env, id, "", "settled", total, "all", Date.now()) }
+      ev.amt = ps[me.id].a; ev.mode = ps[me.id].m;
+    } else return { error: "Someone else paid at the same time. Refresh.", code: 409 };
   } else if (act === "copies") {
     const n = Math.min(50, Math.max(1, b.n | 0));
     // the cap is checked at posting too, but more copies or +1s later can push a print past what any runner may front

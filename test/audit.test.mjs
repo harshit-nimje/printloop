@@ -221,7 +221,7 @@ test("the card menu: long press opens it, and the seen line left the card", () =
   // the requirements block
   for (const k of ["Pages", "Ink", "Sides", "Copies", "Due", "Visible to"]) assert.ok(app.includes(`row("${k}"`), `the menu has no ${k} row`);
   // selection: the bar, and only open prints can go on a run
-  const html = read("pages/index.html");
+  const html = read("pages/index.html") + read("pages/boot.js");
   assert.match(html, /id="selbar"[^>]*hidden/, "no selection bar");
   for (const a of ["selx", "seldl", "selrun"]) assert.ok(html.includes(`data-act="${a}"`), `the bar has no ${a}`);
   assert.match(app, /const selOpen = \(\) => \[\.\.\.sel\]\.filter\(id => jobs\.find\(j => j\.id === id\)\?\.status === "open"\)/, "the run button would carry non-open prints");
@@ -466,10 +466,13 @@ test("first paint: a boot screen before anything else, and a saved copy that bea
   assert.match(html, /<div id="boot"/, "no boot screen");
   assert.match(html, /\.boot-bar i\{/, "no progress bar");
   assert.match(html, /id="boot-tip"/, "no tip line");
-  assert.match(html, /Still loading/, "a spinner that lies: nothing admits a slow connection");
+  assert.match(read("pages/boot-tips.js"), /Still loading/, "a spinner that lies: nothing admits a slow connection");
   assert.match(html, /#boot\{position:fixed;inset:0;z-index:99/, "the boot screen is not a full-screen layer");
   // app.css must not block that paint, and the page must still have a stylesheet without JavaScript
-  assert.match(html, /rel="stylesheet" href="app\.css\?v=pl-v\d+" media="print" onload="this\.media='all';window\.plCssReady/, "app.css is render-blocking again");
+  // 6.9.0 — the flip used to be an onload= attribute, which is an inline script and is blocked now that
+  // script-src is 'self'. The link keeps media="print"; boot.js flips it, and the test asserts both halves.
+  assert.match(html, /rel="stylesheet" href="app\.css\?v=pl-v\d+" media="print" id="plcss"/, "app.css is render-blocking again");
+  assert.match(read("pages/boot.js"), /css\.media = "all"/, "nothing flips the sheet to media=all any more");
   assert.match(html, /<noscript><link rel="stylesheet" href="app\.css/, "no stylesheet without JavaScript");
   // the four static imports are preloaded in parallel instead of discovered one round trip at a time
   for (const f of ["core.js", "ui.js", "opt.js", "scan.js"]) assert.ok(html.includes(`<link rel="modulepreload" href="${f}">`), `${f} is not preloaded`);
@@ -629,7 +632,7 @@ test("tools: zips are made, and marks land on the page the reader sees", () => {
 
 test("wallpaper: every preset ships, paints before the app, and stays on the phone", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const app = read("pages/app.js"), html = read("pages/index.html"), css = read("pages/app.css"), hd = read("pages/_headers");
+  const app = read("pages/app.js"), html = read("pages/index.html") + read("pages/boot.js"), css = read("pages/app.css"), hd = read("pages/_headers");
   const ids = [...app.match(/const WALLS = \[([\s\S]*?)\n\];/)[1].matchAll(/\["(\w+)", "/g)].map(m => m[1]);
   assert.ok(ids.length >= 4, "fewer than four presets");
   for (const id of ids) for (const f of [id + ".jpg", id + "-t.jpg"])
@@ -832,7 +835,7 @@ test("the ledger pays the person, for the amount the server priced", () => {
 
 test("Lite and Liquid Glass cannot both be on", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const app = read("pages/app.js"), boot = read("pages/index.html"), glass = read("pages/glass.js");
+  const app = read("pages/app.js"), boot = read("pages/boot.js"), glass = read("pages/glass.js");
   // one switch at a time, from either side: whichever is turned on stands the other down
   assert.match(app, /function setLite\(v\) \{\s*if \(v && glassOn\(\)\) glassSet\(false\)/,
     "turning Lite on does not stand glass down");
@@ -895,9 +898,9 @@ test("High refresh rate is measured before it is offered, and shrinks the real c
 test("the first-paint script resolves Lite against glass before anything is drawn", () => {
   // the boot script is the only place the tie is settled before the first frame: a phone that boots with both
   // classes on wears the glass engine over a Lite page, which is the one combination the app forbids
-  const html = readFileSync(new URL("../pages/index.html", import.meta.url), "utf8");
-  const boot = html.match(/<script>try\{var R=document\.documentElement[\s\S]*?<\/script>/)?.[0]
-    ?.replace(/^<script>|<\/script>$/g, "");
+  // 6.9.0 — it is boot.js now, not an inline block: script-src is 'self' and an inline script would be blocked
+  const src = readFileSync(new URL("../pages/boot.js", import.meta.url), "utf8");
+  const boot = src.match(/try\{var R=document\.documentElement[\s\S]*?catch\(_\)\{\}/)?.[0];
   assert.ok(boot, "the boot script is gone");
   const run = (keys, search) => {
     const store = new Map(Object.entries(keys));
