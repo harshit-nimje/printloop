@@ -1,5 +1,5 @@
 // App shell cached, network preferred for pages. API calls (other origin) are never cached.
-const C = "pl-v158";
+const C = "pl-v159";
 const S = ["./", "index.html", "boot.js", "boot-tips.js", "app.css", "fonts/instrument-sans-latin.woff2", "app.js", "opt.js", "ui.js", "core.js", "tools.js", "shop.js", "scan.js", "qr.js", "store.js", "preview.js", "demo.js", "config.js", "share.js", "jsqr.js", "todo.js", "todo.css", "glass.css", "glass.js", "onboarding.js", "coach.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 // What the first paint needs. The rest of S is opened on demand (Share, To-Do, Tools, the QR scanner) and is
 // warmed right after install: pulling 600 kB of it during install put it on the same 50 kB/s link as the shell,
@@ -88,16 +88,35 @@ self.addEventListener("fetch", e => {
    app was opened.
    So: always show the notification. Ringing twice while the app is in front is a small annoyance; losing the one
    notification the feature exists for is not. ---- */
+/* 6.11.2 — the notification is shown twice over, and the second attempt has no icon.
+   `showNotification` rejects on some Android builds when the icon or badge will not resolve, and a rejected
+   promise inside `waitUntil` loses the notification completely — the same silent drop as before, one layer down.
+   The text is what the notification is for, so the icon is the part that gets sacrificed. */
+async function show(m) {
+  const base = {
+    body: m.body || "",
+    tag: m.tag || m.id || "pl",            // one line per print: a second event replaces the first, never stacks
+    data: { url: m.url || "./", id: m.id || "" },
+  };
+  try {
+    await self.registration.showNotification(m.title || "PrintLoop", { ...base, icon: "icon-192.png", badge: "icon-192.png" });
+  } catch (err) {
+    await self.registration.showNotification(m.title || "PrintLoop", base);
+  }
+}
+
 self.addEventListener("push", e => {
   let m = {};
   try { m = e.data ? e.data.json() : {} } catch (_) { }
-  e.waitUntil(self.registration.showNotification(m.title || "PrintLoop", {
-    body: m.body || "",
-    tag: m.tag || m.id || "pl",            // one line per print: a second event replaces the first, never stacks
-    icon: "icon-192.png",
-    badge: "icon-192.png",
-    data: { url: m.url || "./", id: m.id || "" },
-  }));
+  e.waitUntil(show(m));
+});
+
+/* 6.11.2 — the app asks which version of this worker is running. A fix that is deployed is not a fix that is
+   active: an installed app can sit on an old worker for days, and there was no way to tell from the phone.
+   Profile → Notifications prints this, so "the code is live" and "the code is running" stop being the same guess. */
+self.addEventListener("message", e => {
+  const d = e.data || {};
+  if (d.t === "version" && e.source) { try { e.source.postMessage({ t: "version", v: C, at: Date.now() }) } catch (_) { } }
 });
 
 self.addEventListener("notificationclick", e => {

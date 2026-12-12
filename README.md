@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.11.1-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-230%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.11.2-2447F5?style=flat-square)
+![tests](https://img.shields.io/badge/tests-232%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -52,6 +52,32 @@ holding `pl-v156` would have gone on serving the old P for as long as that cache
 looked like a failed deploy. `pl-v157` drops it on next activation.
 
 **Version.** 6.11.0; asset queries and the cache key move to `pl-v157`.
+
+## What's new in 6.11.2
+
+**Notifications are now a three-hop instrument instead of a guess.**
+
+Three rounds of "it doesn't work" were spent guessing between four different failures: no subscription stored, the
+push service refusing, the phone swallowing it, or an old service worker still running. The server side was provably
+working the whole time — `meta.fired = 1` means the push service accepted the message — so the guessing was the
+actual defect.
+
+Profile → Notifications now answers each hop separately:
+
+- **Show one now (no server).** Calls `showNotification` directly. If it appears, the permission, the worker and the
+  Android notification channel are all fine and the fault is in the push path. If it does not, the fault is here and
+  nothing downstream matters.
+- **Send one from the server.** `POST /api/push/test` calls the same `pushTo` the cron calls, right now, and reports
+  `keys set · devices 1 · accepted by the push service 1`. No reminder, no cron, no `fired` flag.
+- **Running worker `pl-v…`.** The service worker answers a version ping and the card prints which one is actually in
+  charge. A fix that is deployed is not a fix that is running — an installed app can sit on an old worker for days,
+  and there was no way to see that from the phone.
+
+Also in this release: `showNotification` is retried without the icon if it rejects (a rejected promise inside
+`waitUntil` loses the notification just as completely as the old `visibilityState` bug), and `pushTo` logs a
+successful send, which it never did.
+
+**Version.** 6.11.2; asset queries and the cache key move to `pl-v159`.
 
 ## What's new in 6.11.1
 

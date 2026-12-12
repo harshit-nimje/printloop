@@ -185,15 +185,47 @@ test("the OAuth forwarder can find the worker", { skip }, () => {
 
 test("the push handler always shows the notification", { skip }, () => {
   // A reminder that the server sent, the push service accepted and the phone received was thrown away: the worker
-  // posted a message to any window it thought was visible, and nothing in the app ever listened for one. So the
-  // notification is unconditional now.
-  const sw = read("pages/sw.js");
-  const handler = sw.slice(sw.indexOf('self.addEventListener("push"'), sw.indexOf('self.addEventListener("notificationclick"'));
-  assert.match(handler, /showNotification/, "the push handler does not show a notification");
-  assert.ok(!/visibilityState/.test(handler), "the handler still decides whether to show it based on a window it cannot see");
-  assert.ok(!/postMessage/.test(handler), "the handler still posts to a listener that does not exist");
-  // and nothing in the app handles a service-worker message, which is why posting one was always a no-op
-  assert.ok(!/serviceWorker\.addEventListener\("message"/.test(read("pages/app.js")), "the app grew a message listener: posting to it is viable again, but only with a fallback");
+  // posted a message to any window it thought was visible, and nothing in the app ever listened for one. 6.11.2
+  // moved the showing into `show()`, which retries without the icon because a rejected showNotification loses the
+  // notification just as completely.
+  const sw = read("pages/sw.js").replace(/\/\*[\s\S]*?\*\//g, "");   // the comment explains the old bug by name
+  assert.ok(!/visibilityState/.test(sw), "the worker still decides whether to show it based on a window it cannot see");
+  assert.match(sw, /async function show\(m\)/, "there is no single place that shows a notification");
+  assert.match(sw, /try \{\s*\n?\s*await self\.registration\.showNotification/, "the first attempt is not the one with the icon");
+  assert.match(sw, /catch \(err\) \{\s*\n?\s*await self\.registration\.showNotification/, "a rejected showNotification is not retried without the icon");
+  const push = sw.slice(sw.indexOf('self.addEventListener("push"'), sw.indexOf('self.addEventListener("message"'));
+  assert.match(push, /e\.waitUntil\(show\(m\)\)/, "the push handler does not go through show()");
+});
+
+test("the app can ask which service worker is running", { skip }, () => {
+  // A fix that is deployed is not a fix that is running: an installed app can sit on an old worker for days. The
+  // worker answers with its cache version and the profile card prints it.
+  const sw = read("pages/sw.js"), app = read("pages/app.js");
+  assert.match(sw, /self\.addEventListener\("message"/, "the worker cannot be asked its version");
+  assert.match(sw, /e\.source\.postMessage\(\{ t: "version", v: C/, "the worker does not answer with its cache version");
+  assert.match(app, /navigator\.serviceWorker\.controller/, "the app never asks the controlling worker anything");
+  assert.match(app, /c\.postMessage\(\{ t: "version" \}\)/, "the app does not send the version ping");
+  assert.match(app, /id: "swver"/, "the version is not printed anywhere");
+});
+
+test("there is a way to send one push without waiting for a cron", { skip }, async () => {
+  // Three rounds of "it doesn't work" had to guess between no subscription, a refusal, and the phone swallowing it.
+  const api = await load({ google: true });
+  api.env.VAPID_PUBLIC = "BOiu-8pNVsoj1mxskWjKjnELBEutXuLHcGHIrKBt-pBZdgI6C6NQlqSd2BH6kxuZDhnDySHKZt9bXMUCvj_or28";
+  api.env.VAPID_PRIVATE = "3yTgrkCdw669hVv2W0Pc5AvJffeihflqfY27YGp5SO8";
+  const t = await signup(api, "a@student.sfit.ac.in");
+  const anon = await json(await req(api, api.ctx, "/api/push/test", { method: "POST" }));
+  assert.equal(anon.status, 401, "the test endpoint is open to anyone");
+  const none = await json(await req(api, api.ctx, "/api/push/test", { method: "POST", token: t }));
+  assert.equal(none.status, 200, JSON.stringify(none));
+  assert.equal(none.ready, true, "the keys are set and it still says not ready");
+  assert.equal(none.subs, 0, "it invented a device");
+  assert.equal(none.sent, 0, "it claims to have sent to a device that does not exist");
+  // with a subscription row it must actually try, and say how many the push service accepted
+  api.db.prepare("INSERT INTO push_sub(uid,endpoint,p256dh,auth,created,fails) VALUES('a-id','https://fcm.googleapis.com/fcm/send/x','bad','bad',?,0)").run(Date.now());
+  const one = await json(await req(api, api.ctx, "/api/push/test", { method: "POST", token: t }));
+  assert.equal(one.subs, 1, "it cannot count the device it has");
+  assert.equal(one.sent, 0, "a device with unusable keys was counted as delivered");
 });
 
 test("a delivered push says so in the log", { skip }, () => {
