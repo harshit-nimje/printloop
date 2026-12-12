@@ -517,16 +517,24 @@ export default {
         return new Response(r.body, { status: r.status, headers: hd });
       }
       if (p === "/api/profile" && req.method === "PUT") {
-        const b = await req.json(), name = String(b.name || "").trim(), upi = String(b.upi || "").trim();
+        const b = await req.json().catch(() => ({})), name = String(b.name || "").trim(), upi = String(b.upi || "").trim();
         if (name.length < 2 || name.length > 40) return J({ error: "Enter your name" }, 400);
         if (!UPI.test(upi)) return J({ error: "That doesn't look like a UPI ID" }, 400);
         if (!BRANCHES.includes(b.branch) || !YEARS.includes(b.yr) || !DIVS.includes(b.sec)) return J({ error: "Pick branch, year and division" }, 400);
         const gid = `${b.yr}-${b.branch}-${b.sec}`;
-        // membership is not a dropdown: the admin's roster decides it, and without one a group is
-        // chosen once and then fixed — otherwise anyone with a college account joins any class
-        let enrolled = null;
-        try { enrolled = await env.DB.prepare("SELECT gid,batch FROM roster WHERE email=?").bind(me.email).first() } catch { } // database older than v2.4
+        // 6.8.0 — membership is not a dropdown, and the comment here has claimed that while the code allowed it:
+        // a college email proved you were a student, not that you were in this class, so any SFIT account could
+        // read another class's feed and download its files. The roster decides. The one exception is a deployment
+        // whose roster has never been seeded — locking a whole live class out would be the worse failure, so that
+        // case stays open and says so in the log. Saving the class you already have is always allowed.
+        let enrolled = null, seeded = false;
+        try {
+          enrolled = await env.DB.prepare("SELECT gid,batch FROM roster WHERE email=?").bind(me.email).first();
+          seeded = ((await env.DB.prepare("SELECT COUNT(*) n FROM roster").first()).n || 0) > 0;
+        } catch { } // database older than v2.4: no roster, nothing to enforce
         if (enrolled && enrolled.gid !== gid) return J({ error: `You are enrolled in ${enrolled.gid}. Request a change from your profile.` }, 403);
+        if (!enrolled && seeded && me.gid !== gid) return J({ error: "You are not on this class's roster yet. Ask your class rep to add you." }, 403);
+        if (!enrolled && !seeded) console.warn("roster is empty: class selection is open to any college account");
         if (!enrolled && me.gid && me.gid !== gid) return J({ error: "Your class is fixed once you join. Request a change from your profile." }, 403);
         // batch: the roster's if it names one, else picked once. A move to a new class (promotion) clears it.
         const moved = !!me.gid && me.gid !== gid, want = b.batch == null || b.batch === "" ? null : batchOf(b.batch);
