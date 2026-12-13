@@ -1,11 +1,14 @@
 import { API, WSB, ice, parseRange, padFor } from "./core.js";
 import { h, mount, list, fileIco } from "./ui.js";
 import qrcode from "./qr.js";
+import { vq } from "./version.js";
+import { createNet } from "./net.js";
 const $ = s => document.querySelector(s), AUTO_CLEAR = 10 * 60000, STALL = 25000, MAXC = 50;
 const kindOf = n => /\.pdf$/i.test(n) ? "pdf" : /\.png$/i.test(n) ? "png" : /\.jpe?g$/i.test(n) ? "jpg" : "other";
 const MIME = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", other: "application/octet-stream" };
 const qrSvg = text => { const q = qrcode(0, "M"); q.addData(text); q.make(); return q.createSvgTag({ cellSize: 8, margin: 2, scalable: true }) };
 let stopPrev = null;
+const net = createNet({ api: () => API });
 
 // The shop PC lives in its own layer over the class app, so switching to the class feed and back keeps the
 // code, the room and every received file. preview(blob, name, pages) and onFile() come from app.js.
@@ -66,8 +69,7 @@ export function shopView({ preview, onFile } = {}) {
     if (rolling || dead) return; rolling = true; // reset on every exit below (finally)
     clearTimeout(rt); closeRoom(); peers = 0; mode = "wait"; say(why || "Getting a code\u2026");
     try {
-      const r = await fetch(API + "/api/pair", { method: "POST" }), d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error || "server said " + r.status);
+      const d = await net.json("/api/pair", { method: "POST", fallback: (s) => "server said " + s });
       code = d.code; exp = d.exp; fails = 0;
       qr.innerHTML = qrSvg(code); codeEl.innerHTML = [...code].map(c => `<span>${c}</span>`).join("");
       openRoom(); dg();
@@ -182,7 +184,7 @@ export function shopView({ preview, onFile } = {}) {
 
   /* ---------- printing: build a fresh PDF with the copies and the page range baked in ---------- */
   async function build(fs, two) {
-    const { PDFDocument } = await (await import("./tools.js")).lib(), out = await PDFDocument.create();
+    const { PDFDocument } = await (await import(vq("./tools.js"))).lib(), out = await PDFDocument.create();
     for (const f of fs) {
       const bytes = new Uint8Array(await f.blob.arrayBuffer()); let src;
       if (f.kind === "pdf") src = await PDFDocument.load(bytes, { ignoreEncryption: true });
@@ -256,8 +258,8 @@ export function shopView({ preview, onFile } = {}) {
   async function tick() {
     if (dead || !code) return;
     try {
-      const r = await fetch(API + `/api/pair?code=${code}`), d = await r.json().catch(() => null);
-      if (r.ok && d) { peers = d.peers | 0; if (d.exp) exp = d.exp; else if (!up) exp = 1 }
+      const d = await net.json(`/api/pair?code=${code}`);
+      peers = d.peers | 0; if (d.exp) exp = d.exp; else if (!up) exp = 1
     } catch (_) { }
     dg();
     const idle = !up && !rolling && mode !== "recv" && mode !== "joined";

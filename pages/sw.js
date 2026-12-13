@@ -1,11 +1,10 @@
 // App shell cached, network preferred for pages. API calls (other origin) are never cached.
-const C = "pl-v168";
-const S = ["./", "index.html", "boot.js", "boot-tips.js", "app.css", "fonts/instrument-sans-latin.woff2", "app.js", "opt.js", "ui.js", "core.js", "tools.js", "shop.js", "scan.js", "qr.js", "store.js", "preview.js", "demo.js", "config.js", "share.js", "jsqr.js", "err.js", "todo.js", "todo.css", "glass.css", "glass.js", "onboarding.js", "coach.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
-// What the first paint needs. The rest of S is opened on demand (Share, To-Do, Tools, the QR scanner) and is
-// warmed right after install: pulling 600 kB of it during install put it on the same 50 kB/s link as the shell,
-// which is the one moment this app must not be slow.
-const CORE = ["./", "index.html", "boot.js", "boot-tips.js", "app.css", "app.js", "core.js", "ui.js", "opt.js", "scan.js", "config.js", "err.js", "fonts/instrument-sans-latin.woff2", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
-const REST = S.filter(u => !CORE.includes(u));
+//
+// A module service worker, so the shell list and the cache key are imported rather than copied: assets.js is the
+// one list, version.js the one key. Registering with { type: "module" } is what makes the imports legal.
+import { V } from "./version.js";
+import { SHELL, CORE, REST } from "./assets.js";
+const C = V;
 
 self.addEventListener("install", e => e.waitUntil(
   // one file at a time: addAll() rejects as a unit, so a single 404 used to leave the whole shell empty and the

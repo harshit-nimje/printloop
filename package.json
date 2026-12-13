@@ -2,13 +2,14 @@
   "name": "printloop",
   "private": true,
   "type": "module",
-  "version": "6.16.0",
+  "version": "6.16.5",
   "scripts": {
     "test": "node --test test/*.mjs",
     "test:web": "node --test test/browser.test.mjs",
     "db:migrate": "node scripts/migrate.mjs",
     "db:migrate:local": "node scripts/migrate.mjs --local",
-    "dev": "cd pages && python3 -m http.server 8000"
+    "dev": "cd pages && python3 -m http.server 8000",
+    "bump": "node scripts/bump.mjs"
   },
   "devDependencies": {
     "better-sqlite3": "^11.10.0",

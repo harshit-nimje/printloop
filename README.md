@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.16.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.16.5-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,103 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.16.5
+
+**The Ledger is a module, and the first screen that can be tested without a browser.** It was 110 lines inside
+`app.js` — arithmetic over the feed and two views over that arithmetic — and the only way to check any of it was to
+boot the app and read the screen.
+
+- **`pages/ledger.js`**: `totals(jobs, meId)` is pure, and the two views take the handful of helpers `app.js` owns
+  — `h`, `mountAll`, the avatar, the name, the back arrow, the sheet, the UPI link — as arguments. The same seam
+  `opt.js` and `net.js` use.
+- **`app.js` keeps the page, the tab and the taps**, which is what it is for. It lost 118 lines.
+- **`pl()` moved to `core.js`**, because the ledger needed a pluraliser and two copies of one is one too many.
+- **`test/ledger.test.mjs`** walks the book as a table: one row per person, three prints from one classmate are one
+  debt, settled money out of the total, work not done yet said underneath, a +1 billed to whoever asked, a print
+  you carried yourself owing nothing either way, an empty book, and a detail sheet that offers UPI only when there
+  is a payee.
+
+This is step one of the larger change: `app.js` still holds the app's state in 33 module-level variables, and each
+screen that comes out the same way is one fewer of them.
+
+**Version.** 6.16.5; the cache key moves to `pl-v173`.
+
+## What's new in 6.16.4
+
+**The app shell is a list, and the service worker imports it.** The 33 files the app precaches lived in `sw.js`, and
+a page added anywhere else simply was not precached — the Share page and the QR scanner spent four releases missing,
+which is a blank screen offline. It was also the second-hottest file in the repo: 132 of 190 commits touched it.
+
+- **`pages/assets.js`** holds `SHELL` and `CORE`; `REST` is now a filter over them instead of a second hand-written
+  array. A page is one line, and `test/version.test.mjs` fails a module that a page loads but the shell does not hold.
+- **`sw.js` is a module service worker** (`register("sw.js", { type: "module" })`), so it imports the list and the
+  cache key instead of copying them. It is the only way a classic worker could hold the list: by hand.
+- **The tests read the list.** `audit.test.mjs` and `hardening.test.mjs` import `SHELL` instead of grepping the
+  worker for `"onboarding.js"`, and `assets.js` is checked for the page globals a worker does not have.
+
+Module service workers need Chrome 91 or Safari 16.4. The app already needs the `popover` attribute (Safari 17), so
+this asks for nothing new.
+
+**Version.** 6.16.4; the cache key moves to `pl-v172`.
+
+## What's new in 6.16.3
+
+**The job state machine is written once.** It was in two places: welded into `actOn`'s SQL in the worker, and
+copied into `localAct` in the client so the feed could move on the tap instead of on the reply. The two had to stay
+identical by hand. When they drifted, the app painted a state the server would refuse, and the correction only
+landed on the next `/api/state`.
+
+- **`pages/rules.js`** is the table: `check(job, act, me)` for the six acts in the server's own words, and
+  `apply(job, act, me, now)` for the three the client paints. It imports `core.js`, exactly as the worker already
+  did for pricing.
+- **The worker asks `check()` first** and keeps its compare-and-swap WHERE clauses, because those are not
+  duplication — `take` is one statement precisely so two runners cannot both slip under the Rs 200 cap.
+- **The client paints `apply()`**, so the state it draws is the state the server will accept.
+- **`test/rules.test.mjs`** walks the table: every act × the statuses it is allowed on, owner vs runner vs
+  stranger, and a check that `apply()` never mutates the job it was handed.
+
+**Version.** 6.16.3; the cache key moves to `pl-v171`.
+
+## What's new in 6.16.2
+
+**Four request modules became one.** `app.js` had `api()` and `postOnce()`/`upload()`; `todo.js` had `call()` and
+`call2()`, which were the same nine lines with a different path prefix; `shop.js` called `fetch` twice by hand.
+Only `app.js` knew that a 401 means the session is over, so a To-Do request that expired threw a status code into
+the UI instead of signing out, and only uploads retried. None of it could be imported by `node --test`, because
+every copy read `localStorage` and called the global `fetch` itself.
+
+- **`pages/net.js`** is one interface — `json`, `send`, `upload`, `blob`, `raw` — with the three things that made
+  it untestable now arguments: `api()`, `token()`, `on401(path)`. `on401` returns whether it handled the 401, so
+  the two sign-in doors still get the server's answer instead of a forced sign-out.
+- **The retry ladder moved with it.** Four attempts, a growing wait, and a 4xx that is never retried. The error
+  carries `status`, `tries` and `final`, so `app.js` still says how many tries an upload cost.
+- **`test/net.test.mjs`** drives it against a fake `fetch` and a fake `XMLHttpRequest`: 401 handling, the
+  fallback sentence, a dead socket, three drops then a landing, a 413 that is final and a 500 that is not.
+
+The one API call that stays out of `net.js` is the sign-out itself, which would be circular, and Google Drive,
+which is another origin with another token.
+
+**Version.** 6.16.2; the cache key moves to `pl-v170`.
+
+## What's new in 6.16.1
+
+**One version number, one cache key.** The app had no build step, so `pl-v168` was written by hand in fourteen
+places and the audit test could only compare three of them. Six modules were loaded with no cache key at all
+(`share.js`, `tools.js`, `store.js`, `preview.js`, `shop.js`, `jsqr.js`), so a deploy could pair a fresh `app.js`
+with a month-old `shop.js` out of the browser's own cache — the service worker is network-first for `.js`, the
+HTTP cache is not.
+
+- **`pages/version.js`** holds `VER` (the release) and `V` (the cache key). `vq("./tools.js")` returns
+  `"./tools.js?v=pl-v169"`, and every one of the 15 lazy imports in `pages/` now goes through it.
+- **`src/worker.js` imports `VER`** instead of declaring it, so the worker's `/api/health` answer cannot disagree
+  with `package.json`.
+- **`test/version.test.mjs`** walks every `import(` in `pages/` and fails a module without a key, checks all seven
+  `?v=` tags in `index.html` against `V`, and checks the service worker's cache name. The old three-site check in
+  `audit.test.mjs` is gone with it.
+
+**Version.** 6.16.1; the cache key moves to `pl-v169`. Bumping is still four literals (`package.json`, `README.md`,
+`index.html` ×7, `sw.js`) — `scripts/bump.mjs` in 6.16.3 does the rest.
 
 ## What's new in 6.16.0
 

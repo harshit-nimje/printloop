@@ -5,6 +5,7 @@
 
 // Every script here carries an SRI hash: a wrong or swapped file on the CDN is refused instead of
 // running with access to the session token in localStorage.
+import { vq } from "./version.js";
 const CDN = {
   docx: { src: "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js", sri: "sha384-/cXAMbzovUIKbBERjPmR3SnPTh8siWr5lsvFYj1Uq4XP0yaJUZJmsh0YXyGv5P0y" },
 };
@@ -121,7 +122,7 @@ async function text(blob) {
 // A PDF in an iframe shows one frozen page on iOS, and on Android Chrome only a button that leaves the app.
 // So pdf.js (already used by Tools) draws each page here, one after another, as a picture you scroll through.
 async function pdf(blob) {
-  const doc = await (await import("./tools.js")).openPdf(blob), box = document.createElement("div"), N = doc.numPages;
+  const doc = await (await import(vq("./tools.js"))).openPdf(blob), box = document.createElement("div"), N = doc.numPages;
   box.className = "pdfp";
   const px = Math.min(devicePixelRatio || 1, 2) * Math.min(innerWidth, 820);   // sharp at full width, capped for phone memory
   (async () => {

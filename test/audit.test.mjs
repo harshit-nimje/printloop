@@ -4,6 +4,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { hasSqlite, makeEnv, req, json, PDF } from "./harness.mjs";
+// the app shell is a list now, so the tests read it instead of grepping a service worker for it
+import { SHELL, CORE, REST } from "../pages/assets.js";
 
 const skip = hasSqlite ? false : "run `npm i -D better-sqlite3` to test the backend";
 async function load() { const { env, db, kv, ctx } = makeEnv(); const w = await import("../src/worker.js"); return { default: w.default, env, ctx, db, kv }; }
@@ -110,19 +112,6 @@ test("the shop pairing has a guess budget of its own", { skip }, async () => {
   assert.equal(last, 429, "the 31st attempt in ten minutes is refused");
 });
 
-test("the cache key and the version agree everywhere", () => {
-  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const keys = {
-    "pages/index.html": read("pages/index.html").match(/app\.js\?v=(pl-v\d+)/)?.[1],
-    "pages/sw.js": read("pages/sw.js").match(/const C = "(pl-v\d+)"/)?.[1],
-    "pages/app.js": read("pages/app.js").match(/todo\.js\?v=(pl-v\d+)/)?.[1],
-  };
-  assert.equal(new Set(Object.values(keys)).size, 1, `cache keys disagree: ${JSON.stringify(keys)}`);
-  const pkg = JSON.parse(read("package.json")).version;
-  const ver = read("src/worker.js").match(/const VER = "([\d.]+)"/)?.[1];
-  assert.equal(ver, pkg, "the worker version and package.json disagree");
-});
-
 test("a run of only your own prints can still pay the xerox", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const app = read("pages/app.js"), i = app.indexOf("function runV()");
@@ -189,18 +178,12 @@ test("every module the page imports is in the app shell", () => {
   // the page is one static module and its imports are fetched by the service worker: a new one that is not in
   // the shell is a blank screen offline, which is the one thing this app must never do
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const shell = (read("pages/sw.js").match(/const S = \[(.*?)\]/s)?.[1] || "").match(/"[^"]+"/g)?.map(s => s.slice(1, -1)) || [];
+  const shell = SHELL;
   const imports = [...read("pages/app.js").matchAll(/from "\.\/([^"]+)"/g)].map(m => m[1]);
   assert.ok(imports.length >= 3, "the import scan found nothing, so it proves nothing");
   assert.deepEqual(imports.filter(f => !shell.includes(f)), [], "imported but not in the app shell");
-  // A static import is only half of it. share.js and jsqr.js were loaded on demand and were missing from the
-  // shell for four releases: the Share page and the QR scanner simply did not work offline.
-  const lazy = new Set();
-  for (const f of readdirSync(new URL("../pages", import.meta.url)).filter(n => n.endsWith(".js"))) {
-    for (const m of read("pages/" + f).matchAll(/import\(\s*"\.\/([a-z0-9._-]+\.js)/g)) lazy.add(m[1]);
-  }
-  assert.ok(lazy.size >= 4, "the on-demand import scan found almost nothing, so it proves nothing");
-  assert.deepEqual([...lazy].filter(f => !shell.includes(f)), [], "loaded on demand but not in the app shell");
+  // The on-demand imports are scanned in test/version.test.mjs, which walks every `import(` in pages/ with a
+  // paren-matching scanner and checks the same shell list. One scanner, not two that disagree.
 });
 
 test("the card menu: long press opens it, and the seen line left the card", () => {
@@ -492,10 +475,12 @@ test("first paint: a boot screen before anything else, and a saved copy that bea
   assert.match(app, /toast\("Offline \\u00b7 showing the saved copy"\)/, "an offline open replaces a usable feed with a retry screen");
   assert.match(app, /function skeletonFeed\(\)/, "no skeleton for a first open");
   // the worker downloads the shell first and the optional modules after
-  assert.match(sw, /const CORE = \[/, "no core list");
+  assert.ok(CORE.length > 10 && REST.length > 3, "the core / rest split has collapsed");
+  assert.deepEqual(CORE.filter(u => !SHELL.includes(u)), [], "a core asset is not in the shell list");
+  assert.deepEqual(REST.filter(u => CORE.includes(u)), [], "an on-demand asset is also marked core");
   assert.match(sw, /CORE\.map\(u => c\.add/, "install still pulls the whole shell");
   assert.match(sw, /REST\.map\(u => c\.add/, "the optional modules are never warmed");
-  assert.ok(!/install[\s\S]{0,200}S\.map\(u => c\.add/.test(sw), "install still walks the whole shell");
+  assert.ok(!/install[\s\S]{0,200}SHELL\.map\(u => c\.add/.test(sw), "install still walks the whole shell");
   // the splash Chrome draws cannot be removed, so it is the same colour as the boot screen
   assert.match(mf, /"background_color": "#0F1115"/, "the splash flashes a different colour than the boot screen");
 });
@@ -519,15 +504,15 @@ test("the first-run tour is wired, themed by the app, and namespaced", () => {
     assert.ok(!new RegExp("\\n\\.plob \\.(" + bad + ")[{ .:]").test(ob), `.plob .${bad} still collides with app.css`);
   }
   // lazily imported with the cache key, and in the service worker's list
-  assert.match(app, /await import\("\.\/onboarding\.js\?v=pl-v\d+"\)/, "app.js does not import the tour lazily with a cache key");
-  assert.match(sw, /"onboarding\.js"/, "onboarding.js is not in the service worker's list");
+  assert.match(app, /await import\(vq\("\.\/onboarding\.js"\)\)/, "app.js does not import the tour lazily with a cache key");
+  assert.ok(SHELL.includes("onboarding.js"), "onboarding.js is not in the app shell");
   // and it can never block sign-in
   assert.match(app, /catch \(_\) \{ return false \}/, "a failed tour import is not caught");
   // the hands-on part is the real app in demo mode, pointed at by coach.js, and it tells the truth about pairing
   const co = read("pages/coach.js");
   assert.match(ob, /\?demo&coach/, "the story does not hand off to the real-app walkthrough");
-  assert.match(app, /import\("\.\/coach\.js\?v=pl-v\d+"\)/, "app.js does not import the coach lazily with a cache key");
-  assert.match(sw, /"coach\.js"/, "coach.js is not in the service worker's list");
+  assert.match(app, /import\(vq\("\.\/coach\.js"\)\)/, "app.js does not import the coach lazily with a cache key");
+  assert.ok(SHELL.includes("coach.js"), "coach.js is not in the app shell");
   assert.ok(/window\.__demo && \/\[\?&\]coach/.test(app), "the coach can run outside demo mode");
   for (const sel of ['[data-act="add"]', '[data-act="runnew"]', "#runpill", "#feed"]) assert.ok(co.includes(sel), `coach no longer points at ${sel}`);
   // 6.1.4: the walk advances on a real outcome, not on a tap. The app publishes the counts; the coach
@@ -666,7 +651,7 @@ test("wallpaper: every preset ships, paints before the app, and stays on the pho
 
 test("the print is in the chat before the server has the file", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const app = read("pages/app.js"), css = read("pages/app.css");
+  const app = read("pages/app.js"), css = read("pages/app.css"), net = read("pages/net.js");
   const i = app.indexOf('if (a === "send") {');
   assert.ok(i > 0, "the send action is gone");
   const send = app.slice(i, i + 3200);
@@ -679,8 +664,10 @@ test("the print is in the chat before the server has the file", () => {
   assert.match(css, /\.line1\.up\.updone\{opacity:1/, "the block never becomes solid");
   assert.match(css, /\.upbar\{[^}]*top:0/, "the progress bar is not at the top of the block");
   assert.match(app, /u\.done \? null : h\("div", \{ class: "upbar"/, "the bar survives the moment the row lands");
-  // the number on the bar is bytes that left the phone: fetch cannot report those, an XHR can
-  assert.match(app, /x\.upload\.onprogress/, "there is no upload progress to draw");
+  // the number on the bar is bytes that left the phone: fetch cannot report those, an XHR can.
+  // 6.16.2 — the XHR lives in pages/net.js now; app.js asks for an upload with progress.
+  assert.match(net, /x\.upload\.onprogress/, "there is no upload progress to draw");
+  assert.match(app, /net\.upload\("\/api\/jobs", body, onp, onwait\)/, "the send action no longer uploads with progress");
   assert.match(app, /u\.real && jobs\.some\(j => j\.id === u\.real\)/, "a settled block is never retired");
   // it is not a print yet: nothing that acts on a print, and no state push, may see it
   assert.match(app, /const ups = new Map\(\)/, "the pending block has no home of its own");
@@ -728,17 +715,18 @@ test("the run hero leads with the xerox bill, and the slide fills under the fing
 
 test("the ledger is one row per person, and both sides add up", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const app = read("pages/app.js");
-  assert.match(app, /function ledger\(\)/, "there is no ledger");
+  // 6.16.5 — the arithmetic and the two views moved to pages/ledger.js; the page and the taps stayed in app.js
+  const app = read("pages/app.js"), led = read("pages/ledger.js");
+  assert.match(led, /export function totals\(jobs, meId\)/, "there is no ledger");
   // a khatabook: the row is the person, not the print — three prints from one classmate are one debt
-  assert.match(app, /const e = m\.get\(u\) \|\| \{ u, total: 0, jobs: \[\] \}/, "the ledger keys rows by print, not by person");
-  assert.match(app, /if \(u === me\.id \|\| j\.pays\?\.\[u\]\) continue/, "the ledger counts money that has already been paid");
+  assert.match(led, /const e = m\.get\(u\) \|\| \{ u, total: 0, jobs: \[\] \}/, "the ledger keys rows by print, not by person");
+  assert.match(led, /if \(u === meId \|\| j\.pays\?\.\[u\]\) continue/, "the ledger counts money that has already been paid");
   // money that has not moved yet is out of the total and said underneath, not folded in
-  assert.match(app, /add\(done \? coll : soonC, u, j, amt\)/, "a print still in a run is counted as collectable");
-  assert.match(app, /add\(done \? pay : soonP, j\.runner, j, amt\)/, "a print still in a run is counted as owed");
+  assert.match(led, /add\(done \? coll : soonC, u, j, amt\)/, "a print still in a run is counted as collectable");
+  assert.match(led, /add\(done \? pay : soonP, j\.runner, j, amt\)/, "a print still in a run is counted as owed");
   // the deep view bills the side that owes: passing the other person's id read Rs 0 on every line
-  assert.match(app, /const who = nm\(u\), money = n => "Rs " \+ n, side = on \? u : me\.id/, "the detail bills the wrong side");
-  assert.match(app, /\.\.\.e\.jobs\.map\(\(\{ j, amt \}\)/, "the detail re-derives an amount the ledger already worked out");
+  assert.match(led, /const who = name\(u\), money = n => "Rs " \+ n, side = on \? u : meId/, "the detail bills the wrong side");
+  assert.match(led, /\.\.\.e\.jobs\.map\(\(\{ j, amt \}\)/, "the detail re-derives an amount the ledger already worked out");
   // reached from Profile, like Appearance, and drawn on the page it belongs to
   assert.match(app, /"data-act": "ledger"/, "there is no door to the ledger");
   assert.match(app, /if \(p === "ledger"\) renderLedger\(\);/, "the page never renders");
@@ -784,7 +772,7 @@ test("a stale shell cannot leave the ledger blank", () => {
   // page whose section is missing must be created, not skipped — setPage has already switched the app to it.
   assert.match(app, /const ledgerHost = \(\) => \{/, "the ledger assumes its section is in the shell");
   assert.match(app, /document\.createElement\("section"\); el\.id = "pgledger"/, "the page is not created when the shell is old");
-  assert.match(app, /const renderLedger = \(\) => mountAll\(ledgerHost\(\), ledgerV\(\)\);/, "renderLedger still bails when the host is missing");
+  assert.match(app, /const renderLedger = \(\) => mountAll\(ledgerHost\(\), led\.view\(jobs, me\.id\)\);/, "renderLedger still bails when the host is missing");
   assert.match(app, /to === "ledger" \? ledgerHost\(\)/, "the page slide still looks for a host that may not exist");
 });
 
@@ -820,17 +808,18 @@ test("a debt cannot be hidden, and the price is never the client's", { skip }, a
 
 test("the ledger pays the person, for the amount the server priced", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const app = read("pages/app.js");
-  const i = app.indexOf("function ledPerson("), fn = app.slice(i, i + 3000);
-  assert.ok(i > 0, "ledPerson is gone");
+  const app = read("pages/app.js"), led = read("pages/ledger.js");
+  const i = led.indexOf("function person("), fn = led.slice(i, i + 3000);
+  assert.ok(i > 0, "led.person is gone");
   // two buttons on the to-pay side: the way out, and the way to actually pay it
   assert.match(fn, /h\("div", \{ class: "two", style: "margin-top:14px" \}/, "the pay row is not a pair");
   assert.match(fn, /"data-act": "close" \}, "Done"\)/, "the way out is gone");
   // the link is the standard UPI intent, the payee is the one the server already sends on a printed print (j.upi),
   // and the amount is the total of the rows above it
   assert.match(fn, /const upi = on \? "" : \(e\.jobs\.map\(x => x\.j\.upi\)\.find\(Boolean\) \|\| ""\)/, "the pay link does not use the server's upi id");
-  assert.match(fn, /upiUrl\(\{ upi, who, b: \{ total: e\.total \}, amtx: String\(e\.total\)/, "the pay link does not carry the debt");
-  assert.match(fn, /UPI_INTENT\)/, "the pay link is not a UPI intent");
+  assert.match(fn, /upiLink\(\{ upi, who, b: \{ total: e\.total \}, amtx: String\(e\.total\)/, "the pay link does not carry the debt");
+  // the scheme is bound in app.js, where the sheet already knows it
+  assert.match(app, /upi: p => upiUrl\(p, UPI_INTENT\)/, "the pay link is not a UPI intent");
   // no upi id means no link: an intent with an empty payee opens an app on a broken screen
   assert.match(fn, /"No UPI ID to pay"/, "an empty payee is still offered");
   // the collect side keeps one button
@@ -1045,9 +1034,10 @@ test("a chained 2-sided print never puts two documents on one sheet", () => {
 test("the feed card counts in words, and its action row is two groups", () => {
   const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../pages/app.css", import.meta.url), "utf8");
-  // pl() has been in core.js all along and the card three lines away already used it
-  // pl() has been in the file all along — copy -> copies — and three sites were concatenating the word by hand
-  assert.match(app, /const pl = \(n, w\) =>/, "the pluraliser is gone");
+  // 6.16.5 — pl() moved to core.js, because the ledger needed it too and two copies of a pluraliser is one too many
+  const core = readFileSync(new URL("../pages/core.js", import.meta.url), "utf8");
+  assert.match(core, /export const pl = \(n, w\) =>/, "the pluraliser is gone");
+  assert.match(app, /from "\.\/core\.js";/, "the app no longer imports core.js");
   assert.match(app, /pl\(j\.pages, "page"\)/, "the card does not use the pluraliser");
   assert.match(app, /pl\(j\.pages \* T\(j\), "page"\)/, "the run list does not use the pluraliser");
   assert.match(app, /pl\(p\.pages, "page"\)/, "the picker does not use the pluraliser");
@@ -1064,7 +1054,7 @@ test("a crash on a student's phone has somewhere to go", () => {
   const html = read("pages/index.html"), err = read("pages/err.js"), worker = read("src/worker.js"), sw = read("pages/sw.js");
   // the reporter has to be listening before app.js runs, or a throw during the first paint is never heard
   assert.ok(html.indexOf("err.js") > 0 && html.indexOf("err.js") < html.indexOf("app.js?v="), "err.js does not load before app.js");
-  assert.ok(sw.includes('"err.js"'), "the reporter is not in the app shell");
+  assert.ok(SHELL.includes("err.js"), "the reporter is not in the app shell");
   assert.match(err, /sendBeacon/, "the report is not a beacon");
   assert.match(err, /unhandledrejection/, "a rejected promise says nothing");
   // a hash can hold a sign-in or a share code, and a log is not the place for either
@@ -1078,9 +1068,11 @@ test("a crash on a student's phone has somewhere to go", () => {
 
 test("a dropped connection costs a try, not the file, and a file just over the cap is not a dead end", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const app = read("pages/app.js"), tools = read("pages/tools.js");
-  assert.match(app, /const TRIES = \[0, 1500, 4000, 9000\]/, "one attempt is all a dropped upload gets");
-  assert.match(app, /if \(e\.final\) break/, "a 4xx would be retried as if it were a bad connection");
+  const app = read("pages/app.js"), tools = read("pages/tools.js"), net = read("pages/net.js");
+  // 6.16.2 — the retry ladder moved into pages/net.js, and test/net.test.mjs exercises it against a fake XHR.
+  // This stays as the shape check: four attempts, and a 4xx is final.
+  assert.match(net, /const TRIES = \[0, 1500, 4000, 9000\]/, "one attempt is all a dropped upload gets");
+  assert.match(net, /if \(e\.final\) break/, "a 4xx would be retried as if it were a bad connection");
   assert.match(app, /u\.wait \? "No connection/, "the wait between tries is invisible on the block");
   assert.match(app, /function tooBig\(f\)/, "the over-cap refusal has no way out");
   assert.match(app, /"data-act": "compress"/, "the refusal offers no compress button");

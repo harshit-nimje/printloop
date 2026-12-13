@@ -1,8 +1,12 @@
 import { startScan } from "./scan.js";
-import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, party, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState, visible } from "./core.js";
+import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, party, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState, visible, pl } from "./core.js";
 import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 import { createWrites } from "./opt.js";
-if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
+import { V, vq } from "./version.js";
+import { createNet, ATTEMPTS } from "./net.js";
+import { apply } from "./rules.js";
+import { createLedger } from "./ledger.js";
+if (/[?&]demo/.test(location.search)) await import(vq("./demo.js")); // fake backend, see demo.js
 
 const $ = s => document.querySelector(s);
 let pcMod = null, pcNew = 0; // the shop PC layer, once this tab has opened it
@@ -30,52 +34,19 @@ const stepperV = (v, k, id = "") => h("span", { class: "step" },
   h("button", { "data-act": k + "+", "data-id": id, "aria-label": "One more" }, "+"));
 const chipRowV = (k, arr, cur) => h("div", { class: "opts" }, ...arr.map(v => h("button", { class: "opt" + (cur === v ? " on" : ""), "data-act": "pf", "data-k": k, "data-v": v }, v)));
 
-async function api(p, o = {}) {
-  const hd = {}; if (token) hd.Authorization = "Bearer " + token;
-  if (o.json) { hd["content-type"] = "application/json"; o.body = JSON.stringify(o.json) }
-  let r; try { r = await fetch(API + p, { ...o, headers: hd }) } catch (_) { throw new Error("No connection") }
-  let d = {}; try { d = await r.json() } catch (_) { }
-  if (r.status === 401 && token && !/otp|verify/.test(p)) { logout(); throw new Error("Signed out") }
-  if (!r.ok) throw new Error(d.error || "Something went wrong"); return d;
-}
+// Every request in the app goes through one module now (pages/net.js). These two lines are the binding: the
+// token is read at call time, because it changes on sign-in, and a 401 signs this tab out unless the call was
+// one of the two sign-in doors, where a 401 is an answer and not an expiry.
+const net = createNet({
+  api: () => API,
+  token: () => token,
+  on401: (p) => { if (/otp|verify/.test(p)) return false; logout(); return true },
+});
+const api = (p, o = {}) => net.json(p, o);
 const run = async (f, msg, silent) => { try { return await f() } catch (e) { if (!silent) toast(msg || e.message); return null } };
-/* The file goes up on an XHR, not fetch: only XHR says how many bytes have left the phone, and that number is
-   the bar in the chat. Same answers as api() — the server's own sentence, and a 401 that signs you out.
-   6.13.0 — one attempt became four. Campus Wi-Fi drops mid-body, and a 20 MB scan that died at 80% used to cost
-   the file, the sheet and the tap; the same FormData goes again with a growing wait between tries. A 4xx is the
-   server's answer and is never retried — that is not a bad connection — while a 5xx, a 429 and a dead socket are. */
-const TRIES = [0, 1500, 4000, 9000];   // ms to wait before attempts 2, 3 and 4
-function postOnce(p, body, onp) {
-  return new Promise((res, rej) => {
-    const x = new XMLHttpRequest();
-    x.open("POST", API + p);
-    if (token) x.setRequestHeader("Authorization", "Bearer " + token);
-    x.upload.onprogress = e => { if (e.lengthComputable && e.total) onp(e.loaded / e.total) };
-    const fail = (msg, final) => rej(Object.assign(new Error(msg), { final }));
-    x.onload = () => {
-      let d = {}; try { d = JSON.parse(x.responseText) } catch (_) { }
-      if (x.status === 401 && token) { logout(); return fail("Signed out", true) }
-      if (x.status < 200 || x.status >= 300) return fail(d.error || "Something went wrong", x.status < 500 && x.status !== 429);
-      res(d);
-    };
-    x.onerror = () => fail("No connection", false);
-    x.onabort = () => fail("Upload cancelled", true);
-    x.send(body);
-  });
-}
-async function upload(p, body, onp, onwait) {
-  let last = new Error("No connection"), n = 0;
-  for (let i = 0; i < TRIES.length; i++) {
-    if (i) { onwait && onwait(i + 1, TRIES[i]); await new Promise(r => setTimeout(r, TRIES[i])) }
-    n++;
-    try { return await postOnce(p, body, onp) } catch (e) { last = e; if (e.final) break }
-  }
-  last.tries = n;
-  throw last;
-}
 // the demo has no server to send to: the bar fills on a clock, so the walkthrough shows the same thing
 const sendFile = async (body, onp, onwait) => {
-  if (!window.__demo) return upload("/api/jobs", body, onp, onwait);
+  if (!window.__demo) return net.upload("/api/jobs", body, onp, onwait);
   for (const p of [.18, .42, .66, .88]) { onp(p); await new Promise(r => setTimeout(r, 150)) }
   return api("/api/jobs", { method: "POST", body });
 };
@@ -155,14 +126,13 @@ const opt = (apply, send, label) => { heldAt = Date.now(); return writes.write(a
 // a write that never answers must not freeze the live feed for good: the hold lapses after 15 s
 const holding = () => writes.busy() && Date.now() - heldAt < 15000;
 
-// the client's copy of actOn (src/worker.js), so the feed moves on the tap and not on the reply
-const LEASE_TAKE = 30 * 60000;
+// The feed moves on the tap and not on the reply. The transition itself is pages/rules.js — the same table the
+// worker decides from — so the state painted here is the state the server will accept.
 function localAct(id, act) {
   const j = jobs.find(x => x.id === id); if (!j) return false;
-  if (act === "take") { if (j.status !== "open") return false; j.status = "taken"; j.runner = me.id; j.lease = Date.now() + LEASE_TAKE }
-  else if (act === "release") { j.status = "open"; j.runner = null; j.sent = false; j.lease = null }
-  else if (act === "printed") { j.status = "printed"; j.lease = null }
-  else return false;
+  const r = apply(j, act, me.id);
+  if (r.error) return false;
+  Object.assign(j, r.job);
   return true;
 }
 let toastT = 0;
@@ -277,7 +247,9 @@ function skeletonFeed() {
     h("div", { class: "skl skel", style: "width:48%" })) })));
 }
 function logout() {
-  if (token) fetch(API + "/api/logout", { method: "POST", headers: { Authorization: "Bearer " + token } }).catch(() => { }); // end the session on the server too
+  // the one API call that stays off net.js: it is the sign-out, and net.js signs out on a 401 — routing this
+  // through it would be circular. Fire and forget: a logout that fails still ends the session on this device.
+  if (token) fetch(API + "/api/logout", { method: "POST", headers: { Authorization: "Bearer " + token } }).catch(() => { });
   try { localStorage.removeItem("pl-token"); Object.keys(localStorage).filter(k => k.startsWith("pl_todo_cache") || k.startsWith("pl_gd")).forEach(k => localStorage.removeItem(k)) } catch (_) { } // a shared phone keeps no one's To-Do, and no one's Drive grant
   token = ""; me = null; online = true; pairC = null; stopScan(); stateCache.drop();   // the saved copy is one person's feed
   if (ws) { ws.onclose = null; ws.close(); ws = null }
@@ -323,7 +295,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v168");
+    const m = await import(vq("./onboarding.js"));
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -335,7 +307,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v168");
+    const m = await import(vq("./coach.js"));
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -775,7 +747,7 @@ function rowV(a) {
    acts on a print — take, pay, a run, the counts in the header — may see it. */
 const ups = new Map();   // tmp id -> { id, pct, done, real, j }
 const upText = u => u.done ? "Posted \u00b7 the class can see it"
-  : u.wait ? "No connection \u00b7 retrying (" + u.try + " of " + TRIES.length + ")\u2026"
+  : u.wait ? "No connection \u00b7 retrying (" + u.try + " of " + ATTEMPTS + ")\u2026"
     : u.pct >= 1 ? "Saving on the server\u2026"
       : "Uploading " + Math.round(u.pct * 100) + "%";
 const upMeta = j => [j.pages === 1 ? "1 page" : j.pages + " pages", j.copies === 1 ? "1 copy" : j.copies + " copies",
@@ -1115,8 +1087,7 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v168";
-const GLASS_V = "?v=pl-v168";
+const GLASS_CSS = vq("glass.css");
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1124,7 +1095,7 @@ function glassEngineUp() {
   if (glassEngine || glassBusy) return Promise.resolve(glassEngine);
   glassBusy = true;
   const take = m => { glassBusy = false; glassEngine = m || null; return glassEngine };
-  return import("./glass.js" + GLASS_V)
+  return import(vq("./glass.js"))
     .then(m => m.enable().then(ok => ok ? m : Promise.reject(0)))
     .catch(() => { document.documentElement.classList.add("lg-fb"); return null })
     .then(take, take);
@@ -1458,36 +1429,9 @@ function renderAppearance() {
   });
 })();
 /* ---------- Ledger: the khatabook ----------
-   Two lists, one row per person, never one row per print: the whole point of a ledger is that you look at it
-   once and know who to chase and who to pay. Only money that has moved is in the number — a print still in a
-   run is counted separately and said out loud underneath, because a total that includes work not done yet is a
-   total nobody trusts.
-   Nothing here touches the money: the app's one rule is that it never does. A row says who, how much and why,
-   and the paying happens in the person's own UPI app. */
-let ledTab = "collect";
-function ledger() {
-  const coll = new Map(), pay = new Map(), soonC = new Map(), soonP = new Map();
-  const add = (m, u, j, amt) => {
-    const e = m.get(u) || { u, total: 0, jobs: [] };
-    e.total += amt; e.jobs.push({ j, amt }); m.set(u, e);
-  };
-  for (const j of jobs) {
-    const carried = j.runner === me.id, done = j.status === "printed";
-    // to collect: every payer on a print I fronted, minus whoever has already settled
-    if (carried) for (const u of payers(j)) {
-      if (u === me.id || j.pays?.[u]) continue;
-      const amt = bill(j, u).total;
-      if (amt) add(done ? coll : soonC, u, j, amt);
-    }
-    // to pay: my share of a print somebody else carried, owed to whoever carried it
-    if (!carried && party(j, me.id) && !j.pays?.[me.id] && j.runner) {
-      const amt = bill(j, me.id).total;
-      if (amt) add(done ? pay : soonP, j.runner, j, amt);
-    }
-  }
-  const tot = m => [...m.values()].reduce((a, e) => a + e.total, 0);
-  return { coll, pay, soonC, soonP, cTotal: tot(coll), pTotal: tot(pay), cSoon: tot(soonC), pSoon: tot(soonP) };
-}
+   The arithmetic and the two views live in pages/ledger.js. What stays here is the page it hangs on, the tab it
+   was left on, and the taps: this file owns the shell, not the sum. */
+const led = createLedger({ h, mountAll, av: avV, name: nm, back: BACK, open: v => open(v), upi: p => upiUrl(p, UPI_INTENT) });
 /* 6.5.2 — the shell can be older than the code. A navigation gets the network for 2.5 s and then the cached
    index.html (sw.js), while app.js and app.css always come from the network — so a slow first load after a deploy
    hands the new code an old page. With no #pgledger in the document, renderLedger() found nothing, returned, and
@@ -1501,70 +1445,8 @@ const ledgerHost = () => {
   }
   return el;
 };
-const renderLedger = () => mountAll(ledgerHost(), ledgerV());
-function ledgerV() {
-  const L = ledger(), on = ledTab !== "pay", money = n => "Rs " + n;
-  const map = on ? L.coll : L.pay, total = on ? L.cTotal : L.pTotal, soon = on ? L.cSoon : L.pSoon;
-  const rows = [...map.values()].sort((a, b) => b.total - a.total);
-  const tab = (v, label, amt) => h("button", { class: "ledtab" + ((v === "collect") === on ? " on" : ""), role: "tab",
-    "aria-selected": String((v === "collect") === on), "data-act": "ledtab", "data-v": v },
-    h("span", null, label), h("b", null, money(amt)));
-  return [
-    h("header", { class: "top" },
-      h("button", { class: "ib", "data-act": "ledback", "aria-label": "Back" }, BACK),
-      h("div", null, h("h1", null, "Ledger"), h("p", null, "Who owes what, and why"))),
-    h("div", { class: "ledbody" },
-      h("div", { class: "ledtabs", role: "tablist", "aria-label": "Ledger" },
-        tab("collect", "To collect", L.cTotal), tab("pay", "To pay", L.pTotal)),
-      h("div", { class: "ledsum" },
-        h("b", null, money(total)),
-        h("span", null, rows.length
-          ? (on ? `from ${rows.length} classmate${rows.length === 1 ? "" : "s"}` : `to ${rows.length} classmate${rows.length === 1 ? "" : "s"}`)
-          : (on ? "nobody owes you" : "nothing to pay"))),
-      ...rows.map(e => h("button", { class: "ledrow", "data-act": "ledopen", "data-id": e.u, "data-on": on ? "1" : "0" },
-        avV(e.u, "sm"),
-        h("div", { class: "grow" },
-          h("div", { class: "ledname" }, nm(e.u)),
-          h("div", { class: "sub" }, `${e.jobs.length} print${e.jobs.length === 1 ? "" : "s"} \u00b7 ${on ? "owes you" : "you owe"}`)),
-        h("b", { class: "ledamt" }, money(e.total)),
-        h("span", { class: "chev", "aria-hidden": "true" }, "\u203a"))),
-      soon ? h("div", { class: "ledfoot" }, `${money(soon)} ${on ? "more to collect" : "more to pay"} once ${on ? "your" : "their"} run is finished.`) : null,
-      h("div", { class: "ledfoot" }, "Money moves between you and them on UPI, in your own app. PrintLoop never holds it.")),
-  ];
-}
-// the deep view: one print per line, with the split bill() worked out — the "what" and the "how", not just a total
-function ledPerson(u, on) {
-  const e = ledger()[on ? "coll" : "pay"].get(u); if (!e) return;
-  const who = nm(u), money = n => "Rs " + n, side = on ? u : me.id;
-  const how = j => (bill(j, side).ls || []).map(l => l.d ? `${l.t} \u00b7 ${l.d}` : l.t).join(" \u00b7 ");
-  /* 6.6.0 — pay the person, not the print: one link for the whole debt, for the amount on the rows above. The
-     UPI id is the one the server already sends on a printed print this person carried (j.upi) — the ledger adds
-     no field and never sees an id it is not owed. Nothing is sent from here: the intent opens the phone's own
-     UPI app, and the record still settles from the card, where the server prices it. */
-  const upi = on ? "" : (e.jobs.map(x => x.j.upi).find(Boolean) || "");
-  open([
-    h("h2", null, who),
-    h("div", { class: "sub" }, on ? `${who} owes you ${money(e.total)}` : `You owe ${who} ${money(e.total)}`),
-    h("div", { class: "bill", style: "margin-top:12px" },
-      ...e.jobs.map(({ j, amt }) => h("div", { class: "bl" },
-        h("span", null, j.file, h("small", null, how(j) || pl(j.pages * T(j), "page"))),
-        h("b", null, money(amt)))),
-      h("div", { class: "bl tot" }, h("span", null, "Total"), h("b", null, money(e.total)))),
-    h("div", { class: "sub", style: "margin-top:12px;line-height:1.5" }, on
-      ? `That is what the xerox charged, split by who printed what. ${who} pays you on UPI, in their own app.`
-      : `The lines above are what the machine charged for your share. Paying opens your UPI app with the amount filled in \u2014 nothing is sent from PrintLoop.`),
-    // to collect: one way out. to pay: the way out and the way to actually pay it, in the row the sheet uses
-    on
-      ? h("button", { class: "big", style: "margin-top:14px", "data-act": "close" }, "Done")
-      : h("div", { class: "two", style: "margin-top:14px" },
-        upi
-          ? h("a", { class: "big", rel: "noopener", href: upiUrl({ upi, who, b: { total: e.total }, amtx: String(e.total), tn: `PrintLoop \u00b7 ${e.jobs.length} print${e.jobs.length === 1 ? "" : "s"}` }, UPI_INTENT) }, `Pay ${money(e.total)} with UPI`)
-          // no UPI id on any of the prints: say so instead of opening an intent with an empty payee
-          : h("button", { class: "big", disabled: true, title: `${who} has not added a UPI ID` }, "No UPI ID to pay"),
-        h("button", { class: "big ghost narrow", "data-act": "close" }, "Done")),
-  ]);
-}
-
+const renderLedger = () => mountAll(ledgerHost(), led.view(jobs, me.id));
+const ledPerson = (u, on) => led.person(u, on, jobs, me.id);
 function profileV(d) {
   const st = d?.stats;
   if (cf.batch === undefined) cf = { batch: me.batch || null };
@@ -1737,7 +1619,7 @@ function syncPin() {
 }
 async function countPages(f) {
   if (!/pdf$/i.test(f.name)) return 1;
-  try { return clamp(await (await import("./tools.js")).pdfPages(f), 1, L.maxPages) } catch (_) { return 1 }
+  try { return clamp(await (await import(vq("./tools.js"))).pdfPages(f), 1, L.maxPages) } catch (_) { return 1 }
 }
 /* 6.13.0 — a file over the cap is no longer a dead end. Between 20 and 40 MB the refusal offers the one thing that
    can fix it here: the compress tool, opened on that file with the engine already running, so the person downloads
@@ -1806,7 +1688,6 @@ function pickSheet() {
 }
 /* ---------- group leaderboard ---------- */
 const lbLine = (k, v) => h("div", null, h("span", null, k), h("b", null, v));
-const pl = (n, w) => `${n} ${n === 1 ? w : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + "ies" : w + "s"}`; // copy -> copies
 function openBoard() { boardSheet() }
 function boardSheet() {
   const ids = Object.keys(members).sort((x, y) => (x === me.id ? -1 : y === me.id ? 1 : nm(x).localeCompare(nm(y))));
@@ -1993,11 +1874,11 @@ async function setPage(p) {
   if (curPage === "tools" && p !== "tools") { try { toolsMod?.back?.() } catch (_) { } }
   if (curPage === "share" && p !== "share") { try { shareMod?.stop?.() } catch (_) { } shareMod = null; shareReady = false; const g = $("#pgshare"); if (g) g.innerHTML = "" }
   if (p === "share" && !shareReady) {
-    const m = await run(() => import("./share.js"), "Couldn\u2019t load Share"); if (my !== pageSeq) return; if (!m) return;
+    const m = await run(() => import(vq("./share.js")), "Couldn\u2019t load Share"); if (my !== pageSeq) return; if (!m) return;
     shareMod = m.mount($("#pgshare"), { api, toast, prefill: sharePrefill, prefillKey: sharePrefillKey }); sharePrefill = ""; sharePrefillKey = ""; shareReady = true;
   }
   if (p === "tools" && !toolsReady) {
-    const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (my !== pageSeq) return; if (!m) return;
+    const m = await run(() => import(vq("./tools.js")), "Couldn\u2019t load tools"); if (my !== pageSeq) return; if (!m) return;
     toolsMod = m;
     m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat"), pushLayer, popLayer,
       seed: () => { const s = toolSeed; toolSeed = null; return s } }); toolsReady = true;
@@ -2007,7 +1888,7 @@ async function setPage(p) {
   if (p === "ledger") renderLedger();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v168"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import(vq("./todo.js")), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -2018,7 +1899,7 @@ async function setPage(p) {
   if (p === "shop" && !shopMod) {
     if (shopLoading) return; // a second tap while the module is still loading
     shopLoading = true;
-    const m = await run(() => import("./store.js"), "Couldn\u2019t load shop"); shopLoading = false; if (my !== pageSeq) return; if (!m) return;
+    const m = await run(() => import(vq("./store.js")), "Couldn\u2019t load shop"); shopLoading = false; if (my !== pageSeq) return; if (!m) return;
     m.mount($("#pgshop .pgbody")); shopMod = m;
     const cb = $(".cartb"), bd = $(".cbadge"), bar = $(".cartbar"), bn = $(".cbn"), bt = $(".cbt");
     const paint = () => {
@@ -2226,7 +2107,7 @@ async function pvPaint(seq, v) {
   pvShell({ ...v, loading: true });
   let node = null, note = null;
   try {
-    const mod = await import("./preview.js"); // PDF, Word and Excel readers live here, and only load when needed
+    const mod = await import(vq("./preview.js")); // PDF, Word and Excel readers live here, and only load when needed
     if (seq !== pvSeq) return;
     node = await mod.render(v);
   } catch (e) { note = e.message || "Couldn\u2019t read this file." }
@@ -2435,7 +2316,7 @@ async function startSender(files) {
 
 /* ---------- actions ---------- */
 const post = (id, a, json = {}) => api(`/api/jobs/${id}/${a}`, { method: "POST", json });
-const getFile = async id => { const r = await fetch(API + "/api/jobs/" + id + "/file", { headers: { Authorization: "Bearer " + token } }).catch(() => null); return r && r.ok ? r : null };
+const getFile = async id => net.raw("/api/jobs/" + id + "/file");
 document.addEventListener("click", async e => {
   const t = e.target.closest("[data-act]"); if (!t) return;
   const a = t.dataset.act, id = t.dataset.id, j = jobs.find(x => x.id === id);
@@ -2527,7 +2408,7 @@ document.addEventListener("click", async e => {
   if (a === "appearance") return setPage("appearance");
   if (a === "ledger") return setPage("ledger");
   if (a === "ledback") return setPage("profile");
-  if (a === "ledtab") { ledTab = t.dataset.v === "pay" ? "pay" : "collect"; return renderLedger() }
+  if (a === "ledtab") { led.tab = t.dataset.v; return renderLedger() }
   if (a === "ledopen") return ledPerson(t.dataset.id, t.dataset.on === "1");
   if (a === "appback") return setPage("profile");
   if (a === "pushon") {
@@ -2891,7 +2772,7 @@ document.addEventListener("visibilitychange", () => {
 /* ---------- shop PC <-> class feed: one tab, both alive, no reload ---------- */
 async function toShop(on) {
   if (on && !pcMod) {
-    pcMod = await import("./shop.js");
+    pcMod = await import(vq("./shop.js"));
     pcMod.shopView({
       preview: (blob, name, pages) => previewFile(new File([blob], name, { type: blob.type }), pages),
       onFile: () => { if ($("#shoppc")?.hidden) { pcNew++; syncPcBtn(); toast(`Shop PC \u00b7 ${pcNew} new file${pcNew === 1 ? "" : "s"}`) } },
@@ -2914,7 +2795,7 @@ addEventListener("offline", () => { online = false; syncHead(); toast("You\u2019
 addEventListener("online", () => { toast("Back online"); kick(); if (!ws) connect() });
 setInterval(() => { if (me && !document.hidden && !sh.open && !pay) refresh() }, 45000);
 setInterval(() => { if (me && !document.hidden) syncPin() }, 15000); // the pill's countdown and its Start button follow the clock, not the next refresh
-try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { }) } catch (_) { } // private mode can throw here; never take the app down with it
+try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { type: "module" }).catch(() => { }) } catch (_) { } // private mode can throw here; never take the app down with it
 
 (async () => {
   if (location.hash === "#shop") return toShop(true);
