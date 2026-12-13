@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.19.3-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.19.4-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,20 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.19.4
+
+**The small things: one cap, one state, real tap targets, and four leaks.**
+
+- **One quantity cap.** `store.js` had `MAX = 50`, `shop.js` had `MAXC = 50`, and `core.js` had `L.maxCopies` — which is the number `/api/config` ships and the worker prices an order against. Raising it left two of the three clamping at 50, so the server accepted an order the UI would not build. Both read `L.maxCopies` now.
+- **The cart subscribed on every visit.** `onChange(render)` ran on each open and its unsubscribe was thrown away, so one tap redrew the cart once per past visit, for the life of the tab. `mountCart` returns a `stop` and app.js calls it, the way `share.js` already did.
+- **A burst of taps rolled back to a guess.** Three quick `+` taps kept only the last `was`, so a refusal restored a number the server never had. The value the server last confirmed is captured once per burst.
+- **One place copies `/api/state` into module state.** `applyState` and `refresh` were near-copies of the same seven assignments; a field added to one would have shown up as "right after a reload, wrong after a live update". `applyState(d, s)` takes the sequence number and drops a reply that lost the race.
+- **A back gesture no longer reloads the app.** A hash-less history entry used to `location.reload()`, throwing away the feed, the open draft and any upload in flight.
+- **Real tap targets.** The shop stepper was a 30 px dot, the add button 34 px, the selection bar 36 px. The two in the bar are 44 px now; the small ones keep their drawing and get a 44 px reach from a `::after` inset, so nothing moves on screen.
+- **Three worker fixes.** `/api/pair` POST no longer runs a full-table delete of expired codes per unauthenticated call (the hourly cron owns it); a shop-PC code adopted by one class can no longer be adopted by another; the leaderboard is bounded at 2000 rows; and the one settlement that left no trail — a runner carrying their own print — now writes its `pay_log` row.
+
+**Version.** 6.19.4; the cache key moves to `pl-v186`.
 
 ## What's new in 6.19.3
 
