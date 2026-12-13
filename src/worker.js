@@ -912,9 +912,9 @@ export default {
         const b = await req.json().catch(() => ({})), act = String(b.act || ""), ids = [...new Set((b.ids || []).slice(0, 25).map(String))];
         if (!["take", "release", "printed"].includes(act)) return J({ error: "Unknown action" }, 400);
         if (!ids.length) return J({ error: "Nothing selected" }, 400);
-        const done = [], failed = [];
+        const done = [], failed = [], rows = await preload(env, gid, ids);
         for (const id of ids) {
-          const r = await actOn(env, gid, me, id, act, {});
+          const r = await actOn(env, gid, me, id, act, {}, rows.get(id));
           if (r.error) failed.push({ id, error: r.error });
           else { done.push(id); if (r.ev) ping(gid, r.ev) }
         }
@@ -945,9 +945,9 @@ export default {
           return J({ ok: true });
         }
         const ids = (await env.DB.prepare("SELECT id FROM jobs WHERE run_id=? AND gid=? AND status='open'").bind(r.id, gid).all()).results.map(x => x.id);
-        const done = [], failed = [];
+        const done = [], failed = [], rows = await preload(env, gid, ids);
         for (const id of ids) {
-          const x = await actOn(env, gid, me, id, "take", {});
+          const x = await actOn(env, gid, me, id, "take", {}, rows.get(id));
           if (x.error) failed.push({ id, error: x.error }); else { done.push(id); if (x.ev) ping(gid, x.ev) }
         }
         await env.DB.prepare("UPDATE runs SET status='done' WHERE id=?").bind(r.id).run();
@@ -1039,8 +1039,16 @@ async function payLog(env, jid, uid, act, amt, mode, ts) {
 }
 
 // one job action, used by both the single route and the batch route
-async function actOn(env, gid, me, id, act, b) {
-  const j = await env.DB.prepare("SELECT * FROM jobs WHERE id=? AND gid=?").bind(id, gid).first();
+// one read for a whole run: taking 25 prints used to be 25 SELECTs, 25 ensures and 25 UPDATEs, serialised
+async function preload(env, gid, ids) {
+  if (!ids.length) return new Map();
+  const rows = (await env.DB.prepare(`SELECT * FROM jobs WHERE gid=? AND id IN (${ids.map(() => "?").join(",")})`).bind(gid, ...ids).all()).results || [];
+  return new Map(rows.map(r => [r.id, r]));
+}
+async function actOn(env, gid, me, id, act, b, pre) {
+  // `pre` is the row a batch already read. Everything below still re-checks with a WHERE, so a stale copy can only
+  // lose a race, never win one.
+  const j = pre || await env.DB.prepare("SELECT * FROM jobs WHERE id=? AND gid=?").bind(id, gid).first();
   if (!j) return { error: "Not found", code: 404 };
   if (!sees(j, me)) return { error: "Not found", code: 404 }; // a batch-only print is invisible to the other batches
   // who may act, and on which status — pages/rules.js, the same table the client paints from

@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.19.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.19.2-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,16 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.19.2
+
+**Taking a run of 25 prints reads the feed once, not 25 times.**
+
+- **What** — `/api/jobs/batch` and `/api/runs/:id/start` looped `actOn()` per print, and `actOn()` opens with its own `SELECT * FROM jobs WHERE id=?`. A full run was 25 SELECTs, 25 column-ensures and 25 conditional UPDATEs, serialised inside one request — a second of wall clock with "Taking…" on screen and no progress.
+- **Now** — one `SELECT … WHERE id IN (…)` for the whole batch, handed to `actOn()` as the row it would have read. Every write still carries its own `WHERE`, so a stale copy can only lose a race, never win one; the number of round trips drops from ~125 to ~26.
+- **Not done** — the UPDATEs themselves are still one per print. Batching them would mean rebuilding the cap-and-claim statement outside `actOn`, which is the one place in this app I do not want a second copy of.
+
+**Version.** 6.19.2; the cache key moves to `pl-v184`.
 
 ## What's new in 6.19.0
 
