@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.16.3-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.16.4-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,24 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.16.4
+
+**The app shell is a list, and the service worker imports it.** The 33 files the app precaches lived in `sw.js`, and
+a page added anywhere else simply was not precached — the Share page and the QR scanner spent four releases missing,
+which is a blank screen offline. It was also the second-hottest file in the repo: 132 of 190 commits touched it.
+
+- **`pages/assets.js`** holds `SHELL` and `CORE`; `REST` is now a filter over them instead of a second hand-written
+  array. A page is one line, and `test/version.test.mjs` fails a module that a page loads but the shell does not hold.
+- **`sw.js` is a module service worker** (`register("sw.js", { type: "module" })`), so it imports the list and the
+  cache key instead of copying them. It is the only way a classic worker could hold the list: by hand.
+- **The tests read the list.** `audit.test.mjs` and `hardening.test.mjs` import `SHELL` instead of grepping the
+  worker for `"onboarding.js"`, and `assets.js` is checked for the page globals a worker does not have.
+
+Module service workers need Chrome 91 or Safari 16.4. The app already needs the `popover` attribute (Safari 17), so
+this asks for nothing new.
+
+**Version.** 6.16.4; the cache key moves to `pl-v172`.
 
 ## What's new in 6.16.3
 

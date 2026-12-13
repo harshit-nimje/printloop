@@ -4,6 +4,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { hasSqlite, makeEnv, req, json, PDF } from "./harness.mjs";
+// the app shell is a list now, so the tests read it instead of grepping a service worker for it
+import { SHELL, CORE, REST } from "../pages/assets.js";
 
 const skip = hasSqlite ? false : "run `npm i -D better-sqlite3` to test the backend";
 async function load() { const { env, db, kv, ctx } = makeEnv(); const w = await import("../src/worker.js"); return { default: w.default, env, ctx, db, kv }; }
@@ -176,7 +178,7 @@ test("every module the page imports is in the app shell", () => {
   // the page is one static module and its imports are fetched by the service worker: a new one that is not in
   // the shell is a blank screen offline, which is the one thing this app must never do
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const shell = (read("pages/sw.js").match(/const S = \[(.*?)\]/s)?.[1] || "").match(/"[^"]+"/g)?.map(s => s.slice(1, -1)) || [];
+  const shell = SHELL;
   const imports = [...read("pages/app.js").matchAll(/from "\.\/([^"]+)"/g)].map(m => m[1]);
   assert.ok(imports.length >= 3, "the import scan found nothing, so it proves nothing");
   assert.deepEqual(imports.filter(f => !shell.includes(f)), [], "imported but not in the app shell");
@@ -473,10 +475,12 @@ test("first paint: a boot screen before anything else, and a saved copy that bea
   assert.match(app, /toast\("Offline \\u00b7 showing the saved copy"\)/, "an offline open replaces a usable feed with a retry screen");
   assert.match(app, /function skeletonFeed\(\)/, "no skeleton for a first open");
   // the worker downloads the shell first and the optional modules after
-  assert.match(sw, /const CORE = \[/, "no core list");
+  assert.ok(CORE.length > 10 && REST.length > 3, "the core / rest split has collapsed");
+  assert.deepEqual(CORE.filter(u => !SHELL.includes(u)), [], "a core asset is not in the shell list");
+  assert.deepEqual(REST.filter(u => CORE.includes(u)), [], "an on-demand asset is also marked core");
   assert.match(sw, /CORE\.map\(u => c\.add/, "install still pulls the whole shell");
   assert.match(sw, /REST\.map\(u => c\.add/, "the optional modules are never warmed");
-  assert.ok(!/install[\s\S]{0,200}S\.map\(u => c\.add/.test(sw), "install still walks the whole shell");
+  assert.ok(!/install[\s\S]{0,200}SHELL\.map\(u => c\.add/.test(sw), "install still walks the whole shell");
   // the splash Chrome draws cannot be removed, so it is the same colour as the boot screen
   assert.match(mf, /"background_color": "#0F1115"/, "the splash flashes a different colour than the boot screen");
 });
@@ -501,14 +505,14 @@ test("the first-run tour is wired, themed by the app, and namespaced", () => {
   }
   // lazily imported with the cache key, and in the service worker's list
   assert.match(app, /await import\(vq\("\.\/onboarding\.js"\)\)/, "app.js does not import the tour lazily with a cache key");
-  assert.match(sw, /"onboarding\.js"/, "onboarding.js is not in the service worker's list");
+  assert.ok(SHELL.includes("onboarding.js"), "onboarding.js is not in the app shell");
   // and it can never block sign-in
   assert.match(app, /catch \(_\) \{ return false \}/, "a failed tour import is not caught");
   // the hands-on part is the real app in demo mode, pointed at by coach.js, and it tells the truth about pairing
   const co = read("pages/coach.js");
   assert.match(ob, /\?demo&coach/, "the story does not hand off to the real-app walkthrough");
   assert.match(app, /import\(vq\("\.\/coach\.js"\)\)/, "app.js does not import the coach lazily with a cache key");
-  assert.match(sw, /"coach\.js"/, "coach.js is not in the service worker's list");
+  assert.ok(SHELL.includes("coach.js"), "coach.js is not in the app shell");
   assert.ok(/window\.__demo && \/\[\?&\]coach/.test(app), "the coach can run outside demo mode");
   for (const sel of ['[data-act="add"]', '[data-act="runnew"]', "#runpill", "#feed"]) assert.ok(co.includes(sel), `coach no longer points at ${sel}`);
   // 6.1.4: the walk advances on a real outcome, not on a tap. The app publishes the counts; the coach
@@ -1047,7 +1051,7 @@ test("a crash on a student's phone has somewhere to go", () => {
   const html = read("pages/index.html"), err = read("pages/err.js"), worker = read("src/worker.js"), sw = read("pages/sw.js");
   // the reporter has to be listening before app.js runs, or a throw during the first paint is never heard
   assert.ok(html.indexOf("err.js") > 0 && html.indexOf("err.js") < html.indexOf("app.js?v="), "err.js does not load before app.js");
-  assert.ok(sw.includes('"err.js"'), "the reporter is not in the app shell");
+  assert.ok(SHELL.includes("err.js"), "the reporter is not in the app shell");
   assert.match(err, /sendBeacon/, "the report is not a beacon");
   assert.match(err, /unhandledrejection/, "a rejected promise says nothing");
   // a hash can hold a sign-in or a share code, and a log is not the place for either

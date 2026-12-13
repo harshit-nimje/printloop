@@ -2884,7 +2884,7 @@ addEventListener("offline", () => { online = false; syncHead(); toast("You\u2019
 addEventListener("online", () => { toast("Back online"); kick(); if (!ws) connect() });
 setInterval(() => { if (me && !document.hidden && !sh.open && !pay) refresh() }, 45000);
 setInterval(() => { if (me && !document.hidden) syncPin() }, 15000); // the pill's countdown and its Start button follow the clock, not the next refresh
-try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { }) } catch (_) { } // private mode can throw here; never take the app down with it
+try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { type: "module" }).catch(() => { }) } catch (_) { } // private mode can throw here; never take the app down with it
 
 (async () => {
   if (location.hash === "#shop") return toShop(true);

@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { hasSqlite, makeEnv, req, json, PDF } from "./harness.mjs";
+import { SHELL } from "../pages/assets.js";
 
 const skip = hasSqlite ? false : "run `npm i -D better-sqlite3` to test the backend";
 const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
@@ -137,7 +138,7 @@ test("no inline script survives the CSP", { skip }, () => {
   // and no inline event handler, which is an inline script wearing a hat
   assert.ok(!/\son[a-z]+="/i.test(html), "an on*= attribute survived, and script-src will block it");
   // the two files that replaced them have to survive offline, or the app boots unstyled
-  assert.ok(/boot\.js/.test(sw) && /boot-tips\.js/.test(sw), "the boot files are not precached");
+  assert.ok(SHELL.includes("boot.js") && SHELL.includes("boot-tips.js"), "the boot files are not precached");
   assert.ok(read("pages/boot.js").includes("css.media = \"all\""), "nothing flips the stylesheet on");
 });
 

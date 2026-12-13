@@ -7,9 +7,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { VER, V, vq } from "../pages/version.js";
+import { SHELL } from "../pages/assets.js";
 
 const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-const PAGES = readdirSync(new URL("../pages", import.meta.url)).filter(f => f.endsWith(".js"));
+// every page module. sw.js is not one: it is the worker, and the two files it imports are the list and the key
+// themselves, so asking for them to be in their own list is a chicken and an egg.
+const PAGES = readdirSync(new URL("../pages", import.meta.url)).filter(f => f.endsWith(".js") && f !== "sw.js");
 
 // every `import(` in a page, as its argument text. A dynamic import is the only place a page can carry a key:
 // a static `import x from "./y.js"` inherits app.js's own URL and cannot.
@@ -53,8 +56,13 @@ test("the README badge and the newest changelog entry name the same release", ()
   assert.equal(newest, VER, "the newest changelog entry is not this release");
 });
 
-test("the service worker's cache name is the cache key", () => {
-  assert.match(read("pages/sw.js"), new RegExp(`const C = "${V}";`), "sw.js caches under a different key");
+test("the service worker caches under the cache key, and imports it rather than copying it", () => {
+  const sw = read("pages/sw.js");
+  assert.match(sw, /import \{ V \} from "\.\/version\.js"/, "sw.js does not import the cache key");
+  assert.match(sw, /const C = V;/, "sw.js caches under something other than V");
+  assert.doesNotMatch(sw, /const C = "pl-v\d+"/, "sw.js has a second copy of the cache key");
+  // and it is registered as a module worker, or those imports are a syntax error at runtime
+  assert.match(read("pages/app.js"), /register\("sw\.js", \{ type: "module" \}\)/, "the service worker is registered as a classic script");
 });
 
 test("every script and stylesheet tag in index.html carries the cache key", () => {
@@ -89,14 +97,27 @@ test("every module loaded on demand carries the cache key", () => {
   assert.deepEqual(bad, [], "a lazy import is named without a cache key:\n  " + bad.join("\n  "));
 });
 
-test("every module loaded on demand is in the service worker's precache list", () => {
-  const sw = read("pages/sw.js");
+test("every module a page loads is in the app shell", () => {
+  // static or lazy: a module the page needs and the shell does not hold is a blank screen offline
   const missing = new Set();
   for (const f of PAGES) {
-    for (const arg of lazyImports(read("pages/" + f))) {
-      const file = arg.match(/["']\.\/([^"'?]+)["']/)?.[1];
-      if (file && !sw.includes(`"${file}"`)) missing.add(file);
-    }
+    const src = read("pages/" + f);
+    const files = [
+      ...[...src.matchAll(/from "\.\/([^"]+)"/g)].map(m => m[1]),
+      ...lazyImports(src).map(a => a.match(/["']\.\/([^"'?]+)["']/)?.[1]),
+    ];
+    for (const file of files) if (file && !SHELL.includes(file)) missing.add(`${f} -> ${file}`);
   }
-  assert.deepEqual([...missing], [], "not precached: " + [...missing].join(", "));
+  assert.deepEqual([...missing], [], "loaded but not in the app shell:\n  " + [...missing].join("\n  "));
+});
+
+test("the service worker's imports exist, and touch nothing a worker does not have", () => {
+  const sw = read("pages/sw.js");
+  const files = [...sw.matchAll(/^import .* from "\.\/([^"]+)"/gm)].map(m => m[1]).sort();
+  assert.deepEqual(files, ["assets.js", "version.js"], "sw.js imports something unexpected");
+  for (const f of files) {
+    assert.ok(PAGES.includes(f), `pages/${f} is not a page module`);
+    const src = read("pages/" + f);
+    assert.doesNotMatch(src, /\b(document|window|localStorage|navigator)\b/, `pages/${f} touches a page global, and a service worker has none`);
+  }
 });
