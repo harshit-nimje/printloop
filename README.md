@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.16.10-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.16.11-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,16 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.16.11
+
+**A page count the server cannot read is now a stated fact, not a silent assumption.**
+
+- **What** — the worker counts pages itself only for PDFs under 8 MB. For a DOCX, PPTX, image or text file it took `meta.pages` from the browser, which is the number the Rs 200 cap is priced on: a 200-page DOCX posted as "1 page" costs Rs 3, sails under the cap, and the runner fronts about Rs 900 at the counter on a promise the app made them.
+- **Now** — the row carries `unverified`, and the take sheet says "count not verified" on the line and once above the total: *the shop may charge more than the cap*. Honesty is cheaper than accuracy here — the runner decides with the same information the server has, and the promise stays true because the exception is visible.
+- **Underneath** — `src/schema.js`, one `ready(env, name)` for a column the worker adds to a live database itself. It replaces the pattern where each column got its own copy of that idea; the other six copies move over next.
+
+**Version.** 6.16.11; the cache key moves to `pl-v179`.
 
 ## What's new in 6.16.10
 

@@ -5,6 +5,7 @@ import { handleTodo, runDueRules, runDueReminders } from "./todo.js";
 import { createJob, editJob, postingBlock, EDIT_WINDOW } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
+import { ready } from "./schema.js";
 import { pushEvent, pushReady, pushTo } from "./push.js";
 
 import { putFile, getFile, delFile, fileStore, sweepFiles } from "./files.js";
@@ -94,7 +95,7 @@ async function ensurePp(env) {
   } catch (_) { /* a race with another isolate, or a read-only replica: try again on the next request */ }
   return PP_READY;
 }
-const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, size: r.size || null, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), pp: r.pp ?? null, amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, edited: r.edited || null, vis: r.vis || null, upi: r.status === "printed" && r.runner !== me && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
+const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, size: r.size || null, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), pp: r.pp ?? null, amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, edited: r.edited || null, vis: r.vis || null, unverified: !!r.unverified, upi: r.status === "printed" && r.runner !== me && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
 /* ---- code email: try each free sender in turn, so one provider's daily cap (Brevo 300, Gmail ~500, Mailjet 200) isn't the app's.
    A sender without its secrets is skipped. ---- */
 const SENDERS = [
@@ -784,7 +785,8 @@ export default {
         if (!type) return J({ error: "That file type isn't supported. Use a PDF, Office file, text file or image." }, 415);
         // never price below what the file holds. shortcut: only PDFs up to 8 MB (free plan has 10 ms CPU), and pages
         // inside compressed object streams aren't seen; above that we keep the app's count. Upgrade: count in the app and sign it.
-        const real = type === "application/pdf" && buf.byteLength <= 8 << 20 ? pdfPages(new Uint8Array(buf)) : 0;
+        const counted = type === "application/pdf" && buf.byteLength <= 8 << 20;
+        const real = counted ? pdfPages(new Uint8Array(buf)) : 0;
         const pages = Math.min(500, Math.max(1, m.pages | 0, real)), copies = Math.min(50, Math.max(1, m.copies | 0));
         // every cap a print has — the Rs 200 one, the hourly one, ten active — lives in createJob, so the
         // To-Do automations get exactly the same rules instead of none
@@ -798,6 +800,7 @@ export default {
         const made = await createJob(env, me, {
           id, gid, name, pages, copies, colour: !!m.colour, two: !!m.two, size, due, vis,
           note: String(m.note || ""), batch: vis ? null : batch, type, buf, ttl: ttl(due, now), now, limit, ping,
+          unverified: !counted,   // the page count is the poster's, and the cap is priced on it
         });
         if (made.error) return J({ error: made.error }, made.status);
         if (!vis) await attachRun(env, gid, id, m, now, batch);

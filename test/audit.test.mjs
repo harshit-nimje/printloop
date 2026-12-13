@@ -1203,3 +1203,24 @@ test("the deploy verifies what is live and runs one at a time", () => {
   assert.match(yml, /Verify what is live/, "nothing checks that the worker and the site agree");
   assert.match(yml, /api\/health/, "the smoke check does not ask the worker what version it is");
 });
+
+// 6.16.11 — the page count is the poster's number for anything the server cannot read itself. That is allowed;
+// pretending it is a fact is not, so the row says so and the runner sees it before they take the job.
+test("a print whose page count the server could not read is marked, and a PDF is not", { skip }, async () => {
+  const api = await load();
+  const token = await signup(api, "unv@student.sfit.ac.in", prof);
+  const post = async (name, bytes, type, pages) => {
+    const fd = new FormData();
+    fd.append("meta", JSON.stringify({ file: name, pages, dueH: 4, copies: 1, note: "" }));
+    fd.append("file", new Blob([bytes], { type }), name);
+    const r = await json(await req(api, api.ctx, "/api/jobs", { method: "POST", token, body: fd, raw: true }));
+    assert.equal(r.status, 200, JSON.stringify(r));
+    return api.db.prepare("SELECT unverified FROM jobs WHERE id=?").get(r.id).unverified;
+  };
+  const pdf = new Uint8Array([...new TextEncoder().encode("%PDF-1.4\n/Type /Page\n"), 0]);
+  assert.equal(await post("real.pdf", pdf, "application/pdf", 1), 0, "a PDF the server counted was marked unverified");
+  const doc = new Uint8Array([0x50, 0x4b, 0x03, 0x04, ...new TextEncoder().encode("a .docx body the worker cannot count")]);
+  assert.equal(await post("essay.docx", doc, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 1), 1, "a page count the server took on trust was not marked");
+  const st = await json(await req(api, api.ctx, "/api/state", { token }));
+  assert.ok(st.jobs.some(j => j.unverified === true), "the flag never reached the client");
+});

@@ -1679,10 +1679,11 @@ function pickSheet() {
     Lst.length ? h("div", null, ...Lst.map(j => h("label", { class: "pick" },
       h("input", { type: "checkbox", "data-act": "pk", "data-id": j.id, checked: picks.has(j.id) }),
       avV(j.owner, "sm"),
-      h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, `${j.owner === me.id ? "Yours" : nm(j.owner)} \u00b7 ${isOrder(j) ? "to buy" : pl(j.pages * T(j), "page")} \u00b7 ${due(j)[0]}`)),
+      h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, `${j.owner === me.id ? "Yours" : nm(j.owner)} \u00b7 ${isOrder(j) ? "to buy" : pl(j.pages * T(j), "page")} \u00b7 ${due(j)[0]}${j.unverified ? " \u00b7 count not verified" : ""}`)),
       h("span", null, "Rs " + cost(j)))))
       : h("div", { class: "empty", style: "padding:24px" }, "Nothing to carry right now."),
     h("div", { class: "ln sub", style: "margin-top:12px" }, h("span", null, `${S.length} selected`), h("span", null, `You front Rs ${sum} / ${L.CAP}`)),
+    S.some(j => j.unverified) ? h("div", { class: "ln sub", style: "margin-top:8px" }, "A page count the server could not read is the poster\u2019s \u2014 the shop may charge more than the cap.") : null,
     h("button", { class: "big", "data-act": "take", disabled: !(S.length && sum <= L.CAP) }, sum > L.CAP ? "Over Rs " + L.CAP + " cap" : `Take ${S.length} job${S.length === 1 ? "" : "s"}`),
   ]);
 }

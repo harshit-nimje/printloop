@@ -5,7 +5,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS users_g ON users(google_sub);
 CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, uid TEXT, exp INTEGER);
 CREATE TABLE IF NOT EXISTS groups(id TEXT PRIMARY KEY, name TEXT);
 CREATE TABLE IF NOT EXISTS roster(email TEXT PRIMARY KEY, gid TEXT, batch INTEGER);
-CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, gid TEXT, owner TEXT, file TEXT, pages INTEGER, due INTEGER, colour INTEGER, two INTEGER, copies INTEGER, note TEXT, status TEXT, runner TEXT, sent INTEGER DEFAULT 0, wants TEXT DEFAULT '{}', pays TEXT DEFAULT '{}', pp INTEGER, amt INTEGER, hasfile INTEGER DEFAULT 0, lease INTEGER, run_id TEXT, created INTEGER, batch INTEGER, edited INTEGER, vis TEXT, size TEXT);
+CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, gid TEXT, owner TEXT, file TEXT, pages INTEGER, due INTEGER, colour INTEGER, two INTEGER, copies INTEGER, note TEXT, status TEXT, runner TEXT, sent INTEGER DEFAULT 0, wants TEXT DEFAULT '{}', pays TEXT DEFAULT '{}', pp INTEGER, amt INTEGER, hasfile INTEGER DEFAULT 0, lease INTEGER, run_id TEXT, created INTEGER, batch INTEGER, edited INTEGER, vis TEXT, size TEXT, unverified INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS jobs_g ON jobs(gid, status);
 -- 6.8.0 — the profile page asks for every job you own or carried, and neither column had an index: it read the
 -- whole table on every open. Fine at sixty students, and it only grows.
