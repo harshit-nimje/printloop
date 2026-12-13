@@ -5,6 +5,11 @@ import { readFileSync } from "node:fs";
 import { hasSqlite, makeEnv, req, json, PDF } from "./harness.mjs";
 import { SHELL } from "../pages/assets.js";
 
+// 6.20.1 — the routes live in src/routes/*.js now, so a test that asserts on the shape of a route reads the
+// whole server, not one file: where a route sits is a refactor, what it does is the contract.
+const srv = () => ["worker", "routes/public", "routes/profile", "routes/state", "routes/files", "routes/jobs"]
+  .map(f => readFileSync(new URL("../src/" + f + ".js", import.meta.url), "utf8")).join("\n");
+
 const skip = hasSqlite ? false : "run `npm i -D better-sqlite3` to test the backend";
 const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
 async function load(opts) {
@@ -111,8 +116,8 @@ test("ten wrong codes lock that address for an hour", { skip }, async () => {
 });
 
 test("TURN is a short-lived credential behind a tight limit", { skip }, () => {
-  const src = read("src/worker.js");
-  assert.match(src, /limit\("ice:" \+ ip, 10, 3600000\)/, "the TURN endpoint is still handing out 300 an hour");
+  const src = srv();
+  assert.match(srv(), /limit\("ice:" \+ ip, 10, 3600000\)/, "the TURN endpoint is still handing out 300 an hour");
   assert.match(src, /body: JSON\.stringify\(\{ ttl: 600 \}\)/, "a TURN credential still lives an hour");
   // STUN is never withheld: a limited request gets STUN back, never a 429
   assert.match(src, /iceServers: stun, turn: false, limited: true/);
@@ -166,7 +171,7 @@ test("Google is told to come back to the host students trust", { skip }, async (
   // set: the host on the consent screen, and the exchange has to use the same one or Google refuses the code
   api.env.OAUTH_REDIRECT = "https://printloop.pages.dev/auth/callback";
   assert.equal(await start(), "https://printloop.pages.dev/auth/callback");
-  const src = read("src/worker.js");
+  const src = srv();
   assert.equal((src.match(/redirect_uri: redirectUri\(env, url\)/g) || []).length, 3,
     "the authorize, the exchange and the drive trip must all name the same redirect_uri");
   // the forwarder exists and hands the query string on untouched

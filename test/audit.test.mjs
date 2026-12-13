@@ -7,6 +7,11 @@ import { hasSqlite, makeEnv, req, json, PDF } from "./harness.mjs";
 // the app shell is a list now, so the tests read it instead of grepping a service worker for it
 import { SHELL, CORE, REST } from "../pages/assets.js";
 
+// 6.20.1 — the routes live in src/routes/*.js now, so a test that asserts on the shape of a route reads the
+// whole server, not one file: where a route sits is a refactor, what it does is the contract.
+const srv = () => ["worker", "routes/public", "routes/profile", "routes/state", "routes/files", "routes/jobs"]
+  .map(f => readFileSync(new URL("../src/" + f + ".js", import.meta.url), "utf8")).join("\n");
+
 const skip = hasSqlite ? false : "run `npm i -D better-sqlite3` to test the backend";
 async function load() { const { env, db, kv, ctx } = makeEnv(); const w = await import("../src/worker.js"); return { default: w.default, env, ctx, db, kv }; }
 const known = (api, email) => api.db.prepare("INSERT OR IGNORE INTO users(id,email,created) VALUES(?,?,0)").run(email.split("@")[0] + "-id", email);
@@ -286,9 +291,9 @@ test("the edit window is one number, on both sides", () => {
   // disagree, the button is offered and then refused — the worst of both.
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const app = read("pages/app.js").match(/const EDIT_WINDOW = (\d+) \* 60000/)?.[1];
-  const srv = read("src/jobs.js").match(/export const EDIT_WINDOW = (\d+) \* 60000/)?.[1];
-  assert.ok(app && srv, "the window is not a plain number of minutes on both sides");
-  assert.equal(app, srv, "the menu and the server disagree about how long a print can be edited");
+  const win = read("src/jobs.js").match(/export const EDIT_WINDOW = (\d+) \* 60000/)?.[1];
+  assert.ok(app && win, "the window is not a plain number of minutes on both sides");
+  assert.equal(app, win, "the menu and the server disagree about how long a print can be edited");
 });
 
 test("no two stylesheets define the same keyframe name", () => {
@@ -426,7 +431,7 @@ test("checkout: the amount is prefilled but editable, and the UPI app is a choic
 
 test("prices are per sheet, four of them, and no runner fee exists anywhere", () => {
   const core = readFileSync(new URL("../pages/core.js", import.meta.url), "utf8");
-  const worker = readFileSync(new URL("../src/worker.js", import.meta.url), "utf8");
+  const worker = srv();
   const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
   assert.match(core, /const DEF = \{ RB: 3, RB2: 5, RC: 6, RC2: 12, CAP: 200/, "the four sheet prices are not the defaults");
   assert.ok(!/FEE/.test(core), "a runner fee is still defined");
@@ -604,7 +609,7 @@ test("paper size is a chip on the page count, and A3 is priced by the server", (
   assert.match(jobs, /size = o\.size === "A3" \? "A3" : null/, "the job writer drops the size");
   assert.match(read("src/schema.js"), /size:\s*"ALTER TABLE jobs ADD COLUMN size TEXT"/, "the column is not added lazily");
   assert.match(readFileSync(new URL("../src/lib/price-sql.js", import.meta.url), "utf8"), /\(CASE \$\{t\}\.size WHEN 'A3' THEN 2 ELSE 1 END\)/, "the Rs 200 cap SQL does not price A3");
-  assert.match(worker, /const size = m\.size === "A3" \? "A3" : null/, "a posted print cannot carry a size");
+  assert.match(srv(), /const size = meta\.size === "A3" \? "A3" : null/, "a posted print cannot carry a size");
 });
 
 test("tools: zips are made, and marks land on the page the reader sees", () => {
@@ -994,7 +999,7 @@ test("the finish slide cannot be left half way", () => {
 
 test("a saved batch is not offered a Save button until the month lets go", () => {
   const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
-  const worker = readFileSync(new URL("../src/worker.js", import.meta.url), "utf8");
+  const worker = srv();
   // the lock and "already saved" are both no-button states; the old row drew one and disabled it on the lock only
   assert.match(app, /const bLock = batchLock\(\), bSame = \(cf\.batch \?\? null\) === \(me\.batch \?\? null\);/,
     "the button does not know the batch is already saved");
@@ -1051,7 +1056,7 @@ test("the feed card counts in words, and its action row is two groups", () => {
 
 test("a crash on a student's phone has somewhere to go", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const html = read("pages/index.html"), err = read("pages/err.js"), worker = read("src/worker.js"), sw = read("pages/sw.js");
+  const html = read("pages/index.html"), err = read("pages/err.js"), worker = srv(), sw = read("pages/sw.js");
   // the reporter has to be listening before app.js runs, or a throw during the first paint is never heard
   assert.ok(html.indexOf("err.js") > 0 && html.indexOf("err.js") < html.indexOf("app.js?v="), "err.js does not load before app.js");
   assert.ok(SHELL.includes("err.js"), "the reporter is not in the app shell");
@@ -1059,11 +1064,14 @@ test("a crash on a student's phone has somewhere to go", () => {
   assert.match(err, /unhandledrejection/, "a rejected promise says nothing");
   // a hash can hold a sign-in or a share code, and a log is not the place for either
   assert.ok(!/location\.(href|hash|search)/.test(err), "the page's own location is being sent with the report");
-  assert.match(worker, /p === "\/api\/err" && req\.method === "POST"/, "the worker has no /api/err");
+  assert.match(srv(), /p === "\/api\/err" && req\.method === "POST"/, "the server has no /api/err");
   assert.match(worker, /limit\("err:" \+ ip, 30, 3600000\)/, "the reporter is not rate limited");
   assert.match(worker, /console\.error\("client-error"/, "the report never reaches the log");
   // above the sign-in checks on purpose: a page that died during sign-in still has to be able to say so
-  assert.ok(worker.indexOf('"/api/err"') < worker.indexOf("if (!me) return J("), "the reporter is behind a sign-in check");
+  // 6.20.1 — the routes moved, so "above the sign-in check" is now "in the module that runs before the gate"
+  const pub = read("src/routes/public.js");
+  assert.ok(pub.includes('"/api/err"'), "the reporter is no longer one of the pre-gate routes");
+  assert.ok(pub.indexOf('"/api/err"') < pub.indexOf("if (!me) return J("), "the reporter is behind a sign-in check");
 });
 
 test("a dropped connection costs a try, not the file, and a file just over the cap is not a dead end", () => {
@@ -1142,7 +1150,7 @@ test("the shelf is one colour: ink prices, one accent, a sliding variant", () =>
 
 test("print bytes go through one seam, and the watchdog is wired to the cron", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const worker = read("src/worker.js"), jobs = read("src/jobs.js"), files = read("src/files.js"), wr = read("wrangler.toml");
+  const worker = srv(), jobs = read("src/jobs.js"), files = read("src/files.js"), wr = read("wrangler.toml");
   // no file byte may touch KV directly any more: one seam, so R2 is a binding and not a rewrite
   for (const [name, src] of [["src/worker.js", worker], ["src/jobs.js", jobs]]) {
     assert.ok(!/env\.FILES\.(put|getWithMetadata|delete)\(\s*"f:/.test(src), `${name} still touches the file store directly`);
@@ -1157,7 +1165,7 @@ test("print bytes go through one seam, and the watchdog is wired to the cron", (
   assert.match(worker, /await env\.FILES\.put\("al:last", String\(now\), \{ expirationTtl: 3600 \}\)/, "the alert has no cooldown");
   assert.match(worker, /env\.FILES\.delete\("al:last"\)/, "the cooldown never re-arms after a recovery");
   // TURN is reported, not assumed
-  assert.match(worker, /out\.turn = !!\(env\.TURN_KEY_ID && env\.TURN_KEY_TOKEN\)/, "health does not report TURN");
+  assert.match(srv(), /out\.turn = !!\(env\.TURN_KEY_ID && env\.TURN_KEY_TOKEN\)/, "health does not report TURN");
   assert.match(worker, /turn: !!\(env\.TURN_KEY_ID && env\.TURN_KEY_TOKEN\)/, "config does not tell the page about TURN");
   // and the two seams are documented where they are switched on
   assert.match(wr, /\[\[r2_buckets\]\]/, "wrangler.toml does not show how to bind R2");

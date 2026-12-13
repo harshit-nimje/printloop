@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.20.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.20.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,17 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.20.1
+
+**The 787-line request handler is now a 40-line dispatcher and five files.**
+
+- **What** — `export default { async fetch() }` was one function from line 228 to 1015: 43 route branches in a single closure, sharing one preamble by *position*. Whether a route sat above or below the sign-in check was a fact you read by scrolling, and `test/worker.test.mjs` is 89 KB because a route could only be reached through the whole worker.
+- **Now** — the preamble stays, builds one context object, and hands it to `publicRoutes` (everything that must answer before anyone is signed in), then — after the sign-in check and the To-Do hook — to `profilePut`, and after the class gate to `profileRest`, `stateRoutes`, `fileRoutes` and `jobRoutes`. `src/worker.js` is 489 lines instead of 1189; each route area is a file you can read in one go.
+- **Behaviour is unchanged** — the 292 tests, including the headless-browser one, passed with no route rewritten. Only assertions that pointed at a *file* needed moving, and they now read the whole server: where a route sits is a refactor, what it does is the contract.
+- **Why a context object and not imports** — the routes use about ninety names this file defines (the cap SQL, `actOn`, the grant helpers, the SQL fragments). Importing them back would be a cycle; moving all ninety into modules would be a far bigger change than the split it enables. One object, built where everything is already in scope, keeps this a pure move.
+
+**Version.** 6.20.1; the cache key moves to `pl-v188`.
 
 ## What's new in 6.20.0
 
