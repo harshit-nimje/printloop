@@ -67,8 +67,11 @@ export async function editJob(env, me, o) {
   try { riders = JSON.parse(j.wants || "{}") || {} } catch (_) { }
   if (Object.keys(riders).length) return { error: "Others joined this print. Withdraw it and post again.", status: 409, why: "joined" };
 
-  const pages = Math.min(500, Math.max(1, o.pages | 0)), copies = Math.min(50, Math.max(1, o.copies | 0));
-  const colour = !!o.colour, two = !!o.two, size = o.size === "A3" ? "A3" : null;
+  // 6.19.3 — merge, do not default. A partial edit (a retry, an older cached module, a script) used to turn a
+  // five-copy colour two-side print into one copy black-and-white one-side, because every missing field fell to 0.
+  const pages = Math.min(500, Math.max(1, o.pages ?? j.pages)), copies = Math.min(50, Math.max(1, o.copies ?? j.copies));
+  const colour = o.colour == null ? !!j.colour : !!o.colour, two = o.two == null ? !!j.two : !!o.two;
+  const size = o.size == null ? (j.size === "A3" ? "A3" : null) : (o.size === "A3" ? "A3" : null);
   // what a runner would have to front for it now; there is nobody riding along, so it is the owner's own copies
   const cost = costOf({ owner: j.owner, pages, copies, colour, two, size, wants: riders });
   // an edit is a new print at today's prices, so the frozen price moves with it
@@ -78,7 +81,7 @@ export async function editJob(env, me, o) {
   // a new file replaces the old one in place: same key, so every reader (preview, the shop PC) gets the new bytes
   if (o.buf) await putFile(env, j.id, o.buf, o.ttl, o.type);
   await env.DB.prepare("UPDATE jobs SET file=?,pages=?,colour=?,two=?,copies=?,note=?,due=?,hasfile=?,edited=?,pp=?,size=?,unverified=? WHERE id=? AND status='open'")
-    .bind(o.name || j.file, pages, colour ? 1 : 0, two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.due, o.buf ? 1 : j.hasfile, o.now, pp, size, o.unverified ? 1 : 0, j.id).run();
+    .bind(o.name || j.file, pages, colour ? 1 : 0, two ? 1 : 0, copies, o.note == null ? j.note : String(o.note).slice(0, 120), o.due ?? j.due, o.buf ? 1 : j.hasfile, o.now, pp, size, o.unverified ? 1 : 0, j.id).run();
   // a private print rings nobody, on an edit exactly as on a post: that is the whole promise of vis=self
   if (o.ping && j.vis !== "self") await o.ping(o.gid, { k: "edit", id: j.id, owner: j.owner, actor: me.id, file: o.name || j.file, b: j.batch || null });
   return { id: j.id, cost };

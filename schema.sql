@@ -47,3 +47,9 @@ CREATE TABLE IF NOT EXISTS handoff(k TEXT PRIMARY KEY, v TEXT NOT NULL, exp INTE
 CREATE TABLE IF NOT EXISTS drive_grants(uid TEXT PRIMARY KEY, rt TEXT NOT NULL, created INTEGER);
 -- who has seen each print (the worker also creates this itself on first use)
 CREATE TABLE IF NOT EXISTS seen(jid TEXT NOT NULL, uid TEXT NOT NULL, ts INTEGER, PRIMARY KEY(jid, uid));
+-- 6.19.3 — both hourly sweeps ask `WHERE status=… AND <clock>`, and jobs_g leads on gid, so neither could use it.
+-- seen has no index on ts at all: the 35-day cleanup scanned the whole table once an hour.
+CREATE INDEX IF NOT EXISTS jobs_status_lease ON jobs(status, lease);
+CREATE INDEX IF NOT EXISTS jobs_status_due ON jobs(status, due);
+CREATE INDEX IF NOT EXISTS seen_ts ON seen(ts);
+CREATE INDEX IF NOT EXISTS sessions_exp ON sessions(exp);

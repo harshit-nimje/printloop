@@ -1238,3 +1238,27 @@ test("the client fixes that have no other guard", () => {
   assert.match(app, /toolsSeed = t && t\.seed/, "the Tools seed is taken off the module namespace again");
   assert.match(shop, /addEventListener\("pageshow", wake\)/, "a shop PC restored from bfcache stays dead");
 });
+
+// 6.19.3 — an edit merges into the row. A partial body used to fall back to 0 for every field it did not name, so
+// `{pages: 20}` alone turned a five-copy colour two-side print into one copy black-and-white one-side — and the
+// deadline was rebased on `now`, so a typo fix pushed a one-hour print out to a full hour from the edit.
+test("a partial edit keeps the fields it did not name, including the deadline", { skip }, async () => {
+  const api = await load();
+  const token = await signup(api, "edit@student.sfit.ac.in", prof);
+  const fd = new FormData();
+  fd.append("meta", JSON.stringify({ file: "p.pdf", pages: 4, dueH: 4, copies: 5, colour: true, two: true, note: "keep me" }));
+  fd.append("file", new Blob([new TextEncoder().encode("%PDF-1.4\n/Type /Page\n")], { type: "application/pdf" }), "p.pdf");
+  const made = await json(await req(api, api.ctx, "/api/jobs", { method: "POST", token, body: fd, raw: true }));
+  assert.equal(made.status, 200, JSON.stringify(made));
+  const before = api.db.prepare("SELECT * FROM jobs WHERE id=?").get(made.id);
+
+  const ed = await json(await req(api, api.ctx, "/api/jobs/" + made.id, { method: "PATCH", token, body: { pages: 6 } }));
+  assert.equal(ed.status, 200, JSON.stringify(ed));
+  const after = api.db.prepare("SELECT * FROM jobs WHERE id=?").get(made.id);
+  assert.equal(after.pages, 6, "the page count the body did name was ignored");
+  assert.equal(after.copies, 5, "an edit reset the copies");
+  assert.equal(after.colour, 1, "an edit reset the colour");
+  assert.equal(after.two, 1, "an edit reset the sides");
+  assert.equal(after.note, "keep me", "an edit wiped the note");
+  assert.equal(after.due, before.due, "an edit moved the deadline");
+});

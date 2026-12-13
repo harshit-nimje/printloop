@@ -5,7 +5,7 @@ import { handleTodo, runDueRules, runDueReminders } from "./todo.js";
 import { createJob, editJob, postingBlock, EDIT_WINDOW } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
-import { ready } from "./schema.js";
+import { ready, ensureIndexes } from "./schema.js";
 import { pushEvent, pushReady, pushTo } from "./push.js";
 
 import { putFile, getFile, delFile, fileStore, sweepFiles } from "./files.js";
@@ -820,11 +820,13 @@ export default {
           const old = await getFile(env, ed[1]);
           if (old.value && old.type === "application/pdf" && old.value.byteLength <= 8 << 20) real = pdfPages(new Uint8Array(old.value));
         }
-        const due = now + Math.min(72, Math.max(1, +meta.dueH || 4)) * 36e5;
+        // 6.19.3 — only a deadline the body actually names moves. A full form sends `dueH` every time, and rebasing
+        // it on `now` pushed a one-hour print out to a full hour from the edit, nine minutes at a time.
+        const due = meta.dueH == null ? null : now + Math.min(72, Math.max(1, +meta.dueH || 4)) * 36e5;
         // both rules at once: the size column must exist for an A3 edit, and an edit may not price a PDF below
         // the pages it actually holds (a 40-page file edited down to 1 used to undercharge the runner)
         await ready(env, "edited"); await ready(env, "size");
-        const r = await editJob(env, me, { id: ed[1], gid, pages: Math.max(meta.pages | 0, real), copies: meta.copies, colour: meta.colour, two: meta.two, size: meta.size === "A3" ? "A3" : null, note: meta.note, name, due, buf, type, ttl: ttl(due, now), now, ping });
+        const r = await editJob(env, me, { id: ed[1], gid, pages: meta.pages == null ? null : Math.max(1, meta.pages | 0, real), copies: meta.copies, colour: meta.colour, two: meta.two, size: meta.size === "A3" ? "A3" : null, note: meta.note, name, due, buf, type, ttl: ttl(due ?? now + 4 * 36e5, now), now, ping });
         if (r.error) return J({ error: r.error }, r.status);
         return J({ id: r.id, cost: r.cost });
       }
@@ -1007,6 +1009,7 @@ export default {
     // 6.15.0 — an app nobody is watching still has to be able to say it is down. This is the cheapest form of
     // that: one check an hour, one email, at most once an hour, to whoever set WORKER_ALERT_TO.
     ctx.waitUntil(watchdog(env, now).catch(log("watchdog")));
+    ctx.waitUntil(ensureIndexes(env).catch(log("indexes")));
     ctx.waitUntil(ready(env, "seen").then(() => env.DB.prepare("DELETE FROM seen WHERE ts<?").bind(now - 35 * 864e5).run()).catch(log("seen"))); // jobs go at 35 days too
     ctx.waitUntil(tidy(env, now, ctx).catch(log("tidy")));
     // Promise.resolve().then(...) so a prepare() that throws synchronously is caught too: a missing table throws
@@ -1145,7 +1148,11 @@ async function sweep(env, now, ctx) {
 // hourly: an open print nobody took or renewed goes KEEP after its due time, and a paid job goes DONE_KEEP
 // after its last payment. Printed-but-unpaid jobs are never touched: that money is still owed.
 async function tidy(env, now, ctx) {
+  // 6.19.3 — five pages a run instead of one. A quiet week left 400 expired prints in their parties' feeds for four
+  // hours, because the sweep cleared 100 an hour and nothing caught up.
+  for (let page = 0; page < 5; page++) {
   const rs = (await env.DB.prepare("SELECT id,gid,owner,file,hasfile,batch,vis FROM jobs WHERE status='open' AND due < ? LIMIT 100").bind(now - KEEP).all()).results;
+  if (!rs.length) break;
   for (const j of rs) {
     const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND status='open' AND due < ?").bind(j.id, now - KEEP).run(); // not renewed in the meantime
     if (!r.meta.changes) continue;
@@ -1153,6 +1160,8 @@ async function tidy(env, now, ctx) {
     const ev = { k: "removed", id: j.id, file: j.file, owner: j.owner, actor: "", ...aud(j) };
     try { ctx.waitUntil(hubPing(env, j.gid, ev)) } catch { }
     ctx.waitUntil(pushEvent(env, ev));
+  }
+  if (rs.length < 100) break;
   }
   // the paid stamp lives inside the pays JSON (_done); a row without one falls back to when it was posted
   // json_valid first: a single hand-edited row used to make json_extract raise for the whole statement, so no paid

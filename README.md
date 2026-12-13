@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.19.2-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.19.3-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,16 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.19.3
+
+**An edit merges into the print; the sweeps catch up; the queries get their indexes.**
+
+- **The edit merged nothing** — `PATCH /api/jobs/:id` rebuilt every field from the body, so anything the body did not name fell to 0. `{pages: 20}` alone turned a five-copy colour two-side print into one copy black-and-white one-side, and the deadline was rebased on `now`, so fixing a typo nine minutes in pushed a one-hour print out to a full hour from the edit. It merges into the row now: a field you did not send is a field that does not change, including `due`.
+- **`tidy()` catches up** — it cleared 100 expired prints an hour with no second pass, so a quiet week left 400 of them in their parties' feeds for four hours. Five pages a run, and it stops early when there is nothing left.
+- **The sweeps had no index** — `jobs_g` leads on `gid`, so `WHERE status='taken' AND lease<?` and `WHERE status='open' AND due<?` both scanned the table every hour, and `seen` had no index on `ts` at all. Four `CREATE INDEX IF NOT EXISTS`, added by the worker itself from `src/schema.js` on the hourly cron — idempotent, so no hand-run migration stands between a slow database and a fast one.
+
+**Version.** 6.19.3; the cache key moves to `pl-v185`.
 
 ## What's new in 6.19.2
 
