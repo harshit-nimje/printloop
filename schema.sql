@@ -40,6 +40,9 @@ CREATE INDEX IF NOT EXISTS push_sub_u ON push_sub(uid);
 -- Device-to-device share codes (v3.8). A separate code space and a separate room from `drops`.
 CREATE TABLE IF NOT EXISTS shares(code TEXT PRIMARY KEY, uid TEXT, exp INTEGER, used INTEGER DEFAULT 0, created INTEGER);
 CREATE INDEX IF NOT EXISTS shares_uid ON shares(uid, created);
+-- 6.16.8 — the OAuth state and the one-time login handoff. In D1, not KV: the callback reads what it wrote
+-- seconds earlier, and a KV miss there is a sign-in that fails and cannot be retried. (the worker also creates this itself)
+CREATE TABLE IF NOT EXISTS handoff(k TEXT PRIMARY KEY, v TEXT NOT NULL, exp INTEGER);
 -- Google Drive grant per account (the worker also creates this itself on first use)
 CREATE TABLE IF NOT EXISTS drive_grants(uid TEXT PRIMARY KEY, rt TEXT NOT NULL, created INTEGER);
 -- who has seen each print (the worker also creates this itself on first use)

@@ -123,7 +123,7 @@ test("a missing ALLOW_ORIGIN sends the login code home, not to whoever asked", {
   const r = await req(api, api.ctx, "/api/auth/google/start?return=" + encodeURIComponent("https://evil.example/steal"));
   assert.equal(r.status, 302);
   const state = new URL(r.headers.get("location")).searchParams.get("state");
-  const kept = JSON.parse(api.kv.get("gs:" + state).v);   // the harness Map holds {v, meta, exp}
+  const kept = JSON.parse(api.db.prepare("SELECT v FROM handoff WHERE k=?").get("gs:" + state).v);
   assert.ok(!String(kept.ret).includes("evil.example"), `the login code was parked for ${kept.ret}`);
   assert.match(String(kept.ret), /printloop\.pages\.dev/, "a missing variable no longer falls back to our own origin");
 });
@@ -178,7 +178,7 @@ test('a wildcard ALLOW_ORIGIN does not also hand the login code to any origin', 
   const r = await req(api, api.ctx, '/api/auth/google/start?return=' + encodeURIComponent('https://evil.example/steal'));
   assert.equal(r.status, 302);
   const state = new URL(r.headers.get('location')).searchParams.get('state');
-  const kept = JSON.parse(api.kv.get('gs:' + state).v);
+  const kept = JSON.parse(api.db.prepare('SELECT v FROM handoff WHERE k=?').get('gs:' + state).v);
   assert.ok(!String(kept.ret).includes('evil.example'), `a wildcard CORS setting parked the login code for ${kept.ret}`);
 });
 

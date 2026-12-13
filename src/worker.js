@@ -209,6 +209,19 @@ let driveTbl = null;
 const grantDB = env => driveTbl ??= env.DB.prepare("CREATE TABLE IF NOT EXISTS drive_grants(uid TEXT PRIMARY KEY, rt TEXT NOT NULL, created INTEGER)").run().catch(e => { driveTbl = null; throw e });
 const grantPut = async (env, uid, rt) => { await grantDB(env); await env.DB.prepare("INSERT OR REPLACE INTO drive_grants(uid,rt,created) VALUES(?,?,?)").bind(uid, rt, Date.now()).run() };
 const grantDel = async (env, uid) => { await grantDB(env); await env.DB.prepare("DELETE FROM drive_grants WHERE uid=?").bind(uid).run() };
+// 6.16.8 — the same lesson, for the two values that gate a login. KV caches a miss for up to a minute, and the
+// callback reads the state it wrote seconds earlier in another colo: that is a sign-in that fails and cannot be
+// retried, because the read deletes what it found. One row in D1, read once, deleted on read.
+let hoTbl = null;
+const hoDB = env => hoTbl ??= env.DB.prepare("CREATE TABLE IF NOT EXISTS handoff(k TEXT PRIMARY KEY, v TEXT NOT NULL, exp INTEGER)").run().catch(e => { hoTbl = null; throw e });
+const handoffPut = async (env, k, v, sec) => { await hoDB(env); await env.DB.prepare("INSERT OR REPLACE INTO handoff(k,v,exp) VALUES(?,?,?)").bind(k, v, Date.now() + sec * 1000).run() };
+async function handoffTake(env, k) {
+  await hoDB(env);
+  const r = await env.DB.prepare("SELECT v FROM handoff WHERE k=? AND exp>?").bind(k, Date.now()).first();
+  if (!r) return null;
+  await env.DB.prepare("DELETE FROM handoff WHERE k=?").bind(k).run();
+  return r.v;
+}
 async function grantGet(env, uid) {
   await grantDB(env);
   const row = await env.DB.prepare("SELECT rt FROM drive_grants WHERE uid=?").bind(uid).first();
@@ -318,7 +331,7 @@ export default {
         if (await limit("gs:" + ip, 30, 3600000)) return J({ error: "Too many tries" }, 429);
         const ret = safeReturn(req, env, url), state = rnd(16), verifier = rnd(32);
         const challenge = b64u(await crypto.subtle.digest("SHA-256", enc.encode(verifier)));
-        await env.FILES.put("gs:" + state, JSON.stringify({ ret, v: verifier }), { expirationTtl: 600 });
+        await handoffPut(env, "gs:" + state, JSON.stringify({ ret, v: verifier }), 600);
         const q = new URLSearchParams({
           client_id: env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri(env, url),
           response_type: "code", scope: "openid email profile", state, code_challenge: challenge,
@@ -327,8 +340,7 @@ export default {
         return new Response(null, { status: 302, headers: { location: GOOGLE_AUTH + "?" + q, "cache-control": "no-store" } });
       }
       if (p === "/api/auth/google/callback") {
-        const state = url.searchParams.get("state") || "", raw = await env.FILES.get("gs:" + state);
-        if (raw) await env.FILES.delete("gs:" + state); // single use
+        const state = url.searchParams.get("state") || "", raw = await handoffTake(env, "gs:" + state); // single use
         if (!raw) return back(env, "", "badstate");
         const { ret, v, drive } = JSON.parse(raw);
         if (url.searchParams.get("error")) return drive ? back(env, ret, "", "", "denied") : back(env, ret, "denied");
@@ -376,7 +388,7 @@ export default {
         }
         if (!u) return back(env, ret, "token");
         const lc = "lc_" + rnd(24);
-        await env.FILES.put("lc:" + lc, u.id, { expirationTtl: 120 }); // one-time handoff: never put a session token in a URL
+        await handoffPut(env, "lc:" + lc, u.id, 120); // one-time handoff: never put a session token in a URL
         return back(env, ret, "", lc);
       }
       /* ---- Google Drive for To-Do files: one grant per account, kept here, so no device and no action asks again ---- */
@@ -386,7 +398,7 @@ export default {
         if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return J({ error: "Google Drive isn't set up on this deployment." }, 503);
         const ret = safeReturn(req, env, url), state = rnd(16), verifier = rnd(32);
         const challenge = b64u(await crypto.subtle.digest("SHA-256", enc.encode(verifier)));
-        await env.FILES.put("gs:" + state, JSON.stringify({ ret, v: verifier, drive: me.id }), { expirationTtl: 600 });
+        await handoffPut(env, "gs:" + state, JSON.stringify({ ret, v: verifier, drive: me.id }), 600);
         const q = new URLSearchParams({
           client_id: env.GOOGLE_CLIENT_ID, redirect_uri: redirectUri(env, url),
           response_type: "code", scope: "openid email https://www.googleapis.com/auth/drive.file", state, code_challenge: challenge,
@@ -412,9 +424,8 @@ export default {
       if (p === "/api/auth/exchange" && req.method === "POST") {
         const code = String((await req.json().catch(() => ({}))).code || "");
         if (!/^lc_[0-9a-f]{48}$/.test(code)) return J({ error: "Sign-in expired. Try again." }, 400);
-        const uid = await env.FILES.get("lc:" + code);
+        const uid = await handoffTake(env, "lc:" + code);
         if (!uid) return J({ error: "Sign-in expired. Try again." }, 400);
-        await env.FILES.delete("lc:" + code);
         const u = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(uid).first();
         if (!u) return J({ error: "Sign-in expired. Try again." }, 400);
         const t = rnd(32);
@@ -997,6 +1008,7 @@ export default {
       ["drops", "DELETE FROM drops WHERE exp<?", [now - 3600000]],
       ["shares", "DELETE FROM shares WHERE exp<?", [now]],
       ["rl", "DELETE FROM rl WHERE ts<?", [now - 86400000]],
+      ["handoff", "DELETE FROM handoff WHERE exp<?", [now]],
       ["jobs", "DELETE FROM jobs WHERE created<? AND status!='printed'", [now - 35 * 864e5]],
       ["runs", "UPDATE runs SET status='done' WHERE status='open' AND starts<?", [now - 18e5]],
       ["todo", "DELETE FROM todo_items WHERE (done=1 AND updated<?) OR (kind='reminder' AND due<?)", [now - 30 * 864e5, now - 30 * 864e5]],

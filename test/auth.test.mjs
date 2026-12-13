@@ -53,7 +53,7 @@ test("start redirects to Google with PKCE and a single-use state", { skip }, asy
   assert.equal(loc.searchParams.get("redirect_uri"), "https://api.test/api/auth/google/callback");
   assert.match(loc.searchParams.get("scope"), /openid/);
   const state = loc.searchParams.get("state");
-  const kept = JSON.parse(api.kv.get("gs:" + state).v);
+  const kept = JSON.parse(api.db.prepare("SELECT v FROM handoff WHERE k=?").get("gs:" + state).v);
   assert.equal(kept.ret, "https://printloop.pages.dev/");
   assert.ok(kept.v.length >= 32, "PKCE verifier is kept for the token call");
 });
@@ -79,7 +79,7 @@ test("full sign-in: callback hands back a one-time code, exchange hands back a s
   assert.equal(ex.status, 200);
   assert.equal(ex.me.email, "aarav@student.sfit.ac.in");
   assert.equal(ex.needsProfile, true);
-  assert.equal(api.kv.get("lc:" + code), undefined, "the handoff code is burned");
+  assert.equal(api.db.prepare("SELECT 1 x FROM handoff WHERE k=?").get("lc:" + code), undefined, "the handoff code is burned");
   const exp = api.db.prepare("SELECT exp FROM sessions ORDER BY exp DESC LIMIT 1").get().exp;
   assert.ok(Math.abs(exp - (Date.now() + 90 * 864e5)) < 60000, "a Google session lasts 90 days, the same as an email-code one");
 

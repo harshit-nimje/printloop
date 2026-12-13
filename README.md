@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.16.7-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.16.8-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,16 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.16.8
+
+**The two values that gate a login lived in KV, where a fresh write is not always a fresh read.**
+
+- **What** — the OAuth state (`gs:`) and the one-time login handoff (`lc:`) were written to KV and read back seconds later. KV is eventually consistent and caches a miss for up to a minute, so the callback could read its own state as absent: "Sign-in expired" on a login that had just worked, and no retry, because the read deletes what it finds.
+- **Why it mattered** — this is the failure the 6.15.0 note already documents for Drive grants, which is why those live in D1. The two auth handoffs never moved.
+- **Now** — one `handoff(k,v,exp)` table, read once, deleted on read, created on first use exactly like `drive_grants`, plus an hourly sweep for the rows nobody redeemed.
+
+**Version.** 6.16.8; the cache key moves to `pl-v176`.
 
 ## What's new in 6.16.7
 
