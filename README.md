@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.17.2-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.19.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,16 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.19.0
+
+**The job shape has a name, and a test that reads both sides.**
+
+- **What** — `pj()` builds a 27-field object by hand and `pages/app.js` reads those fields by name in forty places. Nothing connected them: rename `lease`, drop `pp`, add `unverified`, and the client silently reads `undefined` — a countdown that never ends, a cap that never shows, a blank line where a number goes.
+- **Now** — `JOB_WIRE` in `pages/core.js` is the list, and `test/wire.test.mjs` fails when `pj()` stops sending a field the client reads, when it sends one nobody listed, or when a listed field is read by no client module at all.
+- **Why here** — `version.test.mjs` already proves five files agree on a number by reading their source. This is the same trick, one level up: the shape both sides have to agree on.
+
+**Version.** 6.19.0; the cache key moves to `pl-v183`.
 
 ## What's new in 6.17.2
 

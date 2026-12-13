@@ -7,6 +7,11 @@ const DEF = { RB: 3, RB2: 5, RC: 6, RC2: 12, CAP: 200, maxCopies: 50, maxWants: 
 export const L = { ...DEF }; // overwritten by /api/config -> limits
 export const setLimits = c => { for (const k in DEF) if (c && Number.isFinite(c[k])) L[k] = c[k] };
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// The wire shape of a job: the exact keys src/worker.js's pj() sends and the client reads. One list, because a
+// field that stops being sent is invisible on both sides — the client just reads undefined and renders a blank.
+export const JOB_WIRE = ["id", "batch", "owner", "file", "pages", "due", "colour", "two", "size", "copies", "note",
+  "status", "runner", "sent", "wants", "pp", "amt", "hasfile", "pays", "done", "lease", "run", "created", "edited",
+  "vis", "unverified", "upi"];
 export const T = j => j.copies + Object.values(j.wants || {}).reduce((a, b) => a + b, 0);
 // Original = print rate. Every extra copy (owner extras + classmates' +1) costs the same as the print, so
 // one number prices the whole job: sheets × Rs a sheet.
