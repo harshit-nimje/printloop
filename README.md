@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.16.6-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.16.7-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,16 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.16.7
+
+**Two places where an error was caught and turned into permission.**
+
+- **What** — the roster read sits in a `try` whose `catch` was empty. Any failure (a D1 timeout, a half-migrated table) left `enrolled` and `seeded` at their defaults, which skipped the guard entirely: a brand-new account could pick any branch, year and division and read that class's feed. The catch now swallows only "no such column/table" — the not-yet-migrated case it was written for — and rethrows everything else.
+- **What else** — `safeReturn()` honoured `ALLOW_ORIGIN="*"`, so a wildcard CORS setting also meant "302 the one-time login code to any origin you name". A wildcard CORS policy and a wildcard return URL are different decisions; only the first one is still allowed.
+- **Why it mattered** — both are the account-takeover and cross-class-read shapes the 6.8.0 note describes closing, re-opened by a default.
+
+**Version.** 6.16.7; the cache key moves to `pl-v175`.
 
 ## What's new in 6.16.6
 

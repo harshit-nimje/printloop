@@ -171,3 +171,25 @@ test("the profile page has an index to read", { skip }, () => {
   assert.match(schema, /CREATE INDEX IF NOT EXISTS jobs_runner ON jobs\(runner\)/, "no index on jobs.runner");
   assert.match(read("migrate-v6.8.0.sql"), /jobs_owner/, "the indexes were never migrated to a live database");
 });
+
+test('a wildcard ALLOW_ORIGIN does not also hand the login code to any origin', { skip }, async () => {
+  const api = await load({ google: true });
+  api.env.ALLOW_ORIGIN = '*';
+  const r = await req(api, api.ctx, '/api/auth/google/start?return=' + encodeURIComponent('https://evil.example/steal'));
+  assert.equal(r.status, 302);
+  const state = new URL(r.headers.get('location')).searchParams.get('state');
+  const kept = JSON.parse(api.kv.get('gs:' + state).v);
+  assert.ok(!String(kept.ret).includes('evil.example'), `a wildcard CORS setting parked the login code for ${kept.ret}`);
+});
+
+test('a roster read that fails for any reason other than "not migrated" refuses the join', { skip }, async () => {
+  const api = await load();
+  const token = await signup(api, 'noclass@student.sfit.ac.in');
+  const prepare = api.env.DB.prepare;
+  api.env.DB.prepare = (sql) => /FROM roster/.test(sql)
+    ? { bind: () => ({ first: async () => { throw new Error('D1_ERROR: request timed out') }, all: async () => { throw new Error('D1_ERROR: request timed out') } }) }
+    : prepare.call(api.env.DB, sql);
+  const p = await req(api, api.ctx, '/api/profile', { method: 'PUT', token, body: { name: 'No Class', upi: 'nc@okbank', branch: 'EXTC', yr: 'TE', sec: 'B', batch: 2 } });
+  assert.notEqual(p.status, 200, 'a failed roster read let a new account pick a class');
+  assert.equal(api.db.prepare('SELECT gid FROM users WHERE email=?').get('noclass@student.sfit.ac.in').gid, null, 'the join was written anyway');
+});

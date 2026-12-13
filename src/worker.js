@@ -198,7 +198,7 @@ const HOME = "https://printloop.pages.dev";
 function safeReturn(req, env, url) {
   const allow = (env.ALLOW_ORIGIN || HOME).split(",").map(s => s.trim()).filter(Boolean);
   const want = url.searchParams.get("return") || "";
-  try { const u = new URL(want); if (allow.includes("*") || allow.includes(u.origin)) return u.origin + u.pathname } catch { }
+  try { const u = new URL(want); if (allow.includes(u.origin)) return u.origin + u.pathname } catch { }   // "*" is a CORS setting, never a return URL
   const fallback = allow.find(a => a !== "*") || HOME;
   return fallback.replace(/\/$/, "") + "/";
 }
@@ -599,7 +599,7 @@ export default {
         try {
           enrolled = await env.DB.prepare("SELECT gid,batch FROM roster WHERE email=?").bind(me.email).first();
           seeded = ((await env.DB.prepare("SELECT COUNT(*) n FROM roster").first()).n || 0) > 0;
-        } catch { } // database older than v2.4: no roster, nothing to enforce
+        } catch (e) { if (!/no such (column|table)/i.test(String(e && e.message || ""))) throw e; } // only "not migrated" is allowed to stay open
         if (enrolled && enrolled.gid !== gid) return J({ error: `You are enrolled in ${enrolled.gid}. Request a change from your profile.` }, 403);
         if (!enrolled && seeded && me.gid !== gid) return J({ error: "You are not on this class's roster yet. Ask your class rep to add you." }, 403);
         if (!enrolled && !seeded) console.warn("roster is empty: class selection is open to any college account");
