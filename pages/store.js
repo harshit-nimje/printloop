@@ -1,5 +1,5 @@
 import { h, mount as vmount } from "./ui.js";
-import { ITEMS } from "./core.js";
+import { ITEMS, L as LIMITS } from "./core.js";
 // store.js: the Shop page. Preset xerox items as cards with a live +/- counter.
 // Cart lives here (in memory); the cart page and "Send to group" read it through getCart().
 // The items and their prices live in core.js, so the worker can price an order from the same list.
@@ -9,7 +9,9 @@ import { ITEMS } from "./core.js";
 // its own row in core.js ITEMS, because that is the list the worker prices an order from, and a price is per thing
 // sold. What the page draws is one card per group, with the variant picked inside it: two taps for two pens in two
 // colours, and a cart line that says which one you asked for.
-const MAX = 50, cart = new Map(), subs = new Set();
+// 6.19.4 — the cap is L.maxCopies, the same number /api/config ships and the worker prices an order against. A
+// second copy here meant raising it left the shop grid clamping at 50 while the server accepted more.
+const MAX = () => LIMITS.maxCopies, cart = new Map(), subs = new Set();
 let root = null;
 
 // a group is a card; a group of one is just the item
@@ -35,10 +37,10 @@ function paint(card) {
   card.classList.toggle("has", q > 0);
   card.querySelector("b").textContent = q;
   card.querySelector(".sminus").disabled = q === 0;
-  card.querySelector(".splus").disabled = q >= MAX;
+  card.querySelector(".splus").disabled = q >= MAX();
 }
 export function setQty(id, q) {
-  q = Math.max(0, Math.min(MAX, q));
+  q = Math.max(0, Math.min(MAX(), q));
   q ? cart.set(id, q) : cart.delete(id);
   const card = root?.querySelector(`[data-id="${id}"]`); if (card) paint(card);
   emit();
@@ -125,11 +127,14 @@ const row = it => h("div", { class: "crow", style: `--t:${it.hue}` },
     h("div", { class: "sq" },
       h("button", { "data-d": "-1", "data-id": it.id, "aria-label": "One less " + it.name }, "\u2212"),
       h("b", null, it.qty),
-      h("button", { "data-d": "1", "data-id": it.id, "aria-label": "One more " + it.name, disabled: it.qty >= MAX }, "+")),
+      h("button", { "data-d": "1", "data-id": it.id, "aria-label": "One more " + it.name, disabled: it.qty >= MAX() }, "+")),
     h("b", { class: "ctot" }, R(it.qty * it.price))));
 
 export function mountCart(host, { onBack }) {
   sprite();
+  // 6.19.4 — the unsubscribe used to be thrown away, and this runs on every visit to the page: each open added
+  // another subscriber, so one tap redrew the cart once per past visit, forever.
+  const off = onChange(() => render());
   const render = () => {
     const L = getCart(), n = count();
     vmount(host, h("div", { class: "cartwrap" },
@@ -152,5 +157,6 @@ export function mountCart(host, { onBack }) {
     if (c) return c.dataset.c === "back" ? onBack() : clear();
     if (b && !b.disabled) setQty(b.dataset.id, (cart.get(b.dataset.id) || 0) + +b.dataset.d);
   };
-  onChange(render); render();
+  render();
+  return { stop: () => off() }
 }

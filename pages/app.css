@@ -272,7 +272,7 @@ a.big{color:var(--on)}
 .paperopt:active{background:var(--chip)}
 @keyframes paperin{from{opacity:0;translate:0 -4px}}
 /* the eye and the pencil live inside the box, so the sheet keeps its vertical space for the choices that matter */
-.drop .ib{width:36px;height:36px;flex:none}
+.drop .ib{width:44px;height:44px;flex:none}
 .drop .ib svg{width:18px;height:18px}
 .drop .fnrow{display:flex;align-items:center;gap:6px;min-width:0}
 .drop .fnrow .fn{min-width:0}
@@ -440,7 +440,7 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 #selbar{position:absolute;left:16px;right:16px;bottom:calc(var(--navh) + 6px);margin:0 auto;width:max-content;max-width:calc(100% - 32px);z-index:3;display:flex;align-items:center;gap:6px;padding:6px 6px 6px 8px;border-radius:99px;background:var(--surface);border:1px solid var(--line);box-shadow:0 8px 22px rgba(20,23,28,.16);animation:cardIn .2s var(--ease)}
 #selbar[hidden]{display:none}
 #selbar .seln{font-size:13px;font-weight:600;padding:0 8px;white-space:nowrap;font-variant-numeric:tabular-nums}
-#selbar .act{height:36px}
+#selbar .act{height:44px}   /* 6.19.4 — Save and Run are the two a runner taps one-handed at the counter */
 .line1.sel .card{outline:2px solid var(--accent);outline-offset:2px}
 .line1.sel .card .file .ib{opacity:.5}
 /* ---------- the long-press menu ----------
@@ -518,10 +518,13 @@ button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent
 .sv.on{color:var(--ink)}
 .sv:active{transform:scale(.96)}
 .sctl{display:flex;justify-content:flex-end;align-items:center;min-width:86px;height:34px}
-.sadd{width:34px;height:34px;border-radius:99px;background:var(--accent);color:var(--on);font-size:20px;line-height:1;display:grid;place-items:center;transition:transform .12s var(--ease)}
+.sadd{width:34px;height:34px;border-radius:99px;background:var(--accent);color:var(--on);font-size:20px;line-height:1;display:grid;place-items:center;transition:transform .12s var(--ease);position:relative}
+.sadd::after{content:"";position:absolute;inset:-5px;border-radius:99px}
 .sadd:active{transform:scale(.9)}
 .sq{display:none;align-items:center;background:var(--chip);border-radius:99px;padding:2px}
-.sq button{width:30px;height:30px;border-radius:99px;font-size:17px;line-height:1;transition:background .12s,transform .12s var(--ease)}
+.sq button{width:30px;height:30px;border-radius:99px;font-size:17px;line-height:1;transition:background .12s,transform .12s var(--ease);position:relative}
+/* 6.19.4 — a 30 px dot with a 44 px reach: the thumb target is the box, the drawing stays small */
+.sq button::after{content:"";position:absolute;inset:-7px;border-radius:99px}
 .sq button:active{background:var(--line);transform:scale(.92)}
 .sq button:disabled{opacity:.35}
 .sq b{min-width:24px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}

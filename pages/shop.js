@@ -3,7 +3,10 @@ import { h, mount, list, fileIco } from "./ui.js";
 import qrcode from "./qr.js";
 import { vq } from "./version.js";
 import { createNet } from "./net.js";
-const $ = s => document.querySelector(s), AUTO_CLEAR = 10 * 60000, STALL = 25000, MAXC = 50;
+import { L } from "./core.js";
+const $ = s => document.querySelector(s), AUTO_CLEAR = 10 * 60000, STALL = 25000;
+// 6.19.4 — the same cap as the store and the worker (L.maxCopies), not a third copy of 50
+const MAXC = () => L.maxCopies;
 const kindOf = n => /\.pdf$/i.test(n) ? "pdf" : /\.png$/i.test(n) ? "png" : /\.jpe?g$/i.test(n) ? "jpg" : "other";
 const MIME = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", other: "application/octet-stream" };
 const qrSvg = text => { const q = qrcode(0, "M"); q.addData(text); q.make(); return q.createSvgTag({ cellSize: 8, margin: 2, scalable: true }) };
@@ -155,7 +158,7 @@ export function shopView({ preview, onFile } = {}) {
       let f = files.find(y => y.key === key);
       if (!f) files.push(f = { key, n: 0, range: "" });
       Object.assign(f, { name: String(d.name || "file"), owner: String(d.owner || ""), pages: +d.pages | 0, colour: !!d.colour, two: !!d.two, copies: Math.max(1, +d.copies | 0), note: String(d.note || ""), size: +d.size || 0, bytes: 0, state: "recv", why: "", err: "", last: Date.now(), busy: false });
-      f.kind = kindOf(f.name); f.n = Math.min(MAXC, f.n || f.copies);
+      f.kind = kindOf(f.name); f.n = Math.min(MAXC(), f.n || f.copies);
       if (f.url) { URL.revokeObjectURL(f.url); f.url = "" }
       cur = f; chunks = []; mode = "recv"; sync();
     } else if (d.t === "end" && cur && cur.key === (d.b || "x") + ":" + (d.i | 0)) {
@@ -234,7 +237,7 @@ export function shopView({ preview, onFile } = {}) {
     if (a === "all") return print(files.filter(x => x.state === "ok" && x.kind !== "other"), null);
     if (a === "duplex") { duplex = !duplex; duplexTouched = true; return sync() }
     if (!f) return;
-    if (a === "up") { f.n = Math.min(MAXC, f.n + 1); sync() }
+    if (a === "up") { f.n = Math.min(MAXC(), f.n + 1); sync() }
     else if (a === "dn") { f.n = Math.max(1, f.n - 1); sync() }
     else if (a === "print") print([f], f);
     else if (a === "pv") look(f);

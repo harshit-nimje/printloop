@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.19.3-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.20.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,42 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.20.1
+
+**The 787-line request handler is now a 40-line dispatcher and five files.**
+
+- **What** — `export default { async fetch() }` was one function from line 228 to 1015: 43 route branches in a single closure, sharing one preamble by *position*. Whether a route sat above or below the sign-in check was a fact you read by scrolling, and `test/worker.test.mjs` is 89 KB because a route could only be reached through the whole worker.
+- **Now** — the preamble stays, builds one context object, and hands it to `publicRoutes` (everything that must answer before anyone is signed in), then — after the sign-in check and the To-Do hook — to `profilePut`, and after the class gate to `profileRest`, `stateRoutes`, `fileRoutes` and `jobRoutes`. `src/worker.js` is 489 lines instead of 1189; each route area is a file you can read in one go.
+- **Behaviour is unchanged** — the 292 tests, including the headless-browser one, passed with no route rewritten. Only assertions that pointed at a *file* needed moving, and they now read the whole server: where a route sits is a refactor, what it does is the contract.
+- **Why a context object and not imports** — the routes use about ninety names this file defines (the cap SQL, `actOn`, the grant helpers, the SQL fragments). Importing them back would be a cycle; moving all ninety into modules would be a far bigger change than the split it enables. One object, built where everything is already in scope, keeps this a pure move.
+
+**Version.** 6.20.1; the cache key moves to `pl-v188`.
+
+## What's new in 6.20.0
+
+**Two halves of the update guard, and a number for the bill.**
+
+- **A stale shell now knows it is stale.** Every `/api/state` reply carries `ver`. The page compares it with its own and, when the worker has moved on — a half-finished deploy, or a tab left open across one — says so once and reloads itself at the one moment it cannot lose anything: the app is hidden, nothing is typed, nothing is uploading, no sheet is open. This is the client half of the deploy smoke check added in 6.16.10; either half alone leaves the other case silent.
+- **The feed says what it costs.** `/api/state` logs `rows_read`, the job count and the group for every read, into the log Workers already keeps. That is the number the free tier counts and this is the route that spends it, so a day of those lines is the whole billing story — no new dashboard, no new table.
+
+**Not done, and why.** The two structural moves in the audit (a route table for the 787-line `fetch`, and `pages/views.js` out of `app.js`) are still open: both are pure moves over code that closes on dozens of locals, with no behaviour change to show for the risk. And "let the event carry the change" is now a worse trade than it looked — the 260 ms debounce already collapses a burst into one fetch, and patching rows from an event means a second source of truth for the same job.
+
+**Version.** 6.20.0; the cache key moves to `pl-v187`.
+
+## What's new in 6.19.4
+
+**The small things: one cap, one state, real tap targets, and four leaks.**
+
+- **One quantity cap.** `store.js` had `MAX = 50`, `shop.js` had `MAXC = 50`, and `core.js` had `L.maxCopies` — which is the number `/api/config` ships and the worker prices an order against. Raising it left two of the three clamping at 50, so the server accepted an order the UI would not build. Both read `L.maxCopies` now.
+- **The cart subscribed on every visit.** `onChange(render)` ran on each open and its unsubscribe was thrown away, so one tap redrew the cart once per past visit, for the life of the tab. `mountCart` returns a `stop` and app.js calls it, the way `share.js` already did.
+- **A burst of taps rolled back to a guess.** Three quick `+` taps kept only the last `was`, so a refusal restored a number the server never had. The value the server last confirmed is captured once per burst.
+- **One place copies `/api/state` into module state.** `applyState` and `refresh` were near-copies of the same seven assignments; a field added to one would have shown up as "right after a reload, wrong after a live update". `applyState(d, s)` takes the sequence number and drops a reply that lost the race.
+- **A back gesture no longer reloads the app.** A hash-less history entry used to `location.reload()`, throwing away the feed, the open draft and any upload in flight.
+- **Real tap targets.** The shop stepper was a 30 px dot, the add button 34 px, the selection bar 36 px. The two in the bar are 44 px now; the small ones keep their drawing and get a 44 px reach from a `::after` inset, so nothing moves on screen.
+- **Three worker fixes.** `/api/pair` POST no longer runs a full-table delete of expired codes per unauthenticated call (the hourly cron owns it); a shop-PC code adopted by one class can no longer be adopted by another; the leaderboard is bounded at 2000 rows; and the one settlement that left no trail — a runner carrying their own print — now writes its `pay_log` row.
+
+**Version.** 6.19.4; the cache key moves to `pl-v186`.
 
 ## What's new in 6.19.3
 

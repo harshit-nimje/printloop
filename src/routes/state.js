@@ -1,0 +1,87 @@
+// The feed, the leaderboard, and "delete for me" — the three reads that decide what a phone sees.
+export async function stateRoutes(c) {
+  let { env, req, p, now, J, me, ctx, gid, LIVE, PARTY, SEES, T, VER, colMiss, cost, maySweep, meOut, paysOf, pj, ready, row, seesParams, share, sweep, wantsOf } = c;
+  let m;
+  if (p === "/api/hide" && req.method === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const id = String(b.id || ""); if (!id) return J({ error: "Which print?" }, 400);
+    // 6.6.0 — a debt is not yours to file away. "Delete for me" is a filter on one window, and the ledger
+    // reads that same state: hiding a printed print you still owe money on would take it out of your own
+    // book and out of the reminder that asks for it. The price and who owes it are the server's to say, so
+    // the refusal is here as well as in the sheet — a client that skips the sheet gets the same answer.
+    if (b.on !== false) {
+      const j = await env.DB.prepare("SELECT * FROM jobs WHERE id=? AND gid=?").bind(id, gid).first();
+      if (j && j.status === "printed" && j.runner !== me.id) {
+        const [paid] = paysOf(j), payer = j.owner === me.id || !!wantsOf(j)[me.id];
+        if (payer && !paid[me.id] && share(j, me.id) > 0)
+          return J({ error: "You still owe on this one. Settle it at the card and it can leave your chat." }, 409);
+      }
+    }
+    const cur = new Set((me.hide || "").split(",").filter(Boolean));
+    if (b.on === false) cur.delete(id); else cur.add(id);
+    const next = [...cur].slice(-400).join(",");   // a window, not a ledger: the oldest fall off
+    try { await env.DB.prepare("UPDATE users SET hide=? WHERE id=?").bind(next, me.id).run() }
+    catch (e) { if (!colMiss(e)) throw e; return J({ error: "Not set up yet \u2014 the database migration has not run" }, 503) }
+    return J({ hide: [...cur] });
+  }
+  // 6.3.3 — the request flow is gone: a batch or a name change is applied here and now, once a month, and
+  // nobody approves it. The changes table stays for the history it already holds; nothing writes to it.
+  if (p === "/api/state") {
+    // claims that outlived their lease go back to the group before anyone reads the feed
+    if (maySweep(env)) try { await sweep(env, now, ctx) } catch (e) { console.error("sweep", e && e.message) }
+    const g = await env.DB.prepare("SELECT * FROM groups WHERE id=?").bind(gid).first();
+    await ready(env, "vis");   // before any query that reads j.vis
+    const ms = await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all();
+    // 6.3.3 — who has a picture, and which version of it: the image itself is /api/pfp/:id, so the state
+    // stays a few hundred bytes instead of a megabyte of base64 avatars
+    let pfps = {};
+    try { for (const r of (await env.DB.prepare("SELECT id,pfp_at FROM users WHERE gid=? AND pfp_at>0").bind(gid).all()).results) pfps[r.id] = r.pfp_at } catch (_) { }
+    const hidden = new Set((me.hide || "").split(",").filter(Boolean));
+    const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND ((${LIVE}) OR j.status='printed' OR (j.status='paid' AND COALESCE(json_extract(j.pays,'$._done'),j.created)>?)) AND ${PARTY} AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, now - 864e5, me.id, me.id, me.id, ...seesParams(me)).all();
+    // 6.20.0 — what the feed actually costs, in the log Workers already keeps. `rows_read` is the number the free
+    // tier counts, and this route is the one that spends it; a day of these lines is the whole billing story.
+    if (js.meta && js.meta.rows_read) console.log("state rows", js.meta.rows_read, "jobs", js.results.length, "gid", gid);
+    // one row over the cap says the feed was cut, without a second COUNT: a silent cut looks like prints never posted
+    const truncated = js.results.length > 300;
+    // a finished run is only worth showing for a day; the row stays for the leaderboard
+    const live = js.results.slice(0, 300).map(r => pj(r, me.id)).filter(j => !hidden.has(j.id));   // 6.3.3 — "delete for me" is a filter on your own window, not a delete
+    // your own prints carry who has seen them, oldest first; nobody else's do
+    try {
+      await ready(env, "seen"); const sn = {};
+      for (const r of (await env.DB.prepare("SELECT s.jid,s.uid FROM seen s JOIN jobs j ON j.id=s.jid WHERE j.gid=? AND j.owner=? AND j.created>? ORDER BY s.ts").bind(gid, me.id, now - 7 * 864e5).all()).results) (sn[r.jid] ||= []).push(r.uid);
+      for (const j of live) if (j.owner === me.id) j.seen = sn[j.id] || [];
+    } catch (e) { console.error("seen", e && e.message) }
+    // announced runs: anyone can attach a print until the runner taps Start
+    let runs = [];
+    try {
+      const rs = (await env.DB.prepare("SELECT * FROM runs WHERE gid=? AND status='open' AND starts>? ORDER BY starts LIMIT 20").bind(gid, now - 18e5).all()).results;
+      const att = rs.length ? (await env.DB.prepare("SELECT * FROM jobs WHERE gid=? AND run_id IS NOT NULL AND status='open'").bind(gid).all()).results : [];
+      runs = rs.map(r => { const mine = att.filter(j => j.run_id === r.id); return { id: r.id, runner: r.runner, starts: r.starts, note: r.note || "", n: mine.length, sum: mine.reduce((t, j) => t + cost(j), 0) } });
+    } catch (e) { console.error("runs", e && e.message) } // database older than v2.5
+    return J({ ver: VER, me: meOut(me), needsBatch: !me.batch, group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), pfps, jobs: live, runs, truncated });
+  }
+  // one row per classmate, over the last 30 days. Aggregated here because /api/state deliberately
+  // hides other people's finished jobs — a leaderboard built from it would be wrong.
+  if (p === "/api/leaderboard") {
+    const since = now - 30 * 864e5;
+    // a private print is left out here too: the leaderboard is the class's view, and vis=self promises the class
+    // never learns the print exists — not the file, not the amount, not even the count
+    // 6.19.4 — bounded. Thirty days of a busy class is a few hundred rows; a term of them, parsed in JS on
+    // every open, is not. The tail is old enough that it cannot change a ranking anybody reads.
+    const js = (await env.DB.prepare("SELECT owner,runner,pages,copies,wants,pays,status FROM jobs WHERE gid=? AND created>? AND COALESCE(vis,'')<>'self' ORDER BY created DESC LIMIT 2000").bind(gid, since).all()).results;
+    const ms = (await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all()).results;
+    const st = new Map(ms.map(m => [m.id, { id: m.id, name: m.name || "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }]));
+    const get = id => { if (!st.has(id)) st.set(id, { id, name: "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }); return st.get(id) };
+    for (const j of js) {
+      const w = wantsOf(j), pg = j.pages * T(row(j));
+      const o = get(j.owner); o.sent++; o.sentPages += pg; if (j.status === "open") o.active++;
+      if (j.runner) { const r = get(j.runner); r.carried++; r.carriedPages += pg }
+      for (const u of Object.keys(w)) get(u).joined++;
+      const [ps] = paysOf(j); // never let the _done stamp turn into a phantom member
+      for (const [u, v] of Object.entries(ps)) get(u).spent += (v && v.a) || 0;
+    }
+    const rows = [...st.values()].sort((a, b) => b.carriedPages - a.carriedPages || b.sentPages - a.sentPages || String(a.name).localeCompare(String(b.name)));
+    return J({ since, rows });
+  }
+  return null;
+}

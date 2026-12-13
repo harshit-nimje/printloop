@@ -2,7 +2,7 @@ import { startScan } from "./scan.js";
 import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, ppOf, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState, visible, pl } from "./core.js";
 import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 import { createWrites } from "./opt.js";
-import { V, vq } from "./version.js";
+import { V, VER, vq } from "./version.js";
 import { createNet, ATTEMPTS } from "./net.js";
 import { apply } from "./rules.js";
 import { createLedger } from "./ledger.js";
@@ -15,8 +15,9 @@ const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none
 const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z" }), h("circle", { cx: 12, cy: 12, r: 3 }));
 const DL = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }, h("path", { d: "M12 4v11M7 10l5 5 5-5M5 20h14" }));
 
+let staleVer = "";   // set when the worker reports a version this shell does not have
 let token = "", me = null, group = null, members = {}, pfps = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, live = false, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
-const pend = {};
+const pend = {}, burstWas = {};   // the value the server last confirmed, per stepper, for the whole burst
 // demo.js is imported above, so __demo is already set here: a demo session lives in memory, never in storage
 try { token = (window.__demo ? "demo" : localStorage.getItem("pl-token")) || "" } catch (_) { }
 
@@ -212,7 +213,13 @@ const stateCache = {
   async put(d) { try { const c = await caches.open(SCACHE); await c.put(SURL, new Response(JSON.stringify(d), { headers: { "content-type": "application/json", "x-pl-ts": String(Date.now()) } })) } catch (_) { } },
   async drop() { try { await caches.delete(SCACHE) } catch (_) { } },
 };
-const applyState = d => { me = d.me; group = d.group; members = d.members; pfps = d.pfps || {}; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || []; authEl.classList.remove("on"); sync() };
+// 6.19.4 — the one place a /api/state reply becomes module state. `s` is the request's sequence number, so a reply
+// that lost the race is dropped here instead of in a second copy of these seven assignments.
+const applyState = (d, s) => {
+  if (s != null) { if (s < applied) return false; applied = s }
+  me = d.me; group = d.group; members = d.members; pfps = d.pfps || {}; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || [];
+  authEl.classList.remove("on"); sync(); return true;
+};
 // The boot screen leaves only when there is something to look at AND the stylesheet has applied, so the app is
 // never revealed half-dressed. The timer is the floor: a stylesheet that never fires onload cannot trap anyone.
 let cssOk = false, painted = false, bootGone = false;
@@ -358,7 +365,10 @@ async function refresh() {
   const s = ++seq; if (ctl) ctl.abort(); ctl = new AbortController();
   const d = await run(() => api("/api/state", { signal: ctl.signal }), 0, true);
   if (!d || s < applied) return;
-  applied = s; me = d.me; group = d.group; members = d.members; pfps = d.pfps || {}; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || []; sync();
+  applyState(d, s);
+  // 6.20.0 — the other half of the deploy guard. A half-finished deploy, or a tab left open across one, is a new
+  // worker in front of an old shell; the shell can see that in `ver` and fix itself on the next chance it gets.
+  if (d.ver && d.ver !== VER && staleVer !== d.ver) { staleVer = d.ver; toast("New version ready \u00b7 it will update when you come back") }
 }
 const kick = () => { clearTimeout(rt); rt = setTimeout(refresh, 260) };
 // one socket at a time: an "online" event or a retry timer landing while a ticket is in flight used to open a
@@ -885,13 +895,14 @@ function bump(j, k, d) {
   syncFeed();
   replay(feedEl.querySelector(`button[data-act="${k}+"][data-id="${j.id}"]`)?.closest(".step")?.querySelector("b"), "tick");
   const key = j.id + k; clearTimeout(pend[key]);
-  pend[key] = setTimeout(async () => {
-    delete pend[key];
+  if (!(key in burstWas)) burstWas[key] = was;   // 6.19.4 — three quick taps used to keep only the last `was`, so a
+  pend[key] = setTimeout(async () => {            // refusal restored a number the server never had
+    delete pend[key]; const back = burstWas[key]; delete burstWas[key];
     try { await post(j.id, k === "mc" ? "copies" : "wants", { n: k === "mc" ? j.copies : (j.wants[me.id] || 0) }) }
     catch (e) {
       // the stepper goes back to the last number the server took, and says why
-      if (k === "mc") j.copies = was;
-      else { const w = j.wants || (j.wants = {}); was ? w[me.id] = was : delete w[me.id] }
+      if (k === "mc") j.copies = back;
+      else { const w = j.wants || (j.wants = {}); back ? w[me.id] = back : delete w[me.id] }
       syncFeed(); toast(e.message || "Couldn’t save that");
     }
     kick();
@@ -1730,7 +1741,7 @@ const meSheet = () => open([
 const showRun = () => { runEl.classList.add("on"); pushLayer("run", () => runEl.classList.remove("on")); syncRun() };
 const hideRun = () => { slideClear(); if (!popLayer("run")) runEl.classList.remove("on") };
 /* bottom-nav pages: chat | shop | tools. Overlays (run, pay, sheet, preview) still sit on top of whichever page is open. */
-let toolsReady = false, toolsMod = null, toolsSeed = null, shopMod = null, shopLoading = false, cartReady = false;
+let toolsReady = false, toolsMod = null, toolsSeed = null, shopMod = null, shopLoading = false, cartReady = false, cartMod = null;
 let toolSeed = null;   // { tool, file }: a handoff from the print sheet into a tool, taken once by mount() or seed()
 let shareMod = null, shareReady = false, sharePrefill = "", sharePrefillKey = ""; // a scanned QR arrives as #share=123456&k=…
 let todoReady = false, todoMod = null;
@@ -2430,7 +2441,7 @@ document.addEventListener("click", async e => {
   }
   if (a === "logout") return logout();
   if (a === "nav") return setPage(t.dataset.p);
-  if (a === "cart") { if (!shopMod) return; if (!cartReady) { shopMod.mountCart(cartEl, { onBack: hideCart }); cartReady = true } return showCart() }
+  if (a === "cart") { if (!shopMod) return; if (!cartReady) { cartMod = shopMod.mountCart(cartEl, { onBack: hideCart }); cartReady = true } return showCart() }
   if (a === "sendorder") return orderSheet();
   if (a === "sendorder2") {
     const m = shopMod; if (!m) return;
@@ -2791,12 +2802,20 @@ const syncPcBtn = () => { const b = $("#pcbtn"); if (!b) return; b.hidden = !pcM
 addEventListener("hashchange", async () => {
   if (location.hash === "#shop") return toShop(true);
   if (location.hash === "" && pcMod) return toShop(false);
-  if (location.hash === "") return location.reload();
+  // 6.19.4 — this used to reload the whole app on a back gesture that landed on a hash-less entry, throwing away
+  // the feed, the open draft and any upload in flight. Nothing needs reloading: the page is already the feed.
   const h = new URLSearchParams(location.hash.slice(1));
   if ((h.has("login") || h.has("autherr")) && !(await finishLogin(h))) start();
 });
 addEventListener("offline", () => { online = false; syncHead(); toast("You\u2019re offline") });
 addEventListener("online", () => { online = true; toast("Back online"); kick(); if (!ws) connect() });
+// a stale shell updates itself at the one moment it cannot lose anything: the app is hidden, nothing is typed,
+// nothing is uploading and no sheet is open
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !staleVer) return;
+  if (Object.keys(pend).length || holding() || sh.open || pay || ups.size) return;
+  location.reload();
+});
 setInterval(() => { if (me && !document.hidden && !sh.open && !pay && !live) refresh() }, 45000);   // the socket carries every change; this is the fallback
 setInterval(() => { if (me && !document.hidden && live) refresh() }, 300000);   // and a slow reconciliation, so a dropped event cannot leave a stale feed
 setInterval(() => { if (me && !document.hidden) syncPin() }, 15000); // the pill's countdown and its Start button follow the clock, not the next refresh
