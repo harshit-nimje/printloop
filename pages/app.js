@@ -1,5 +1,5 @@
 import { startScan } from "./scan.js";
-import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, party, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState, visible, pl } from "./core.js";
+import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, ppOf, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState, visible, pl } from "./core.js";
 import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 import { createWrites } from "./opt.js";
 import { V, vq } from "./version.js";
@@ -254,7 +254,7 @@ function logout() {
   token = ""; me = null; online = true; live = false; pairC = null; stopScan(); stateCache.drop();   // the saved copy is one person's feed
   if (ws) { ws.onclose = null; ws.close(); ws = null }
   layers.splice(0).forEach(l => l.close()); // drop every open overlay without fighting history
-  runEl.classList.remove("on"); payEl.classList.remove("on"); pay = null; close(); toolsReady = false; toolsMod = null; toolsEl.innerHTML = ""; shopMod?.clear(); $("#app").dataset.page = "chat"; markNav("chat");
+  runEl.classList.remove("on"); payEl.classList.remove("on"); pay = null; close(); toolsReady = false; toolsMod = null; toolsSeed = null; toolsEl.innerHTML = ""; shopMod?.clear(); $("#app").dataset.page = "chat"; markNav("chat");
   if (pvEl.open) pvEl.close();
   cfg?.auth === "google" ? authStart() : authEmail();
 }
@@ -463,7 +463,7 @@ function actionV(j) {
       h("button", { class: "act", "data-act": "take1", "data-id": id, title: "Carry this to the xerox yourself" }, "Carry it")];
     const w = j.wants?.[me.id];
     if (w) return [h("span", { class: "status" }, "Your copies \u00b7 ", h("b", null, "Rs " + bill(j, me.id).total)), stepperV(w, "wc", id)];
-    return [h("span", { class: "status" }, "Need a copy too?"), h("button", { class: "act", "data-act": "wc+", "data-id": id }, "+ 1 copy \u00b7 Rs " + unit(j))];
+    return [h("span", { class: "status" }, "Need a copy too?"), h("button", { class: "act", "data-act": "wc+", "data-id": id }, "+ 1 copy \u00b7 Rs " + ppOf(j))];
   }
   if (j.status === "taken") return j.runner === me.id
     ? [h("span", { class: "status" }, "In your run"), h("button", { class: "act ghost", "data-act": "run" }, "Open run")]
@@ -798,7 +798,7 @@ function upSettle() {
   if (!ups.size) return;
   for (const [k, u] of ups) if (u.real && jobs.some(j => j.id === u.real)) ups.delete(k);
 }
-const clock = ts => new Date(ts).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+const clock = ts => new Date(ts).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 function syncFeed() {
   upSettle();   // a block whose row has arrived is that row, and must not be drawn twice
   const items = []; let last = "";
@@ -1730,7 +1730,7 @@ const meSheet = () => open([
 const showRun = () => { runEl.classList.add("on"); pushLayer("run", () => runEl.classList.remove("on")); syncRun() };
 const hideRun = () => { slideClear(); if (!popLayer("run")) runEl.classList.remove("on") };
 /* bottom-nav pages: chat | shop | tools. Overlays (run, pay, sheet, preview) still sit on top of whichever page is open. */
-let toolsReady = false, toolsMod = null, shopMod = null, shopLoading = false, cartReady = false;
+let toolsReady = false, toolsMod = null, toolsSeed = null, shopMod = null, shopLoading = false, cartReady = false;
 let toolSeed = null;   // { tool, file }: a handoff from the print sheet into a tool, taken once by mount() or seed()
 let shareMod = null, shareReady = false, sharePrefill = "", sharePrefillKey = ""; // a scanned QR arrives as #share=123456&k=…
 let todoReady = false, todoMod = null;
@@ -1881,8 +1881,11 @@ async function setPage(p) {
   if (p === "tools" && !toolsReady) {
     const m = await run(() => import(vq("./tools.js")), "Couldn\u2019t load tools"); if (my !== pageSeq) return; if (!m) return;
     toolsMod = m;
-    m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat"), pushLayer, popLayer,
-      seed: () => { const s = toolSeed; toolSeed = null; return s } }); toolsReady = true;
+    // mount() hands back a seed() that takes the parked file; the module namespace has no such export, so keeping
+    // `m` alone is why "Shrink it" worked exactly once
+    const t = m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat"), pushLayer, popLayer,
+      seed: () => { const s = toolSeed; toolSeed = null; return s } });
+    toolsSeed = t && t.seed; toolsReady = true;
   }
   if (p === "profile") renderProfile();
   if (p === "appearance") renderAppearance();
@@ -2508,7 +2511,7 @@ document.addEventListener("click", async e => {
   if (a === "runpost") {
     const note = ($("#rn")?.value || "").trim();
     const dv = $("#rd")?.value, tv = $("#rt")?.value;
-    const starts = dv && tv ? +new Date(dv + "T" + tv) : 0;
+    const starts = dv && tv ? +new Date(dv + "T" + tv + "+05:30") : 0;   // the picker shows IST, so it means IST
     // say it under the picker, in the picker's own words, before the server has to
     const bad = !(starts > Date.now() + RUN_MIN) ? "That is less than 5 minutes away."
       : !(starts < Date.now() + RUN_MAX) ? "That is more than 12 hours away. A run leaves within 12 hours."
@@ -2597,7 +2600,7 @@ document.addEventListener("click", async e => {
     if (!f) return;
     toolSeed = { tool: /pdf$/i.test(f.name) ? "squeeze" : "shrink", file: f };
     setPage("tools");
-    if (toolsReady && toolsMod?.seed) { toolsMod.seed(toolSeed); toolSeed = null }
+    if (toolsReady && toolsSeed) { toolsSeed(); toolSeed = null }
     return;
   }
   if (a === "take") {
@@ -2748,7 +2751,7 @@ document.addEventListener("change", async e => {
     draft.note = $("#nt")?.value ?? draft.note;
     draft.file = f.name; draft.fileObj = f; draft.pages = 1; draft.counting = /pdf$/i.test(f.name); addSheet();
     const d = draft, n = await countPages(f);
-    if (draft === d) { d.pages = n; d.counting = false; if (sh.open) addSheet() }
+    if (draft === d && d.fileObj === f) { d.pages = n; d.counting = false; if (sh.open) addSheet() }
   }
   if (e.target.id === "pfpi" && e.target.files[0]) {
     const f = e.target.files[0]; e.target.value = "";
@@ -2798,6 +2801,9 @@ setInterval(() => { if (me && !document.hidden && !sh.open && !pay && !live) ref
 setInterval(() => { if (me && !document.hidden && live) refresh() }, 300000);   // and a slow reconciliation, so a dropped event cannot leave a stale feed
 setInterval(() => { if (me && !document.hidden) syncPin() }, 15000); // the pill's countdown and its Start button follow the clock, not the next refresh
 try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { type: "module" }).catch(() => { }) } catch (_) { } // private mode can throw here; never take the app down with it
+// a notification tapped while the app is already open: the worker focuses this window and names the print.
+// Nothing listened for that message until now, so the tap did nothing at all.
+try { navigator.serviceWorker?.addEventListener("message", e => { const d = e.data || {}; if (d.t === "open" && d.id && jobs.some(j => j.id === d.id)) { setPage("chat"); menuSheet(d.id) } }) } catch (_) { }
 
 (async () => {
   if (location.hash === "#shop") return toShop(true);

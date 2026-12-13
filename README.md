@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.17.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.17.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,20 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.17.1
+
+**Five client bugs a phone finds and a laptop never does.**
+
+- **The shop PC died and stayed dead** — `bye()` on `pagehide` cleared the code and the 4 s poll, and nothing listened for the tab coming back. After a bfcache restore (screen lock, the OS evicting the tab) the PC still showed the old QR, the phone scanning it got a 409, and only a reload — losing every received file — recovered it. A `pageshow` handler now clears `dead`, restarts the poll and rolls a fresh code.
+- **"Shrink it" worked exactly once** — the escape hatch for a file over 20 MB stored the tools *module namespace* and called `.seed()` on it, but `seed` is a parameter of `mount()`, not an export, so the guard was always false and the parked file was never taken. It now keeps what `mount()` returns, the way `share.js` already did.
+- **A stale page count landed on the new file** — the guard was `draft === d`, comparing the draft to itself; picking a 12-page PDF and then a 2-page one before the first count resolved priced twelve pages of a two-page file. The guard compares the file too.
+- **A tapped notification did nothing while the app was open** — the worker focuses the window and posts `{t:"open", id}`; nothing ever listened. Six lines, next to the registration.
+- **A run's start time was parsed in the device's zone** — `"2026-12-13T18:30"` is local time, so a PC or phone off IST announced the run hours out and every countdown disagreed between viewers. It is parsed as IST now, and the clock renders in IST.
+
+**Also** — the "+ 1 copy · Rs …" quote prices with `ppOf()`, the frozen number the bill actually charges, not today's rate.
+
+**Version.** 6.17.1; the cache key moves to `pl-v181`.
 
 ## What's new in 6.17.0
 

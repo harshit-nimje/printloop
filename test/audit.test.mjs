@@ -1224,3 +1224,17 @@ test("a print whose page count the server could not read is marked, and a PDF is
   const st = await json(await req(api, api.ctx, "/api/state", { token }));
   assert.ok(st.jobs.some(j => j.unverified === true), "the flag never reached the client");
 });
+
+// 6.17.1 — four client fixes that only a phone would ever report, so they are checked here as text. Each one
+// regressed silently before: a dead escape hatch, a wrong number, a dead tap, and a time in the wrong zone.
+test("the client fixes that have no other guard", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), shop = read("pages/shop.js");
+  assert.match(app, /\+ "T" \+ tv \+ "\+05:30"/, "a run's start time is parsed in the device's zone again");
+  assert.match(app, /timeZone: "Asia\/Kolkata"/, "the clock renders in each viewer's own zone");
+  assert.match(app, /addEventListener\("message"/, "a tapped notification does nothing while the app is open");
+  assert.match(app, /ppOf\(j\)/, "the +1 quote prices at live rates while the bill charges the frozen one");
+  assert.match(app, /d\.fileObj === f/, "a stale page count can land on the newly picked file");
+  assert.match(app, /toolsSeed = t && t\.seed/, "the Tools seed is taken off the module namespace again");
+  assert.match(shop, /addEventListener\("pageshow", wake\)/, "a shop PC restored from bfcache stays dead");
+});
