@@ -15,7 +15,7 @@ const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none
 const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z" }), h("circle", { cx: 12, cy: 12, r: 3 }));
 const DL = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }, h("path", { d: "M12 4v11M7 10l5 5 5-5M5 20h14" }));
 
-let token = "", me = null, group = null, members = {}, pfps = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
+let token = "", me = null, group = null, members = {}, pfps = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, live = false, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
 const pend = {};
 // demo.js is imported above, so __demo is already set here: a demo session lives in memory, never in storage
 try { token = (window.__demo ? "demo" : localStorage.getItem("pl-token")) || "" } catch (_) { }
@@ -251,7 +251,7 @@ function logout() {
   // through it would be circular. Fire and forget: a logout that fails still ends the session on this device.
   if (token) fetch(API + "/api/logout", { method: "POST", headers: { Authorization: "Bearer " + token } }).catch(() => { });
   try { localStorage.removeItem("pl-token"); Object.keys(localStorage).filter(k => k.startsWith("pl_todo_cache") || k.startsWith("pl_gd")).forEach(k => localStorage.removeItem(k)) } catch (_) { } // a shared phone keeps no one's To-Do, and no one's Drive grant
-  token = ""; me = null; online = true; pairC = null; stopScan(); stateCache.drop();   // the saved copy is one person's feed
+  token = ""; me = null; online = true; live = false; pairC = null; stopScan(); stateCache.drop();   // the saved copy is one person's feed
   if (ws) { ws.onclose = null; ws.close(); ws = null }
   layers.splice(0).forEach(l => l.close()); // drop every open overlay without fighting history
   runEl.classList.remove("on"); payEl.classList.remove("on"); pay = null; close(); toolsReady = false; toolsMod = null; toolsEl.innerHTML = ""; shopMod?.clear(); $("#app").dataset.page = "chat"; markNav("chat");
@@ -369,14 +369,14 @@ async function connect() {
   wsBusy = true;
   let t = "";
   const who = token;
-  try { t = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { wsBusy = false; online = false; syncHead(); return setTimeout(connect, backoff()) }
+  try { t = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { wsBusy = false; live = false; syncHead(); return setTimeout(connect, backoff()) }
   wsBusy = false;
   if (ws) return;
   if (token !== who) return connect();   // signed out, or in as someone else, while the ticket was coming: that ticket is theirs
   ws = new WebSocket(WSB + "/ws/g?t=" + encodeURIComponent(t));
-  ws.onopen = () => { wsTries = 0; online = true; syncHead() };
+  ws.onopen = () => { wsTries = 0; live = true; syncHead() };
   ws.onmessage = e => { let ev; try { ev = JSON.parse(e.data) } catch (_) { return } kick(); notify(ev) };
-  ws.onclose = () => { ws = null; online = false; syncHead(); if (token) setTimeout(connect, backoff()) };
+  ws.onclose = () => { ws = null; live = false; syncHead(); if (token) setTimeout(connect, backoff()) };
   ws.onerror = () => { };
 }
 // a phone in a pocket with no signal used to retry every ~2 s all day: back off to 30 s and stay there
@@ -854,7 +854,7 @@ function syncHead() {
   if (!me) return;
   const hav = $("#hav"); hav.style.setProperty("--c", col(me.id)); hav.textContent = me.name[0] || "?";
   $("#gname").textContent = group?.name || "";
-  $("#meta").textContent = online ? `Live \u00b7 ${Object.keys(members).length} classmates` : "Reconnecting\u2026";
+  $("#meta").textContent = live ? `Live \u00b7 ${Object.keys(members).length} classmates` : online ? "Reconnecting\u2026" : "Offline";
   const n = myRun().length, o = jobs.filter(j => j.status === "open" && j.owner !== me.id).length;
   runPill.className = "rlab" + (n ? " on" : "");
   syncPin();
@@ -2792,8 +2792,9 @@ addEventListener("hashchange", async () => {
   if ((h.has("login") || h.has("autherr")) && !(await finishLogin(h))) start();
 });
 addEventListener("offline", () => { online = false; syncHead(); toast("You\u2019re offline") });
-addEventListener("online", () => { toast("Back online"); kick(); if (!ws) connect() });
-setInterval(() => { if (me && !document.hidden && !sh.open && !pay) refresh() }, 45000);
+addEventListener("online", () => { online = true; toast("Back online"); kick(); if (!ws) connect() });
+setInterval(() => { if (me && !document.hidden && !sh.open && !pay && !live) refresh() }, 45000);   // the socket carries every change; this is the fallback
+setInterval(() => { if (me && !document.hidden && live) refresh() }, 300000);   // and a slow reconciliation, so a dropped event cannot leave a stale feed
 setInterval(() => { if (me && !document.hidden) syncPin() }, 15000); // the pill's countdown and its Start button follow the clock, not the next refresh
 try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { type: "module" }).catch(() => { }) } catch (_) { } // private mode can throw here; never take the app down with it
 

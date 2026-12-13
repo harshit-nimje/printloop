@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.16.8-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.16.9-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,16 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.16.9
+
+**The feed poll and the socket were both pulling the whole feed.**
+
+- **What** — a 45-second timer refreshed `/api/state` on every open tab whether or not the websocket was connected, and the socket already delivers every change as an event. On the free D1 tier that is roughly 3.6 M rows read a day for one class — about 72% of the daily budget — before a single event.
+- **Now** — two flags, because they are two different things: `live` (the socket is open) and `online` (the browser has a network). The 45-second poll runs only when the socket is down; while it is up, a five-minute reconciliation covers a dropped event. The header reads both, so it can say "Offline" instead of "Reconnecting" forever.
+- **Why it mattered** — the failure is not a slow app, it is every request answering 500 once the daily read limit is hit.
+
+**Version.** 6.16.9; the cache key moves to `pl-v177`.
 
 ## What's new in 6.16.8
 

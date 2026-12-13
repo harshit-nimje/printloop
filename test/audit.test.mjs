@@ -1183,3 +1183,13 @@ test("migrations can be applied without a human reading the folder", () => {
   assert.match(s, /process\.exit\(1\)/, "a failed migration does not stop the run");
   assert.equal(pkg.scripts["db:migrate"], "node scripts/migrate.mjs", "npm run db:migrate is not wired");
 });
+
+// 6.16.9 — the poll and the socket must not both pull the feed. 45 s is the fallback for a dead socket; while the
+// socket is up, a five-minute reconciliation is enough, because every change already arrives as an event.
+test("the feed poll stands down while the socket is live", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js");
+  assert.match(app, /!pay && !live\) refresh\(\) \}, 45000\)/, "the 45 s poll still runs with the socket open");
+  assert.match(app, /\&\& live\) refresh\(\) \}, 300000\)/, "no slow reconciliation for a live socket");
+  assert.match(app, /\blive = false\b/, "live is not a separate flag from online");
+});
