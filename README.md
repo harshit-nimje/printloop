@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.16.5-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.16.6-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,16 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.16.6
+
+**The hourly file sweep was deleting live files on any R2 deployment.**
+
+- **What** — `sweepFiles()` read `customMetadata.until` off `R2.list()` results, but R2 does not return that field unless `include: ["customMetadata"]` is passed. Every object read back as `until = 0`, so every object in the first page was deleted — live ones included. The test fake returned the metadata the real API withholds, so 282 green tests agreed with the bug.
+- **Why it mattered** — binding R2 is three uncommented lines in `wrangler.toml` and the comment recommends it. The first hour after that deploy would have wiped 100 files.
+- **The fake is now no kinder than the API**, so the sweep test fails if the option is ever removed again.
+
+**Version.** 6.16.6; the cache key moves to `pl-v174`.
 
 ## What's new in 6.16.5
 

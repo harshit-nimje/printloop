@@ -52,7 +52,7 @@ export async function sweepFiles(env) {
   const now = Math.floor(Date.now() / 1000);
   let gone = 0, cursor;
   try {
-    const page = await env.R2.list({ prefix: "f:", limit: 100, cursor });
+    const page = await env.R2.list({ prefix: "f:", limit: 100, cursor, include: ["customMetadata"] });
     for (const o of page.objects) {
       const until = +(o.customMetadata && o.customMetadata.until) || 0;
       if (!until || until < now) { await env.R2.delete(o.key); gone++ }
