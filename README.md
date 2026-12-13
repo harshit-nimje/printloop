@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.16.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.16.1-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,25 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.16.1
+
+**One version number, one cache key.** The app had no build step, so `pl-v168` was written by hand in fourteen
+places and the audit test could only compare three of them. Six modules were loaded with no cache key at all
+(`share.js`, `tools.js`, `store.js`, `preview.js`, `shop.js`, `jsqr.js`), so a deploy could pair a fresh `app.js`
+with a month-old `shop.js` out of the browser's own cache — the service worker is network-first for `.js`, the
+HTTP cache is not.
+
+- **`pages/version.js`** holds `VER` (the release) and `V` (the cache key). `vq("./tools.js")` returns
+  `"./tools.js?v=pl-v169"`, and every one of the 15 lazy imports in `pages/` now goes through it.
+- **`src/worker.js` imports `VER`** instead of declaring it, so the worker's `/api/health` answer cannot disagree
+  with `package.json`.
+- **`test/version.test.mjs`** walks every `import(` in `pages/` and fails a module without a key, checks all seven
+  `?v=` tags in `index.html` against `V`, and checks the service worker's cache name. The old three-site check in
+  `audit.test.mjs` is gone with it.
+
+**Version.** 6.16.1; the cache key moves to `pl-v169`. Bumping is still four literals (`package.json`, `README.md`,
+`index.html` ×7, `sw.js`) — `scripts/bump.mjs` in 6.16.3 does the rest.
 
 ## What's new in 6.16.0
 

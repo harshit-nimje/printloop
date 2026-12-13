@@ -1,6 +1,7 @@
 // scan.js — camera -> the six digits on the shop PC's screen.
 // Rule one: getUserMedia is CALLED first and explained afterwards. A guard in front of it means a browser that hides
 // navigator.mediaDevices never prompts, and then site settings show no Camera entry at all.
+import { vq } from "./version.js";
 const IN_APP = /FBAN|FBAV|Instagram|WhatsApp|MicroMessenger|Snapchat|Line\/|GSA\/|; wv\)/i;
 
 async function why(e) {
@@ -32,7 +33,7 @@ export function startScan(video, onCode, onFail, opts = {}) {
     try { await video.play() } catch (_) { }
     let det = null, jsqr = null;
     try { if ("BarcodeDetector" in self) det = new BarcodeDetector({ formats: ["qr_code"] }) } catch (_) { }
-    if (!det) { try { jsqr = (await import("./jsqr.js")).default } catch (_) { stop(); return onFail({ msg: "Couldn\u2019t load the scanner. Type the code instead.", state: "decoder:missing" }) } } // iOS Safari has no BarcodeDetector
+    if (!det) { try { jsqr = (await import(vq("./jsqr.js"))).default } catch (_) { stop(); return onFail({ msg: "Couldn\u2019t load the scanner. Type the code instead.", state: "decoder:missing" }) } } // iOS Safari has no BarcodeDetector
     const cv = document.createElement("canvas"), cx = cv.getContext("2d", { willReadFrequently: true });
     let busy = false;
     timer = setInterval(async () => {

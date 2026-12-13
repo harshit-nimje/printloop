@@ -1,6 +1,7 @@
 import { API, WSB, ice, parseRange, padFor } from "./core.js";
 import { h, mount, list, fileIco } from "./ui.js";
 import qrcode from "./qr.js";
+import { vq } from "./version.js";
 const $ = s => document.querySelector(s), AUTO_CLEAR = 10 * 60000, STALL = 25000, MAXC = 50;
 const kindOf = n => /\.pdf$/i.test(n) ? "pdf" : /\.png$/i.test(n) ? "png" : /\.jpe?g$/i.test(n) ? "jpg" : "other";
 const MIME = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", other: "application/octet-stream" };
@@ -182,7 +183,7 @@ export function shopView({ preview, onFile } = {}) {
 
   /* ---------- printing: build a fresh PDF with the copies and the page range baked in ---------- */
   async function build(fs, two) {
-    const { PDFDocument } = await (await import("./tools.js")).lib(), out = await PDFDocument.create();
+    const { PDFDocument } = await (await import(vq("./tools.js"))).lib(), out = await PDFDocument.create();
     for (const f of fs) {
       const bytes = new Uint8Array(await f.blob.arrayBuffer()); let src;
       if (f.kind === "pdf") src = await PDFDocument.load(bytes, { ignoreEncryption: true });

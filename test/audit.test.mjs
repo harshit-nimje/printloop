@@ -110,19 +110,6 @@ test("the shop pairing has a guess budget of its own", { skip }, async () => {
   assert.equal(last, 429, "the 31st attempt in ten minutes is refused");
 });
 
-test("the cache key and the version agree everywhere", () => {
-  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const keys = {
-    "pages/index.html": read("pages/index.html").match(/app\.js\?v=(pl-v\d+)/)?.[1],
-    "pages/sw.js": read("pages/sw.js").match(/const C = "(pl-v\d+)"/)?.[1],
-    "pages/app.js": read("pages/app.js").match(/todo\.js\?v=(pl-v\d+)/)?.[1],
-  };
-  assert.equal(new Set(Object.values(keys)).size, 1, `cache keys disagree: ${JSON.stringify(keys)}`);
-  const pkg = JSON.parse(read("package.json")).version;
-  const ver = read("src/worker.js").match(/const VER = "([\d.]+)"/)?.[1];
-  assert.equal(ver, pkg, "the worker version and package.json disagree");
-});
-
 test("a run of only your own prints can still pay the xerox", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const app = read("pages/app.js"), i = app.indexOf("function runV()");
@@ -193,14 +180,8 @@ test("every module the page imports is in the app shell", () => {
   const imports = [...read("pages/app.js").matchAll(/from "\.\/([^"]+)"/g)].map(m => m[1]);
   assert.ok(imports.length >= 3, "the import scan found nothing, so it proves nothing");
   assert.deepEqual(imports.filter(f => !shell.includes(f)), [], "imported but not in the app shell");
-  // A static import is only half of it. share.js and jsqr.js were loaded on demand and were missing from the
-  // shell for four releases: the Share page and the QR scanner simply did not work offline.
-  const lazy = new Set();
-  for (const f of readdirSync(new URL("../pages", import.meta.url)).filter(n => n.endsWith(".js"))) {
-    for (const m of read("pages/" + f).matchAll(/import\(\s*"\.\/([a-z0-9._-]+\.js)/g)) lazy.add(m[1]);
-  }
-  assert.ok(lazy.size >= 4, "the on-demand import scan found almost nothing, so it proves nothing");
-  assert.deepEqual([...lazy].filter(f => !shell.includes(f)), [], "loaded on demand but not in the app shell");
+  // The on-demand imports are scanned in test/version.test.mjs, which walks every `import(` in pages/ with a
+  // paren-matching scanner and checks the same shell list. One scanner, not two that disagree.
 });
 
 test("the card menu: long press opens it, and the seen line left the card", () => {
@@ -519,14 +500,14 @@ test("the first-run tour is wired, themed by the app, and namespaced", () => {
     assert.ok(!new RegExp("\\n\\.plob \\.(" + bad + ")[{ .:]").test(ob), `.plob .${bad} still collides with app.css`);
   }
   // lazily imported with the cache key, and in the service worker's list
-  assert.match(app, /await import\("\.\/onboarding\.js\?v=pl-v\d+"\)/, "app.js does not import the tour lazily with a cache key");
+  assert.match(app, /await import\(vq\("\.\/onboarding\.js"\)\)/, "app.js does not import the tour lazily with a cache key");
   assert.match(sw, /"onboarding\.js"/, "onboarding.js is not in the service worker's list");
   // and it can never block sign-in
   assert.match(app, /catch \(_\) \{ return false \}/, "a failed tour import is not caught");
   // the hands-on part is the real app in demo mode, pointed at by coach.js, and it tells the truth about pairing
   const co = read("pages/coach.js");
   assert.match(ob, /\?demo&coach/, "the story does not hand off to the real-app walkthrough");
-  assert.match(app, /import\("\.\/coach\.js\?v=pl-v\d+"\)/, "app.js does not import the coach lazily with a cache key");
+  assert.match(app, /import\(vq\("\.\/coach\.js"\)\)/, "app.js does not import the coach lazily with a cache key");
   assert.match(sw, /"coach\.js"/, "coach.js is not in the service worker's list");
   assert.ok(/window\.__demo && \/\[\?&\]coach/.test(app), "the coach can run outside demo mode");
   for (const sel of ['[data-act="add"]', '[data-act="runnew"]', "#runpill", "#feed"]) assert.ok(co.includes(sel), `coach no longer points at ${sel}`);

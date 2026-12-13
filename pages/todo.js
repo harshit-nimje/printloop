@@ -3,6 +3,7 @@
 // The dock's To-Do tab is this page: app.js imports it on first tap and calls mount() once, show() each visit.
 
 import { swipeDown } from './ui.js';
+import { vq } from './version.js';
 
 // ── HOST: the only things this file needs from the rest of the app. Four names, so this module can be read (and
 //    tested) without knowing how app.js boots. Anything added here is a dependency on the shell. ──
@@ -485,7 +486,7 @@ async function openFile(f) {
   let blob; try { if (inDrive(f) && !LOCAL) { await GD.ensure(); blob = await GD.get(f.ref); } else blob = await BE.blob(f); } catch (e) { return toast(e.message); }
   const url = URL.createObjectURL(blob);
   // the app's own reader (PDF pages, Word, Excel, text, images), so a file opens here instead of in another app
-  let node = null; try { node = await (await import('./preview.js')).render({ blob, name: f.name, url }); } catch (_) { }
+  let node = null; try { node = await (await import(vq('./preview.js'))).render({ blob, name: f.name, url }); } catch (_) { }
   const v = h('div', { class: 'viewer' }, h('header', {}, h('b', {}, f.name),
     h('a', { class: 'ibtn', href: url, download: f.name, 'aria-label': 'Download' }, ic('dl')), h('button', { class: 'ibtn', 'aria-label': 'Close', onclick: () => { v.classList.remove('on'); setTimeout(() => { v.remove(); URL.revokeObjectURL(url); }, 250); } }, ic('x'))),
     h('div', { class: 'stage' + (node && node.tagName !== 'IMG' ? ' doc' : '') }, node || h('div', { style: 'color:#fff;text-align:center' }, 'No preview for this type. Use the download button.')));

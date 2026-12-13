@@ -2,7 +2,8 @@ import { startScan } from "./scan.js";
 import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, party, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState, visible } from "./core.js";
 import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 import { createWrites } from "./opt.js";
-if (/[?&]demo/.test(location.search)) await import("./demo.js"); // fake backend, see demo.js
+import { V, vq } from "./version.js";
+if (/[?&]demo/.test(location.search)) await import(vq("./demo.js")); // fake backend, see demo.js
 
 const $ = s => document.querySelector(s);
 let pcMod = null, pcNew = 0; // the shop PC layer, once this tab has opened it
@@ -323,7 +324,7 @@ async function boot() {
 async function tour(look, force) {
   const google = cfg?.auth === "google";
   try {
-    const m = await import("./onboarding.js?v=pl-v168");
+    const m = await import(vq("./onboarding.js"));
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
@@ -335,7 +336,7 @@ async function tour(look, force) {
 // memory and nothing a person taps is saved or sent. It finishes the tour and hands back to sign-in.
 async function coach() {
   try {
-    const m = await import("./coach.js?v=pl-v168");
+    const m = await import(vq("./coach.js"));
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
@@ -1115,8 +1116,7 @@ tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", ti
 // filter PER glass element, built from that element's own size and radius and applied through
 // backdrop-filter, so it refracts the live page behind it. No canvas, no snapshot. Where the browser can't do
 // backdrop-filter: url() (anything but Chromium) the surfaces keep tint + rim and nothing throws.
-const GLASS_CSS = "glass.css?v=pl-v168";
-const GLASS_V = "?v=pl-v168";
+const GLASS_CSS = vq("glass.css");
 const glassOn = () => document.documentElement.classList.contains("lg");
 let glassEngine = null, glassBusy = false;
 
@@ -1124,7 +1124,7 @@ function glassEngineUp() {
   if (glassEngine || glassBusy) return Promise.resolve(glassEngine);
   glassBusy = true;
   const take = m => { glassBusy = false; glassEngine = m || null; return glassEngine };
-  return import("./glass.js" + GLASS_V)
+  return import(vq("./glass.js"))
     .then(m => m.enable().then(ok => ok ? m : Promise.reject(0)))
     .catch(() => { document.documentElement.classList.add("lg-fb"); return null })
     .then(take, take);
@@ -1737,7 +1737,7 @@ function syncPin() {
 }
 async function countPages(f) {
   if (!/pdf$/i.test(f.name)) return 1;
-  try { return clamp(await (await import("./tools.js")).pdfPages(f), 1, L.maxPages) } catch (_) { return 1 }
+  try { return clamp(await (await import(vq("./tools.js"))).pdfPages(f), 1, L.maxPages) } catch (_) { return 1 }
 }
 /* 6.13.0 — a file over the cap is no longer a dead end. Between 20 and 40 MB the refusal offers the one thing that
    can fix it here: the compress tool, opened on that file with the engine already running, so the person downloads
@@ -1993,11 +1993,11 @@ async function setPage(p) {
   if (curPage === "tools" && p !== "tools") { try { toolsMod?.back?.() } catch (_) { } }
   if (curPage === "share" && p !== "share") { try { shareMod?.stop?.() } catch (_) { } shareMod = null; shareReady = false; const g = $("#pgshare"); if (g) g.innerHTML = "" }
   if (p === "share" && !shareReady) {
-    const m = await run(() => import("./share.js"), "Couldn\u2019t load Share"); if (my !== pageSeq) return; if (!m) return;
+    const m = await run(() => import(vq("./share.js")), "Couldn\u2019t load Share"); if (my !== pageSeq) return; if (!m) return;
     shareMod = m.mount($("#pgshare"), { api, toast, prefill: sharePrefill, prefillKey: sharePrefillKey }); sharePrefill = ""; sharePrefillKey = ""; shareReady = true;
   }
   if (p === "tools" && !toolsReady) {
-    const m = await run(() => import("./tools.js"), "Couldn\u2019t load tools"); if (my !== pageSeq) return; if (!m) return;
+    const m = await run(() => import(vq("./tools.js")), "Couldn\u2019t load tools"); if (my !== pageSeq) return; if (!m) return;
     toolsMod = m;
     m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat"), pushLayer, popLayer,
       seed: () => { const s = toolSeed; toolSeed = null; return s } }); toolsReady = true;
@@ -2007,7 +2007,7 @@ async function setPage(p) {
   if (p === "ledger") renderLedger();
   if (p === "todo") {
     if (!todoReady) {
-      const m = await run(() => import("./todo.js?v=pl-v168"), "Couldn\u2019t load To-Do");
+      const m = await run(() => import(vq("./todo.js")), "Couldn\u2019t load To-Do");
       if (my !== pageSeq) return;
       // a stale cached module has no mount(): say so instead of leaving an empty page behind
       if (!m || typeof m.mount !== "function") { toast("Reload the page to load To-Do"); return; }
@@ -2018,7 +2018,7 @@ async function setPage(p) {
   if (p === "shop" && !shopMod) {
     if (shopLoading) return; // a second tap while the module is still loading
     shopLoading = true;
-    const m = await run(() => import("./store.js"), "Couldn\u2019t load shop"); shopLoading = false; if (my !== pageSeq) return; if (!m) return;
+    const m = await run(() => import(vq("./store.js")), "Couldn\u2019t load shop"); shopLoading = false; if (my !== pageSeq) return; if (!m) return;
     m.mount($("#pgshop .pgbody")); shopMod = m;
     const cb = $(".cartb"), bd = $(".cbadge"), bar = $(".cartbar"), bn = $(".cbn"), bt = $(".cbt");
     const paint = () => {
@@ -2226,7 +2226,7 @@ async function pvPaint(seq, v) {
   pvShell({ ...v, loading: true });
   let node = null, note = null;
   try {
-    const mod = await import("./preview.js"); // PDF, Word and Excel readers live here, and only load when needed
+    const mod = await import(vq("./preview.js")); // PDF, Word and Excel readers live here, and only load when needed
     if (seq !== pvSeq) return;
     node = await mod.render(v);
   } catch (e) { note = e.message || "Couldn\u2019t read this file." }
@@ -2891,7 +2891,7 @@ document.addEventListener("visibilitychange", () => {
 /* ---------- shop PC <-> class feed: one tab, both alive, no reload ---------- */
 async function toShop(on) {
   if (on && !pcMod) {
-    pcMod = await import("./shop.js");
+    pcMod = await import(vq("./shop.js"));
     pcMod.shopView({
       preview: (blob, name, pages) => previewFile(new File([blob], name, { type: blob.type }), pages),
       onFile: () => { if ($("#shoppc")?.hidden) { pcNew++; syncPcBtn(); toast(`Shop PC \u00b7 ${pcNew} new file${pcNew === 1 ? "" : "s"}`) } },
