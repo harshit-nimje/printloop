@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.16.2-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.16.3-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,24 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.16.3
+
+**The job state machine is written once.** It was in two places: welded into `actOn`'s SQL in the worker, and
+copied into `localAct` in the client so the feed could move on the tap instead of on the reply. The two had to stay
+identical by hand. When they drifted, the app painted a state the server would refuse, and the correction only
+landed on the next `/api/state`.
+
+- **`pages/rules.js`** is the table: `check(job, act, me)` for the six acts in the server's own words, and
+  `apply(job, act, me, now)` for the three the client paints. It imports `core.js`, exactly as the worker already
+  did for pricing.
+- **The worker asks `check()` first** and keeps its compare-and-swap WHERE clauses, because those are not
+  duplication — `take` is one statement precisely so two runners cannot both slip under the Rs 200 cap.
+- **The client paints `apply()`**, so the state it draws is the state the server will accept.
+- **`test/rules.test.mjs`** walks the table: every act × the statuses it is allowed on, owner vs runner vs
+  stranger, and a check that `apply()` never mutates the job it was handed.
+
+**Version.** 6.16.3; the cache key moves to `pl-v171`.
 
 ## What's new in 6.16.2
 

@@ -9,6 +9,7 @@ import { pushEvent, pushReady, pushTo } from "./push.js";
 
 import { putFile, getFile, delFile, fileStore, sweepFiles } from "./files.js";
 import { VER } from "../pages/version.js";
+import { LEASE_TAKE, LEASE_SEND, OVER, check } from "../pages/rules.js";
 /* 6.10.0 — which URL Google is told to return to.
    Google prints the HOST of the redirect URI on "Choose an account to continue to …" whenever the app's brand is
    unverified, and a brand cannot be verified without a domain you own. So the app lived on printloop.pages.dev and
@@ -26,13 +27,6 @@ const DOMAIN = /^[a-z0-9._-]+@student\.sfit\.ac\.in$/, UPI = /^[\w.\-]{2,}@[\w.]
 const { RB, RB2, RC, RC2, CAP } = L, MAXFILE = 20 * 1024 * 1024;
 // a file lives as long as its job can: until KEEP after the due time, plus an hour of slack for the hourly cron
 const ttl = (due, now) => Math.ceil((due + KEEP - now) / 1000) + 3600;
-// a claim is a loan, not a deed: the runner has this long to finish, and after that the job goes back
-// to the group instead of sitting locked forever
-const LEASE_TAKE = 30 * 60000;
-// once the file is at the shop PC the clock is the xerox queue, not the runner's reaction time: a job swept
-// while it is already on paper loses both the print and the money owed for it
-const LEASE_SEND = 60 * 60000;
-const OVER = `That would put the print over the Rs ${CAP} a runner can front`;
 const SESSION = 90 * 864e5; // one length for both sign-in doors
 // how many times a receiver may open the same share code: one link that drops is not the end of the code,
 // and the room still holds two sockets, so only one receiver is ever in it at a time
@@ -1048,12 +1042,14 @@ async function actOn(env, gid, me, id, act, b) {
   const j = await env.DB.prepare("SELECT * FROM jobs WHERE id=? AND gid=?").bind(id, gid).first();
   if (!j) return { error: "Not found", code: 404 };
   if (!sees(j, me)) return { error: "Not found", code: 404 }; // a batch-only print is invisible to the other batches
+  // who may act, and on which status — pages/rules.js, the same table the client paints from
+  const no = check(j, act, me.id);
+  if (no) return no;
   const ev = { k: act, id, file: j.file, owner: j.owner, runner: j.runner, actor: me.id, ...aud(j, me.id) };
   let r;
   if (act === "take") {
     // your own print is takeable: a classmate who runs to the xerox may as well carry their own pages, and
     // nothing is owed either way. The cap still counts the paper.
-    if (j.status !== "open") return { error: "Someone already took it", code: 409 };
     // cap + claim in one statement: two runners can't both slip under Rs 200
     await sizeCol(env);   // the cap SQL prices an A3 sheet, and this is the query that reads it
     r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=?,lease=? WHERE id=? AND gid=? AND status='open' AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(COALESCE(t.amt, ${CE("t")})),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
@@ -1077,7 +1073,6 @@ async function actOn(env, gid, me, id, act, b) {
     }
   } else if (act === "paid") { // owner or a +1 classmate pays their own share; the amount is computed here, never taken from the client
     const ws = wantsOf(j), raw = j.pays || "{}", ps = JSON.parse(raw);
-    if (j.status !== "printed") return { error: "Nothing to pay on this one", code: 409 };
     // the runner is never a payer on a job they carry. An old client, or a tab opened before this fix, can
     // still send this: settle the job (everyone else has paid) instead of charging them for their own copies.
     if (me.id === j.runner) { // covers the runner carrying their own print too
@@ -1110,7 +1105,6 @@ async function actOn(env, gid, me, id, act, b) {
     if (n > j.copies && cost({ ...j, copies: n }) > CAP) return { error: OVER, code: 409 };
     r = await env.DB.prepare("UPDATE jobs SET copies=? WHERE id=? AND owner=? AND status='open'").bind(n, id, me.id).run();
   } else { // wants: compare-and-swap so two classmates tapping + at the same moment both land
-    if (j.status !== "open" || j.owner === me.id) return { error: "That job changed", code: 409 };
     for (let i = 0; i < 4; i++) {
       const cur = await env.DB.prepare("SELECT wants,copies FROM jobs WHERE id=?").bind(id).first();
       if (!cur) return { error: "Not found", code: 404 };

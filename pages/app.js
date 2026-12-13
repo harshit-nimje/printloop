@@ -4,6 +4,7 @@ import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 import { createWrites } from "./opt.js";
 import { V, vq } from "./version.js";
 import { createNet, ATTEMPTS } from "./net.js";
+import { apply } from "./rules.js";
 if (/[?&]demo/.test(location.search)) await import(vq("./demo.js")); // fake backend, see demo.js
 
 const $ = s => document.querySelector(s);
@@ -124,14 +125,13 @@ const opt = (apply, send, label) => { heldAt = Date.now(); return writes.write(a
 // a write that never answers must not freeze the live feed for good: the hold lapses after 15 s
 const holding = () => writes.busy() && Date.now() - heldAt < 15000;
 
-// the client's copy of actOn (src/worker.js), so the feed moves on the tap and not on the reply
-const LEASE_TAKE = 30 * 60000;
+// The feed moves on the tap and not on the reply. The transition itself is pages/rules.js — the same table the
+// worker decides from — so the state painted here is the state the server will accept.
 function localAct(id, act) {
   const j = jobs.find(x => x.id === id); if (!j) return false;
-  if (act === "take") { if (j.status !== "open") return false; j.status = "taken"; j.runner = me.id; j.lease = Date.now() + LEASE_TAKE }
-  else if (act === "release") { j.status = "open"; j.runner = null; j.sent = false; j.lease = null }
-  else if (act === "printed") { j.status = "printed"; j.lease = null }
-  else return false;
+  const r = apply(j, act, me.id);
+  if (r.error) return false;
+  Object.assign(j, r.job);
   return true;
 }
 let toastT = 0;

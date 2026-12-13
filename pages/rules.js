@@ -1,0 +1,63 @@
+// rules.js — the job state machine: who may act on a print, and what the print becomes.
+//
+// It used to be written twice. The worker had it welded into `actOn`'s SQL, and the client had its own copy in
+// `localAct` so the feed could move on the tap instead of on the reply. The two had to stay identical by hand:
+// when they drifted, the app painted a state the server would refuse, and the correction only landed on the next
+// `/api/state`.
+//
+// The pricing rules already work this way — `core.js` is imported by the worker, and `lib/price-sql.js` carries
+// the SQL-side mirror. This is the same split for the transitions: one table, read by both sides.
+//
+// What stays in the worker: the compare-and-swap WHERE clauses. They are not duplication, they are the atomicity —
+// `take` is one statement precisely so two runners cannot both slip under the Rs 200 cap.
+
+import { L } from "./core.js";
+
+const { CAP } = L;
+
+// a claim is a loan, not a deed: the runner has this long to finish, and after that the job goes back to the group
+export const LEASE_TAKE = 30 * 60000;
+// once the file is at the shop PC the clock is the xerox queue, not the runner's reaction time
+export const LEASE_SEND = 60 * 60000;
+
+export const OVER = `That would put the print over the Rs ${CAP} a runner can front`;
+
+export const ACTS = ["take", "release", "printed", "paid", "copies", "wants"];
+
+// Who an act belongs to. `party` is decided further down, in the worker, because it is a question about money.
+const BY = { take: "anyone", release: "runner", printed: "runner", paid: "party", copies: "owner", wants: "classmate" };
+
+// check(job, act, meId) -> null when the act is allowed, or { error, code } in the server's own words.
+// The messages are the ones the worker already sent, so a client that asks first says the same thing.
+export function check(job, act, meId) {
+  if (!BY[act]) return { error: "Unknown action", code: 400 };
+  switch (act) {
+    case "take":
+      // your own print is takeable: a classmate who runs to the xerox may as well carry their own pages
+      return job.status === "open" ? null : { error: "Someone already took it", code: 409 };
+    case "release":
+    case "printed":
+      // printed jobs keep no clock: the owner may collect hours later, and reopening would lose the money owed
+      return job.status === "taken" && job.runner === meId ? null : { error: "That job changed. Refresh.", code: 409 };
+    case "paid":
+      return job.status === "printed" ? null : { error: "Nothing to pay on this one", code: 409 };
+    case "copies":
+      return job.status === "open" && job.owner === meId ? null : { error: "That job changed. Refresh.", code: 409 };
+    default: // wants
+      // compare-and-swap in the worker: two classmates tapping + at the same moment both land
+      return job.status === "open" && job.owner !== meId ? null : { error: "That job changed", code: 409 };
+  }
+}
+
+// apply(job, act, meId, now) -> { job } or { error, code }. A copy, never a mutation: the caller decides whether
+// to keep it. Only the three acts the client paints; the rest wait for the server, which owns the money.
+export function apply(job, act, meId, now = Date.now()) {
+  if (!["take", "release", "printed"].includes(act)) return { error: "The client does not paint this one", code: 400 };
+  const no = check(job, act, meId);
+  if (no) return no;
+  const j = { ...job };
+  if (act === "take") { j.status = "taken"; j.runner = meId; j.lease = now + LEASE_TAKE }
+  else if (act === "release") { j.status = "open"; j.runner = null; j.sent = false; j.lease = null }
+  else { j.status = "printed"; j.lease = null }
+  return { job: j };
+}
