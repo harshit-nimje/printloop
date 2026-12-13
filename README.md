@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.19.4-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.20.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,17 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.20.0
+
+**Two halves of the update guard, and a number for the bill.**
+
+- **A stale shell now knows it is stale.** Every `/api/state` reply carries `ver`. The page compares it with its own and, when the worker has moved on — a half-finished deploy, or a tab left open across one — says so once and reloads itself at the one moment it cannot lose anything: the app is hidden, nothing is typed, nothing is uploading, no sheet is open. This is the client half of the deploy smoke check added in 6.16.10; either half alone leaves the other case silent.
+- **The feed says what it costs.** `/api/state` logs `rows_read`, the job count and the group for every read, into the log Workers already keeps. That is the number the free tier counts and this is the route that spends it, so a day of those lines is the whole billing story — no new dashboard, no new table.
+
+**Not done, and why.** The two structural moves in the audit (a route table for the 787-line `fetch`, and `pages/views.js` out of `app.js`) are still open: both are pure moves over code that closes on dozens of locals, with no behaviour change to show for the risk. And "let the event carry the change" is now a worse trade than it looked — the 260 ms debounce already collapses a burst into one fetch, and patching rows from an event means a second source of truth for the same job.
+
+**Version.** 6.20.0; the cache key moves to `pl-v187`.
 
 ## What's new in 6.19.4
 

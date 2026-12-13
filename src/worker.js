@@ -689,6 +689,9 @@ export default {
         try { for (const r of (await env.DB.prepare("SELECT id,pfp_at FROM users WHERE gid=? AND pfp_at>0").bind(gid).all()).results) pfps[r.id] = r.pfp_at } catch (_) { }
         const hidden = new Set((me.hide || "").split(",").filter(Boolean));
         const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND ((${LIVE}) OR j.status='printed' OR (j.status='paid' AND COALESCE(json_extract(j.pays,'$._done'),j.created)>?)) AND ${PARTY} AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, now - 864e5, me.id, me.id, me.id, ...seesParams(me)).all();
+        // 6.20.0 — what the feed actually costs, in the log Workers already keeps. `rows_read` is the number the free
+        // tier counts, and this route is the one that spends it; a day of these lines is the whole billing story.
+        if (js.meta && js.meta.rows_read) console.log("state rows", js.meta.rows_read, "jobs", js.results.length, "gid", gid);
         // one row over the cap says the feed was cut, without a second COUNT: a silent cut looks like prints never posted
         const truncated = js.results.length > 300;
         // a finished run is only worth showing for a day; the row stays for the leaderboard
