@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.16.11-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.17.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,16 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.17.0
+
+**Offline worked by luck: every `?v=` request missed the precache it was supposed to hit.**
+
+- **What** — the shell is precached under bare names (`app.js`), because a statically imported module must be fetched under the exact name its importer uses — two copies of `core.js` would be two copies of `L`, and the shop page would price against the defaults. But the seven entry-point tags in `index.html` and every lazy `vq()` import carry `?v=`, and `caches.match()` compares the whole URL. Eleven of twelve entry-point URLs missed. Offline, the boot screen waited on a module it already had.
+- **Now** — the cache key belongs to the cache, not the URL. Responses are stored and looked up by path with the query dropped (`ignoreSearch`), and a new release still changes the cache *name* (`C = V`), which is what makes an old build unreachable. The query was never the guard.
+- **Also** — a failed navigation is no longer cached as the app shell; the two branches below it already checked `x.ok`, this one did not.
+
+**Version.** 6.17.0; the cache key moves to `pl-v180`.
 
 ## What's new in 6.16.11
 

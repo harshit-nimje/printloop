@@ -33,6 +33,16 @@ self.addEventListener("activate", e => e.waitUntil((async () => {
 // target at all. The file is parked in its own cache and the page is sent to /?shared=<key>, which is where the
 // Add a print sheet picks it up. A share with no file (just a link) still opens the app.
 const SHARE = "pl-share", SHARE_ITEM = "/share-item/";
+// 6.17.0 — the cache key belongs to the cache, not to the URL.
+// The shell is precached under bare names (`app.js`), because a statically imported module must be fetched under
+// the exact name its importer uses — two copies of core.js are two copies of L. But the seven entry-point tags in
+// index.html and every lazy `vq()` import DO carry `?v=`, and `caches.match()` compares the whole URL. So every one
+// of those requests missed the precache, and offline the boot screen waited on a module it already had.
+// One rule fixes both: a cached response is stored and looked up by path, with the query dropped. A new release
+// changes the cache NAME (C = V), which is what makes an old build unreachable — the query was never the guard.
+const key = r => { const x = new URL(r.url); return x.origin + x.pathname };
+const hit = (r, opts) => caches.match(r, { ignoreSearch: true, ...opts });
+
 self.addEventListener("fetch", e => {
   const r = e.request, u = new URL(r.url);
   if (r.method === "POST" && u.origin === location.origin && u.pathname === "/share") {
@@ -58,20 +68,21 @@ self.addEventListener("fetch", e => {
   if (r.mode === "navigate") {
     // the network gets 2.5 s, then the shell opens from cache. A dying 2G connection used to hold a white
     // screen for as long as the fetch took to fail, which on the college wifi is not a short time.
-    const net = fetch(r).then(x => { const y = x.clone(); caches.open(C).then(c => c.put(r, y)); return x });
-    const slow = new Promise(res => setTimeout(() => res(caches.match(r).then(c => c || caches.match("index.html")).catch(() => null)), 2500));
+    // only a good answer is worth keeping: a 500 page from Pages used to become the offline shell
+    const net = fetch(r).then(x => { if (x.ok) { const y = x.clone(); caches.open(C).then(c => c.put(key(r), y)) } return x });
+    const slow = new Promise(res => setTimeout(() => res(hit(r).then(c => c || caches.match("index.html")).catch(() => null)), 2500));
     e.respondWith(Promise.race([net, slow]).then(x => x || net).catch(() => caches.match("index.html")));
     return;
   }
   // code and styles go to the network first: a deploy must never be masked by an old cache
   if (/\.(?:js|css)$/.test(u.pathname)) {
-    e.respondWith(fetch(r).then(x => { if (x.ok) { const y = x.clone(); caches.open(C).then(c => c.put(r, y)) } return x }).catch(() => caches.match(r)));
+    e.respondWith(fetch(r).then(x => { if (x.ok) { const y = x.clone(); caches.open(C).then(c => c.put(key(r), y)) } return x }).catch(() => hit(r)));
     return;
   }
   // everything else: answer from cache instantly, refresh in the background
-  e.respondWith(caches.match(r).then(hit => {
-    const net = fetch(r).then(x => { if (x.ok) { const y = x.clone(); caches.open(C).then(c => c.put(r, y)) } return x }).catch(() => hit);
-    return hit || net;
+  e.respondWith(hit(r).then(got => {
+    const net = fetch(r).then(x => { if (x.ok) { const y = x.clone(); caches.open(C).then(c => c.put(key(r), y)) } return x }).catch(() => got);
+    return got || net;
   }));
 });
 
