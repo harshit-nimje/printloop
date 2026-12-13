@@ -7,6 +7,11 @@ const DEF = { RB: 3, RB2: 5, RC: 6, RC2: 12, CAP: 200, maxCopies: 50, maxWants: 
 export const L = { ...DEF }; // overwritten by /api/config -> limits
 export const setLimits = c => { for (const k in DEF) if (c && Number.isFinite(c[k])) L[k] = c[k] };
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+// The wire shape of a job: the exact keys src/worker.js's pj() sends and the client reads. One list, because a
+// field that stops being sent is invisible on both sides — the client just reads undefined and renders a blank.
+export const JOB_WIRE = ["id", "batch", "owner", "file", "pages", "due", "colour", "two", "size", "copies", "note",
+  "status", "runner", "sent", "wants", "pp", "amt", "hasfile", "pays", "done", "lease", "run", "created", "edited",
+  "vis", "unverified", "upi"];
 export const T = j => j.copies + Object.values(j.wants || {}).reduce((a, b) => a + b, 0);
 // Original = print rate. Every extra copy (owner extras + classmates' +1) costs the same as the print, so
 // one number prices the whole job: sheets × Rs a sheet.
@@ -94,7 +99,11 @@ export const due = (j, now = Date.now()) => { const d = j.due - now; if (d < 0) 
 // minutes left on a runner's claim, or null when the job is not on a clock
 // An open print nobody took is deleted KEEP after its due time; its file lives exactly that long, so Renew
 // works right up to the end. From STALE past due the owner is offered Remove or Renew.
-export const KEEP = 3 * 864e5, STALE = 12 * 36e5, DONE_KEEP = 864e5; // a paid job is deleted a day after the last payment
+// 6.17.2 — DONE_KEEP was one day, so a settled print's row was gone before anyone could disagree about it, and
+// /api/jobs/:id/paylog (which authorises through that row) went with it. The separate pay_log table exists so a
+// dispute outlives the job; the row now lives as long as the rest of the sweep, and costs nothing in the feed
+// because a paid row only shows for a day anyway (the `_done > now-1d` clause in /api/state).
+export const KEEP = 3 * 864e5, STALE = 12 * 36e5, DONE_KEEP = 35 * 864e5; // matches the `status!='printed'` sweep
 export const goneAt = j => j.due + KEEP;
 export const stale = (j, now = Date.now()) => j.status === "open" && now - j.due > STALE;
 export const left = (j, now = Date.now()) => j.lease ? Math.max(0, Math.round((j.lease - now) / 60000)) : null;

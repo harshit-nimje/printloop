@@ -40,7 +40,7 @@ sub("pages/version.js", `export const VER = "${oldVer}";`, `export const VER = "
 sub("pages/version.js", `export const V = "${oldV}";`, `export const V = "${V}";`);
 // 2. package.json — the release a tool reads
 sub("package.json", `"version": "${oldVer}"`, `"version": "${ver}"`);
-// 3. the README badge
+// 3. the README badge (the tests badge is the workflow badge now: a number nobody can keep true is worse than a status)
 sub("README.md", `badge/version-${oldVer}-`, `badge/version-${ver}-`);
 // 4. index.html — every entry-point tag
 sub("pages/index.html", `?v=${oldV}`, `?v=${V}`, true);

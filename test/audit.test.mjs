@@ -602,7 +602,7 @@ test("paper size is a chip on the page count, and A3 is priced by the server", (
   // A3 is a price, not a label: the rule lives in core.js, which the worker imports, and the cap SQL repeats it
   assert.match(core, /return j\.size === "A3" \? r \* 2 : r;/, "A3 is not priced");
   assert.match(jobs, /size = o\.size === "A3" \? "A3" : null/, "the job writer drops the size");
-  assert.match(worker, /const sizeCol = env =>/, "the column is not added lazily");
+  assert.match(read("src/schema.js"), /size:\s*"ALTER TABLE jobs ADD COLUMN size TEXT"/, "the column is not added lazily");
   assert.match(readFileSync(new URL("../src/lib/price-sql.js", import.meta.url), "utf8"), /\(CASE \$\{t\}\.size WHEN 'A3' THEN 2 ELSE 1 END\)/, "the Rs 200 cap SQL does not price A3");
   assert.match(worker, /const size = m\.size === "A3" \? "A3" : null/, "a posted print cannot carry a size");
 });
@@ -1182,4 +1182,83 @@ test("migrations can be applied without a human reading the folder", () => {
   assert.match(s, /--dry/, "there is no dry run");
   assert.match(s, /process\.exit\(1\)/, "a failed migration does not stop the run");
   assert.equal(pkg.scripts["db:migrate"], "node scripts/migrate.mjs", "npm run db:migrate is not wired");
+});
+
+// 6.16.9 — the poll and the socket must not both pull the feed. 45 s is the fallback for a dead socket; while the
+// socket is up, a five-minute reconciliation is enough, because every change already arrives as an event.
+test("the feed poll stands down while the socket is live", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js");
+  assert.match(app, /!pay && !live\) refresh\(\) \}, 45000\)/, "the 45 s poll still runs with the socket open");
+  assert.match(app, /\&\& live\) refresh\(\) \}, 300000\)/, "no slow reconciliation for a live socket");
+  assert.match(app, /\blive = false\b/, "live is not a separate flag from online");
+});
+
+// 6.16.10 — the deploy is two calls that can half-succeed. These three lines are the whole guard, so they are
+// checked like any other behaviour: a deploy that stops verifying itself is a regression, not a tidy-up.
+test("the deploy verifies what is live and runs one at a time", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const yml = read(".github/workflows/deploy.yml");
+  assert.match(yml, /concurrency:\s*\n\s*group: deploy-main/, "two deploys can still race");
+  assert.match(yml, /Verify what is live/, "nothing checks that the worker and the site agree");
+  assert.match(yml, /api\/health/, "the smoke check does not ask the worker what version it is");
+});
+
+// 6.16.11 — the page count is the poster's number for anything the server cannot read itself. That is allowed;
+// pretending it is a fact is not, so the row says so and the runner sees it before they take the job.
+test("a print whose page count the server could not read is marked, and a PDF is not", { skip }, async () => {
+  const api = await load();
+  const token = await signup(api, "unv@student.sfit.ac.in", prof);
+  const post = async (name, bytes, type, pages) => {
+    const fd = new FormData();
+    fd.append("meta", JSON.stringify({ file: name, pages, dueH: 4, copies: 1, note: "" }));
+    fd.append("file", new Blob([bytes], { type }), name);
+    const r = await json(await req(api, api.ctx, "/api/jobs", { method: "POST", token, body: fd, raw: true }));
+    assert.equal(r.status, 200, JSON.stringify(r));
+    return api.db.prepare("SELECT unverified FROM jobs WHERE id=?").get(r.id).unverified;
+  };
+  const pdf = new Uint8Array([...new TextEncoder().encode("%PDF-1.4\n/Type /Page\n"), 0]);
+  assert.equal(await post("real.pdf", pdf, "application/pdf", 1), 0, "a PDF the server counted was marked unverified");
+  const doc = new Uint8Array([0x50, 0x4b, 0x03, 0x04, ...new TextEncoder().encode("a .docx body the worker cannot count")]);
+  assert.equal(await post("essay.docx", doc, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 1), 1, "a page count the server took on trust was not marked");
+  const st = await json(await req(api, api.ctx, "/api/state", { token }));
+  assert.ok(st.jobs.some(j => j.unverified === true), "the flag never reached the client");
+});
+
+// 6.17.1 — four client fixes that only a phone would ever report, so they are checked here as text. Each one
+// regressed silently before: a dead escape hatch, a wrong number, a dead tap, and a time in the wrong zone.
+test("the client fixes that have no other guard", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), shop = read("pages/shop.js");
+  assert.match(app, /\+ "T" \+ tv \+ "\+05:30"/, "a run's start time is parsed in the device's zone again");
+  assert.match(app, /timeZone: "Asia\/Kolkata"/, "the clock renders in each viewer's own zone");
+  assert.match(app, /addEventListener\("message"/, "a tapped notification does nothing while the app is open");
+  assert.match(app, /ppOf\(j\)/, "the +1 quote prices at live rates while the bill charges the frozen one");
+  assert.match(app, /d\.fileObj === f/, "a stale page count can land on the newly picked file");
+  assert.match(app, /toolsSeed = t && t\.seed/, "the Tools seed is taken off the module namespace again");
+  assert.match(shop, /addEventListener\("pageshow", wake\)/, "a shop PC restored from bfcache stays dead");
+});
+
+// 6.19.3 — an edit merges into the row. A partial body used to fall back to 0 for every field it did not name, so
+// `{pages: 20}` alone turned a five-copy colour two-side print into one copy black-and-white one-side — and the
+// deadline was rebased on `now`, so a typo fix pushed a one-hour print out to a full hour from the edit.
+test("a partial edit keeps the fields it did not name, including the deadline", { skip }, async () => {
+  const api = await load();
+  const token = await signup(api, "edit@student.sfit.ac.in", prof);
+  const fd = new FormData();
+  fd.append("meta", JSON.stringify({ file: "p.pdf", pages: 4, dueH: 4, copies: 5, colour: true, two: true, note: "keep me" }));
+  fd.append("file", new Blob([new TextEncoder().encode("%PDF-1.4\n/Type /Page\n")], { type: "application/pdf" }), "p.pdf");
+  const made = await json(await req(api, api.ctx, "/api/jobs", { method: "POST", token, body: fd, raw: true }));
+  assert.equal(made.status, 200, JSON.stringify(made));
+  const before = api.db.prepare("SELECT * FROM jobs WHERE id=?").get(made.id);
+
+  const ed = await json(await req(api, api.ctx, "/api/jobs/" + made.id, { method: "PATCH", token, body: { pages: 6 } }));
+  assert.equal(ed.status, 200, JSON.stringify(ed));
+  const after = api.db.prepare("SELECT * FROM jobs WHERE id=?").get(made.id);
+  assert.equal(after.pages, 6, "the page count the body did name was ignored");
+  assert.equal(after.copies, 5, "an edit reset the copies");
+  assert.equal(after.colour, 1, "an edit reset the colour");
+  assert.equal(after.two, 1, "an edit reset the sides");
+  assert.equal(after.note, "keep me", "an edit wiped the note");
+  assert.equal(after.due, before.due, "an edit moved the deadline");
 });

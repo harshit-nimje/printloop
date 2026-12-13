@@ -121,3 +121,12 @@ test("the service worker's imports exist, and touch nothing a worker does not ha
     assert.doesNotMatch(src, /\b(document|window|localStorage|navigator)\b/, `pages/${f} touches a page global, and a service worker has none`);
   }
 });
+
+test("the precache stores bare names, and the worker matches them by path", () => {
+  // The shell must stay bare: a statically imported module is fetched under the exact name its importer uses, and
+  // two copies of core.js would be two copies of L. So the query is dropped at the cache, not at the list.
+  for (const u of SHELL) assert.ok(!u.includes("?"), `${u} carries a query, but its importer does not`);
+  const sw = read("pages/sw.js");
+  assert.match(sw, /ignoreSearch: true/, "a ?v= request would miss the precached bare name");
+  assert.match(sw, /c\.put\(key\(r\)/, "cache writes are not normalised to the path, so the two names never meet");
+});

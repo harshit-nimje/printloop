@@ -271,7 +271,15 @@ export function shopView({ preview, onFile } = {}) {
   tk = setInterval(tick, 4000);
   wd = setInterval(() => { if (files.some(f => f.state === "recv" && Date.now() - f.last > STALL)) stall() }, 2000);
   const bye = () => { dead = true; clearTimeout(rt); clearTimeout(clr); clearInterval(tk); clearInterval(wd); closeRoom() }; // a lingering socket makes the next phone's join a 409
-  addEventListener("pagehide", bye); addEventListener("beforeunload", bye);
-  stopPrev = () => { bye(); removeEventListener("pagehide", bye); removeEventListener("beforeunload", bye); files.forEach(f => f.url && URL.revokeObjectURL(f.url)) };
+  // a tab restored from bfcache comes back dead: the code on screen is the one that died with the page, and the
+  // phone that scans it gets a 409 while the PC looks fine. Wake up and roll a fresh one instead.
+  const wake = e => {
+    if (!e.persisted || !dead) return;
+    dead = false; tk = setInterval(tick, 4000);
+    wd = setInterval(() => { if (files.some(f => f.state === "recv" && Date.now() - f.last > STALL)) stall() }, 2000);
+    roll("Fresh code ready");
+  };
+  addEventListener("pagehide", bye); addEventListener("beforeunload", bye); addEventListener("pageshow", wake);
+  stopPrev = () => { bye(); removeEventListener("pagehide", bye); removeEventListener("beforeunload", bye); removeEventListener("pageshow", wake); files.forEach(f => f.url && URL.revokeObjectURL(f.url)) };
   sync(); roll();
 }

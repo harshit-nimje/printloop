@@ -5,7 +5,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS users_g ON users(google_sub);
 CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY, uid TEXT, exp INTEGER);
 CREATE TABLE IF NOT EXISTS groups(id TEXT PRIMARY KEY, name TEXT);
 CREATE TABLE IF NOT EXISTS roster(email TEXT PRIMARY KEY, gid TEXT, batch INTEGER);
-CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, gid TEXT, owner TEXT, file TEXT, pages INTEGER, due INTEGER, colour INTEGER, two INTEGER, copies INTEGER, note TEXT, status TEXT, runner TEXT, sent INTEGER DEFAULT 0, wants TEXT DEFAULT '{}', pays TEXT DEFAULT '{}', pp INTEGER, amt INTEGER, hasfile INTEGER DEFAULT 0, lease INTEGER, run_id TEXT, created INTEGER, batch INTEGER, edited INTEGER, vis TEXT, size TEXT);
+CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, gid TEXT, owner TEXT, file TEXT, pages INTEGER, due INTEGER, colour INTEGER, two INTEGER, copies INTEGER, note TEXT, status TEXT, runner TEXT, sent INTEGER DEFAULT 0, wants TEXT DEFAULT '{}', pays TEXT DEFAULT '{}', pp INTEGER, amt INTEGER, hasfile INTEGER DEFAULT 0, lease INTEGER, run_id TEXT, created INTEGER, batch INTEGER, edited INTEGER, vis TEXT, size TEXT, unverified INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS jobs_g ON jobs(gid, status);
 -- 6.8.0 — the profile page asks for every job you own or carried, and neither column had an index: it read the
 -- whole table on every open. Fine at sixty students, and it only grows.
@@ -40,7 +40,16 @@ CREATE INDEX IF NOT EXISTS push_sub_u ON push_sub(uid);
 -- Device-to-device share codes (v3.8). A separate code space and a separate room from `drops`.
 CREATE TABLE IF NOT EXISTS shares(code TEXT PRIMARY KEY, uid TEXT, exp INTEGER, used INTEGER DEFAULT 0, created INTEGER);
 CREATE INDEX IF NOT EXISTS shares_uid ON shares(uid, created);
+-- 6.16.8 — the OAuth state and the one-time login handoff. In D1, not KV: the callback reads what it wrote
+-- seconds earlier, and a KV miss there is a sign-in that fails and cannot be retried. (the worker also creates this itself)
+CREATE TABLE IF NOT EXISTS handoff(k TEXT PRIMARY KEY, v TEXT NOT NULL, exp INTEGER);
 -- Google Drive grant per account (the worker also creates this itself on first use)
 CREATE TABLE IF NOT EXISTS drive_grants(uid TEXT PRIMARY KEY, rt TEXT NOT NULL, created INTEGER);
 -- who has seen each print (the worker also creates this itself on first use)
 CREATE TABLE IF NOT EXISTS seen(jid TEXT NOT NULL, uid TEXT NOT NULL, ts INTEGER, PRIMARY KEY(jid, uid));
+-- 6.19.3 — both hourly sweeps ask `WHERE status=… AND <clock>`, and jobs_g leads on gid, so neither could use it.
+-- seen has no index on ts at all: the 35-day cleanup scanned the whole table once an hour.
+CREATE INDEX IF NOT EXISTS jobs_status_lease ON jobs(status, lease);
+CREATE INDEX IF NOT EXISTS jobs_status_due ON jobs(status, due);
+CREATE INDEX IF NOT EXISTS seen_ts ON seen(ts);
+CREATE INDEX IF NOT EXISTS sessions_exp ON sessions(exp);

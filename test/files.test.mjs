@@ -24,7 +24,8 @@ function fakeR2() {
     async put(k, v, o = {}) { m.set(k, { v, meta: o.customMetadata || {} }) },
     async get(k) { const e = m.get(k); if (!e) return null; return { customMetadata: e.meta, arrayBuffer: async () => e.v } },
     async delete(k) { m.delete(k) },
-    async list({ prefix = "" } = {}) { return { objects: [...m.entries()].filter(([k]) => k.startsWith(prefix)).map(([k, e]) => ({ key: k, customMetadata: e.meta })) } },
+    // real R2 returns {} for customMetadata unless `include` asks for it — the fake must be no kinder
+    async list({ prefix = "", include = [] } = {}) { return { objects: [...m.entries()].filter(([k]) => k.startsWith(prefix)).map(([k, e]) => ({ key: k, customMetadata: include.includes("customMetadata") ? e.meta : {} })) } },
   };
 }
 

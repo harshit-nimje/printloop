@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.16.5-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.19.3-2447F5?style=flat-square)
+![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -39,6 +39,133 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.19.3
+
+**An edit merges into the print; the sweeps catch up; the queries get their indexes.**
+
+- **The edit merged nothing** — `PATCH /api/jobs/:id` rebuilt every field from the body, so anything the body did not name fell to 0. `{pages: 20}` alone turned a five-copy colour two-side print into one copy black-and-white one-side, and the deadline was rebased on `now`, so fixing a typo nine minutes in pushed a one-hour print out to a full hour from the edit. It merges into the row now: a field you did not send is a field that does not change, including `due`.
+- **`tidy()` catches up** — it cleared 100 expired prints an hour with no second pass, so a quiet week left 400 of them in their parties' feeds for four hours. Five pages a run, and it stops early when there is nothing left.
+- **The sweeps had no index** — `jobs_g` leads on `gid`, so `WHERE status='taken' AND lease<?` and `WHERE status='open' AND due<?` both scanned the table every hour, and `seen` had no index on `ts` at all. Four `CREATE INDEX IF NOT EXISTS`, added by the worker itself from `src/schema.js` on the hourly cron — idempotent, so no hand-run migration stands between a slow database and a fast one.
+
+**Version.** 6.19.3; the cache key moves to `pl-v185`.
+
+## What's new in 6.19.2
+
+**Taking a run of 25 prints reads the feed once, not 25 times.**
+
+- **What** — `/api/jobs/batch` and `/api/runs/:id/start` looped `actOn()` per print, and `actOn()` opens with its own `SELECT * FROM jobs WHERE id=?`. A full run was 25 SELECTs, 25 column-ensures and 25 conditional UPDATEs, serialised inside one request — a second of wall clock with "Taking…" on screen and no progress.
+- **Now** — one `SELECT … WHERE id IN (…)` for the whole batch, handed to `actOn()` as the row it would have read. Every write still carries its own `WHERE`, so a stale copy can only lose a race, never win one; the number of round trips drops from ~125 to ~26.
+- **Not done** — the UPDATEs themselves are still one per print. Batching them would mean rebuilding the cap-and-claim statement outside `actOn`, which is the one place in this app I do not want a second copy of.
+
+**Version.** 6.19.2; the cache key moves to `pl-v184`.
+
+## What's new in 6.19.0
+
+**The job shape has a name, and a test that reads both sides.**
+
+- **What** — `pj()` builds a 27-field object by hand and `pages/app.js` reads those fields by name in forty places. Nothing connected them: rename `lease`, drop `pp`, add `unverified`, and the client silently reads `undefined` — a countdown that never ends, a cap that never shows, a blank line where a number goes.
+- **Now** — `JOB_WIRE` in `pages/core.js` is the list, and `test/wire.test.mjs` fails when `pj()` stops sending a field the client reads, when it sends one nobody listed, or when a listed field is read by no client module at all.
+- **Why here** — `version.test.mjs` already proves five files agree on a number by reading their source. This is the same trick, one level up: the shape both sides have to agree on.
+
+**Version.** 6.19.0; the cache key moves to `pl-v183`.
+
+## What's new in 6.17.2
+
+**Six worker fixes, and the schema seam they needed.**
+
+- **A websocket ticket is one socket.** It was replayable for its two minutes, and the group room caps at 500 sockets per *room*, not per student — so one account, one ticket and a loop filled the class room and every other student's `/ws/g` got a 503. The ticket is consumed on use now. Every reconnect asks for its own, so a well-behaved client never notices.
+- **A claim that expired mid-loop is not stamped.** `/api/drops` set `sent=1` and a fresh 60-minute lease on rows it had read before the loop; if a 30-minute claim lapsed in between, `sweep()` reopened the job and the row kept a countdown nobody owned. The UPDATE now carries `runner` and `status='taken'`.
+- **A malformed `meta` part is a 400.** `JSON.parse` was unguarded on both the post and the edit route, so a bad body was logged as a server fault and answered 500.
+- **One malformed `pays` row no longer blocks every cleanup.** `json_extract` raises for the whole statement, so a single hand-edited row meant no paid job was ever deleted again. `json_valid` first; a broken row is collected instead of fatal.
+- **The payment trail outlives the job it is about.** `DONE_KEEP` was one day, so a settled print's row — and `/api/jobs/:id/paylog`, which authorises through it — were gone before anyone could disagree. The row now lives with the 35-day sweep, which is what the schema comment always claimed, and costs nothing in the feed because a paid row only shows for a day anyway.
+- **`src/schema.js` is the only place a column is added at runtime.** Six copies of `let x = null; x ??= ALTER …`, with three different error policies, are now one `ready(env, name)`. `createJob` owns its own columns, so the every-minute To-Do cron — which never passes through `/api/` — stops 500ing on a database one migration behind.
+
+**Version.** 6.17.2; the cache key moves to `pl-v182`.
+
+## What's new in 6.17.1
+
+**Five client bugs a phone finds and a laptop never does.**
+
+- **The shop PC died and stayed dead** — `bye()` on `pagehide` cleared the code and the 4 s poll, and nothing listened for the tab coming back. After a bfcache restore (screen lock, the OS evicting the tab) the PC still showed the old QR, the phone scanning it got a 409, and only a reload — losing every received file — recovered it. A `pageshow` handler now clears `dead`, restarts the poll and rolls a fresh code.
+- **"Shrink it" worked exactly once** — the escape hatch for a file over 20 MB stored the tools *module namespace* and called `.seed()` on it, but `seed` is a parameter of `mount()`, not an export, so the guard was always false and the parked file was never taken. It now keeps what `mount()` returns, the way `share.js` already did.
+- **A stale page count landed on the new file** — the guard was `draft === d`, comparing the draft to itself; picking a 12-page PDF and then a 2-page one before the first count resolved priced twelve pages of a two-page file. The guard compares the file too.
+- **A tapped notification did nothing while the app was open** — the worker focuses the window and posts `{t:"open", id}`; nothing ever listened. Six lines, next to the registration.
+- **A run's start time was parsed in the device's zone** — `"2026-12-13T18:30"` is local time, so a PC or phone off IST announced the run hours out and every countdown disagreed between viewers. It is parsed as IST now, and the clock renders in IST.
+
+**Also** — the "+ 1 copy · Rs …" quote prices with `ppOf()`, the frozen number the bill actually charges, not today's rate.
+
+**Version.** 6.17.1; the cache key moves to `pl-v181`.
+
+## What's new in 6.17.0
+
+**Offline worked by luck: every `?v=` request missed the precache it was supposed to hit.**
+
+- **What** — the shell is precached under bare names (`app.js`), because a statically imported module must be fetched under the exact name its importer uses — two copies of `core.js` would be two copies of `L`, and the shop page would price against the defaults. But the seven entry-point tags in `index.html` and every lazy `vq()` import carry `?v=`, and `caches.match()` compares the whole URL. Eleven of twelve entry-point URLs missed. Offline, the boot screen waited on a module it already had.
+- **Now** — the cache key belongs to the cache, not the URL. Responses are stored and looked up by path with the query dropped (`ignoreSearch`), and a new release still changes the cache *name* (`C = V`), which is what makes an old build unreachable. The query was never the guard.
+- **Also** — a failed navigation is no longer cached as the app shell; the two branches below it already checked `x.ok`, this one did not.
+
+**Version.** 6.17.0; the cache key moves to `pl-v180`.
+
+## What's new in 6.16.11
+
+**A page count the server cannot read is now a stated fact, not a silent assumption.**
+
+- **What** — the worker counts pages itself only for PDFs under 8 MB. For a DOCX, PPTX, image or text file it took `meta.pages` from the browser, which is the number the Rs 200 cap is priced on: a 200-page DOCX posted as "1 page" costs Rs 3, sails under the cap, and the runner fronts about Rs 900 at the counter on a promise the app made them.
+- **Now** — the row carries `unverified`, and the take sheet says "count not verified" on the line and once above the total: *the shop may charge more than the cap*. Honesty is cheaper than accuracy here — the runner decides with the same information the server has, and the promise stays true because the exception is visible.
+- **Underneath** — `src/schema.js`, one `ready(env, name)` for a column the worker adds to a live database itself. It replaces the pattern where each column got its own copy of that idea; the other six copies move over next.
+
+**Version.** 6.16.11; the cache key moves to `pl-v179`.
+
+## What's new in 6.16.10
+
+**The deploy now proves what it shipped, and runs one at a time.**
+
+- **What** — `wrangler deploy` then `wrangler pages deploy`: two calls that can half-succeed. If the second fails, the new worker is live in front of the old shell, the run goes red, and nothing says the app is now skewed. A `Verify what is live` step now compares `package.json`, `/api/health` and the live `version.js` and fails the run when they disagree, with the three numbers in the log and a one-line summary on the run page.
+- **Also** — a `concurrency` group, because two pushes to main used to run two deploys side by side and whichever finished last won, so an older commit could overwrite a newer one. Tests and deploy now run on the same Node (22), instead of testing 20 and shipping 22.
+- **And** — the tests badge is the workflow badge now. It said "250 passing" against 282 tests, because it was the one number in the README that nothing rewrote. A status you can click beats a count nobody can keep true.
+
+**Version.** 6.16.10; the cache key moves to `pl-v178`.
+
+## What's new in 6.16.9
+
+**The feed poll and the socket were both pulling the whole feed.**
+
+- **What** — a 45-second timer refreshed `/api/state` on every open tab whether or not the websocket was connected, and the socket already delivers every change as an event. On the free D1 tier that is roughly 3.6 M rows read a day for one class — about 72% of the daily budget — before a single event.
+- **Now** — two flags, because they are two different things: `live` (the socket is open) and `online` (the browser has a network). The 45-second poll runs only when the socket is down; while it is up, a five-minute reconciliation covers a dropped event. The header reads both, so it can say "Offline" instead of "Reconnecting" forever.
+- **Why it mattered** — the failure is not a slow app, it is every request answering 500 once the daily read limit is hit.
+
+**Version.** 6.16.9; the cache key moves to `pl-v177`.
+
+## What's new in 6.16.8
+
+**The two values that gate a login lived in KV, where a fresh write is not always a fresh read.**
+
+- **What** — the OAuth state (`gs:`) and the one-time login handoff (`lc:`) were written to KV and read back seconds later. KV is eventually consistent and caches a miss for up to a minute, so the callback could read its own state as absent: "Sign-in expired" on a login that had just worked, and no retry, because the read deletes what it finds.
+- **Why it mattered** — this is the failure the 6.15.0 note already documents for Drive grants, which is why those live in D1. The two auth handoffs never moved.
+- **Now** — one `handoff(k,v,exp)` table, read once, deleted on read, created on first use exactly like `drive_grants`, plus an hourly sweep for the rows nobody redeemed.
+
+**Version.** 6.16.8; the cache key moves to `pl-v176`.
+
+## What's new in 6.16.7
+
+**Two places where an error was caught and turned into permission.**
+
+- **What** — the roster read sits in a `try` whose `catch` was empty. Any failure (a D1 timeout, a half-migrated table) left `enrolled` and `seeded` at their defaults, which skipped the guard entirely: a brand-new account could pick any branch, year and division and read that class's feed. The catch now swallows only "no such column/table" — the not-yet-migrated case it was written for — and rethrows everything else.
+- **What else** — `safeReturn()` honoured `ALLOW_ORIGIN="*"`, so a wildcard CORS setting also meant "302 the one-time login code to any origin you name". A wildcard CORS policy and a wildcard return URL are different decisions; only the first one is still allowed.
+- **Why it mattered** — both are the account-takeover and cross-class-read shapes the 6.8.0 note describes closing, re-opened by a default.
+
+**Version.** 6.16.7; the cache key moves to `pl-v175`.
+
+## What's new in 6.16.6
+
+**The hourly file sweep was deleting live files on any R2 deployment.**
+
+- **What** — `sweepFiles()` read `customMetadata.until` off `R2.list()` results, but R2 does not return that field unless `include: ["customMetadata"]` is passed. Every object read back as `until = 0`, so every object in the first page was deleted — live ones included. The test fake returned the metadata the real API withholds, so 282 green tests agreed with the bug.
+- **Why it mattered** — binding R2 is three uncommented lines in `wrangler.toml` and the comment recommends it. The first hour after that deploy would have wiped 100 files.
+- **The fake is now no kinder than the API**, so the sweep test fails if the option is ever removed again.
+
+**Version.** 6.16.6; the cache key moves to `pl-v174`.
 
 ## What's new in 6.16.5
 

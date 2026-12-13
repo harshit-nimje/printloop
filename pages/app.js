@@ -1,5 +1,5 @@
 import { startScan } from "./scan.js";
-import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, party, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState, visible, pl } from "./core.js";
+import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, ppOf, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState, visible, pl } from "./core.js";
 import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 import { createWrites } from "./opt.js";
 import { V, vq } from "./version.js";
@@ -15,7 +15,7 @@ const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none
 const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z" }), h("circle", { cx: 12, cy: 12, r: 3 }));
 const DL = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }, h("path", { d: "M12 4v11M7 10l5 5 5-5M5 20h14" }));
 
-let token = "", me = null, group = null, members = {}, pfps = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
+let token = "", me = null, group = null, members = {}, pfps = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, live = false, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
 const pend = {};
 // demo.js is imported above, so __demo is already set here: a demo session lives in memory, never in storage
 try { token = (window.__demo ? "demo" : localStorage.getItem("pl-token")) || "" } catch (_) { }
@@ -251,10 +251,10 @@ function logout() {
   // through it would be circular. Fire and forget: a logout that fails still ends the session on this device.
   if (token) fetch(API + "/api/logout", { method: "POST", headers: { Authorization: "Bearer " + token } }).catch(() => { });
   try { localStorage.removeItem("pl-token"); Object.keys(localStorage).filter(k => k.startsWith("pl_todo_cache") || k.startsWith("pl_gd")).forEach(k => localStorage.removeItem(k)) } catch (_) { } // a shared phone keeps no one's To-Do, and no one's Drive grant
-  token = ""; me = null; online = true; pairC = null; stopScan(); stateCache.drop();   // the saved copy is one person's feed
+  token = ""; me = null; online = true; live = false; pairC = null; stopScan(); stateCache.drop();   // the saved copy is one person's feed
   if (ws) { ws.onclose = null; ws.close(); ws = null }
   layers.splice(0).forEach(l => l.close()); // drop every open overlay without fighting history
-  runEl.classList.remove("on"); payEl.classList.remove("on"); pay = null; close(); toolsReady = false; toolsMod = null; toolsEl.innerHTML = ""; shopMod?.clear(); $("#app").dataset.page = "chat"; markNav("chat");
+  runEl.classList.remove("on"); payEl.classList.remove("on"); pay = null; close(); toolsReady = false; toolsMod = null; toolsSeed = null; toolsEl.innerHTML = ""; shopMod?.clear(); $("#app").dataset.page = "chat"; markNav("chat");
   if (pvEl.open) pvEl.close();
   cfg?.auth === "google" ? authStart() : authEmail();
 }
@@ -369,14 +369,14 @@ async function connect() {
   wsBusy = true;
   let t = "";
   const who = token;
-  try { t = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { wsBusy = false; online = false; syncHead(); return setTimeout(connect, backoff()) }
+  try { t = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { wsBusy = false; live = false; syncHead(); return setTimeout(connect, backoff()) }
   wsBusy = false;
   if (ws) return;
   if (token !== who) return connect();   // signed out, or in as someone else, while the ticket was coming: that ticket is theirs
   ws = new WebSocket(WSB + "/ws/g?t=" + encodeURIComponent(t));
-  ws.onopen = () => { wsTries = 0; online = true; syncHead() };
+  ws.onopen = () => { wsTries = 0; live = true; syncHead() };
   ws.onmessage = e => { let ev; try { ev = JSON.parse(e.data) } catch (_) { return } kick(); notify(ev) };
-  ws.onclose = () => { ws = null; online = false; syncHead(); if (token) setTimeout(connect, backoff()) };
+  ws.onclose = () => { ws = null; live = false; syncHead(); if (token) setTimeout(connect, backoff()) };
   ws.onerror = () => { };
 }
 // a phone in a pocket with no signal used to retry every ~2 s all day: back off to 30 s and stay there
@@ -463,7 +463,7 @@ function actionV(j) {
       h("button", { class: "act", "data-act": "take1", "data-id": id, title: "Carry this to the xerox yourself" }, "Carry it")];
     const w = j.wants?.[me.id];
     if (w) return [h("span", { class: "status" }, "Your copies \u00b7 ", h("b", null, "Rs " + bill(j, me.id).total)), stepperV(w, "wc", id)];
-    return [h("span", { class: "status" }, "Need a copy too?"), h("button", { class: "act", "data-act": "wc+", "data-id": id }, "+ 1 copy \u00b7 Rs " + unit(j))];
+    return [h("span", { class: "status" }, "Need a copy too?"), h("button", { class: "act", "data-act": "wc+", "data-id": id }, "+ 1 copy \u00b7 Rs " + ppOf(j))];
   }
   if (j.status === "taken") return j.runner === me.id
     ? [h("span", { class: "status" }, "In your run"), h("button", { class: "act ghost", "data-act": "run" }, "Open run")]
@@ -798,7 +798,7 @@ function upSettle() {
   if (!ups.size) return;
   for (const [k, u] of ups) if (u.real && jobs.some(j => j.id === u.real)) ups.delete(k);
 }
-const clock = ts => new Date(ts).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+const clock = ts => new Date(ts).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 function syncFeed() {
   upSettle();   // a block whose row has arrived is that row, and must not be drawn twice
   const items = []; let last = "";
@@ -854,7 +854,7 @@ function syncHead() {
   if (!me) return;
   const hav = $("#hav"); hav.style.setProperty("--c", col(me.id)); hav.textContent = me.name[0] || "?";
   $("#gname").textContent = group?.name || "";
-  $("#meta").textContent = online ? `Live \u00b7 ${Object.keys(members).length} classmates` : "Reconnecting\u2026";
+  $("#meta").textContent = live ? `Live \u00b7 ${Object.keys(members).length} classmates` : online ? "Reconnecting\u2026" : "Offline";
   const n = myRun().length, o = jobs.filter(j => j.status === "open" && j.owner !== me.id).length;
   runPill.className = "rlab" + (n ? " on" : "");
   syncPin();
@@ -1679,10 +1679,11 @@ function pickSheet() {
     Lst.length ? h("div", null, ...Lst.map(j => h("label", { class: "pick" },
       h("input", { type: "checkbox", "data-act": "pk", "data-id": j.id, checked: picks.has(j.id) }),
       avV(j.owner, "sm"),
-      h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, `${j.owner === me.id ? "Yours" : nm(j.owner)} \u00b7 ${isOrder(j) ? "to buy" : pl(j.pages * T(j), "page")} \u00b7 ${due(j)[0]}`)),
+      h("div", { class: "grow" }, h("div", { class: "fn" }, j.file), h("div", { class: "sub" }, `${j.owner === me.id ? "Yours" : nm(j.owner)} \u00b7 ${isOrder(j) ? "to buy" : pl(j.pages * T(j), "page")} \u00b7 ${due(j)[0]}${j.unverified ? " \u00b7 count not verified" : ""}`)),
       h("span", null, "Rs " + cost(j)))))
       : h("div", { class: "empty", style: "padding:24px" }, "Nothing to carry right now."),
     h("div", { class: "ln sub", style: "margin-top:12px" }, h("span", null, `${S.length} selected`), h("span", null, `You front Rs ${sum} / ${L.CAP}`)),
+    S.some(j => j.unverified) ? h("div", { class: "ln sub", style: "margin-top:8px" }, "A page count the server could not read is the poster\u2019s \u2014 the shop may charge more than the cap.") : null,
     h("button", { class: "big", "data-act": "take", disabled: !(S.length && sum <= L.CAP) }, sum > L.CAP ? "Over Rs " + L.CAP + " cap" : `Take ${S.length} job${S.length === 1 ? "" : "s"}`),
   ]);
 }
@@ -1729,7 +1730,7 @@ const meSheet = () => open([
 const showRun = () => { runEl.classList.add("on"); pushLayer("run", () => runEl.classList.remove("on")); syncRun() };
 const hideRun = () => { slideClear(); if (!popLayer("run")) runEl.classList.remove("on") };
 /* bottom-nav pages: chat | shop | tools. Overlays (run, pay, sheet, preview) still sit on top of whichever page is open. */
-let toolsReady = false, toolsMod = null, shopMod = null, shopLoading = false, cartReady = false;
+let toolsReady = false, toolsMod = null, toolsSeed = null, shopMod = null, shopLoading = false, cartReady = false;
 let toolSeed = null;   // { tool, file }: a handoff from the print sheet into a tool, taken once by mount() or seed()
 let shareMod = null, shareReady = false, sharePrefill = "", sharePrefillKey = ""; // a scanned QR arrives as #share=123456&k=…
 let todoReady = false, todoMod = null;
@@ -1880,8 +1881,11 @@ async function setPage(p) {
   if (p === "tools" && !toolsReady) {
     const m = await run(() => import(vq("./tools.js")), "Couldn\u2019t load tools"); if (my !== pageSeq) return; if (!m) return;
     toolsMod = m;
-    m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat"), pushLayer, popLayer,
-      seed: () => { const s = toolSeed; toolSeed = null; return s } }); toolsReady = true;
+    // mount() hands back a seed() that takes the parked file; the module namespace has no such export, so keeping
+    // `m` alone is why "Shrink it" worked exactly once
+    const t = m.mount(toolsEl, { onPrint: startDraft, toast, api, preview: previewFile, onBack: () => setPage("chat"), pushLayer, popLayer,
+      seed: () => { const s = toolSeed; toolSeed = null; return s } });
+    toolsSeed = t && t.seed; toolsReady = true;
   }
   if (p === "profile") renderProfile();
   if (p === "appearance") renderAppearance();
@@ -2507,7 +2511,7 @@ document.addEventListener("click", async e => {
   if (a === "runpost") {
     const note = ($("#rn")?.value || "").trim();
     const dv = $("#rd")?.value, tv = $("#rt")?.value;
-    const starts = dv && tv ? +new Date(dv + "T" + tv) : 0;
+    const starts = dv && tv ? +new Date(dv + "T" + tv + "+05:30") : 0;   // the picker shows IST, so it means IST
     // say it under the picker, in the picker's own words, before the server has to
     const bad = !(starts > Date.now() + RUN_MIN) ? "That is less than 5 minutes away."
       : !(starts < Date.now() + RUN_MAX) ? "That is more than 12 hours away. A run leaves within 12 hours."
@@ -2596,7 +2600,7 @@ document.addEventListener("click", async e => {
     if (!f) return;
     toolSeed = { tool: /pdf$/i.test(f.name) ? "squeeze" : "shrink", file: f };
     setPage("tools");
-    if (toolsReady && toolsMod?.seed) { toolsMod.seed(toolSeed); toolSeed = null }
+    if (toolsReady && toolsSeed) { toolsSeed(); toolSeed = null }
     return;
   }
   if (a === "take") {
@@ -2747,7 +2751,7 @@ document.addEventListener("change", async e => {
     draft.note = $("#nt")?.value ?? draft.note;
     draft.file = f.name; draft.fileObj = f; draft.pages = 1; draft.counting = /pdf$/i.test(f.name); addSheet();
     const d = draft, n = await countPages(f);
-    if (draft === d) { d.pages = n; d.counting = false; if (sh.open) addSheet() }
+    if (draft === d && d.fileObj === f) { d.pages = n; d.counting = false; if (sh.open) addSheet() }
   }
   if (e.target.id === "pfpi" && e.target.files[0]) {
     const f = e.target.files[0]; e.target.value = "";
@@ -2792,10 +2796,14 @@ addEventListener("hashchange", async () => {
   if ((h.has("login") || h.has("autherr")) && !(await finishLogin(h))) start();
 });
 addEventListener("offline", () => { online = false; syncHead(); toast("You\u2019re offline") });
-addEventListener("online", () => { toast("Back online"); kick(); if (!ws) connect() });
-setInterval(() => { if (me && !document.hidden && !sh.open && !pay) refresh() }, 45000);
+addEventListener("online", () => { online = true; toast("Back online"); kick(); if (!ws) connect() });
+setInterval(() => { if (me && !document.hidden && !sh.open && !pay && !live) refresh() }, 45000);   // the socket carries every change; this is the fallback
+setInterval(() => { if (me && !document.hidden && live) refresh() }, 300000);   // and a slow reconciliation, so a dropped event cannot leave a stale feed
 setInterval(() => { if (me && !document.hidden) syncPin() }, 15000); // the pill's countdown and its Start button follow the clock, not the next refresh
 try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { type: "module" }).catch(() => { }) } catch (_) { } // private mode can throw here; never take the app down with it
+// a notification tapped while the app is already open: the worker focuses this window and names the print.
+// Nothing listened for that message until now, so the tap did nothing at all.
+try { navigator.serviceWorker?.addEventListener("message", e => { const d = e.data || {}; if (d.t === "open" && d.id && jobs.some(j => j.id === d.id)) { setPage("chat"); menuSheet(d.id) } }) } catch (_) { }
 
 (async () => {
   if (location.hash === "#shop") return toShop(true);

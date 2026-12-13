@@ -5,6 +5,7 @@
 // hourly limit and no Rs 200 check, and could put forty prints in the feed in one minute.
 import { cost as costOf, unit as unitOf, L } from "../pages/core.js";
 import { putFile } from "./files.js";
+import { ready } from "./schema.js";
 
 export const MAX_ACTIVE = 10, POSTS_PER_HOUR = 40;
 
@@ -21,6 +22,8 @@ const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toStr
 
 // returns { id, cost } or { error, status, why } — `why` is a short code the To-Do UI can translate
 export async function createJob(env, me, o) {
+  // the INSERT below names these, and the cron path (src/todo.js) never passes through /api/ — so the job owns them
+  await ready(env, "pp"); await ready(env, "vis"); await ready(env, "size"); await ready(env, "unverified");
   const pages = Math.max(1, o.pages | 0), copies = Math.max(1, o.copies | 0), colour = !!o.colour, two = !!o.two, size = o.size === "A3" ? "A3" : null;
 
   // 1. a runner may front at most Rs CAP. A print above it can never be taken, so it must never be posted:
@@ -36,8 +39,8 @@ export async function createJob(env, me, o) {
 
   const id = o.id || hex(6);
   if (o.buf) await putFile(env, id, o.buf, o.ttl, o.type);
-  await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created,batch,vis,pp,size) VALUES(?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?,?,?)")
-    .bind(id, o.gid, me.id, o.name, pages, o.due, colour ? 1 : 0, o.two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.buf ? 1 : 0, o.now, o.batch || null, o.vis || null, pp, size).run();
+  await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created,batch,vis,pp,size,unverified) VALUES(?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?,?,?,?)")
+    .bind(id, o.gid, me.id, o.name, pages, o.due, colour ? 1 : 0, o.two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.buf ? 1 : 0, o.now, o.batch || null, o.vis || null, pp, size, o.unverified ? 1 : 0).run();
   // ping() broadcasts to the group's sockets *and* sends the push; an automation used to do only the first.
   // A private print rings nobody: its whole point is that the class is not disturbed by it.
   if (o.ping && o.vis !== "self") { const ev = { k: "new", id, owner: me.id, actor: me.id }; if (o.batch) ev.b = o.batch; await o.ping(o.gid, ev) }
@@ -51,6 +54,7 @@ export const EDIT_WINDOW = 10 * 60000;
 
 // returns { id, cost } or { error, status, why }
 export async function editJob(env, me, o) {
+  await ready(env, "pp"); await ready(env, "vis"); await ready(env, "size"); await ready(env, "unverified");
   const j = await env.DB.prepare("SELECT * FROM jobs WHERE id=? AND gid=?").bind(o.id, o.gid).first();
   if (!j) return { error: "Not found", status: 404 };
   if (j.owner !== me.id) return { error: "Only the owner can edit a print", status: 403, why: "owner" };
@@ -63,8 +67,11 @@ export async function editJob(env, me, o) {
   try { riders = JSON.parse(j.wants || "{}") || {} } catch (_) { }
   if (Object.keys(riders).length) return { error: "Others joined this print. Withdraw it and post again.", status: 409, why: "joined" };
 
-  const pages = Math.min(500, Math.max(1, o.pages | 0)), copies = Math.min(50, Math.max(1, o.copies | 0));
-  const colour = !!o.colour, two = !!o.two, size = o.size === "A3" ? "A3" : null;
+  // 6.19.3 — merge, do not default. A partial edit (a retry, an older cached module, a script) used to turn a
+  // five-copy colour two-side print into one copy black-and-white one-side, because every missing field fell to 0.
+  const pages = Math.min(500, Math.max(1, o.pages ?? j.pages)), copies = Math.min(50, Math.max(1, o.copies ?? j.copies));
+  const colour = o.colour == null ? !!j.colour : !!o.colour, two = o.two == null ? !!j.two : !!o.two;
+  const size = o.size == null ? (j.size === "A3" ? "A3" : null) : (o.size === "A3" ? "A3" : null);
   // what a runner would have to front for it now; there is nobody riding along, so it is the owner's own copies
   const cost = costOf({ owner: j.owner, pages, copies, colour, two, size, wants: riders });
   // an edit is a new print at today's prices, so the frozen price moves with it
@@ -73,8 +80,8 @@ export async function editJob(env, me, o) {
 
   // a new file replaces the old one in place: same key, so every reader (preview, the shop PC) gets the new bytes
   if (o.buf) await putFile(env, j.id, o.buf, o.ttl, o.type);
-  await env.DB.prepare("UPDATE jobs SET file=?,pages=?,colour=?,two=?,copies=?,note=?,due=?,hasfile=?,edited=?,pp=?,size=? WHERE id=? AND status='open'")
-    .bind(o.name || j.file, pages, colour ? 1 : 0, two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.due, o.buf ? 1 : j.hasfile, o.now, pp, size, j.id).run();
+  await env.DB.prepare("UPDATE jobs SET file=?,pages=?,colour=?,two=?,copies=?,note=?,due=?,hasfile=?,edited=?,pp=?,size=?,unverified=? WHERE id=? AND status='open'")
+    .bind(o.name || j.file, pages, colour ? 1 : 0, two ? 1 : 0, copies, o.note == null ? j.note : String(o.note).slice(0, 120), o.due ?? j.due, o.buf ? 1 : j.hasfile, o.now, pp, size, o.unverified ? 1 : 0, j.id).run();
   // a private print rings nobody, on an edit exactly as on a post: that is the whole promise of vis=self
   if (o.ping && j.vis !== "self") await o.ping(o.gid, { k: "edit", id: j.id, owner: j.owner, actor: me.id, file: o.name || j.file, b: j.batch || null });
   return { id: j.id, cost };

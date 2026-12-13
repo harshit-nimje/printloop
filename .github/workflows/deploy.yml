@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# two pushes to main used to run two deploys side by side, and whichever finished last won — so an older commit
+# could overwrite a newer one. One at a time, in order.
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -15,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - run: npm ci
       - run: node -e "require('better-sqlite3')"
@@ -44,3 +50,16 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # the two deploys are not atomic: if the second one fails, the new worker is live in front of the old shell.
+      # This says so, in the run, instead of leaving it for a student to notice.
+      - name: Verify what is live
+        run: |
+          want=$(node -p "require('./package.json').version")
+          api=$(curl -fsS https://printloop-api.harshitnimje08.workers.dev/api/health | jq -r .ver)
+          web=$(curl -fsS https://printloop.pages.dev/version.js | grep -o 'VER = "[0-9.]*"' | grep -o '[0-9][0-9.]*')
+          echo "package=$want api=$api web=$web"
+          if [ "$want" != "$api" ] || [ "$want" != "$web" ]; then
+            echo "::error::live version skew — package $want, worker $api, site $web"
+            exit 1
+          fi
+          echo "### Live at $want" >> "$GITHUB_STEP_SUMMARY"
