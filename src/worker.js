@@ -85,16 +85,6 @@ const cost = j => costOf(row(j));
 const paysOf = r => { try { const p = JSON.parse(r.pays || "{}"), d = +p._done || null; delete p._done; return [p, d] } catch { return [{}, null] } };
 // jobs.pp arrived in 5.23. The worker deploys on merge, the SQL is run by hand, and a missing column would fail
 // every insert and every take in between — so the worker adds it itself, once per isolate, and remembers.
-let PP_READY = false;
-async function ensurePp(env) {
-  if (PP_READY) return true;
-  try {
-    const cols = await env.DB.prepare("PRAGMA table_info(jobs)").all();
-    if (!(cols.results || []).some(c => c.name === "pp")) await env.DB.prepare("ALTER TABLE jobs ADD COLUMN pp INTEGER").run();
-    PP_READY = true;
-  } catch (_) { /* a race with another isolate, or a read-only replica: try again on the next request */ }
-  return PP_READY;
-}
 const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, size: r.size || null, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), pp: r.pp ?? null, amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, edited: r.edited || null, vis: r.vis || null, unverified: !!r.unverified, upi: r.status === "printed" && r.runner !== me && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
 /* ---- code email: try each free sender in turn, so one provider's daily cap (Brevo 300, Gmail ~500, Mailjet 200) isn't the app's.
    A sender without its secrets is skipped. ---- */
@@ -169,20 +159,6 @@ const LIVE = "j.status IN ('open','taken') AND j.created>?";
 // `edited` arrived after the table shipped. Same lazy ensure as the seen table: a deploy must not need a manual
 // migration step on a database that already has rows, and a second run has to be harmless.
 // `vis` arrived after the table shipped, the same lazy way `edited` did
-let visTbl = null;
-const visCol = env => visTbl ??= env.DB.prepare("ALTER TABLE jobs ADD COLUMN vis TEXT").run()
-  .catch(e => { visTbl = null; if (!/duplicate column/i.test(String(e && e.message || ""))) throw e })
-  .then(() => true);
-let sizeTbl = null;
-const sizeCol = env => sizeTbl ??= env.DB.prepare("ALTER TABLE jobs ADD COLUMN size TEXT").run()
-  .catch(e => { sizeTbl = null; if (!/duplicate column/i.test(String(e && e.message || ""))) throw e })
-  .then(() => true);
-let editedTbl = null;
-const editedCol = env => editedTbl ??= env.DB.prepare("ALTER TABLE jobs ADD COLUMN edited INTEGER").run()
-  .catch(e => { editedTbl = null; if (!/duplicate column/i.test(String(e && e.message || ""))) throw e })
-  .then(() => true);
-let seenTbl = null;
-const seenDB = env => seenTbl ??= env.DB.prepare("CREATE TABLE IF NOT EXISTS seen(jid TEXT NOT NULL, uid TEXT NOT NULL, ts INTEGER, PRIMARY KEY(jid, uid))").run().catch(e => { seenTbl = null; throw e });
 // who a socket event reaches: a private print its owner and runner, a batch print its batch, the rest the class
 const aud = (j, ...also) => j.vis === "self" ? { u: [...new Set([j.owner, j.runner, ...also].filter(Boolean))] } : { b: j.batch || null };
 const hubPing = (env, gid, ev) => env.HUB.get(env.HUB.idFromName("g:" + gid)).fetch("https://h/ping" + (ev.u ? "?u=" + ev.u.map(encodeURIComponent).join(",") : ev.b ? "?b=" + ev.b : ""), { method: "POST", body: JSON.stringify(ev) });
@@ -206,10 +182,8 @@ function safeReturn(req, env, url) {
 // Drive grants live in D1, not KV: KV caches a missing key for up to a minute, and the app always asks for the
 // grant (miss) just before the student goes to Google, so the fresh grant read back as missing and it asked again.
 // The table makes itself, so no one has to run a migration; a grant saved in KV by the first version moves over once.
-let driveTbl = null;
-const grantDB = env => driveTbl ??= env.DB.prepare("CREATE TABLE IF NOT EXISTS drive_grants(uid TEXT PRIMARY KEY, rt TEXT NOT NULL, created INTEGER)").run().catch(e => { driveTbl = null; throw e });
-const grantPut = async (env, uid, rt) => { await grantDB(env); await env.DB.prepare("INSERT OR REPLACE INTO drive_grants(uid,rt,created) VALUES(?,?,?)").bind(uid, rt, Date.now()).run() };
-const grantDel = async (env, uid) => { await grantDB(env); await env.DB.prepare("DELETE FROM drive_grants WHERE uid=?").bind(uid).run() };
+const grantPut = async (env, uid, rt) => { await ready(env, "drive"); await env.DB.prepare("INSERT OR REPLACE INTO drive_grants(uid,rt,created) VALUES(?,?,?)").bind(uid, rt, Date.now()).run() };
+const grantDel = async (env, uid) => { await ready(env, "drive"); await env.DB.prepare("DELETE FROM drive_grants WHERE uid=?").bind(uid).run() };
 // 6.16.8 — the same lesson, for the two values that gate a login. KV caches a miss for up to a minute, and the
 // callback reads the state it wrote seconds earlier in another colo: that is a sign-in that fails and cannot be
 // retried, because the read deletes what it found. One row in D1, read once, deleted on read.
@@ -224,7 +198,7 @@ async function handoffTake(env, k) {
   return r.v;
 }
 async function grantGet(env, uid) {
-  await grantDB(env);
+  await ready(env, "drive");
   const row = await env.DB.prepare("SELECT rt FROM drive_grants WHERE uid=?").bind(uid).first();
   if (row) return row.rt;
   const old = await env.FILES.get("dt:" + uid);
@@ -249,7 +223,7 @@ export default {
     const J = (o, s = 200, extra = {}) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...cors, ...extra } });
     try {
       const p = url.pathname, ip = req.headers.get("cf-connecting-ip") || "0", now = Date.now();
-      if (p.startsWith("/api/")) await ensurePp(env);   // 5.23's jobs.pp, added before anything reads it
+      if (p.startsWith("/api/")) await ready(env, "pp");   // 5.23's jobs.pp, added before anything reads it
       const hub = name => env.HUB.get(env.HUB.idFromName(name));
       // a socket only reaches a tab that is open; the push fan-out is what reaches a phone in a pocket.
       // Both hang off this one helper so no call site has to remember to do either.
@@ -265,6 +239,10 @@ export default {
       // a ws ticket is stored as hash("ws:"+ticket), so it opens sockets only and never works as a session
       const wsTk = tk.startsWith("wt_");
       if (tk && (!wsTk || p.startsWith("/ws/"))) me = await env.DB.prepare("SELECT u.* FROM sessions s JOIN users u ON u.id=s.uid WHERE s.hash=? AND s.exp>?").bind(await sha(wsTk ? "ws:" + tk : tk), now).first();
+      // 6.17.2 — a ticket is one socket. It rides in a URL, so it lands in logs, and it lives two minutes: reusable,
+      // one account could open 500 group sockets and every other student's /ws/g would get a 503. Consumed here,
+      // before any socket route runs. (Every socket asks for its own ticket, so a reconnect is unaffected.)
+      if (wsTk && me && p.startsWith("/ws/") && !(await env.DB.prepare("DELETE FROM sessions WHERE hash=?").bind(await sha("ws:" + tk)).run()).meta.changes) return J({ error: "Sign in", reconnect: true }, 401);
 
       if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", google: env.GOOGLE_DRIVE_CLIENT_ID || env.GOOGLE_CLIENT_ID || null, branches: BRANCHES, years: YEARS, divs: DIVS, batches: BATCHES, push: pushReady(env) ? env.VAPID_PUBLIC : null, turn: !!(env.TURN_KEY_ID && env.TURN_KEY_TOKEN), limits: { RB, RB2, RC, RC2, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
       // 6.3.3 — before the auth gate on purpose: an <img> cannot send a token
@@ -702,7 +680,7 @@ export default {
         // claims that outlived their lease go back to the group before anyone reads the feed
         if (maySweep(env)) try { await sweep(env, now, ctx) } catch (e) { console.error("sweep", e && e.message) }
         const g = await env.DB.prepare("SELECT * FROM groups WHERE id=?").bind(gid).first();
-        await visCol(env);   // before any query that reads j.vis
+        await ready(env, "vis");   // before any query that reads j.vis
         const ms = await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all();
         // 6.3.3 — who has a picture, and which version of it: the image itself is /api/pfp/:id, so the state
         // stays a few hundred bytes instead of a megabyte of base64 avatars
@@ -716,7 +694,7 @@ export default {
         const live = js.results.slice(0, 300).map(r => pj(r, me.id)).filter(j => !hidden.has(j.id));   // 6.3.3 — "delete for me" is a filter on your own window, not a delete
         // your own prints carry who has seen them, oldest first; nobody else's do
         try {
-          await seenDB(env); const sn = {};
+          await ready(env, "seen"); const sn = {};
           for (const r of (await env.DB.prepare("SELECT s.jid,s.uid FROM seen s JOIN jobs j ON j.id=s.jid WHERE j.gid=? AND j.owner=? AND j.created>? ORDER BY s.ts").bind(gid, me.id, now - 7 * 864e5).all()).results) (sn[r.jid] ||= []).push(r.uid);
           for (const j of live) if (j.owner === me.id) j.seen = sn[j.id] || [];
         } catch (e) { console.error("seen", e && e.message) }
@@ -754,7 +732,9 @@ export default {
         // 6.8.0 — formData() reads the whole body into memory first, so the size check below only ever saw a file
         // the Worker had already loaded. A 100 MB post was a 1102 before it was a 400.
         if (+(req.headers.get("content-length") || 0) > MAXFILE + 65536) return J({ error: "Pick a file under 20 MB" }, 413);
-        const f = await req.formData(), m = JSON.parse(f.get("meta") || "{}") || {}, file = f.get("file");
+        const f = await req.formData(), file = f.get("file");
+        const m = (() => { try { return JSON.parse(f.get("meta") || "{}") || {} } catch { return null } })();
+        if (!m || typeof m !== "object") return J({ error: "Bad request" }, 400);
         const id = rnd(6), due = now + Math.min(72, Math.max(1, +m.dueH || 4)) * 36e5;
         // for the whole class (no batch) or for your own batch only
         const batch = m.batch == null || m.batch === "" ? null : batchOf(m.batch);
@@ -794,9 +774,9 @@ export default {
         // preview, not a notification. It also cannot ride a shared run: a runner who cannot see it cannot
         // carry it, so a private print is carried by its own owner or not at all.
         const vis = m.vis === "self" ? "self" : null;
-        if (vis) await visCol(env);
+        if (vis) await ready(env, "vis");
         const size = m.size === "A3" ? "A3" : null;
-        if (size) await sizeCol(env);
+        if (size) await ready(env, "size");
         const made = await createJob(env, me, {
           id, gid, name, pages, copies, colour: !!m.colour, two: !!m.two, size, due, vis,
           note: String(m.note || ""), batch: vis ? null : batch, type, buf, ttl: ttl(due, now), now, limit, ping,
@@ -821,7 +801,8 @@ export default {
         if (now - (own.created || 0) > EDIT_WINDOW) return J({ error: "A print can only be edited in the first 10 minutes." }, 409);
         const multipart = /multipart\/form-data/i.test(req.headers.get("content-type") || "");
         const f = multipart ? await req.formData() : null;
-        const meta = f ? (JSON.parse(f.get("meta") || "{}") || {}) : await req.json().catch(() => ({}));
+        const meta = f ? (() => { try { return JSON.parse(f.get("meta") || "{}") || {} } catch { return null } })() : await req.json().catch(() => ({}));
+        if (!meta || typeof meta !== "object") return J({ error: "Bad request" }, 400);
         const file = f ? f.get("file") : null;
         let buf = null, type = null, name = String(meta.file || "").slice(0, 120);
         if (file && typeof file !== "string") {
@@ -842,7 +823,7 @@ export default {
         const due = now + Math.min(72, Math.max(1, +meta.dueH || 4)) * 36e5;
         // both rules at once: the size column must exist for an A3 edit, and an edit may not price a PDF below
         // the pages it actually holds (a 40-page file edited down to 1 used to undercharge the runner)
-        await editedCol(env); await sizeCol(env);
+        await ready(env, "edited"); await ready(env, "size");
         const r = await editJob(env, me, { id: ed[1], gid, pages: Math.max(meta.pages | 0, real), copies: meta.copies, colour: meta.colour, two: meta.two, size: meta.size === "A3" ? "A3" : null, note: meta.note, name, due, buf, type, ttl: ttl(due, now), now, ping });
         if (r.error) return J({ error: r.error }, r.status);
         return J({ id: r.id, cost: r.cost });
@@ -868,7 +849,12 @@ export default {
         // the claim is a 30-minute loan, but the file is at the shop PC now: refresh it from this moment, or a
         // slow xerox queue sweeps the job back into the feed while it is already printed
         const lease = now + LEASE_SEND;
-        for (const r of rs) { await env.DB.prepare("UPDATE jobs SET sent=1, lease=? WHERE id=?").bind(lease, r.id).run(); ping(gid, { k: "printing", id: r.id, owner: r.owner, file: r.file, actor: me.id, ...aud(r) }) }
+        for (const r of rs) {
+          // the claim is a 30-minute loan and this loop is not atomic: if it lapsed and sweep() reopened the job,
+          // stamping `sent` and a fresh lease on an open row leaves a countdown nobody owns
+          const up = await env.DB.prepare("UPDATE jobs SET sent=1, lease=? WHERE id=? AND runner=? AND status='taken'").bind(lease, r.id, me.id).run();
+          if (up.meta.changes) ping(gid, { k: "printing", id: r.id, owner: r.owner, file: r.file, actor: me.id, ...aud(r) });
+        }
         return J({ code, exp });
       }
       // file bytes: owner, runner, or any classmate (so the file can be previewed before it is accepted)
@@ -908,7 +894,7 @@ export default {
       if (p === "/api/seen" && req.method === "POST") {
         const ids = [...new Set(((await req.json().catch(() => ({}))).ids || []).slice(0, 100).map(String))].filter(x => /^\w+$/.test(x));
         if (!ids.length || await limit("seen:" + me.id, 300, 3600000)) return J({ ok: true }); // a lost "seen" is harmless
-        await seenDB(env); await visCol(env);
+        await ready(env, "seen"); await ready(env, "vis");
         await env.DB.prepare(`INSERT OR IGNORE INTO seen(jid,uid,ts) SELECT j.id,?,? FROM jobs j WHERE j.id IN (SELECT value FROM json_each(?)) AND j.gid=? AND j.owner!=? AND ${SEES}`)
           .bind(me.id, now, JSON.stringify(ids), gid, me.id, ...seesParams(me)).run();
         return J({ ok: true });
@@ -917,7 +903,7 @@ export default {
       if ((m = p.match(/^\/api\/jobs\/(\w+)\/seen$/)) && req.method === "GET") {
         const j = await env.DB.prepare("SELECT owner,batch FROM jobs WHERE id=? AND gid=?").bind(m[1], gid).first();
         if (!j || j.owner !== me.id) return J({ error: "Not found" }, 404);
-        await seenDB(env);
+        await ready(env, "seen");
         const seen = (await env.DB.prepare("SELECT s.uid,s.ts,u.name FROM seen s JOIN users u ON u.id=s.uid WHERE s.jid=? ORDER BY s.ts DESC").bind(m[1]).all()).results;
         const not = (await env.DB.prepare("SELECT id uid,name FROM users WHERE gid=? AND id!=? AND (? IS NULL OR batch=?) AND id NOT IN (SELECT uid FROM seen WHERE jid=?) ORDER BY name").bind(gid, me.id, j.batch, j.batch, m[1]).all()).results;
         return J({ seen, not });
@@ -1021,7 +1007,7 @@ export default {
     // 6.15.0 — an app nobody is watching still has to be able to say it is down. This is the cheapest form of
     // that: one check an hour, one email, at most once an hour, to whoever set WORKER_ALERT_TO.
     ctx.waitUntil(watchdog(env, now).catch(log("watchdog")));
-    ctx.waitUntil(seenDB(env).then(() => env.DB.prepare("DELETE FROM seen WHERE ts<?").bind(now - 35 * 864e5).run()).catch(log("seen"))); // jobs go at 35 days too
+    ctx.waitUntil(ready(env, "seen").then(() => env.DB.prepare("DELETE FROM seen WHERE ts<?").bind(now - 35 * 864e5).run()).catch(log("seen"))); // jobs go at 35 days too
     ctx.waitUntil(tidy(env, now, ctx).catch(log("tidy")));
     // Promise.resolve().then(...) so a prepare() that throws synchronously is caught too: a missing table throws
     // from prepare, not from run, and that used to escape the whole waitUntil
@@ -1066,7 +1052,7 @@ async function actOn(env, gid, me, id, act, b) {
     // your own print is takeable: a classmate who runs to the xerox may as well carry their own pages, and
     // nothing is owed either way. The cap still counts the paper.
     // cap + claim in one statement: two runners can't both slip under Rs 200
-    await sizeCol(env);   // the cap SQL prices an A3 sheet, and this is the query that reads it
+    await ready(env, "size");   // the cap SQL prices an A3 sheet, and this is the query that reads it
     r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=?,lease=? WHERE id=? AND gid=? AND status='open' AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(COALESCE(t.amt, ${CE("t")})),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
       .bind(me.id, Date.now() + LEASE_TAKE, id, gid, j.copies, j.wants || "{}", cost(j), me.id).run();
     if (!r.meta.changes) {
@@ -1161,7 +1147,9 @@ async function tidy(env, now, ctx) {
     ctx.waitUntil(pushEvent(env, ev));
   }
   // the paid stamp lives inside the pays JSON (_done); a row without one falls back to when it was posted
-  await env.DB.prepare("DELETE FROM jobs WHERE status='paid' AND COALESCE(json_extract(pays,'$._done'), created) < ?").bind(now - DONE_KEEP).run();
+  // json_valid first: a single hand-edited row used to make json_extract raise for the whole statement, so no paid
+  // job was ever deleted again and the table grew without bound. A malformed row is collected, not fatal.
+  await env.DB.prepare("DELETE FROM jobs WHERE status='paid' AND (json_valid(pays)=0 OR COALESCE(json_extract(pays,'$._done'), created) < ?)").bind(now - DONE_KEEP).run();
   return rs.length;
 }
 // one sweep per isolate every 20 seconds: /api/state is polled by the whole class, and a write per poll

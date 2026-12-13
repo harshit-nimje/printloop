@@ -602,7 +602,7 @@ test("paper size is a chip on the page count, and A3 is priced by the server", (
   // A3 is a price, not a label: the rule lives in core.js, which the worker imports, and the cap SQL repeats it
   assert.match(core, /return j\.size === "A3" \? r \* 2 : r;/, "A3 is not priced");
   assert.match(jobs, /size = o\.size === "A3" \? "A3" : null/, "the job writer drops the size");
-  assert.match(worker, /const sizeCol = env =>/, "the column is not added lazily");
+  assert.match(read("src/schema.js"), /size:\s*"ALTER TABLE jobs ADD COLUMN size TEXT"/, "the column is not added lazily");
   assert.match(readFileSync(new URL("../src/lib/price-sql.js", import.meta.url), "utf8"), /\(CASE \$\{t\}\.size WHEN 'A3' THEN 2 ELSE 1 END\)/, "the Rs 200 cap SQL does not price A3");
   assert.match(worker, /const size = m\.size === "A3" \? "A3" : null/, "a posted print cannot carry a size");
 });

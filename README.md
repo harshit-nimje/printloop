@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.17.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.17.2-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,19 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.17.2
+
+**Six worker fixes, and the schema seam they needed.**
+
+- **A websocket ticket is one socket.** It was replayable for its two minutes, and the group room caps at 500 sockets per *room*, not per student — so one account, one ticket and a loop filled the class room and every other student's `/ws/g` got a 503. The ticket is consumed on use now. Every reconnect asks for its own, so a well-behaved client never notices.
+- **A claim that expired mid-loop is not stamped.** `/api/drops` set `sent=1` and a fresh 60-minute lease on rows it had read before the loop; if a 30-minute claim lapsed in between, `sweep()` reopened the job and the row kept a countdown nobody owned. The UPDATE now carries `runner` and `status='taken'`.
+- **A malformed `meta` part is a 400.** `JSON.parse` was unguarded on both the post and the edit route, so a bad body was logged as a server fault and answered 500.
+- **One malformed `pays` row no longer blocks every cleanup.** `json_extract` raises for the whole statement, so a single hand-edited row meant no paid job was ever deleted again. `json_valid` first; a broken row is collected instead of fatal.
+- **The payment trail outlives the job it is about.** `DONE_KEEP` was one day, so a settled print's row — and `/api/jobs/:id/paylog`, which authorises through it — were gone before anyone could disagree. The row now lives with the 35-day sweep, which is what the schema comment always claimed, and costs nothing in the feed because a paid row only shows for a day anyway.
+- **`src/schema.js` is the only place a column is added at runtime.** Six copies of `let x = null; x ??= ALTER …`, with three different error policies, are now one `ready(env, name)`. `createJob` owns its own columns, so the every-minute To-Do cron — which never passes through `/api/` — stops 500ing on a database one migration behind.
+
+**Version.** 6.17.2; the cache key moves to `pl-v182`.
 
 ## What's new in 6.17.1
 

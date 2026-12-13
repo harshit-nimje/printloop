@@ -362,7 +362,10 @@ test("ws ticket keeps the session token out of the socket URL", { skip }, async 
   assert.equal((await req(api, api.ctx, "/ws/g?t=" + t.ticket)).status, 200);
   assert.equal((await req(api, api.ctx, "/api/state", { token: t.ticket })).status, 401);
   assert.equal((await req(api, api.ctx, "/api/logout", { method: "POST", token: t.ticket })).status, 200);
-  assert.equal((await req(api, api.ctx, "/ws/g?t=" + t.ticket)).status, 200, "a ticket can't log the real session out");
+  // 6.17.2 — a ticket is one socket. Reusing it would let one account fill the group room (500 sockets) and lock
+  // the class out of realtime; every reconnect asks for its own, so this costs a well-behaved client nothing.
+  assert.equal((await req(api, api.ctx, "/ws/g?t=" + t.ticket)).status, 401, "a ticket opened a second socket");
+  assert.equal((await req(api, api.ctx, "/api/state", { token: a })).status, 200, "a spent ticket logged the real session out");
 });
 
 test("logout ends the session on the server", { skip }, async () => {
@@ -819,7 +822,7 @@ test("renew: owner only, open only, pushes the due time and the file's life forw
   assert.equal((await req(api, api.ctx, `/api/jobs/${id}/renew`, { method: "POST", token: a })).status, 409);
 });
 
-test("cron: overdue 3 days goes, renewed stays, unpaid printed stays, paid goes a day after the last payment", { skip }, async () => {
+test("cron: overdue 3 days goes, renewed stays, unpaid printed stays, paid goes with the 35-day sweep", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
   const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
@@ -840,7 +843,9 @@ test("cron: overdue 3 days goes, renewed stays, unpaid printed stays, paid goes 
     await req(api, api.ctx, `/api/jobs/${id}/printed`, { method: "POST", token: b, body: {} });
     assert.equal((await req(api, api.ctx, `/api/jobs/${id}/paid`, { method: "POST", token: a, body: { mode: "cash" } })).status, 200);
   }
-  set(paid, "pays=?", JSON.stringify({ ...JSON.parse(api.db.prepare("SELECT pays FROM jobs WHERE id=?").get(paid).pays), _done: Date.now() - day - 60000 }));
+  // 6.17.2 — a settled print keeps its row for 35 days: /api/jobs/:id/paylog authorises through that row, and the
+  // trail exists so a dispute outlives the job. A day was shorter than any argument.
+  set(paid, "pays=?", JSON.stringify({ ...JSON.parse(api.db.prepare("SELECT pays FROM jobs WHERE id=?").get(paid).pays), _done: Date.now() - 36 * day }));
 
   await cron(api);
   assert.equal(has(old), false, "3 days overdue and nobody renewed it");
@@ -848,8 +853,13 @@ test("cron: overdue 3 days goes, renewed stays, unpaid printed stays, paid goes 
   assert.equal(has(late), true, "2 days overdue: still inside the renew window");
   assert.equal(has(renewed), true, "renewed before the cron ran");
   assert.equal(has(owed), true, "printed but unpaid: the runner is still owed");
-  assert.equal(has(paid), false, "paid more than a day ago");
-  assert.equal(has(fresh), true, "paid just now: gone tomorrow, not today");
+  assert.equal(has(paid), false, "paid 36 days ago: the row and its pay_log are gone together");
+  assert.equal(has(fresh), true, "paid just now: the row stays, because the paylog authorises through it");
+  // and the trail is still readable a week later, which is the whole reason pay_log is its own table
+  set(fresh, "pays=?", JSON.stringify({ ...JSON.parse(api.db.prepare("SELECT pays FROM jobs WHERE id=?").get(fresh).pays), _done: Date.now() - 7 * day }));
+  await cron(api);
+  assert.equal(has(fresh), true, "a week-old settlement lost its row, and the paylog with it");
+  assert.equal((await req(api, api.ctx, `/api/jobs/${fresh}/paylog`, { token: a })).status, 200, "the owner can no longer read the trail");
 });
 
 test("a run collects prints, and Start takes them all under the usual cap", { skip }, async () => {

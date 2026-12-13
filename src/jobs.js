@@ -22,7 +22,8 @@ const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toStr
 
 // returns { id, cost } or { error, status, why } — `why` is a short code the To-Do UI can translate
 export async function createJob(env, me, o) {
-  await ready(env, "unverified");   // the INSERT below names it; the cron path never passes through /api/
+  // the INSERT below names these, and the cron path (src/todo.js) never passes through /api/ — so the job owns them
+  await ready(env, "pp"); await ready(env, "vis"); await ready(env, "size"); await ready(env, "unverified");
   const pages = Math.max(1, o.pages | 0), copies = Math.max(1, o.copies | 0), colour = !!o.colour, two = !!o.two, size = o.size === "A3" ? "A3" : null;
 
   // 1. a runner may front at most Rs CAP. A print above it can never be taken, so it must never be posted:
@@ -53,7 +54,7 @@ export const EDIT_WINDOW = 10 * 60000;
 
 // returns { id, cost } or { error, status, why }
 export async function editJob(env, me, o) {
-  await ready(env, "unverified");
+  await ready(env, "pp"); await ready(env, "vis"); await ready(env, "size"); await ready(env, "unverified");
   const j = await env.DB.prepare("SELECT * FROM jobs WHERE id=? AND gid=?").bind(o.id, o.gid).first();
   if (!j) return { error: "Not found", status: 404 };
   if (j.owner !== me.id) return { error: "Only the owner can edit a print", status: 403, why: "owner" };

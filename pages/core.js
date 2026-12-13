@@ -94,7 +94,11 @@ export const due = (j, now = Date.now()) => { const d = j.due - now; if (d < 0) 
 // minutes left on a runner's claim, or null when the job is not on a clock
 // An open print nobody took is deleted KEEP after its due time; its file lives exactly that long, so Renew
 // works right up to the end. From STALE past due the owner is offered Remove or Renew.
-export const KEEP = 3 * 864e5, STALE = 12 * 36e5, DONE_KEEP = 864e5; // a paid job is deleted a day after the last payment
+// 6.17.2 — DONE_KEEP was one day, so a settled print's row was gone before anyone could disagree about it, and
+// /api/jobs/:id/paylog (which authorises through that row) went with it. The separate pay_log table exists so a
+// dispute outlives the job; the row now lives as long as the rest of the sweep, and costs nothing in the feed
+// because a paid row only shows for a day anyway (the `_done > now-1d` clause in /api/state).
+export const KEEP = 3 * 864e5, STALE = 12 * 36e5, DONE_KEEP = 35 * 864e5; // matches the `status!='printed'` sweep
 export const goneAt = j => j.due + KEEP;
 export const stale = (j, now = Date.now()) => j.status === "open" && now - j.due > STALE;
 export const left = (j, now = Date.now()) => j.lease ? Math.max(0, Math.round((j.lease - now) / 60000)) : null;

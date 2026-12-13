@@ -59,7 +59,8 @@ test("the migrations are applied in the order their names imply", () => {
 test("the columns the worker adds at runtime are in schema.sql too", () => {
   // ensurePp/visCol/sizeCol/editedCol exist so an older database keeps working. They are not a second schema —
   // they are the same columns, and a fresh database gets them from schema.sql.
-  const worker = read("src/worker.js");
+  // 6.17.2 — the lazy ALTERs live in one place now (src/schema.js), not scattered through the worker
+  const worker = read("src/schema.js");
   const cols = [...worker.matchAll(/ALTER TABLE (\w+) ADD COLUMN (\w+)/g)];
   assert.ok(cols.length >= 3, `the runtime ALTERs are gone from the worker (${cols.length}) — did they move?`);
   const bad = [];
