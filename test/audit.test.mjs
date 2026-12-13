@@ -1193,3 +1193,13 @@ test("the feed poll stands down while the socket is live", () => {
   assert.match(app, /\&\& live\) refresh\(\) \}, 300000\)/, "no slow reconciliation for a live socket");
   assert.match(app, /\blive = false\b/, "live is not a separate flag from online");
 });
+
+// 6.16.10 — the deploy is two calls that can half-succeed. These three lines are the whole guard, so they are
+// checked like any other behaviour: a deploy that stops verifying itself is a regression, not a tidy-up.
+test("the deploy verifies what is live and runs one at a time", () => {
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const yml = read(".github/workflows/deploy.yml");
+  assert.match(yml, /concurrency:\s*\n\s*group: deploy-main/, "two deploys can still race");
+  assert.match(yml, /Verify what is live/, "nothing checks that the worker and the site agree");
+  assert.match(yml, /api\/health/, "the smoke check does not ask the worker what version it is");
+});

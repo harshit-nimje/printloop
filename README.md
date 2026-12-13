@@ -4,8 +4,8 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.16.9-2447F5?style=flat-square)
-![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
+![version](https://img.shields.io/badge/version-6.16.10-2447F5?style=flat-square)
+![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
 
@@ -39,6 +39,16 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.16.10
+
+**The deploy now proves what it shipped, and runs one at a time.**
+
+- **What** — `wrangler deploy` then `wrangler pages deploy`: two calls that can half-succeed. If the second fails, the new worker is live in front of the old shell, the run goes red, and nothing says the app is now skewed. A `Verify what is live` step now compares `package.json`, `/api/health` and the live `version.js` and fails the run when they disagree, with the three numbers in the log and a one-line summary on the run page.
+- **Also** — a `concurrency` group, because two pushes to main used to run two deploys side by side and whichever finished last won, so an older commit could overwrite a newer one. Tests and deploy now run on the same Node (22), instead of testing 20 and shipping 22.
+- **And** — the tests badge is the workflow badge now. It said "250 passing" against 282 tests, because it was the one number in the README that nothing rewrote. A status you can click beats a count nobody can keep true.
+
+**Version.** 6.16.10; the cache key moves to `pl-v178`.
 
 ## What's new in 6.16.9
 
