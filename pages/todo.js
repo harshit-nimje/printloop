@@ -4,6 +4,7 @@
 
 import { swipeDown } from './ui.js';
 import { vq } from './version.js';
+import { createNet } from './net.js';
 
 // ── HOST: the only things this file needs from the rest of the app. Four names, so this module can be read (and
 //    tested) without knowing how app.js boots. Anything added here is a dependency on the shell. ──
@@ -106,31 +107,21 @@ const Local = {
   async toggle(id, on) { this._w((d) => { const r = d.items.find((x) => x.id === id); if (r) r.meta.on = on ? 1 : 0; }); },
   async fire(id) { let out; this._w((d) => { const r = d.items.find((x) => x.id === id); r.done = 1; r.meta.state = r.meta.on ? 'sent' : 'skip'; out = { state: r.meta.state }; }); return out; },
 };
-const call = async (method, path, body) => {
-  const r = await fetch(`${HOST.api()}/api/todo${path}`, { method, headers: { authorization: 'Bearer ' + HOST.token(), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(j.error || r.status), { status: r.status });
-  return j;
-};
+// One request module for the whole app (pages/net.js). This room has no sign-out of its own: a 401 here is the
+// server's answer, so on401 declines it and the message comes through as it was sent.
+const net = createNet({ api: () => HOST.api(), token: () => HOST.token(), on401: () => false });
+const call = (method, path, body) => net.json('/api/todo' + path, { method, ...(body ? { json: body } : {}) });
 // the job endpoints sit beside the todo ones, not under them
-const call2 = async (method, path, body) => {
-  const r = await fetch(HOST.api() + path, { method, headers: { authorization: 'Bearer ' + HOST.token(), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(j.error || r.status), { status: r.status });
-  return j;
-};
+const call2 = (method, path, body) => net.json(path, { method, ...(body ? { json: body } : {}) });
 const Remote = {
   load: () => call('GET', ''), put: (it) => call('POST', '/items', it), del: (id) => call('DELETE', '/items/' + id),
   link: (b) => call('POST', '/files/link', b), rmFile: (id) => call('DELETE', '/files/' + id),
   toggle: (id, on) => call('POST', `/rules/${id}/toggle`, { on }), fire: (id) => call('POST', `/rules/${id}/fire`),
-  async blob(f) { const r = await fetch(`${HOST.api()}/api/todo/files/${f.id}/raw`, { headers: { authorization: 'Bearer ' + HOST.token() } }); if (!r.ok) throw new Error('Couldn’t open that file'); return r.blob(); },
+  blob: (f) => net.blob(`/api/todo/files/${f.id}/raw`),
 };
 const BE = LOCAL ? Local : Remote;
 Remote.gdrive = (b) => call('POST', '/files/gdrive', b);
-Remote.stage = async (id, blob, until) => {
-  const r = await fetch(`${HOST.api()}/api/todo/files/${id}/stage?until=${until}`, { method: 'POST', headers: { authorization: 'Bearer ' + HOST.token() }, body: blob });
-  if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || r.status), { status: r.status });
-};
+Remote.stage = (id, blob, until) => net.json(`/api/todo/files/${id}/stage?until=${until}`, { method: 'POST', body: blob });
 
 // ── Google Drive: uploads go to the student's own Drive, not our storage ───────────────────────────────────────
 // drive.file: PrintLoop sees only the files it made. The worker holds the account's grant; this page holds an hour's token.

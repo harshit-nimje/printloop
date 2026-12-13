@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.16.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.16.2-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,27 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.16.2
+
+**Four request modules became one.** `app.js` had `api()` and `postOnce()`/`upload()`; `todo.js` had `call()` and
+`call2()`, which were the same nine lines with a different path prefix; `shop.js` called `fetch` twice by hand.
+Only `app.js` knew that a 401 means the session is over, so a To-Do request that expired threw a status code into
+the UI instead of signing out, and only uploads retried. None of it could be imported by `node --test`, because
+every copy read `localStorage` and called the global `fetch` itself.
+
+- **`pages/net.js`** is one interface — `json`, `send`, `upload`, `blob`, `raw` — with the three things that made
+  it untestable now arguments: `api()`, `token()`, `on401(path)`. `on401` returns whether it handled the 401, so
+  the two sign-in doors still get the server's answer instead of a forced sign-out.
+- **The retry ladder moved with it.** Four attempts, a growing wait, and a 4xx that is never retried. The error
+  carries `status`, `tries` and `final`, so `app.js` still says how many tries an upload cost.
+- **`test/net.test.mjs`** drives it against a fake `fetch` and a fake `XMLHttpRequest`: 401 handling, the
+  fallback sentence, a dead socket, three drops then a landing, a 413 that is final and a 500 that is not.
+
+The one API call that stays out of `net.js` is the sign-out itself, which would be circular, and Google Drive,
+which is another origin with another token.
+
+**Version.** 6.16.2; the cache key moves to `pl-v170`.
 
 ## What's new in 6.16.1
 

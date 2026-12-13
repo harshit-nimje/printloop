@@ -647,7 +647,7 @@ test("wallpaper: every preset ships, paints before the app, and stays on the pho
 
 test("the print is in the chat before the server has the file", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const app = read("pages/app.js"), css = read("pages/app.css");
+  const app = read("pages/app.js"), css = read("pages/app.css"), net = read("pages/net.js");
   const i = app.indexOf('if (a === "send") {');
   assert.ok(i > 0, "the send action is gone");
   const send = app.slice(i, i + 3200);
@@ -660,8 +660,10 @@ test("the print is in the chat before the server has the file", () => {
   assert.match(css, /\.line1\.up\.updone\{opacity:1/, "the block never becomes solid");
   assert.match(css, /\.upbar\{[^}]*top:0/, "the progress bar is not at the top of the block");
   assert.match(app, /u\.done \? null : h\("div", \{ class: "upbar"/, "the bar survives the moment the row lands");
-  // the number on the bar is bytes that left the phone: fetch cannot report those, an XHR can
-  assert.match(app, /x\.upload\.onprogress/, "there is no upload progress to draw");
+  // the number on the bar is bytes that left the phone: fetch cannot report those, an XHR can.
+  // 6.16.2 — the XHR lives in pages/net.js now; app.js asks for an upload with progress.
+  assert.match(net, /x\.upload\.onprogress/, "there is no upload progress to draw");
+  assert.match(app, /net\.upload\("\/api\/jobs", body, onp, onwait\)/, "the send action no longer uploads with progress");
   assert.match(app, /u\.real && jobs\.some\(j => j\.id === u\.real\)/, "a settled block is never retired");
   // it is not a print yet: nothing that acts on a print, and no state push, may see it
   assert.match(app, /const ups = new Map\(\)/, "the pending block has no home of its own");
@@ -1059,9 +1061,11 @@ test("a crash on a student's phone has somewhere to go", () => {
 
 test("a dropped connection costs a try, not the file, and a file just over the cap is not a dead end", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const app = read("pages/app.js"), tools = read("pages/tools.js");
-  assert.match(app, /const TRIES = \[0, 1500, 4000, 9000\]/, "one attempt is all a dropped upload gets");
-  assert.match(app, /if \(e\.final\) break/, "a 4xx would be retried as if it were a bad connection");
+  const app = read("pages/app.js"), tools = read("pages/tools.js"), net = read("pages/net.js");
+  // 6.16.2 — the retry ladder moved into pages/net.js, and test/net.test.mjs exercises it against a fake XHR.
+  // This stays as the shape check: four attempts, and a 4xx is final.
+  assert.match(net, /const TRIES = \[0, 1500, 4000, 9000\]/, "one attempt is all a dropped upload gets");
+  assert.match(net, /if \(e\.final\) break/, "a 4xx would be retried as if it were a bad connection");
   assert.match(app, /u\.wait \? "No connection/, "the wait between tries is invisible on the block");
   assert.match(app, /function tooBig\(f\)/, "the over-cap refusal has no way out");
   assert.match(app, /"data-act": "compress"/, "the refusal offers no compress button");

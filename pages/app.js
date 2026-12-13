@@ -3,6 +3,7 @@ import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, party, un
 import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 import { createWrites } from "./opt.js";
 import { V, vq } from "./version.js";
+import { createNet, ATTEMPTS } from "./net.js";
 if (/[?&]demo/.test(location.search)) await import(vq("./demo.js")); // fake backend, see demo.js
 
 const $ = s => document.querySelector(s);
@@ -31,52 +32,19 @@ const stepperV = (v, k, id = "") => h("span", { class: "step" },
   h("button", { "data-act": k + "+", "data-id": id, "aria-label": "One more" }, "+"));
 const chipRowV = (k, arr, cur) => h("div", { class: "opts" }, ...arr.map(v => h("button", { class: "opt" + (cur === v ? " on" : ""), "data-act": "pf", "data-k": k, "data-v": v }, v)));
 
-async function api(p, o = {}) {
-  const hd = {}; if (token) hd.Authorization = "Bearer " + token;
-  if (o.json) { hd["content-type"] = "application/json"; o.body = JSON.stringify(o.json) }
-  let r; try { r = await fetch(API + p, { ...o, headers: hd }) } catch (_) { throw new Error("No connection") }
-  let d = {}; try { d = await r.json() } catch (_) { }
-  if (r.status === 401 && token && !/otp|verify/.test(p)) { logout(); throw new Error("Signed out") }
-  if (!r.ok) throw new Error(d.error || "Something went wrong"); return d;
-}
+// Every request in the app goes through one module now (pages/net.js). These two lines are the binding: the
+// token is read at call time, because it changes on sign-in, and a 401 signs this tab out unless the call was
+// one of the two sign-in doors, where a 401 is an answer and not an expiry.
+const net = createNet({
+  api: () => API,
+  token: () => token,
+  on401: (p) => { if (/otp|verify/.test(p)) return false; logout(); return true },
+});
+const api = (p, o = {}) => net.json(p, o);
 const run = async (f, msg, silent) => { try { return await f() } catch (e) { if (!silent) toast(msg || e.message); return null } };
-/* The file goes up on an XHR, not fetch: only XHR says how many bytes have left the phone, and that number is
-   the bar in the chat. Same answers as api() — the server's own sentence, and a 401 that signs you out.
-   6.13.0 — one attempt became four. Campus Wi-Fi drops mid-body, and a 20 MB scan that died at 80% used to cost
-   the file, the sheet and the tap; the same FormData goes again with a growing wait between tries. A 4xx is the
-   server's answer and is never retried — that is not a bad connection — while a 5xx, a 429 and a dead socket are. */
-const TRIES = [0, 1500, 4000, 9000];   // ms to wait before attempts 2, 3 and 4
-function postOnce(p, body, onp) {
-  return new Promise((res, rej) => {
-    const x = new XMLHttpRequest();
-    x.open("POST", API + p);
-    if (token) x.setRequestHeader("Authorization", "Bearer " + token);
-    x.upload.onprogress = e => { if (e.lengthComputable && e.total) onp(e.loaded / e.total) };
-    const fail = (msg, final) => rej(Object.assign(new Error(msg), { final }));
-    x.onload = () => {
-      let d = {}; try { d = JSON.parse(x.responseText) } catch (_) { }
-      if (x.status === 401 && token) { logout(); return fail("Signed out", true) }
-      if (x.status < 200 || x.status >= 300) return fail(d.error || "Something went wrong", x.status < 500 && x.status !== 429);
-      res(d);
-    };
-    x.onerror = () => fail("No connection", false);
-    x.onabort = () => fail("Upload cancelled", true);
-    x.send(body);
-  });
-}
-async function upload(p, body, onp, onwait) {
-  let last = new Error("No connection"), n = 0;
-  for (let i = 0; i < TRIES.length; i++) {
-    if (i) { onwait && onwait(i + 1, TRIES[i]); await new Promise(r => setTimeout(r, TRIES[i])) }
-    n++;
-    try { return await postOnce(p, body, onp) } catch (e) { last = e; if (e.final) break }
-  }
-  last.tries = n;
-  throw last;
-}
 // the demo has no server to send to: the bar fills on a clock, so the walkthrough shows the same thing
 const sendFile = async (body, onp, onwait) => {
-  if (!window.__demo) return upload("/api/jobs", body, onp, onwait);
+  if (!window.__demo) return net.upload("/api/jobs", body, onp, onwait);
   for (const p of [.18, .42, .66, .88]) { onp(p); await new Promise(r => setTimeout(r, 150)) }
   return api("/api/jobs", { method: "POST", body });
 };
@@ -278,7 +246,9 @@ function skeletonFeed() {
     h("div", { class: "skl skel", style: "width:48%" })) })));
 }
 function logout() {
-  if (token) fetch(API + "/api/logout", { method: "POST", headers: { Authorization: "Bearer " + token } }).catch(() => { }); // end the session on the server too
+  // the one API call that stays off net.js: it is the sign-out, and net.js signs out on a 401 — routing this
+  // through it would be circular. Fire and forget: a logout that fails still ends the session on this device.
+  if (token) fetch(API + "/api/logout", { method: "POST", headers: { Authorization: "Bearer " + token } }).catch(() => { });
   try { localStorage.removeItem("pl-token"); Object.keys(localStorage).filter(k => k.startsWith("pl_todo_cache") || k.startsWith("pl_gd")).forEach(k => localStorage.removeItem(k)) } catch (_) { } // a shared phone keeps no one's To-Do, and no one's Drive grant
   token = ""; me = null; online = true; pairC = null; stopScan(); stateCache.drop();   // the saved copy is one person's feed
   if (ws) { ws.onclose = null; ws.close(); ws = null }
@@ -776,7 +746,7 @@ function rowV(a) {
    acts on a print — take, pay, a run, the counts in the header — may see it. */
 const ups = new Map();   // tmp id -> { id, pct, done, real, j }
 const upText = u => u.done ? "Posted \u00b7 the class can see it"
-  : u.wait ? "No connection \u00b7 retrying (" + u.try + " of " + TRIES.length + ")\u2026"
+  : u.wait ? "No connection \u00b7 retrying (" + u.try + " of " + ATTEMPTS + ")\u2026"
     : u.pct >= 1 ? "Saving on the server\u2026"
       : "Uploading " + Math.round(u.pct * 100) + "%";
 const upMeta = j => [j.pages === 1 ? "1 page" : j.pages + " pages", j.copies === 1 ? "1 copy" : j.copies + " copies",
@@ -2435,7 +2405,7 @@ async function startSender(files) {
 
 /* ---------- actions ---------- */
 const post = (id, a, json = {}) => api(`/api/jobs/${id}/${a}`, { method: "POST", json });
-const getFile = async id => { const r = await fetch(API + "/api/jobs/" + id + "/file", { headers: { Authorization: "Bearer " + token } }).catch(() => null); return r && r.ok ? r : null };
+const getFile = async id => net.raw("/api/jobs/" + id + "/file");
 document.addEventListener("click", async e => {
   const t = e.target.closest("[data-act]"); if (!t) return;
   const a = t.dataset.act, id = t.dataset.id, j = jobs.find(x => x.id === id);
