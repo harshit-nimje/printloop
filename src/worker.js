@@ -493,7 +493,8 @@ export default {
       // are in the room (PC included), so the PC can tell "no phone yet" from "phone joined, link not up".
       if (p === "/api/pair" && req.method === "POST") {
         if (await limit("pair:" + ip, 30, 3600000)) return J({ error: "Too many codes from this network. Try again later." }, 429, { "retry-after": "600" });
-        await env.DB.prepare("DELETE FROM drops WHERE exp<=?").bind(now).run();
+        // 6.19.4 — the expired-code cleanup lives in the hourly cron. Doing it here too made every unauthenticated
+        // call scan a table with no index on exp, for rows the cron was already going to take.
         for (let i = 0; i < 8; i++) {
           const c = num(), exp = now + 600000;
           if ((await env.DB.prepare("INSERT OR IGNORE INTO drops(code,uid,gid,exp) VALUES(?,NULL,NULL,?)").bind(c, exp).run()).meta.changes) return J({ code: c, exp });
@@ -713,7 +714,9 @@ export default {
         const since = now - 30 * 864e5;
         // a private print is left out here too: the leaderboard is the class's view, and vis=self promises the class
         // never learns the print exists — not the file, not the amount, not even the count
-        const js = (await env.DB.prepare("SELECT owner,runner,pages,copies,wants,pays,status FROM jobs WHERE gid=? AND created>? AND COALESCE(vis,'')<>'self'").bind(gid, since).all()).results;
+        // 6.19.4 — bounded. Thirty days of a busy class is a few hundred rows; a term of them, parsed in JS on
+        // every open, is not. The tail is old enough that it cannot change a ranking anybody reads.
+        const js = (await env.DB.prepare("SELECT owner,runner,pages,copies,wants,pays,status FROM jobs WHERE gid=? AND created>? AND COALESCE(vis,'')<>'self' ORDER BY created DESC LIMIT 2000").bind(gid, since).all()).results;
         const ms = (await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all()).results;
         const st = new Map(ms.map(m => [m.id, { id: m.id, name: m.name || "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }]));
         const get = id => { if (!st.has(id)) st.set(id, { id, name: "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }); return st.get(id) };
@@ -844,7 +847,9 @@ export default {
           // adopt the code the shop PC is showing. One statement: it is free (uid NULL) or already this runner's
           // (a second send to the same PC), and still alive. Anything else is somebody else's, or dead.
           exp = now + 600000;
-          if (!/^\d{6}$/.test(String(pair)) || !(await env.DB.prepare("UPDATE drops SET uid=?,gid=?,exp=? WHERE code=? AND (uid IS NULL OR uid=?) AND exp>?").bind(me.id, gid, exp, String(pair), me.id, now).run()).meta.changes)
+          // 6.19.4 — and not across classes: `gid IS NULL` is a fresh PC code, `gid=?` is this runner's own earlier
+          // send. A code already adopted by another class is somebody else's room, whatever the six digits say.
+          if (!/^\d{6}$/.test(String(pair)) || !(await env.DB.prepare("UPDATE drops SET uid=?,gid=?,exp=? WHERE code=? AND (uid IS NULL OR uid=?) AND (gid IS NULL OR gid=?) AND exp>?").bind(me.id, gid, exp, String(pair), me.id, gid, now).run()).meta.changes)
             return J({ error: "That PC code expired or belongs to another runner. Look at the PC screen for the current code." }, 409);
           code = String(pair);
         }
@@ -1081,7 +1086,9 @@ async function actOn(env, gid, me, id, act, b, pre) {
     if (r.meta.changes && !payersOf(j).length) {
       const ps = JSON.parse(j.pays || "{}"); ps._done = Date.now();
       const done = await env.DB.prepare("UPDATE jobs SET pays=?,status='paid',amt=?,hasfile=0 WHERE id=? AND status='printed'").bind(JSON.stringify(ps), cost(j), id).run();
-      if (done.meta.changes) await delFile(env, id);
+      // 6.19.4 — every other settlement writes a pay_log row; this one did not, so the one print a runner carries
+      // for themselves left no record of what it cost
+      if (done.meta.changes) { await delFile(env, id); await payLog(env, id, me.id, "settled", cost(j), "self", ps._done) }
     }
   } else if (act === "paid") { // owner or a +1 classmate pays their own share; the amount is computed here, never taken from the client
     const ws = wantsOf(j), raw = j.pays || "{}", ps = JSON.parse(raw);
