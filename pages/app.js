@@ -2,7 +2,7 @@ import { startScan } from "./scan.js";
 import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, ppOf, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState, visible, pl } from "./core.js";
 import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 import { createWrites } from "./opt.js";
-import { V, vq } from "./version.js";
+import { V, VER, vq } from "./version.js";
 import { createNet, ATTEMPTS } from "./net.js";
 import { apply } from "./rules.js";
 import { createLedger } from "./ledger.js";
@@ -15,6 +15,7 @@ const BACK = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none
 const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round" }, h("path", { d: "M1.5 12S5 5.5 12 5.5 22.5 12 22.5 12 19 18.5 12 18.5 1.5 12 1.5 12z" }), h("circle", { cx: 12, cy: 12, r: 3 }));
 const DL = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }, h("path", { d: "M12 4v11M7 10l5 5 5-5M5 20h14" }));
 
+let staleVer = "";   // set when the worker reports a version this shell does not have
 let token = "", me = null, group = null, members = {}, pfps = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, live = false, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
 const pend = {}, burstWas = {};   // the value the server last confirmed, per stepper, for the whole burst
 // demo.js is imported above, so __demo is already set here: a demo session lives in memory, never in storage
@@ -365,6 +366,9 @@ async function refresh() {
   const d = await run(() => api("/api/state", { signal: ctl.signal }), 0, true);
   if (!d || s < applied) return;
   applyState(d, s);
+  // 6.20.0 — the other half of the deploy guard. A half-finished deploy, or a tab left open across one, is a new
+  // worker in front of an old shell; the shell can see that in `ver` and fix itself on the next chance it gets.
+  if (d.ver && d.ver !== VER && staleVer !== d.ver) { staleVer = d.ver; toast("New version ready \u00b7 it will update when you come back") }
 }
 const kick = () => { clearTimeout(rt); rt = setTimeout(refresh, 260) };
 // one socket at a time: an "online" event or a retry timer landing while a ticket is in flight used to open a
@@ -2805,6 +2809,13 @@ addEventListener("hashchange", async () => {
 });
 addEventListener("offline", () => { online = false; syncHead(); toast("You\u2019re offline") });
 addEventListener("online", () => { online = true; toast("Back online"); kick(); if (!ws) connect() });
+// a stale shell updates itself at the one moment it cannot lose anything: the app is hidden, nothing is typed,
+// nothing is uploading and no sheet is open
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !staleVer) return;
+  if (Object.keys(pend).length || holding() || sh.open || pay || ups.size) return;
+  location.reload();
+});
 setInterval(() => { if (me && !document.hidden && !sh.open && !pay && !live) refresh() }, 45000);   // the socket carries every change; this is the fallback
 setInterval(() => { if (me && !document.hidden && live) refresh() }, 300000);   // and a slow reconciliation, so a dropped event cannot leave a stale feed
 setInterval(() => { if (me && !document.hidden) syncPin() }, 15000); // the pill's countdown and its Start button follow the clock, not the next refresh
