@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.16.4-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.16.5-2447F5?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-250%20passing-1B7F4B?style=flat-square)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,27 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.16.5
+
+**The Ledger is a module, and the first screen that can be tested without a browser.** It was 110 lines inside
+`app.js` — arithmetic over the feed and two views over that arithmetic — and the only way to check any of it was to
+boot the app and read the screen.
+
+- **`pages/ledger.js`**: `totals(jobs, meId)` is pure, and the two views take the handful of helpers `app.js` owns
+  — `h`, `mountAll`, the avatar, the name, the back arrow, the sheet, the UPI link — as arguments. The same seam
+  `opt.js` and `net.js` use.
+- **`app.js` keeps the page, the tab and the taps**, which is what it is for. It lost 118 lines.
+- **`pl()` moved to `core.js`**, because the ledger needed a pluraliser and two copies of one is one too many.
+- **`test/ledger.test.mjs`** walks the book as a table: one row per person, three prints from one classmate are one
+  debt, settled money out of the total, work not done yet said underneath, a +1 billed to whoever asked, a print
+  you carried yourself owing nothing either way, an empty book, and a detail sheet that offers UPI only when there
+  is a payee.
+
+This is step one of the larger change: `app.js` still holds the app's state in 33 module-level variables, and each
+screen that comes out the same way is one fewer of them.
+
+**Version.** 6.16.5; the cache key moves to `pl-v173`.
 
 ## What's new in 6.16.4
 

@@ -715,17 +715,18 @@ test("the run hero leads with the xerox bill, and the slide fills under the fing
 
 test("the ledger is one row per person, and both sides add up", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const app = read("pages/app.js");
-  assert.match(app, /function ledger\(\)/, "there is no ledger");
+  // 6.16.5 — the arithmetic and the two views moved to pages/ledger.js; the page and the taps stayed in app.js
+  const app = read("pages/app.js"), led = read("pages/ledger.js");
+  assert.match(led, /export function totals\(jobs, meId\)/, "there is no ledger");
   // a khatabook: the row is the person, not the print — three prints from one classmate are one debt
-  assert.match(app, /const e = m\.get\(u\) \|\| \{ u, total: 0, jobs: \[\] \}/, "the ledger keys rows by print, not by person");
-  assert.match(app, /if \(u === me\.id \|\| j\.pays\?\.\[u\]\) continue/, "the ledger counts money that has already been paid");
+  assert.match(led, /const e = m\.get\(u\) \|\| \{ u, total: 0, jobs: \[\] \}/, "the ledger keys rows by print, not by person");
+  assert.match(led, /if \(u === meId \|\| j\.pays\?\.\[u\]\) continue/, "the ledger counts money that has already been paid");
   // money that has not moved yet is out of the total and said underneath, not folded in
-  assert.match(app, /add\(done \? coll : soonC, u, j, amt\)/, "a print still in a run is counted as collectable");
-  assert.match(app, /add\(done \? pay : soonP, j\.runner, j, amt\)/, "a print still in a run is counted as owed");
+  assert.match(led, /add\(done \? coll : soonC, u, j, amt\)/, "a print still in a run is counted as collectable");
+  assert.match(led, /add\(done \? pay : soonP, j\.runner, j, amt\)/, "a print still in a run is counted as owed");
   // the deep view bills the side that owes: passing the other person's id read Rs 0 on every line
-  assert.match(app, /const who = nm\(u\), money = n => "Rs " \+ n, side = on \? u : me\.id/, "the detail bills the wrong side");
-  assert.match(app, /\.\.\.e\.jobs\.map\(\(\{ j, amt \}\)/, "the detail re-derives an amount the ledger already worked out");
+  assert.match(led, /const who = name\(u\), money = n => "Rs " \+ n, side = on \? u : meId/, "the detail bills the wrong side");
+  assert.match(led, /\.\.\.e\.jobs\.map\(\(\{ j, amt \}\)/, "the detail re-derives an amount the ledger already worked out");
   // reached from Profile, like Appearance, and drawn on the page it belongs to
   assert.match(app, /"data-act": "ledger"/, "there is no door to the ledger");
   assert.match(app, /if \(p === "ledger"\) renderLedger\(\);/, "the page never renders");
@@ -771,7 +772,7 @@ test("a stale shell cannot leave the ledger blank", () => {
   // page whose section is missing must be created, not skipped — setPage has already switched the app to it.
   assert.match(app, /const ledgerHost = \(\) => \{/, "the ledger assumes its section is in the shell");
   assert.match(app, /document\.createElement\("section"\); el\.id = "pgledger"/, "the page is not created when the shell is old");
-  assert.match(app, /const renderLedger = \(\) => mountAll\(ledgerHost\(\), ledgerV\(\)\);/, "renderLedger still bails when the host is missing");
+  assert.match(app, /const renderLedger = \(\) => mountAll\(ledgerHost\(\), led\.view\(jobs, me\.id\)\);/, "renderLedger still bails when the host is missing");
   assert.match(app, /to === "ledger" \? ledgerHost\(\)/, "the page slide still looks for a host that may not exist");
 });
 
@@ -807,17 +808,18 @@ test("a debt cannot be hidden, and the price is never the client's", { skip }, a
 
 test("the ledger pays the person, for the amount the server priced", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const app = read("pages/app.js");
-  const i = app.indexOf("function ledPerson("), fn = app.slice(i, i + 3000);
-  assert.ok(i > 0, "ledPerson is gone");
+  const app = read("pages/app.js"), led = read("pages/ledger.js");
+  const i = led.indexOf("function person("), fn = led.slice(i, i + 3000);
+  assert.ok(i > 0, "led.person is gone");
   // two buttons on the to-pay side: the way out, and the way to actually pay it
   assert.match(fn, /h\("div", \{ class: "two", style: "margin-top:14px" \}/, "the pay row is not a pair");
   assert.match(fn, /"data-act": "close" \}, "Done"\)/, "the way out is gone");
   // the link is the standard UPI intent, the payee is the one the server already sends on a printed print (j.upi),
   // and the amount is the total of the rows above it
   assert.match(fn, /const upi = on \? "" : \(e\.jobs\.map\(x => x\.j\.upi\)\.find\(Boolean\) \|\| ""\)/, "the pay link does not use the server's upi id");
-  assert.match(fn, /upiUrl\(\{ upi, who, b: \{ total: e\.total \}, amtx: String\(e\.total\)/, "the pay link does not carry the debt");
-  assert.match(fn, /UPI_INTENT\)/, "the pay link is not a UPI intent");
+  assert.match(fn, /upiLink\(\{ upi, who, b: \{ total: e\.total \}, amtx: String\(e\.total\)/, "the pay link does not carry the debt");
+  // the scheme is bound in app.js, where the sheet already knows it
+  assert.match(app, /upi: p => upiUrl\(p, UPI_INTENT\)/, "the pay link is not a UPI intent");
   // no upi id means no link: an intent with an empty payee opens an app on a broken screen
   assert.match(fn, /"No UPI ID to pay"/, "an empty payee is still offered");
   // the collect side keeps one button
@@ -1032,9 +1034,10 @@ test("a chained 2-sided print never puts two documents on one sheet", () => {
 test("the feed card counts in words, and its action row is two groups", () => {
   const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../pages/app.css", import.meta.url), "utf8");
-  // pl() has been in core.js all along and the card three lines away already used it
-  // pl() has been in the file all along — copy -> copies — and three sites were concatenating the word by hand
-  assert.match(app, /const pl = \(n, w\) =>/, "the pluraliser is gone");
+  // 6.16.5 — pl() moved to core.js, because the ledger needed it too and two copies of a pluraliser is one too many
+  const core = readFileSync(new URL("../pages/core.js", import.meta.url), "utf8");
+  assert.match(core, /export const pl = \(n, w\) =>/, "the pluraliser is gone");
+  assert.match(app, /from "\.\/core\.js";/, "the app no longer imports core.js");
   assert.match(app, /pl\(j\.pages, "page"\)/, "the card does not use the pluraliser");
   assert.match(app, /pl\(j\.pages \* T\(j\), "page"\)/, "the run list does not use the pluraliser");
   assert.match(app, /pl\(p\.pages, "page"\)/, "the picker does not use the pluraliser");

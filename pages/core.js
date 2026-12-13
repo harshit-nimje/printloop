@@ -139,3 +139,6 @@ export const pushState = ({ configured, supported, ios, standalone, permission }
   if (permission === "granted") return "on";
   return "ask";
 };
+
+// "1 print" / "3 prints" / "2 copies". Pure, so both the app and the ledger can say it the same way.
+export const pl = (n, w) => `${n} ${n === 1 ? w : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + "ies" : w + "s"}`;
