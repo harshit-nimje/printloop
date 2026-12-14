@@ -4,8 +4,8 @@
 //   node scripts/bump.mjs 6.16.2          the cache key goes up by one: pl-v169 -> pl-v170
 //   node scripts/bump.mjs 6.16.2 pl-v200  or name the key yourself
 //
-// It rewrites the five files that hold a literal, drops a changelog skeleton into README.md, and prints what it
-// touched. `npm test` then proves the five agree (test/version.test.mjs).
+// It rewrites the four files that hold a literal, drops a changelog skeleton into README.md, and prints what it
+// touched. `npm test` then proves they agree (test/version.test.mjs).
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -44,8 +44,9 @@ sub("package.json", `"version": "${oldVer}"`, `"version": "${ver}"`);
 sub("README.md", `badge/version-${oldVer}-`, `badge/version-${ver}-`);
 // 4. index.html — every entry-point tag
 sub("pages/index.html", `?v=${oldV}`, `?v=${V}`, true);
-// 5. the service worker's cache name
-sub("pages/sw.js", `const C = "${oldV}";`, `const C = "${V}";`);
+// 5. the service worker — nothing to rewrite, and this is the point: sw.js does `const C = V` off its import, and
+// test/version.test.mjs fails if a literal ever comes back. The step here used to look for `const C = "pl-vN"`, so it
+// warned "not found" on every run from 6.17.0 (when the literal was removed) until 6.20.8.
 
 // 6. a changelog skeleton, above the newest entry, so the release cannot ship unrecorded
 const md = rd("README.md");
