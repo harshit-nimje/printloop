@@ -24,7 +24,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: node -e "require('better-sqlite3')"
+      # instantiate it: require() succeeds without the native binary, which is how a fallback engine went unnoticed
+      - run: node -e "const D=require('better-sqlite3'); new D(':memory:')"
       - run: npm test
 
   deploy:

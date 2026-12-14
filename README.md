@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.20.2-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.20.3-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,19 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.20.3
+
+**A skipped test is a green test, and CI could not tell.**
+
+- **One backend test had never run on its own engine.** The harness falls back to `node:sqlite` when
+  `better-sqlite3` has no native binary, and `node:sqlite` has no `.transaction()`, so "the 300-row cap" failed
+  there with `api.db.transaction is not a function`. The harness now gives `node:sqlite` the same `.transaction()` shape.
+- **CI's guard did not guard.** `require('better-sqlite3')` succeeds without a built binary. CI now instantiates it,
+  and `test/engine.test.mjs` fails when `CI` is set and the engine is not `better-sqlite3` (or there is none, which
+  would skip every backend test green). The engine that ran is printed in the test output.
+
+**Version.** 6.20.3; the cache key moves to `pl-v190`.
 
 ## What's new in 6.20.2
 
