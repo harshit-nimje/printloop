@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.20.9-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.20.10-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,27 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.20.10
+
+**The Shop PC loaded behind the boot screen and never came out from behind it.**
+
+- **`#shop` was unreachable on a cold open.** The boot sequence ends in `start()`, and `start()` is what sets
+  `painted` — the flag `reveal()` checks before it will take the boot screen down. Opening the site at `#shop`
+  returns from the top of the boot IIFE into `toShop(true)` and never reaches `start()` at all, so `painted` stayed
+  false and `#boot` — `position:fixed; inset:0; z-index:99` — sat over a Shop PC that had drawn correctly underneath
+  it. The pairing QR was there, the six digits were there, the code had been reserved; the screen said "loading" and
+  would have said it forever. Every route into the shop from inside the app was fine, because those tabs had already
+  booted: only the link itself, a reload on it, or the QR sheet's own `#shop` was broken.
+- **`toShop` now owns its own reveal.** After `shopView()` it sets `painted` and calls `reveal()`, so the boot screen
+  comes down on the shop path the same way it does on the feed's. The import is in a `try` as well: a stale cache or
+  a dead connection used to leave the boot screen up for good, and now it says so in a toast and still gets out of
+  the way.
+- **`test/browser.test.mjs` opens the link.** It serves `pages/`, opens `index.html?demo#shop` in headless Chromium
+  and asserts the boot screen is gone, `#shoppc` is visible, the header reads "Shop PC" and a six-digit pairing code
+  is on screen. It failed on `boot: "stuck"` before this change, with the shop PC already drawn behind it.
+
+**Version.** 6.20.10; the cache key moves to `pl-v197`.
 
 ## What's new in 6.20.9
 

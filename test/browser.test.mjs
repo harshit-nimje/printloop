@@ -148,3 +148,81 @@ test("the page boots, renders the feed, and a tap reaches the store", { skip, ti
     await new Promise(r => server.close(r));
   }
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// The shop PC, opened as its own link.
+//
+// `#shop` is the address the shop PC is told to open (app.js: `location.hash = "#shop"`), and a browser can be sent
+// straight to it: the QR sheet, a bookmark, a reload of a tab that was already there. That path never runs start(),
+// so nothing on it sets `painted` — and `reveal()` needs `painted` before it will take the boot screen down. The
+// shop PC rendered behind a fixed, full-screen boot screen and stayed there: the page had loaded, and no amount of
+// waiting opened it. This test is the link, opened cold, asserting that what is behind the boot screen is reachable.
+const SHOP_DRIVE = `
+<script>
+(() => {
+  const res = { ok: false, errs: [] };
+  addEventListener("error", e => res.errs.push("error: " + (e.message || "") + " @" + (e.filename || "").split("/").pop() + ":" + e.lineno));
+  addEventListener("unhandledrejection", e => res.errs.push("rejection: " + String((e.reason && e.reason.message) || e.reason)));
+  const ce = console.error.bind(console);
+  console.error = (...a) => { res.errs.push("console: " + a.map(String).join(" ").slice(0, 200)); ce(...a) };
+  setTimeout(() => {
+    try {
+      const boot = document.getElementById("boot");
+      res.boot = !boot ? "gone" : boot.dataset.done ? "gone" : "stuck";
+      const pc = document.getElementById("shoppc");
+      res.pc = !!pc && !pc.hidden;
+      res.h1 = ((pc && pc.querySelector("h1")) || {}).textContent || "";
+      res.code = ((document.getElementById("pcode")) || {}).textContent || "";
+      res.ok = true;
+    } catch (e) { res.err = String((e && e.message) || e) }
+    document.title = JSON.stringify(res);
+  }, 3000);
+})();
+</script>
+`;
+
+test("opening the site at #shop lifts the boot screen and shows the Shop PC", { skip, timeout: 180000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pl-shop-"));
+  cpSync(new URL("../pages", import.meta.url), dir, { recursive: true });
+  appendFileSync(join(dir, "index.html"), SHOP_DRIVE);
+
+  const server = createServer((req, res) => {
+    const path = normalize(decodeURIComponent(req.url.split("?")[0])).replace(/^(\.\.[/\\])+/, "");
+    const file = join(dir, path === "/" || path === "" ? "index.html" : path);
+    try {
+      const body = readFileSync(file);
+      res.writeHead(200, { "content-type": MIME[extname(file)] || "application/octet-stream" });
+      res.end(body);
+    } catch { res.writeHead(404).end("no") }
+  });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${server.address().port}/index.html?demo#shop`;
+
+  try {
+    const { dom, err } = await new Promise((resolve, reject) => {
+      const child = spawn(BROWSER, ["--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
+        "--virtual-time-budget=12000", "--dump-dom", url], { stdio: ["ignore", "pipe", "pipe"] });
+      let out = "", stderr = "";
+      const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("the browser never finished")) }, 60000);
+      child.stdout.on("data", d => { out += d });
+      child.stderr.on("data", d => { stderr += d });
+      child.on("error", reject);
+      child.on("close", () => { clearTimeout(timer); resolve({ dom: out, err: stderr }) });
+    });
+    assert.ok(dom.length > 1000, "the browser returned nothing: " + err.slice(-300));
+    const m = /<title>([\s\S]*?)<\/title>/.exec(dom);
+    assert.ok(m, "the page never reported back — it threw before the shop PC was drawn");
+    const res = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&"));
+    assert.equal(res.err, undefined, "the drive script threw: " + res.err);
+    assert.equal(res.ok, true, "the drive script did not finish");
+
+    assert.equal(res.boot, "gone", "the boot screen never came down: #shop is behind it");
+    assert.equal(res.pc, true, "the Shop PC layer is still hidden");
+    assert.match(res.h1, /Shop PC/, `the Shop PC header reads "${res.h1}"`);
+    // demo mode answers POST /api/pair with a fixed code: the PC is paired, not merely painted
+    assert.match(res.code, /^\d{6}$/, `the Shop PC shows "${res.code}" instead of a six-digit code`);
+    assert.deepEqual(res.errs, [], "the page threw while opening #shop:\n  " + res.errs.join("\n  "));
+  } finally {
+    await new Promise(r => server.close(r));
+  }
+});
