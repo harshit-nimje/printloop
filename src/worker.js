@@ -7,6 +7,8 @@ import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { ready, ensureIndexes } from "./schema.js";
 import { overLimit } from "./limit.js";
+import { enc, sha, b64u } from "./crypto.js";
+import { sees, aud } from "./visibility.js";
 import { pushEvent, pushReady, pushTo } from "./push.js";
 import { publicRoutes } from "./routes/public.js";
 import { profilePut, profileRest } from "./routes/profile.js";
@@ -38,12 +40,6 @@ const SESSION = 90 * 864e5; // one length for both sign-in doors
 // how many times a receiver may open the same share code: one link that drops is not the end of the code,
 // and the room still holds two sockets, so only one receiver is ever in it at a time
 const SHARE_JOINS = 3;
-const enc = new TextEncoder();
-const sha = async s => [...new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(s)))].map(b => b.toString(16).padStart(2, "0")).join("");
-const rnd = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join("");
-const num = () => String(100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900000);
-const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const unb64u = s => { const b = atob(String(s).replace(/-/g, "+").replace(/_/g, "/")); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new TextDecoder().decode(u) };
 
 export class Hub {
   constructor(state) { this.s = state }
@@ -143,30 +139,6 @@ async function watchdog(env, now) {
 const meOut = u => ({ id: u.id, email: u.email, name: u.name, upi: u.upi, branch: u.branch, yr: u.yr, sec: u.sec, gid: u.gid, batch: u.batch || null, pfpAt: u.pfp_at || 0 });
 const BATCHES = [1, 2, 3], SELF_GAP = 30 * 864e5; // one name change and one batch change a month, no admin
 const batchOf = v => BATCHES.includes(+v) ? +v : null;
-// Who sees a print. A private one (vis='self') is only ever its owner's or its runner's — nobody else's feed,
-// preview, download or "seen" list ever mentions it. A batch print is its batch's, plus owner and runner. The
-// rest is the whole class. Both forms live here because every read goes through one of them.
-const sees = (j, me) => j.vis === "self"
-  ? j.owner === me.id || j.runner === me.id
-  : (!j.batch || j.batch === me.batch || j.owner === me.id || j.runner === me.id);
-// Printed and settled prints are only sent to the people they concern — owner, runner, and whoever asked
-// for a copy. A paid print used to be withheld this way; a printed one was not, so the whole class kept a
-// dead print on screen that none of them could act on.
-const PARTY = "(j.status NOT IN ('printed','paid') OR j.owner=? OR j.runner=? OR EXISTS(SELECT 1 FROM json_each(COALESCE(j.wants,'{}')) WHERE json_each.key=?))";
-const SEES = "((j.vis='self' AND (j.owner=? OR j.runner=?)) OR (COALESCE(j.vis,'')<>'self' AND (j.batch IS NULL OR j.batch=? OR j.owner=? OR j.runner=?)))";
-const seesParams = me => [me.id, me.id, me.batch || 0, me.id, me.id];
-// 6.8.0 — three different lifetimes, and the cap has to cut the right ones. An open print is stale after a week;
-// a printed one stays until it is paid, because the money is still owed (it used to fall out of the feed at seven
-// days and the runner simply lost it); a paid one leaves a day later. All of that is in the WHERE now, so the
-// 300-row LIMIT counts live prints instead of a month of finished ones — a busy week used to push new prints out
-// of the feed entirely.
-const LIVE = "j.status IN ('open','taken') AND j.created>?";
-// who has had a print on their screen: one row per classmate per print. The table makes itself, so nobody runs a migration.
-// `edited` arrived after the table shipped. Same lazy ensure as the seen table: a deploy must not need a manual
-// migration step on a database that already has rows, and a second run has to be harmless.
-// `vis` arrived after the table shipped, the same lazy way `edited` did
-// who a socket event reaches: a private print its owner and runner, a batch print its batch, the rest the class
-const aud = (j, ...also) => j.vis === "self" ? { u: [...new Set([j.owner, j.runner, ...also].filter(Boolean))] } : { b: j.batch || null };
 const hubPing = (env, gid, ev) => env.HUB.get(env.HUB.idFromName("g:" + gid)).fetch("https://h/ping" + (ev.u ? "?u=" + ev.u.map(encodeURIComponent).join(",") : ev.b ? "?b=" + ev.b : ""), { method: "POST", body: JSON.stringify(ev) });
 // 6.3.3 — the migration that adds pfp / hide / name_at / batch_at is run by hand, so a worker can be live before
 // it lands. A write to a column that is not there yet must not 500 the profile page: it falls back to the columns
@@ -258,17 +230,15 @@ export default {
         env, req, url, p, ip, now, J, cors, limit, recent, ping, hub, tk, wsTk, qt, me, ctx, origin,
         BATCHES, BRANCHES, CAP, CE, DIVS, DOMAIN, DONE_KEEP, EDIT_WINDOW,
         GOOGLE_AUTH, GOOGLE_ISS, GOOGLE_TOKEN, HOME, ITEMS, KEEP, L, LEASE_SEND,
-        LEASE_TAKE, LIVE, MAXFILE, OVER, PARTY, PP, RB, RB2,
-        RC, RC2, SEES, SELF_GAP, SENDERS, SESSION, SH, SHARE_JOINS,
-        STUN, T, UPI, VER, YEARS, actOn, attachRun, aud,
-        b64u, back, batchOf, bill, check, colMiss, cost, costOf,
-        createJob, delFile, editJob, enc, fileStore, getFile, grantDel, grantGet,
+        LEASE_TAKE, MAXFILE, OVER, PP, RB, RB2,
+        RC, RC2, SELF_GAP, SENDERS, SESSION, SH, SHARE_JOINS,
+        STUN, T, UPI, VER, YEARS, actOn, attachRun, back, batchOf, bill, check, colMiss, cost, costOf,
+        createJob, delFile, editJob, fileStore, getFile, grantDel, grantGet,
         grantPut, handleTodo, handoffPut, handoffTake, hoDB, hoTbl, hubPing, iceCache,
-        looks, maySweep, meOut, num, payLog, payersOf, paysOf, pdfPages,
+        looks, maySweep, meOut, payLog, payersOf, paysOf, pdfPages,
         pj, postingBlock, preload, pushEvent, pushReady, pushTo, putFile, ready,
-        redirectUri, rnd, row, runDueReminders, runDueRules, safeReturn, sees, seesParams,
-        sendCode, sha, share, sweep, sweepFiles, swept, tidy, ttl,
-        unb64u, wantsOf, watchdog,
+        redirectUri, row, runDueReminders, runDueRules, safeReturn, sendCode, share, sweep, sweepFiles, swept, tidy, ttl,
+        wantsOf, watchdog,
       };
       { const r = await publicRoutes(c); if (r) return r }   // before the gate: /ws/* must answer before we ask who you are
       if (!me) return J({ error: "Please sign in" }, 401);

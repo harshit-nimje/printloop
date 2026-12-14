@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.20.5-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.20.6-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,22 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.20.6
+
+**Twelve names left the context bag, and one name stopped meaning two things.**
+
+- **`src/crypto.js` and `src/visibility.js`.** `sha`, `rnd`, `num`, `enc`, `b64u` and the two decoders, and `sees`,
+  `SEES`, `PARTY`, `seesParams`, `LIVE`, `aud` were defined in `worker.js` and handed to every route through the `c` bag.
+  Routes now import them, so `c` is twelve names shorter and a route's dependencies are in its own import list.
+  No behaviour changed; the privacy rules for a print now live in one file that says so.
+- **`unb64u` was two functions.** `worker.js` returned decoded text (a JWT payload), `push.js` returned bytes (a push
+  key). One name, two types, no error if you picked the wrong one. They are `unb64uText` and `unb64uBytes` now.
+- **A test that grepped for a spelling now runs the rule.** "Private prints are gated in both forms" matched
+  `const sees = …` in `worker.js`, so moving the code would have failed it and breaking the rule would not. It imports
+  `sees`/`SEES`/`seesParams`, checks owner, runner, other batch and other class, and asks SQLite to agree with the JS.
+
+**Version.** 6.20.6; the cache key moves to `pl-v193`.
 
 ## What's new in 6.20.5
 

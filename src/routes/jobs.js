@@ -1,7 +1,9 @@
+import { rnd } from "../crypto.js";
+import { SEES, aud, sees, seesParams, LIVE } from "../visibility.js";
 // A print's whole life: posted, edited, claimed, renewed, released, printed, paid, and the batch and run routes
 // that do those in bulk. The cap and the claim are decided in one place — `actOn`, above.
 export async function jobRoutes(c) {
-  let { env, req, p, now, J, cors, limit, ping, me, gid, CAP, EDIT_WINDOW, ITEMS, MAXFILE, SEES, actOn, attachRun, aud, batchOf, cost, createJob, delFile, editJob, getFile, looks, pdfPages, postingBlock, preload, putFile, ready, rnd, sees, seesParams, ttl } = c;
+  let { env, req, p, now, J, cors, limit, ping, me, gid, CAP, EDIT_WINDOW, ITEMS, MAXFILE, actOn, attachRun, batchOf, cost, createJob, delFile, editJob, getFile, looks, pdfPages, postingBlock, preload, putFile, ready, ttl } = c;
   let m;
   if (p === "/api/jobs" && req.method === "POST") {
     // 6.8.0 — formData() reads the whole body into memory first, so the size check below only ever saw a file

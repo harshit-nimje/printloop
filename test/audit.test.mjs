@@ -270,20 +270,35 @@ test("the feed folds old prints away, and the bar can send again", () => {
   assert.match(app, /function nudge\(\)/, "no nudge at all");
 });
 
-test("private prints are gated in both forms, not just one", () => {
+test("private prints are gated in both forms, not just one", async () => {
   // sees() answers for a row in JS and SEES answers for a query in SQL. A privacy rule that only one of them
   // knows is worse than none: the feed would hide a print that the file route still served.
-  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const w = read("src/worker.js");
-  assert.match(w, /const sees = \(j, me\) => j\.vis === "self"/, "sees() does not know about vis");
-  assert.match(w, /const SEES = "\(\(j\.vis='self'/, "the SQL gate does not know about vis");
+  // 6.20.6 — this imports the rule and runs it. It used to grep worker.js for the spelling of the declaration.
+  const { sees, SEES, seesParams } = await import("../src/visibility.js");
+  const owner = { id: "o", batch: 1 }, runner = { id: "r", batch: 2 }, other = { id: "x", batch: 1 };
+  const priv = { vis: "self", owner: "o", runner: "r", batch: null };
+  assert.equal(sees(priv, owner), true); assert.equal(sees(priv, runner), true);
+  assert.equal(sees(priv, other), false, "a private print is visible to a classmate");
+  const b2 = { vis: null, owner: "o", runner: null, batch: 2 };
+  assert.equal(sees(b2, other), false, "a batch-2 print is visible to batch 1");
+  assert.equal(sees(b2, runner), true);
   // and the parameters have to match the placeholders, or every read of the feed throws
-  const frag = w.match(/const SEES = "([^"]+)"/)?.[1] || "";
-  const slots = (frag.match(/\?/g) || []).length;
-  const given = (w.match(/const seesParams = me => \[([^\]]+)\]/)?.[1] || "").split(",").filter(x => x.trim()).length;
-  assert.equal(given, slots, `SEES wants ${slots} parameters and seesParams supplies ${given}`);
+  const slots = (SEES.match(/\?/g) || []).length;
+  assert.equal(seesParams(owner).length, slots, `SEES wants ${slots} parameters and seesParams supplies ${seesParams(owner).length}`);
+  // the SQL form agrees with the JS form on the same three rows
+  const { default: Db } = await import("node:sqlite").catch(() => ({ default: null }));
+  if (Db) {
+    const db = new Db.DatabaseSync(":memory:");
+    db.exec("CREATE TABLE jobs(id TEXT, vis TEXT, owner TEXT, runner TEXT, batch INTEGER)");
+    db.exec("INSERT INTO jobs VALUES('p','self','o','r',NULL),('b','', 'o',NULL,2),('c','', 'o',NULL,NULL)");
+    for (const me of [owner, runner, other]) {
+      const sql = db.prepare(`SELECT id FROM jobs j WHERE ${SEES}`).all(...seesParams(me)).map(r => r.id).sort();
+      const js = [["p", priv], ["b", b2], ["c", { vis: null, owner: "o", runner: null, batch: null }]].filter(([, j]) => sees(j, me)).map(([id]) => id).sort();
+      assert.deepEqual(sql, js, `SQL and JS disagree for ${me.id}`);
+    }
+  }
   // a private print rings nobody: the ping is skipped for it
-  assert.match(read("src/jobs.js"), /if \(o\.ping && o\.vis !== "self"\)/, "a private print still notifies the class");
+  assert.match(readFileSync(new URL("../src/jobs.js", import.meta.url), "utf8"), /if \(o\.ping && o\.vis !== "self"\)/, "a private print still notifies the class");
 });
 
 test("the edit window is one number, on both sides", () => {
