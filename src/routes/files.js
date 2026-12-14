@@ -1,7 +1,8 @@
+import { aud } from "../visibility.js";
 // Handing bytes to the shop PC: the runner adopts the code on that screen, and the 30-minute claim becomes a
 // 60-minute loan from the moment the file is at the counter.
 export async function fileRoutes(c) {
-  let { env, req, p, now, J, limit, ping, me, gid, LEASE_SEND, aud } = c;
+  let { env, req, p, now, J, limit, ping, me, gid, LEASE_SEND } = c;
   if (p === "/api/drops" && req.method === "POST") {
     if (await limit("drops:" + me.id, 30, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
     const body = await req.json().catch(() => ({})), pair = body.pair ?? null, ids = (body.ids || []).slice(0, 25);

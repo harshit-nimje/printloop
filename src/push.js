@@ -3,9 +3,7 @@
 //
 // The whole module is dormant until VAPID_PRIVATE and VAPID_PUBLIC are set as secrets: pushReady() is false,
 // pushTo() returns before it touches the database, and every route keeps behaving as it does today.
-const enc = new TextEncoder();
-const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-const unb64u = s => { const b = atob(String(s).replace(/-/g, "+").replace(/_/g, "/")); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u };
+import { enc, b64u, unb64uBytes as unb64u } from "./crypto.js";
 const cat = (...a) => { const n = a.reduce((s, x) => s + x.length, 0), o = new Uint8Array(n); let i = 0; for (const x of a) { o.set(x, i); i += x.length } return o };
 
 const TTL = 12 * 3600;          // the push service may hold a message for 12h; the job is stale long before that

@@ -7,13 +7,19 @@ import { dirname, join } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 let DB = null;
 // better-sqlite3 needs Node 20; newer Node has node:sqlite built in with the same prepare/run/get/all shape
-try { const M = (await import("better-sqlite3")).default; new M(":memory:"); DB = M } catch { try { DB = (await import("node:sqlite")).DatabaseSync } catch { } }
+// ENGINE says which one ran, so a quiet fallback is visible: test/engine.test.mjs fails CI if it is not better-sqlite3.
+export let ENGINE = "none";
+try { const M = (await import("better-sqlite3")).default; new M(":memory:"); DB = M; ENGINE = "better-sqlite3" } catch { try { DB = (await import("node:sqlite")).DatabaseSync; ENGINE = "node:sqlite" } catch { } }
 export const hasSqlite = !!DB;
+// node:sqlite has no .transaction(); give it the better-sqlite3 shape so a test written against either one runs on both
+const withTransaction = db => db.transaction ? db : Object.assign(db, {
+  transaction: fn => (...a) => { db.exec("BEGIN"); try { const r = fn(...a); db.exec("COMMIT"); return r } catch (e) { db.exec("ROLLBACK"); throw e } },
+});
 
 const bind = a => a.map(v => v === undefined ? null : (typeof v === "boolean" ? (v ? 1 : 0) : v));
 
 export function makeEnv({ devOtp = "1", google = false } = {}) {
-  const db = new DB(":memory:");
+  const db = withTransaction(new DB(":memory:"));
   db.exec(readFileSync(join(here, "..", "schema.sql"), "utf8"));
   const stmt = sql => {
     if (/;\s*\S/.test(sql.trim())) throw new Error("D1 takes one statement per prepare: " + sql.slice(0, 60));
@@ -29,6 +35,7 @@ export function makeEnv({ devOtp = "1", google = false } = {}) {
   const env = {
     ALLOW_ORIGIN: "https://printloop.pages.dev",
     DEV_OTP: devOtp,
+    DEV_OTP_HOST: "api.test",   // the one host the harness is allowed to read a login code on
     DB: { prepare: stmt, batch: async list => Promise.all(list.map(x => x.run())) },
     FILES: {
       async put(k, v, o = {}) { kv.set(k, { v, meta: o.metadata, exp: o.expirationTtl ? Date.now() + o.expirationTtl * 1000 : 0 }) },

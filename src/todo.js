@@ -5,6 +5,7 @@ import { looks } from './sniff.js';
 import { createJob } from './jobs.js';
 import { pushEvent, pushReady, pushTo } from './push.js';
 import { pdfPages } from './pdf.js';
+import { overLimit } from './limit.js';
 
 // ── HOST: the only names that depend on how worker.js is set up. The seam exists so this file can be tested
 //    without a Worker; anything added here is a dependency on the host, so keep it this small. ──
@@ -48,12 +49,8 @@ function cleanMeta(kind, m = {}) {
 const outItem = (r) => ({ id: r.id, kind: r.kind, title: r.title || '', body: r.body || '', due: r.due, done: r.done, meta: parse(r.meta), created: r.created, updated: r.updated });
 const outFile = (r) => ({ id: r.id, name: r.name, mime: r.mime, size: r.size, src: r.src, ref: r.src === 'kv' ? null : r.ref, created: r.created });
 
-// the same shape worker.js uses: write first, then count, so two calls cannot both slip under the limit
-const limit = async (env, k, max, win) => {
-  const t = now();
-  await env.DB.prepare('INSERT INTO rl(k,ts) VALUES(?,?)').bind(k, t).run();
-  return ((await env.DB.prepare('SELECT COUNT(*) n FROM rl WHERE k=? AND ts>?').bind(k, t - win).first())?.n || 0) > max;
-};
+// one limiter for the whole worker: src/limit.js
+const limit = (env, k, max, win) => overLimit(env, k, max, win, now());
 
 // ── router ───────────────────────────────────────────────────────────────────────────────────────────────
 // `user` is whatever the worker's own auth gives back: needs { id, gid }.

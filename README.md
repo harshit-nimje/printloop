@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.20.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.20.6-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,79 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.20.6
+
+**Twelve names left the context bag, and one name stopped meaning two things.**
+
+- **`src/crypto.js` and `src/visibility.js`.** `sha`, `rnd`, `num`, `enc`, `b64u` and the two decoders, and `sees`,
+  `SEES`, `PARTY`, `seesParams`, `LIVE`, `aud` were defined in `worker.js` and handed to every route through the `c` bag.
+  Routes now import them, so `c` is twelve names shorter and a route's dependencies are in its own import list.
+  No behaviour changed; the privacy rules for a print now live in one file that says so.
+- **`unb64u` was two functions.** `worker.js` returned decoded text (a JWT payload), `push.js` returned bytes (a push
+  key). One name, two types, no error if you picked the wrong one. They are `unb64uText` and `unb64uBytes` now.
+- **A test that grepped for a spelling now runs the rule.** "Private prints are gated in both forms" matched
+  `const sees = …` in `worker.js`, so moving the code would have failed it and breaking the rule would not. It imports
+  `sees`/`SEES`/`seesParams`, checks owner, runner, other batch and other class, and asks SQLite to agree with the JS.
+
+**Version.** 6.20.6; the cache key moves to `pl-v193`.
+
+## What's new in 6.20.5
+
+**Sixteen lines nothing called.**
+
+- `lbLine` and `meSheet` in `pages/app.js` (the old profile sheet, replaced by the Profile page; its `saveupi` and
+  `logout` handlers are still used by the page that replaced it) and `JOB_LIMITS` in `src/jobs.js` were each defined and never referenced,
+  in code, tests or strings. `bump.py` lost the two lines that built a changelog skeleton it never used (one of
+  them computed a cache key that was always `pl-v0`); the part that writes the README section is untouched.
+
+**Version.** 6.20.5; the cache key moves to `pl-v192`.
+
+## What's new in 6.20.4
+
+**The code could go live before the column it reads.**
+
+- **The deploy ran no migrations.** `scripts/migrate.mjs` (the ledger) existed, but only a person ran it, so a worker
+  that needed a new column could ship first, which is the gap `src/schema.js` papers over with `ALTER`s on live
+  requests. The deploy workflow now runs `migrate.mjs --ci` before `wrangler deploy`.
+- **It will not replay history.** `v2.2` and `v2.6` cannot be re-run, and a from-scratch local run proves it (v2.2 fails).
+  So `--ci` is read-only until the ledger has rows: with no ledger it prints a warning and lets the deploy go on. New
+  `--baseline` records every file as applied without running any, for the one person who knows the live database has had them.
+- **Nothing was deleted yet.** `src/schema.js`'s self-applied columns stay until one deploy has gone green with a
+  baselined ledger. Removing them is the follow-up, and it is a pure deletion once that is true.
+
+**Version.** 6.20.4; the cache key moves to `pl-v191`.
+
+## What's new in 6.20.3
+
+**A skipped test is a green test, and CI could not tell.**
+
+- **One backend test had never run on its own engine.** The harness falls back to `node:sqlite` when
+  `better-sqlite3` has no native binary, and `node:sqlite` has no `.transaction()`, so "the 300-row cap" failed
+  there with `api.db.transaction is not a function`. The harness now gives `node:sqlite` the same `.transaction()` shape.
+- **CI's guard did not guard.** `require('better-sqlite3')` succeeds without a built binary. CI now instantiates it,
+  and `test/engine.test.mjs` fails when `CI` is set and the engine is not `better-sqlite3` (or there is none, which
+  would skip every backend test green). The engine that ran is printed in the test output.
+
+**Version.** 6.20.3; the cache key moves to `pl-v190`.
+
+## What's new in 6.20.2
+
+**The front door could be hammered for free, and its login code could be guessed in parallel.**
+
+- **The rate limiter billed D1 for refused calls.** `limit()` inserted a row first and counted after, so a request
+  over the cap still wrote. `/api/err`, `/api/ice`, `/api/otp`, `/api/verify`, `/api/pair` and the share codes need
+  no sign-in, so one address looping on them could spend D1's daily write allowance for the whole class. It is now one
+  `INSERT … SELECT … WHERE count < max` (`src/limit.js`, shared with the To-Do room): still atomic, and a refused call writes nothing.
+- **One login code could take more than five guesses.** `/api/verify` read `tries`, compared, then incremented, so a
+  parallel burst all saw `tries = 0`. The attempt is now spent in one `UPDATE … WHERE tries < 5` before the compare, and
+  a code is minted by one `INSERT … SELECT … WHERE count < 3`, so a burst cannot mint extra codes either.
+- **`DEV_OTP=1` printed the login code on any host.** It is honoured only on `localhost`/`127.0.0.1` (wrangler dev) or the
+  host named in `DEV_OTP_HOST`, which only the test harness sets. Set by mistake on the deployed worker, it now does nothing.
+
+`test/abuse.test.mjs` fails on 6.20.1 for each of the three.
+
+**Version.** 6.20.2; the cache key moves to `pl-v189`.
 
 ## What's new in 6.20.1
 

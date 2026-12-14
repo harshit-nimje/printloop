@@ -1,8 +1,16 @@
+import { b64u, enc, num, rnd, sha, unb64uText } from "../crypto.js";
+import { aud } from "../visibility.js";
 // Everything that answers before anyone is signed in: config, avatars, health, the two sign-in doors, the shop
 // PC's pair codes and the two device-to-device rooms. One file because "above the sign-in wall" is a decision,
 // and the decision is only readable when the routes that make it sit together.
+// DEV_OTP puts the login code in the API response, which is a login as anyone the moment it reaches production.
+// It is honoured only on a loopback host (wrangler dev), or on the one host a test names in DEV_OTP_HOST, so the
+// variable alone, set by mistake on the deployed worker, does nothing.
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const devCodeAllowed = (env, url) => env.DEV_OTP === "1" && (LOOPBACK.has(url.hostname) || (!!env.DEV_OTP_HOST && url.hostname === env.DEV_OTP_HOST));
+
 export async function publicRoutes(c) {
-  let { env, req, url, p, ip, now, J, limit, recent, ping, hub, tk, wsTk, me, gid, BATCHES, BRANCHES, CAP, DIVS, DOMAIN, GOOGLE_AUTH, GOOGLE_ISS, GOOGLE_TOKEN, MAXFILE, RB, RB2, RC, RC2, SESSION, SHARE_JOINS, STUN, VER, YEARS, b64u, back, enc, fileStore, grantDel, grantGet, grantPut, handoffPut, handoffTake, iceCache, meOut, num, pushReady, redirectUri, rnd, safeReturn, sendCode, sha, share, ttl, unb64u } = c;
+  let { env, req, url, p, ip, now, J, limit, recent, ping, hub, tk, wsTk, me, gid, BATCHES, BRANCHES, CAP, DIVS, DOMAIN, GOOGLE_AUTH, GOOGLE_ISS, GOOGLE_TOKEN, MAXFILE, RB, RB2, RC, RC2, SESSION, SHARE_JOINS, STUN, VER, YEARS, back, fileStore, grantDel, grantGet, grantPut, handoffPut, handoffTake, iceCache, meOut, pushReady, redirectUri, safeReturn, sendCode, share, ttl } = c;
   if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", google: env.GOOGLE_DRIVE_CLIENT_ID || env.GOOGLE_CLIENT_ID || null, branches: BRANCHES, years: YEARS, divs: DIVS, batches: BATCHES, push: pushReady(env) ? env.VAPID_PUBLIC : null, turn: !!(env.TURN_KEY_ID && env.TURN_KEY_TOKEN), limits: { RB, RB2, RC, RC2, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
   // 6.3.3 — before the auth gate on purpose: an <img> cannot send a token
   if (p.startsWith("/api/pfp/") && req.method === "GET") {
@@ -17,7 +25,7 @@ export async function publicRoutes(c) {
   // 6.13.0 — the page's own crashes. A phone has no console anyone reads, so pages/err.js beacons the message
   // here and it lands in Workers Logs under "client-error" (filter the log on that word). No session on purpose:
   // a page that died during sign-in still has to be able to say so. Nothing is stored — the row is the log line,
-  // and the same 30-an-hour per-IP limiter /api/pair uses keeps a render loop from becoming a D1 bill.
+  // and the same 30-an-hour per-IP limiter /api/pair uses (src/limit.js: a refused call writes nothing) keeps a render loop from becoming a D1 bill.
   if (p === "/api/err" && req.method === "POST") {
     if (await limit("err:" + ip, 30, 3600000)) return J({ ok: true });
     const m = (await req.text()).slice(0, 600);
@@ -95,7 +103,7 @@ export async function publicRoutes(c) {
     if (drive) {
       // only the student's own Google account may be linked: a connect link made by one session and opened by a
       // classmate would otherwise file the classmate's Drive under the wrong PrintLoop account
-      let c = {}; try { c = JSON.parse(unb64u(tj.id_token.split(".")[1])) } catch { }
+      let c = {}; try { c = JSON.parse(unb64uText(tj.id_token.split(".")[1])) } catch { }
       const owner = await env.DB.prepare("SELECT email FROM users WHERE id=?").bind(drive).first();
       if (!owner || !GOOGLE_ISS.includes(c.iss) || c.aud !== env.GOOGLE_CLIENT_ID || String(c.email || "").toLowerCase() !== String(owner.email || "").toLowerCase()) return back(env, ret, "", "", "wrongaccount");
       if (!tj.refresh_token) return back(env, ret, "", "", "failed");
@@ -103,7 +111,7 @@ export async function publicRoutes(c) {
       return back(env, ret, "", "", "ok");
     }
     let claims;
-    try { claims = JSON.parse(unb64u(tj.id_token.split(".")[1])) } catch { return back(env, ret, "token") }
+    try { claims = JSON.parse(unb64uText(tj.id_token.split(".")[1])) } catch { return back(env, ret, "token") }
     // the id_token came straight from Google over TLS, so the claims are the trust anchor (OIDC Core 3.1.3.7)
     const email = String(claims.email || "").toLowerCase();
     if (!GOOGLE_ISS.includes(claims.iss) || claims.aud !== env.GOOGLE_CLIENT_ID) return back(env, ret, "token");
@@ -185,11 +193,13 @@ export async function publicRoutes(c) {
     // either way now; an unknown address simply gets no email, which is also what protects the senders'
     // daily quota and the Gmail sender's reputation.
     if (!known) return J({ ok: true });
-    const c = await env.DB.prepare("SELECT COUNT(*) n FROM otps WHERE email=? AND created>?").bind(e, now - 600000).first();
-    if (c.n >= 3) return J({ error: "Too many codes. Try again in 10 minutes." }, 429);
+    // the cap and the insert are one statement: a burst of parallel requests cannot mint more than three codes,
+    // and so cannot widen the guess budget (5 tries a code) either
     const code = num();
-    await env.DB.prepare("INSERT INTO otps(email,hash,exp,created) VALUES(?,?,?,?)").bind(e, await sha(code + ":" + e), now + 600000, now).run();
-    if (env.DEV_OTP === "1") return J({ ok: true, dev_code: code });
+    const minted = await env.DB.prepare("INSERT INTO otps(email,hash,exp,created) SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM otps WHERE email=? AND created>?) < 3")
+      .bind(e, await sha(code + ":" + e), now + 600000, now, e, now - 600000).run();
+    if (!minted.meta.changes) return J({ error: "Too many codes. Try again in 10 minutes." }, 429);
+    if (devCodeAllowed(env, url)) return J({ ok: true, dev_code: code });
     if (!await sendCode(env, e, code)) return J({ error: "Couldn't send the email. Try again." }, 502);
     return J({ ok: true });
   }
@@ -206,8 +216,11 @@ export async function publicRoutes(c) {
     // every way an attempt can fail counts towards the lockout, not only the wrong-hash one: the per-code
     // 5-try cap used to stop the counter at five, so ten failures in an hour never arrived
     const no = async (msg) => { await limit("vfe:" + e, 10, 3600000); return J({ error: msg }, 400) };
-    if (!o || o.tries >= 5) return no("Code expired. Ask for a new one.");
-    if (o.hash !== await sha(String(b.code || "") + ":" + e)) { await env.DB.prepare("UPDATE otps SET tries=tries+1 WHERE rowid=?").bind(o.r).run(); return no("Wrong code") }
+    if (!o) return no("Code expired. Ask for a new one.");
+    // the attempt is spent first, in one statement that also checks the cap. Reading `tries`, comparing, and
+    // incrementing afterwards let a parallel burst make far more than five guesses against one code.
+    if (!(await env.DB.prepare("UPDATE otps SET tries=tries+1 WHERE rowid=? AND tries<5").bind(o.r).run()).meta.changes) return no("Code expired. Ask for a new one.");
+    if (o.hash !== await sha(String(b.code || "") + ":" + e)) return no("Wrong code");
     await env.DB.prepare("DELETE FROM otps WHERE email=?").bind(e).run();
     await env.DB.prepare("INSERT OR IGNORE INTO users(id,email,created) VALUES(?,?,?)").bind(rnd(8), e, now).run();
     const u = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(e).first();
