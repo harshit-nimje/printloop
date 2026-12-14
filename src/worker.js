@@ -6,6 +6,7 @@ import { createJob, editJob, postingBlock, EDIT_WINDOW } from "./jobs.js";
 import { pdfPages } from "./pdf.js";
 import { looks } from "./sniff.js";
 import { ready, ensureIndexes } from "./schema.js";
+import { overLimit } from "./limit.js";
 import { pushEvent, pushReady, pushTo } from "./push.js";
 import { publicRoutes } from "./routes/public.js";
 import { profilePut, profileRest } from "./routes/profile.js";
@@ -234,8 +235,8 @@ export default {
       // Both hang off this one helper so no call site has to remember to do either.
       const ping = (gid, ev) => { ctx.waitUntil(hubPing(env, gid, ev)); ctx.waitUntil(pushEvent(env, ev)); };
       const recent = async (k, win) => (await env.DB.prepare("SELECT COUNT(*) n FROM rl WHERE k=? AND ts>?").bind(k, now - win).first()).n;
-      // write first, then count: two requests at the same moment can't both slip under the limit
-      const limit = async (k, max, win) => { await env.DB.prepare("INSERT INTO rl(k,ts) VALUES(?,?)").bind(k, now).run(); return await recent(k, win) > max };
+      // counts and records in one statement (src/limit.js): atomic, and a refused request writes nothing
+      const limit = (k, max, win) => overLimit(env, k, max, win, now);
       const qt = url.searchParams.get("t") || "";
       // a ws ticket may ride in a socket URL (that is what tickets are for); a session token may not,
       // because query strings land in logs, history and referrers

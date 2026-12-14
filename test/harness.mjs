@@ -29,6 +29,7 @@ export function makeEnv({ devOtp = "1", google = false } = {}) {
   const env = {
     ALLOW_ORIGIN: "https://printloop.pages.dev",
     DEV_OTP: devOtp,
+    DEV_OTP_HOST: "api.test",   // the one host the harness is allowed to read a login code on
     DB: { prepare: stmt, batch: async list => Promise.all(list.map(x => x.run())) },
     FILES: {
       async put(k, v, o = {}) { kv.set(k, { v, meta: o.metadata, exp: o.expirationTtl ? Date.now() + o.expirationTtl * 1000 : 0 }) },

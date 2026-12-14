@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.20.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.20.2-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,24 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.20.2
+
+**The front door could be hammered for free, and its login code could be guessed in parallel.**
+
+- **The rate limiter billed D1 for refused calls.** `limit()` inserted a row first and counted after, so a request
+  over the cap still wrote. `/api/err`, `/api/ice`, `/api/otp`, `/api/verify`, `/api/pair` and the share codes need
+  no sign-in, so one address looping on them could spend D1's daily write allowance for the whole class. It is now one
+  `INSERT … SELECT … WHERE count < max` (`src/limit.js`, shared with the To-Do room): still atomic, and a refused call writes nothing.
+- **One login code could take more than five guesses.** `/api/verify` read `tries`, compared, then incremented, so a
+  parallel burst all saw `tries = 0`. The attempt is now spent in one `UPDATE … WHERE tries < 5` before the compare, and
+  a code is minted by one `INSERT … SELECT … WHERE count < 3`, so a burst cannot mint extra codes either.
+- **`DEV_OTP=1` printed the login code on any host.** It is honoured only on `localhost`/`127.0.0.1` (wrangler dev) or the
+  host named in `DEV_OTP_HOST`, which only the test harness sets. Set by mistake on the deployed worker, it now does nothing.
+
+`test/abuse.test.mjs` fails on 6.20.1 for each of the three.
+
+**Version.** 6.20.2; the cache key moves to `pl-v189`.
 
 ## What's new in 6.20.1
 
