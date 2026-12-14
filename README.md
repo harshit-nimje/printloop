@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.20.7-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.20.8-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,15 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.20.8
+
+**Two warnings that were always there, and one that printed on every bump.**
+
+- **`bump.mjs` warned "not found" on every release since 6.17.0.** It still tried to rewrite `const C = "pl-vN"` in `pages/sw.js`, a literal that file stopped holding when it moved to `const C = V` off its import. `test/version.test.mjs` had been asserting the literal must not come back, so the bumper was the only thing still looking for it — a warning everyone had learned to scroll past, which is how a real one gets missed. The step is gone and the comment says why.
+- **`actions/checkout@v4` and `actions/setup-node@v4` ran on deprecated Node 20.** GitHub forces them onto Node 24 now and says so in every run. Both are `@v5`, which is Node 24 native. `setup-node@v5` auto-enables caching only when `package.json` has a `packageManager` field, and this one does not — the explicit `cache: npm` is untouched.
+
+**Version.** 6.20.8; the cache key moves to `pl-v195`.
 
 ## What's new in 6.20.7
 
