@@ -20,14 +20,21 @@
 // A migration that fails stops the run: the rest are not applied on top of a half-migrated table.
 import { readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 
 const DB = "printloop";
 const args = process.argv.slice(2);
 const local = args.includes("--local"), dry = args.includes("--dry"), ci = args.includes("--ci"), baseline = args.includes("--baseline");
 const where = local ? "--local" : "--remote";
+// 6.20.7 — the pinned copy, run by the node already running this file. `npx` was wrong twice: on Windows the
+// command is `npx.cmd` and Node does not append the extension without a shell, so every run died with
+// `spawnSync npx ENOENT`; and npx would download a wrangler if the local one were missing, which is not the
+// version CI deploys with. No shell also keeps the SQL in --command out of cmd.exe's quoting rules.
+const WRANGLER = join(dirname(fileURLToPath(import.meta.url)), "..", "node_modules", "wrangler", "bin", "wrangler.js");
 
 function wrangler(argv, { json = false } = {}) {
-  const out = execFileSync("npx", ["wrangler", "d1", "execute", DB, where, ...argv, ...(json ? ["--json"] : [])],
+  const out = execFileSync(process.execPath, [WRANGLER, "d1", "execute", DB, where, ...argv, ...(json ? ["--json"] : [])],
     { encoding: "utf8", stdio: json ? ["ignore", "pipe", "inherit"] : "inherit" });
   return out;
 }
