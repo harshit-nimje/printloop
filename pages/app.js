@@ -2776,11 +2776,17 @@ document.addEventListener("visibilitychange", () => {
 /* ---------- shop PC <-> class feed: one tab, both alive, no reload ---------- */
 async function toShop(on) {
   if (on && !pcMod) {
-    pcMod = await import(vq("./shop.js"));
-    pcMod.shopView({
-      preview: (blob, name, pages) => previewFile(new File([blob], name, { type: blob.type }), pages),
-      onFile: () => { if ($("#shoppc")?.hidden) { pcNew++; syncPcBtn(); toast(`Shop PC \u00b7 ${pcNew} new file${pcNew === 1 ? "" : "s"}`) } },
-    });
+    try {
+      pcMod = await import(vq("./shop.js"));
+      pcMod.shopView({
+        preview: (blob, name, pages) => previewFile(new File([blob], name, { type: blob.type }), pages),
+        onFile: () => { if ($("#shoppc")?.hidden) { pcNew++; syncPcBtn(); toast(`Shop PC \u00b7 ${pcNew} new file${pcNew === 1 ? "" : "s"}`) } },
+      });
+    } catch (_) { pcMod = null; toast("Couldn\u2019t load the Shop PC. Check your connection.") }
+    // 6.20.10 — a cold open at #shop returns before start(), so nothing else on this path ever set `painted`, and
+    // reveal() will not take the boot screen down without it. The shop PC drew correctly behind a fixed, full-screen
+    // #boot: the page had loaded and never opened. Whatever happened above, the boot screen comes down here.
+    painted = true; reveal();
   }
   pcMod?.showShop(on);
   if (on) { pcNew = 0; syncPcBtn(); return }
