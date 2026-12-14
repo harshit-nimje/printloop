@@ -7,9 +7,6 @@ r = subprocess.run(["node", "scripts/bump.mjs", ver], capture_output=True, text=
 print(r.stdout.strip() or r.stderr.strip())
 md = pathlib.Path("README.md")
 s = md.read_text()
-skeleton = (f"## What's new in {ver}\n\n**One line on what changed, then the why.**\n\n"
-            f"- **What** — and what it costs the reader.\n\n"
-            f"**Version.** {ver}; the cache key moves to `pl-v{int(ver.split('.')[-1]) and 0}`.\n\n")
 head = f"## What's new in {ver}\n"
 i = s.index(head)
 j = s.index("\n## What's new in ", i + 1) + 1

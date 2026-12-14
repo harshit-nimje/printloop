@@ -1699,7 +1699,6 @@ function pickSheet() {
   ]);
 }
 /* ---------- group leaderboard ---------- */
-const lbLine = (k, v) => h("div", null, h("span", null, k), h("b", null, v));
 function openBoard() { boardSheet() }
 function boardSheet() {
   const ids = Object.keys(members).sort((x, y) => (x === me.id ? -1 : y === me.id ? 1 : nm(x).localeCompare(nm(y))));
@@ -1726,16 +1725,6 @@ function orderSheet() {
     h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "close" }, "Not now"),
   ]);
 }
-
-const meSheet = () => open([
-  h("h2", null, me.name), h("div", { class: "sub" }, `${me.email} \u00b7 ${group?.name || ""}`),
-  h("div", { class: "lbl" }, "UPI ID (owners pay you here)"),
-  h("input", { type: "text", id: "mu", value: me.upi || "", autocapitalize: "off", "aria-label": "UPI ID" }),
-  h("button", { class: "big", style: "margin-top:16px", "data-act": "saveupi" }, "Save"),
-  h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "logout" }, "Sign out"),
-  h("a", { class: "sub", style: "display:block;text-align:center;margin-top:16px", href: "#shop" }, "Open shop PC view"),
-  h("div", { class: "sub", style: "text-align:center;margin-top:8px;opacity:.7" }, "PrintLoop v" + (cfg?.ver || "")),
-]);
 
 /* ---------- panels ---------- */
 const showRun = () => { runEl.classList.add("on"); pushLayer("run", () => runEl.classList.remove("on")); syncRun() };

@@ -86,5 +86,3 @@ export async function editJob(env, me, o) {
   if (o.ping && j.vis !== "self") await o.ping(o.gid, { k: "edit", id: j.id, owner: j.owner, actor: me.id, file: o.name || j.file, b: j.batch || null });
   return { id: j.id, cost };
 }
-
-export const JOB_LIMITS = { MAX_ACTIVE, POSTS_PER_HOUR };

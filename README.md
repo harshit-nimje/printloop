@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.20.4-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.20.5-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,17 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.20.5
+
+**Sixteen lines nothing called.**
+
+- `lbLine` and `meSheet` in `pages/app.js` (the old profile sheet, replaced by the Profile page; its `saveupi` and
+  `logout` handlers are still used by the page that replaced it) and `JOB_LIMITS` in `src/jobs.js` were each defined and never referenced,
+  in code, tests or strings. `bump.py` lost the two lines that built a changelog skeleton it never used (one of
+  them computed a cache key that was always `pl-v0`); the part that writes the README section is untouched.
+
+**Version.** 6.20.5; the cache key moves to `pl-v192`.
 
 ## What's new in 6.20.4
 
