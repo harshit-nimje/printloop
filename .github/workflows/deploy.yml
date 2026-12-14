@@ -41,6 +41,13 @@ jobs:
       # wrangler is a pinned devDependency now, so this is the only install in the job:
       # no more "Wrangler not found or version is incompatible. Installing..." per step
       - run: npm ci
+      # schema first, then code: a worker that reads a column the database does not have yet fails every request.
+      # Applies only what the ledger has not seen, and only once a person has baselined it (scripts/migrate.mjs).
+      - name: Apply database migrations
+        run: node scripts/migrate.mjs --ci
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Deploy the worker
         run: ./node_modules/.bin/wrangler deploy
         env:

@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.20.3-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.20.4-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,21 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.20.4
+
+**The code could go live before the column it reads.**
+
+- **The deploy ran no migrations.** `scripts/migrate.mjs` (the ledger) existed, but only a person ran it, so a worker
+  that needed a new column could ship first, which is the gap `src/schema.js` papers over with `ALTER`s on live
+  requests. The deploy workflow now runs `migrate.mjs --ci` before `wrangler deploy`.
+- **It will not replay history.** `v2.2` and `v2.6` cannot be re-run, and a from-scratch local run proves it (v2.2 fails).
+  So `--ci` is read-only until the ledger has rows: with no ledger it prints a warning and lets the deploy go on. New
+  `--baseline` records every file as applied without running any, for the one person who knows the live database has had them.
+- **Nothing was deleted yet.** `src/schema.js`'s self-applied columns stay until one deploy has gone green with a
+  baselined ledger. Removing them is the follow-up, and it is a pure deletion once that is true.
+
+**Version.** 6.20.4; the cache key moves to `pl-v191`.
 
 ## What's new in 6.20.3
 

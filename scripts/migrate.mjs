@@ -9,6 +9,13 @@
 //   node scripts/migrate.mjs            # against the deployed database
 //   node scripts/migrate.mjs --local    # against the local dev database
 //   node scripts/migrate.mjs --dry      # say what would run, change nothing
+//   node scripts/migrate.mjs --baseline # record every file on disk as already applied, run none of them
+//   node scripts/migrate.mjs --ci       # what the deploy workflow runs, before the worker goes out (see below)
+//
+// --baseline is for a database that was migrated by hand before there was a ledger. Several of the old files are
+// not idempotent (ALTER TABLE cannot be re-run), so the ledger must be told "these already happened" once, by a
+// person who knows they did. Until then --ci applies nothing, says so in the workflow log, and lets the deploy go on:
+// the worker still adds its own columns (src/schema.js), so an unbaselined database is slower to fix, not broken.
 //
 // A migration that fails stops the run: the rest are not applied on top of a half-migrated table.
 import { readdirSync } from "node:fs";
@@ -16,7 +23,7 @@ import { execFileSync } from "node:child_process";
 
 const DB = "printloop";
 const args = process.argv.slice(2);
-const local = args.includes("--local"), dry = args.includes("--dry");
+const local = args.includes("--local"), dry = args.includes("--dry"), ci = args.includes("--ci"), baseline = args.includes("--baseline");
 const where = local ? "--local" : "--remote";
 
 function wrangler(argv, { json = false } = {}) {
@@ -29,8 +36,17 @@ function rows(out) {
   try { const j = JSON.parse(out); return (Array.isArray(j) ? j[0] : j).results || [] } catch { return [] }
 }
 
-wrangler(["--command", "CREATE TABLE IF NOT EXISTS pl_migrations(name TEXT PRIMARY KEY, at INTEGER NOT NULL)"]);
-const done = new Set(rows(wrangler(["--command", "SELECT name FROM pl_migrations"], { json: true })).map(r => r.name));
+const note = (level, msg) => console.log(ci ? `::${level}::${msg}` : msg);
+let done;
+if (ci) {
+  // read-only probe first: never create the ledger from CI, because an empty ledger means "replay everything"
+  try { done = new Set(rows(wrangler(["--command", "SELECT name FROM pl_migrations"], { json: true })).map(r => r.name)) }
+  catch { note("warning", "no migration ledger (or no D1 access for this token): nothing applied. Run `npm run db:migrate -- --baseline` once."); process.exit(0) }
+  if (!done.size) { note("warning", "the migration ledger is empty: nothing applied. Run `npm run db:migrate -- --baseline` once."); process.exit(0) }
+} else {
+  wrangler(["--command", "CREATE TABLE IF NOT EXISTS pl_migrations(name TEXT PRIMARY KEY, at INTEGER NOT NULL)"]);
+  done = new Set(rows(wrangler(["--command", "SELECT name FROM pl_migrations"], { json: true })).map(r => r.name));
+}
 
 const files = readdirSync(new URL("../", import.meta.url))
   .filter(f => /^migrate-.*\.sql$/.test(f))
@@ -41,6 +57,11 @@ console.log(`${files.length} migrations on disk · ${done.size} recorded · ${to
 if (!todo.length) process.exit(0);
 for (const f of todo) console.log("  +", f);
 if (dry) { console.log("--dry: nothing applied"); process.exit(0); }
+if (baseline) {
+  for (const f of todo) wrangler(["--command", `INSERT OR REPLACE INTO pl_migrations(name, at) VALUES('${f}', ${Date.now()})`]);
+  console.log(`\n✓ baseline: ${todo.length} recorded as applied, none run.`);
+  process.exit(0);
+}
 
 for (const f of todo) {
   console.log("→ applying", f);

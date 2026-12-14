@@ -63,6 +63,17 @@ amount cannot drift.
 `pl_migrations` (`--local` for the dev database, `--dry` to see the list). `test/migrations.test.mjs` still holds the
 other half: every migration has to land in `schema.sql`.
 
+The deploy workflow runs `node scripts/migrate.mjs --ci` **before** the worker goes out. It applies only what the
+ledger has not seen, and it does nothing until the ledger exists: several old files cannot be re-run, so a person has
+to say once that they already happened. For the live database, once:
+
+```
+npm run db:migrate -- --baseline     # records every file on disk as applied, runs none of them
+```
+
+After that, a new `migrate-vX.Y.Z.sql` merged to `main` is applied by CI ahead of the code that needs it. (The API token
+CI uses needs D1 Edit; without it the step warns and skips, it does not block the deploy.)
+
 ## Files
 
 Print bytes go through `src/files.js`, which uses R2 when the `R2` binding exists and KV when it does not. Small
