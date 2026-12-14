@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.20.8-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.20.9-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,15 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.20.9
+
+**The deploy failed on its own check, 58 milliseconds too early.**
+
+- **6.20.8's deploy went red and nothing was wrong.** `Deploy the site` printed `Deployment complete!` at 02:08:17.640; `Verify what is live` curled `version.js` at 02:08:17.698 and read the previous version. Pages finishes the upload before the production alias serves the new files, so the check compared the new `package.json` against the old site and failed a deploy that had worked. The worker was already on 6.20.8 — `api=6.20.8 web=6.20.7` is that race, not a skew.
+- **The check now waits, and still fails.** It polls both endpoints every 5 seconds for up to 90, prints each attempt, and errors on real skew exactly as before. The one thing it can no longer do is read the CDN a frame after the upload and call it a broken release.
+
+**Version.** 6.20.9; the cache key moves to `pl-v196`.
 
 ## What's new in 6.20.8
 
