@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.20.6-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-6.20.7-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,16 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 6.20.7
+
+**The migration ledger could not be run from Windows.**
+
+- **`scripts/migrate.mjs` called `npx` with no shell.** `execFileSync("npx", …)` looks for a file named exactly `npx`; on Windows the command is `npx.cmd`, and Node does not append the extension when no shell is involved, so every run died with `spawnSync npx ENOENT` before wrangler started. CI is Linux, which is why nothing caught it — including the deploy step that has been logging "no migration ledger" every run.
+- **It now runs the pinned copy.** The command is `node_modules/wrangler/bin/wrangler.js`, through the `process.execPath` that is already running the script: no shell, so the SQL in `--command` keeps its quoting; no `npx`, which would download a wrangler if the local one were missing; one path on every OS. The pinned devDependency was always the intent.
+- **`DEVELOPING.md`** says the baseline is runnable from PowerShell, since that is where it was found.
+
+**Version.** 6.20.7; the cache key moves to `pl-v194`.
 
 ## What's new in 6.20.6
 

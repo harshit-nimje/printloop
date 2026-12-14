@@ -74,6 +74,11 @@ npm run db:migrate -- --baseline     # records every file on disk as applied, ru
 After that, a new `migrate-vX.Y.Z.sql` merged to `main` is applied by CI ahead of the code that needs it. (The API token
 CI uses needs D1 Edit; without it the step warns and skips, it does not block the deploy.)
 
+The script runs `node_modules/wrangler/bin/wrangler.js` through the node already running it, so it is the version
+`npm ci` pinned and the same path on Windows. It used to call `npx`, which on Windows is `npx.cmd` — a name
+`execFileSync` does not find without a shell, so the baseline could only be run from Linux. If the baseline reports
+"no migration ledger (or no D1 access for this token)", check `CLOUDFLARE_API_TOKEN` has D1 Edit before anything else.
+
 ## Files
 
 Print bytes go through `src/files.js`, which uses R2 when the `R2` binding exists and KV when it does not. Small
