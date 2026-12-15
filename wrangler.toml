@@ -44,7 +44,7 @@ OAUTH_REDIRECT = "https://printloop.pages.dev/auth/callback"
 # SHOP_UPI is the shop's own UPI, printed on the counter and shown to students who tap Pay. It is not a secret and
 # never touches our money: the student pays the shop, the desk confirms the credit it can see, and only then does the
 # print button unlock. Leave it empty and /api/shop/send refuses every order with a 503 that says so.
-SHOP_UPI = ""            # e.g. "xerox@sfit"
+SHOP_UPI = "Q631060516@ybl"            # e.g. "xerox@sfit"
 SHOP_NAME = "Xerox counter"
 
 # Email codes try each sender in turn (src/worker.js SENDERS); one without its secrets is skipped.
