@@ -2036,7 +2036,7 @@ const syncRun = () => {
 /* ---------- Send to PC: the PC shows the code, this phone scans or types it. The phone never shows one. ---------- */
 const pairSheet = err => open([
   h("h2", null, "Send to PC"),
-  h("div", { class: "sub" }, "Open the site on the shop PC with ", h("b", null, "#shop"), " added to the link. It shows a QR and six digits."),
+  h("div", { class: "sub" }, "Open the site on the shop PC with ", h("b", null, "#shoppc"), " added to the link. It shows a QR and six digits. (The counter's own screen is ", h("b", null, "/desk.html"), ".)"),
   err ? h("div", { class: "warn", style: "margin-top:12px" }, err) : null,
   h("div", { class: "two", style: "margin-top:16px" },
     h("button", { class: "big", "data-act": "pairscan" }, "Scan the QR"),
@@ -2708,7 +2708,7 @@ document.addEventListener("click", async e => {
     }
     clearTimeout(p.t); payStep("done"); renderPay(); return refresh();
   }
-  if (a === "shoppc") { location.hash = "#shop"; return }
+  if (a === "shoppc") { location.hash = "#shoppc"; return }
   if (a === "renew") { const d = await opt(() => { const j = jobs.find(x => x.id === id); if (j) j.lease = Date.now() + 24 * 36e5 }, () => post(id, "renew"), "Couldn’t renew"); return d ? toast("Renewed · due in 24h") : null }
   if (a === "wd") { const d = await opt(() => { jobs = jobs.filter(x => x.id !== id) }, () => api("/api/jobs/" + id, { method: "DELETE" }), "Couldn’t withdraw"); return d ? toast("Withdrawn") : null }
   if (j && /^m[c][+-]$|^w[c][+-]$/.test(a)) return bump(j, a.slice(0, 2), a[2] === "+" ? 1 : -1);
@@ -2830,7 +2830,11 @@ async function toShop(on) {
 }
 const syncPcBtn = () => { const b = $("#pcbtn"); if (!b) return; b.hidden = !pcMod; b.textContent = pcNew ? `Shop PC \u00b7 ${pcNew}` : "Shop PC" };
 addEventListener("hashchange", async () => {
-  if (location.hash === "#shop") return toShop(true);
+  // 7.3.1 — #shop is the counter's desk now (desk.html), not the pairing receiver it used to be. The receiver is
+  // still one hash over, at #shoppc: the runner flow hands a file to a shop PC through it, and removing the screen
+  // would leave that flow with nothing to pair with. The concept moved; the old path still works.
+  if (location.hash === "#shop") return location.replace("desk.html");
+  if (location.hash === "#shoppc") return toShop(true);
   if (location.hash === "" && pcMod) return toShop(false);
   // 6.19.4 — this used to reload the whole app on a back gesture that landed on a hash-less entry, throwing away
   // the feed, the open draft and any upload in flight. Nothing needs reloading: the page is already the feed.
@@ -2855,7 +2859,8 @@ try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js"
 try { navigator.serviceWorker?.addEventListener("message", e => { const d = e.data || {}; if (d.t === "open" && d.id && jobs.some(j => j.id === d.id)) { setPage("chat"); menuSheet(d.id) } }) } catch (_) { }
 
 (async () => {
-  if (location.hash === "#shop") return toShop(true);
+  if (location.hash === "#shop") return location.replace("desk.html");
+  if (location.hash === "#shoppc") return toShop(true);
   // signed in: draw the shape of the feed before asking the server anything. The saved copy replaces it a
   // moment later and the real answer after that, so the boot screen never covers a round trip.
   if (token) { skeletonFeed(); painted = true; reveal() }

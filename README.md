@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.3.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.3.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,20 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.3.1
+
+**`#shop` is the desk now.** It still opened the old pairing receiver — a QR and six digits — which is not the screen
+this concept has any more.
+
+- **`#shop` → `desk.html`.** Both entry points (the hash router and the boot path) replace the address, so an old
+  bookmark, the QR sheet's own link and a cold open all land on the counter's board.
+- **The receiver is one hash over, at `#shoppc`.** It is not dead code: the runner flow hands a file to a shop PC
+  through it, and deleting the screen would leave that flow with nothing to pair with. The button that opens it, the
+  onboarding guard and `test/browser.test.mjs` all follow the new address.
+- **The pair sheet says both**: `#shoppc` for the old hand-off, `/desk.html` for the counter.
+
+**Version.** 7.3.1; the cache key moves to `pl-v202`.
 
 ## What's new in 7.3.0
 

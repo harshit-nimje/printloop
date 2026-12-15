@@ -29,7 +29,7 @@ How it works, how to run it and how to deploy it. The short version is on the [R
 - One batch call per action instead of one request per job.
 - The 30-minute clock is visible on every card, turning urgent under five minutes.
 
-**The shop PC (`/#shop`)**
+**The shop PC (`/#shoppc`)** — and the counter's own screen, `/desk.html`
 - No account: the PC reserves a code, shows it as a QR **and** six digits, and waits. The runner's phone
   scans or types it; one direction only, the phone never shows a code.
 - Files arrive with owner, pages, copies and colour on each card. Per file: copies stepper, page range,
@@ -118,7 +118,8 @@ pages/index.html     shell + CSS
 pages/ui.js          ~60-line patch-in-place renderer (h / patch / mount / list)
 pages/app.js         feed, sheets, run, checkout
 pages/core.js        pure rules — imported by the browser *and* the worker
-pages/shop.js        the shop PC end (loads on #shop, a layer over the class app)
+pages/shop.js        the shop PC end (loads on #shoppc, a layer over the class app)
+pages/desk.html      the counter's own screen: prepaid orders, one merged batch per class (7.3.0)
 pages/tools.js       the 10 PDF tools (loads on first use)
 pages/preview.js     Word/Excel/CSV/text preview (mammoth + SheetJS on first use)
 pages/_headers       security headers for Pages

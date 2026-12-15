@@ -297,8 +297,9 @@ export function start(o = {}) {
 
 export function maybe(o = {}) {
   const forced = /[?&]onboarding\b/.test(location.search);
-  // never hijack the shop PC (it is a shared screen) or a link that carries a file or a pairing code
-  if (location.hash === "#shop") return false;
+  // never hijack the shop PC (it is a shared screen) or a link that carries a file or a pairing code. 7.3.1 — the
+  // shared screen is #shoppc; #shop is the desk, which is a page of its own and never reaches this file.
+  if (location.hash === "#shop" || location.hash === "#shoppc") return false;
   if (/[?&]shared=|#share=|#login=/.test(location.search + location.hash)) return false;
   if (get("pl_ob_done") && !forced) return false;
   return start(o);
