@@ -38,6 +38,8 @@ const stateWord = s => s === "q" ? "Unpaid" : s === "paid" ? "Paid" : s === "col
 let tk = "";
 try { tk = localStorage.getItem(TK) || "" } catch (_) { }
 let board = null, tab = "all", busy = "", timer = 0, err = "", lastIds = "";
+let ws = null, wsTries = 0, wsTimer = 0, wsLive = false;
+const clock = () => new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
 
 // ---- talking to the worker ---------------------------------------------------
 async function call(path, o = {}) {
@@ -81,8 +83,25 @@ function chime() {
 function signOut(silent) {
   if (!silent && tk) call("/api/desk/out", { method: "POST" }).catch(() => { });
   tk = ""; try { localStorage.removeItem(TK) } catch (_) { }
-  clearInterval(timer); timer = 0; board = null; err = ""; render();
+  clearInterval(timer); timer = 0; board = null; err = "";
+  try { ws?.close() } catch (_) { } ws = null; clearTimeout(wsTimer);
+  render();
 }
+
+/* The live channel. 7.5.0 — the board used to poll every five seconds, which is 17,280 requests a day from a screen
+   that is idle most of the time. The socket carries the change the moment it happens; the poll is now a 30-second
+   reconciliation for the case where the socket is down (a proxy that eats WebSockets, a sleeping PC). */
+function live() {
+  if (!tk) return;
+  try { ws = new WebSocket(API.replace(/^http/, "ws") + "/ws/desk?t=" + encodeURIComponent(tk)) }
+  catch (_) { return wsRetry() }
+  ws.onopen = () => { wsTries = 0; if (!wsLive) { wsLive = true; render() } };
+  // an event is a hint, not a payload: one debounced reload for a burst of them
+  ws.onmessage = () => { clearTimeout(wsTimer); wsTimer = setTimeout(() => { if (!busy) load() }, 250) };
+  ws.onclose = () => { ws = null; if (wsLive) { wsLive = false; render() } wsRetry() };
+  ws.onerror = () => { };
+}
+const wsRetry = () => { if (!tk) return; clearTimeout(wsTimer); wsTimer = setTimeout(live, Math.min(30000, 1000 * 2 ** Math.min(++wsTries, 5)) + Math.random() * 500) };
 
 // ---- sign in ----------------------------------------------------------------
 function gate() {
@@ -203,9 +222,9 @@ function render() {
     el("div", { class: "top" },
       el("div", { class: "brand" }, board?.name || "Shop desk", el("small", null, "PrintLoop \u00b7 counter")),
       el("div", { class: "spacer" }),
-      el("div", { class: "status" + (err ? " off" : "") }, el("i"), err ? "reconnecting" : "live"),
+      el("div", { class: "status" + (err || !wsLive ? " off" : "") }, el("i"), err ? "no connection" : wsLive ? "live" : "reconnecting"),
       el("div", { class: "sep" }),
-      el("div", { class: "clock" }, new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })),
+      el("div", { class: "clock", id: "clock" }, clock()),
       el("div", { class: "sep" }),
       el("button", { class: "txt", "data-act": "out" }, "Sign out")),
     err ? el("div", { class: "err" }, err) : null,
@@ -228,7 +247,11 @@ async function load() {
     const d = await call("/api/desk/board");
     const ids = d.groups.flatMap(g => g.orders.map(o => o.id)).sort().join(",");
     if (board && ids !== lastIds && ids.length > lastIds.length) chime();
-    lastIds = ids; board = d; err = "";
+    lastIds = ids;
+    // the same board, again: repaint nothing. Most polls on a quiet morning are this.
+    const same = board && d.stamp && d.stamp === board.stamp && !err;
+    board = d; err = "";
+    if (same) { const c = $("#clock"); if (c) c.textContent = clock(); return }
   } catch (e) { err = e.message }
   render();
 }
@@ -237,7 +260,8 @@ function start() {
   clearInterval(timer);
   load();
   // a counter screen is left open for hours: poll only while it is the tab in front, and say so when it fails
-  timer = setInterval(() => { if (document.visibilityState === "visible" && !busy) load() }, 5000);
+  live();
+  timer = setInterval(() => { if (document.visibilityState === "visible" && !busy) load() }, 30000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") load() });
 }
 

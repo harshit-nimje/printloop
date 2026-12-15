@@ -396,7 +396,10 @@ function notify(ev) {
   if (!me || ev.actor === me.id) return;
   const g = ev.k === "gone" && jobs.find(x => x.id === ev.id); if (g?.wants?.[me.id]) return toast(`${nm(g.owner)} withdrew ${g.file}`);
   const a = nm(ev.actor), plus = jobs.find(x => x.id === ev.id)?.wants?.[me.id]; let t = "";
-  if (ev.owner === me.id || plus) t = ev.k === "wants" && ev.owner !== me.id ? "" : ({ take: `${a} accepted ${ev.file}`, printing: `${a} is printing ${ev.file}`, printed: `${ev.file} printed \u00b7 collect from ${a}`, cancel: `${a} cancelled \u00b7 ${ev.file} is back in the queue`, expired: `${ev.file} is back in the queue \u00b7 ${a} ran out of time`, wants: `More copies requested for ${ev.file}` }[ev.k] || "");
+  if (ev.owner === me.id || plus) t = ev.k === "wants" && ev.owner !== me.id ? "" : ({ take: `${a} accepted ${ev.file}`, printing: `${a} is printing ${ev.file}`, printed: `${ev.file} printed \u00b7 collect from ${a}`, cancel: `${a} cancelled \u00b7 ${ev.file} is back in the queue`, expired: `${ev.file} is back in the queue \u00b7 ${a} ran out of time`, wants: `More copies requested for ${ev.file}`,
+    // 7.5.0 — the shop's own four events, so the card and the toast move on the socket rather than on the next poll
+    "shop-send": "", "shop-paid": "", "shop-printed": `${ev.file} printed \u00b7 collect it at the counter`,
+    "shop-dispute": `Payment not received for ${ev.file} \u00b7 send it to the shop again`, "shop-here": "" }[ev.k] || "");
   if (ev.k === "removed" && ev.owner === me.id) t = `Removed: ${ev.file} (3 days overdue)`;
   if (ev.runner === me.id && ev.k === "paid") t = `${a} paid Rs ${ev.amt} ${ev.mode === "cash" ? "in cash" : "by UPI"} \u00b7 ${ev.file}`;
   if (t) { toast(t); flash = ev.id; sync() }

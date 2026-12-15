@@ -62,6 +62,24 @@ async function route(p, o = {}) {
     }
     return R({ done, failed });
   }
+  /* 7.5.0 — the shop, without a server. The demo counter is honest: it prints what it is paid for, a few seconds
+     later, and emits the same event the worker would — so the whole arc (paid -> printed -> I'm here -> collected)
+     is walkable on a plane. */
+  if (p === "/api/shop/info") return R({ name: "SFIT Xerox", upi: "xerox@sfit" });
+  if (p === "/api/shop/send") {
+    const j = jobs.find(v => v.id === b?.id);
+    if (!j) return R({ error: "No such print" }, 404);
+    if (j.shop) return R({ error: "Already at the shop", shop: j.shop }, 409);
+    j.shop = "paid";
+    after(6000, () => { if (j.shop === "paid") { j.shop = "printed"; emit({ k: "shop-printed", id: j.id, owner: j.owner, file: j.file }) } });
+    return R({ ok: true, shop: "paid", upi: "xerox@sfit", name: "SFIT Xerox" });
+  }
+  if (p === "/api/shop/collect") {
+    const j = jobs.find(v => v.id === b?.id);
+    if (!j || j.shop !== "printed") return R({ error: "That print is not on the counter yet" }, 409);
+    j.shop = "collecting";
+    return R({ ok: true, shop: "collecting" });
+  }
   if (p === "/api/ice") return R({ iceServers: [] });
   if (p === "/api/otp") return R({ ok: true, dev_code: "123456" });
   if (p === "/api/verify") return R({ token: "demo", me: ME, needsProfile: false });

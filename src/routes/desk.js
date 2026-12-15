@@ -39,13 +39,16 @@ const ROW = `jobs.id, jobs.gid, jobs.owner, jobs.file, jobs.pages, jobs.copies, 
 
 export async function deskRoutes(c) {
   const { env, req, p, now, J, limit, me, ip } = c;
-  const isDesk = p.startsWith("/api/desk/"), isShop = p.startsWith("/api/shop/");
+  const isDesk = p.startsWith("/api/desk/") || p === "/ws/desk", isShop = p.startsWith("/api/shop/");
   if (!isDesk && !isShop) return null;
   // the column may not exist yet on a live database: the worker adds it before anything reads it
   await c.ready(env, "shop");
 
   // ---- who is at this keyboard -------------------------------------------------
   const bearer = (req.headers.get("authorization") || "").replace(/^Bearer /, "");
+  // every desk tab sees every change; c.ping() would also fire a web push, and a push to a student about their own
+  // order is what the group event is for — this one is only for the other screens behind the counter
+  const tellDesk = () => c.ctx.waitUntil(c.hub("g:desk").fetch("https://h/ping", { method: "POST", body: JSON.stringify({ k: "desk" }) }).catch(() => 0));
   const staff = async () => {
     if (!/^dk_[a-f0-9]{32,}$/.test(bearer)) return false;
     return !!(await env.FILES.get(TOK + bearer));
@@ -75,6 +78,16 @@ export async function deskRoutes(c) {
     return J({ ok: true });
   }
 
+  // ---- desk: live, without a poll every five seconds ---------------------------
+  // 7.5.0 — the board used to be a 5-second poll: 17,280 requests a day from one idle counter screen, a sixth of the
+  // Workers free tier spent on a screen nobody was looking at. The desk gets the same socket the class feed has, in
+  // a room of its own ("desk" is not a group id), and polling drops to a 30-second reconciliation.
+  if (p === "/ws/desk") {
+    if (!(await staff())) return J({ error: "Sign in at the desk" }, 401);
+    if (req.headers.get("Upgrade") !== "websocket") return J({ error: "ws only" }, 426);
+    return c.hub("g:desk").fetch(new Request("https://h/ws?k=g&b=0&u=desk", req));
+  }
+
   // ---- desk: the board --------------------------------------------------------
   if (p === "/api/desk/board" && req.method === "GET") {
     if (!(await staff())) return J({ error: "Sign in at the desk" }, 401);
@@ -93,8 +106,11 @@ export async function deskRoutes(c) {
       });
     }
     const all = [...by.values()].flatMap(g => g.orders);
+    // 7.5.0 — a short stamp of "what is on the board": a poll that finds the same one repaints nothing, which is
+    // most polls on a quiet morning
+    const stamp = all.length + ":" + all.map(o => o.id + o.state + o.amount).join("|").length + ":" + all.map(o => o.state[0]).join("");
     return J({
-      name: shopName(env), upi: shopUpi(env), now,
+      name: shopName(env), upi: shopUpi(env), now, stamp,
       stats: {
         queued: all.filter(o => o.state === "q").length,
         paid: all.filter(o => o.state === "paid").length,
@@ -144,6 +160,7 @@ export async function deskRoutes(c) {
     if (r.meta.changes) {
       const rows = (await env.DB.prepare(`SELECT id, gid, owner, file FROM jobs WHERE id IN (${q})`).bind(...list).all()).results;
       for (const j of rows) c.ping(j.gid, { k: "shop-dispute", id: j.id, owner: j.owner, file: j.file });
+      tellDesk();
     }
     return J({ ok: true, changed: r.meta.changes });
   }
@@ -177,6 +194,7 @@ export async function deskRoutes(c) {
     if (ev && r.meta.changes) {
       const rows = (await env.DB.prepare(`SELECT id, gid, owner, file FROM jobs WHERE id IN (${q})`).bind(...list).all()).results;
       for (const j of rows) c.ping(j.gid, { k: ev, id: j.id, owner: j.owner, file: j.file });
+      tellDesk();
     }
     return J({ ok: true, changed: r.meta.changes, to });
   }
@@ -192,7 +210,7 @@ export async function deskRoutes(c) {
     if (!shopUpi(env)) return J({ error: "No shop is set up on this deployment (SHOP_UPI)." }, 503);
     if (await limit("shop:" + me.id, 30, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
     const b = await req.json().catch(() => ({})), id = String(b.id || "");
-    const j = await env.DB.prepare("SELECT id, owner, file, status, COALESCE(shop,'') shop, gid, pages, copies FROM jobs WHERE id=? AND gid=?").bind(id, me.gid).first();
+    const j = await env.DB.prepare("SELECT id, owner, file, status, COALESCE(shop,'') shop, gid, pages, copies, created FROM jobs WHERE id=? AND gid=?").bind(id, me.gid).first();
     if (!j) return J({ error: "No such print" }, 404);
     if (j.owner !== me.id) return J({ error: "That print is not yours" }, 403);
     if (j.status !== "open") return J({ error: "Only a live print can go to the shop" }, 409);
@@ -200,10 +218,13 @@ export async function deskRoutes(c) {
     // the bytes are already stored; re-stamp the TTL so a print posted yesterday is still there at 9 a.m. tomorrow
     const f = await c.getFile(env, id);
     if (!f || !f.value) return J({ error: "The file is gone — post it again" }, 410);
-    await c.putFile(env, id, f.value, 7 * 86400, f.type);
+    // 7.5.0 — only a file that is actually old is re-stamped. The stored TTL already runs to the due time plus
+    // KEEP, and rewriting the bytes costs a full copy against the 1,000-writes-a-day KV allowance.
+    if (now - (j.created || 0) > 48 * 3600e3) await c.putFile(env, id, f.value, 7 * 86400, f.type);
     const r = await env.DB.prepare("UPDATE jobs SET shop='paid' WHERE id=? AND owner=? AND status='open' AND COALESCE(shop,'')=''").bind(id, me.id).run();
     if (!r.meta.changes) return J({ error: "It moved. Pull to refresh." }, 409);
     c.ping(me.gid, { k: "shop-send", id, owner: me.id, file: j.file });
+    tellDesk();
     return J({ ok: true, shop: "paid", upi: shopUpi(env), name: shopName(env) });
   }
 
@@ -221,6 +242,7 @@ export async function deskRoutes(c) {
       return J({ error: j ? "That print is not on the counter yet" : "No such print" }, 409);
     }
     if (me.gid) c.ping(me.gid, { k: "shop-here", id, owner: me.id });
+    tellDesk();
     return J({ ok: true, shop: "collecting" });
   }
 

@@ -7,8 +7,8 @@
 //
 // Bump both numbers together: `npm run bump` rewrites package.json, README.md, pages/index.html and sw.js.
 
-export const VER = "7.4.0";     // the release: package.json, src/worker.js, the README badge
-export const V = "pl-v205";      // the cache key: sw.js's cache name, every ?v= on a script tag or an import
+export const VER = "7.5.0";     // the release: package.json, src/worker.js, the README badge
+export const V = "pl-v206";      // the cache key: sw.js's cache name, every ?v= on a script tag or an import
 
 // vq("./tools.js") -> "./tools.js?v=pl-v169". A path that already carries a query keeps it.
 export const vq = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + V;

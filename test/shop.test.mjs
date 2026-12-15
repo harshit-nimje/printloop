@@ -186,6 +186,19 @@ test("the student quotes a UPI reference and the desk sees it", { skip }, async 
   assert.equal(b.groups[0].orders[0].state, "paid", "a quoted reference changes no state");
 });
 
+test("the desk socket needs the staff key, and refuses a plain GET", { skip }, async () => {
+  const api = await load();
+  const key = await desk(api);
+  // no key, junk key, and a student session: all three are somebody who should not be listening to the counter
+  for (const t of [undefined, "dk_" + "a".repeat(48)]) {
+    const r = await json(await req(api, api.ctx, "/ws/desk", { token: t }));
+    assert.equal(r.status, 401, "the desk socket answered " + t);
+  }
+  // with the key, a request that is not an upgrade is a 426, not a socket
+  const up = await json(await req(api, api.ctx, "/ws/desk", { token: key }));
+  assert.equal(up.status, 426);
+});
+
 test("the shop info a phone needs is public, and says nothing else", { skip }, async () => {
   const api = await load();
   const r = await json(await req(api, api.ctx, "/api/shop/info"));

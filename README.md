@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.4.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.5.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,40 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.5.0
+
+**Instant, and cheap.** The desk polled every five seconds — 17,280 requests a day from one idle counter screen — and
+the student's card waited for its own five-minute refresh even when a socket event had already arrived.
+
+- **The desk has a socket.** `/ws/desk` reuses the class feed's Durable Object in a room called `desk`, gated by the
+  staff key. Every shop action broadcasts there and to the group, so the counter and the phone both move on the
+  event. The poll drops from 5s to a 30-second reconciliation.
+- **A board that has not changed repaints nothing.** `/api/desk/board` returns a `stamp`; an unchanged stamp updates
+  the clock and stops. Most polls on a quiet morning are that.
+- **The student's card hears the shop.** `shop-printed` and `shop-dispute` now have sentences: *printed · collect it
+  at the counter* and *payment not received · send it to the shop again*.
+- **No second KV write per order.** `send` used to read and rewrite up to 20 MB just to re-stamp a TTL that already
+  runs for days. Only a file older than two days gets a fresh copy.
+- **The demo walks the whole arc offline.** `?demo` answers `/api/shop/*`, and its counter prints what it was paid
+  for six seconds later and emits the same event the worker does.
+
+**Version.** 7.5.0; the cache key moves to `pl-v206`.
+
+### What one class costs (free tier)
+
+| | One class, one day | Free allowance | Headroom |
+|---|---|---|---|
+| Worker requests | ~9k (60 students × ~100 calls + desk 2.9k) | 100k/day | ~11× |
+| D1 rows read | ~40k | 5M/day | ~125× |
+| KV writes | ~60 (one per posted print) | 1,000/day | ~16× |
+| KV reads | ~1.5k (previews, batch merge) | 100k/day | ~66× |
+| Durable Object requests | ~600 + two long sockets | 1M/month | large |
+
+The levers, in order of size: **the desk poll** (now 30s + socket), **the student refresh** (5 min, event-driven
+between), **file bytes** (one write per print, never re-stamped), and **the batch merge** (one read per file, once
+per print run). Nothing here scales with how long someone leaves the page open except the sockets, which are two
+connections per class.
 
 ## What's new in 7.4.0
 
