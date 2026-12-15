@@ -26,7 +26,7 @@ export const printerOf = o => (o.colour ? "Colour" : "Black & white") + " \u00b7
 
 /* The cover. Drawn rather than rendered from HTML because it has to live inside the same document as the pages it
    describes: one file, one print, nothing to pair up afterwards. Paginates at 34 rows. */
-export async function cover(lib, doc, { name, group, orders, printer, at = new Date() }) {
+export async function cover(lib, doc, { name, group, orders, printer, at = new Date(), code }) {
   const font = await doc.embedFont(lib.StandardFonts.Helvetica);
   const bold = await doc.embedFont(lib.StandardFonts.HelveticaBold);
   const grey = lib.rgb(.42, .45, .5), ink = lib.rgb(.07, .09, .11), rule = lib.rgb(.8, .82, .85);
@@ -58,7 +58,8 @@ export async function cover(lib, doc, { name, group, orders, printer, at = new D
 
   fresh(true);
   page.drawText(name || "PrintLoop", { x: M, y, size: 15, font: bold, color: ink }); y -= 17;
-  page.drawText("Batch sheet \u00b7 " + (group.name || "Class") + (group.batch ? " \u00b7 batch " + group.batch : ""), { x: M, y, size: 11, font, color: ink }); y -= 14;
+  page.drawText("Batch sheet \u00b7 " + (group.name || "Class") + (group.batch ? " \u00b7 batch " + group.batch : "")
+    + (code ? " \u00b7 code " + code : ""), { x: M, y, size: 11, font, color: ink }); y -= 14;
   // the one instruction the paper cannot carry: which machine, and how it is set
   page.drawText("Set the printer to: " + (printer || "Black & white \u00b7 A4") + " \u00b7 " + sides + " \u00b7 copies 1",
     { x: M, y, size: 9.5, font: bold, color: ink }); y -= 13;
@@ -87,23 +88,73 @@ export async function cover(lib, doc, { name, group, orders, printer, at = new D
     { x: M, y, size: 7.5, font, color: grey });
 }
 
+/* One order's pages, appended to `out`, copies included.
+   ---------------------------------------------------------------------------------------------
+   7.6.0 — this used to be three lines inside the loop, and it printed a batch that was only the cover sheet. A PDF
+   that pdf-lib cannot find a page tree in still *loads* (lenient parsing, zero pages, no throw), so the order counted
+   as merged and contributed nothing: the counter got a bill and no documents. A file with no pages is now a failure
+   with a sentence, and a photo of a page — which is most of what a class actually sends — is embedded instead. */
+// the desk hands over a Blob (a fetch), a test hands over a Uint8Array: both are just bytes here
+const bytesOf = async v => { const x = await v; return x instanceof Uint8Array ? x : x instanceof ArrayBuffer ? new Uint8Array(x) : new Uint8Array(await x.arrayBuffer()) };
+const u8 = buf => (buf instanceof Uint8Array ? buf : new Uint8Array(buf));
+const isPng = b => b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+const isJpg = b => b.length > 3 && b[0] === 0xff && b[1] === 0xd8;
+
+async function addOne(lib, out, o, buf) {
+  const copies = Math.max(1, o.copies || 1);
+  let pages = [];
+  try {
+    const src = await lib.PDFDocument.load(buf, { ignoreEncryption: true });
+    if (src.getPageCount() > 0) pages = await out.copyPages(src, src.getPageIndices());
+    else throw new Error("no readable pages");
+  } catch (e) {
+    // not a PDF, or a PDF with nothing in it: a photograph of the page is still a page to print
+    const b = u8(buf);
+    const img = isPng(b) ? await out.embedPng(buf).catch(() => null)
+      : isJpg(b) ? await out.embedJpg(buf).catch(() => null) : null;
+    if (!img) throw new Error(/no readable pages/.test(e.message) ? "no readable pages" : "not a PDF this browser can read");
+    const page = out.addPage(A4);
+    const m = 24, w = A4[0] - m * 2, h = A4[1] - m * 2;
+    const k = Math.min(w / img.width, h / img.height);
+    const dw = img.width * k, dh = img.height * k;
+    page.drawImage(img, { x: (A4[0] - dw) / 2, y: (A4[1] - dh) / 2, width: dw, height: dh });
+    pages = [page];
+    // the page is already in the document: copies are added below, so hold it back out of the loop
+    for (let c = 1; c < copies; c++) {
+      const again = out.addPage(A4);
+      again.drawImage(img, { x: (A4[0] - dw) / 2, y: (A4[1] - dh) / 2, width: dw, height: dh });
+    }
+    for (let i = 0; i < padFor(1, o.two); i++) out.addPage(A4);
+    return;
+  }
+  for (let c = 0; c < copies; c++) for (const p of pages) out.addPage(p);
+  // a two-sided batch with an odd file would print the next student's page 1 on its back: pad it, the same rule the
+  // runner flow has always used (pages/core.js padFor)
+  for (let i = 0; i < padFor(o.pages, o.two); i++) out.addPage(A4);
+}
+
 /* Every order in a batch, merged. `getBytes(id)` is the caller's problem (the desk passes a fetch with the staff
    key), which is what keeps this file testable without a server. Copies are repeated here rather than left to the
-   print dialog: a batch of sixty is printed by someone in a hurry. */
-export async function mergeBatch(lib, { name, group, orders, printer, getBytes, at = new Date() }) {
+   print dialog: a batch of sixty is printed by someone in a hurry.
+
+   `withCover` is off for a single file: a cover sheet in front of one page is a bill, not a batch, and the counter
+   was printing exactly that. A batch of two or more keeps it — that is the sheet with the codes on it. */
+export async function mergeBatch(lib, { name, group, orders, printer, getBytes, at = new Date(), withCover, code }) {
   const out = await lib.PDFDocument.create();
-  await cover(lib, out, { name, group, orders, printer, at });
+  const coverWanted = withCover == null ? orders.length > 1 : withCover;
+  if (coverWanted) await cover(lib, out, { name, group, orders, printer, at, code });
   let ok = 0, failed = [];
   for (const o of orders) {
-    try {
-      const src = await lib.PDFDocument.load(await getBytes(o.id), { ignoreEncryption: true });
-      const pages = await out.copyPages(src, src.getPageIndices());
-      for (let c = 0; c < Math.max(1, o.copies || 1); c++) for (const p of pages) out.addPage(p);
-      // a two-sided batch with an odd file would print the next student's page 1 on its back: pad it, the same rule
-      // the runner flow has always used (pages/core.js padFor)
-      for (let i = 0; i < padFor(o.pages, o.two); i++) out.addPage(A4);
-      ok++;
-    } catch (e) { failed.push({ id: o.id, file: o.file, error: e.message }) }
+    try { await addOne(lib, out, o, await bytesOf(getBytes(o.id))); ok++ }
+    catch (e) { failed.push({ id: o.id, file: o.file, error: e.message }) }
   }
-  return { bytes: await out.save(), merged: ok, failed };
+  return { bytes: await out.save(), merged: ok, failed, withCover: coverWanted };
 }
+
+/* The batch's own four digits, so the counter and the student can name the same stack out loud. Derived from the
+   order ids, so it needs no column: the same batch always says the same number. */
+export const batchCode = ids => {
+  let h = 11;
+  for (const id of [...ids].sort().join(",")) h = (h * 31 + id.charCodeAt(0)) % 10000;
+  return String(h).padStart(4, "0");
+};

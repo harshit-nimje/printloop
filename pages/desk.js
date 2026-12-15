@@ -9,7 +9,7 @@
 // one document per printer: colour and A3 cannot come out of the same run as black-and-white A4, so they are never
 // clubbed. The cover sheet carries the setting the operator has to put on the machine.
 import { pickupCode } from "./core.js";
-import { mergeBatch, printerOf } from "./desk-pdf.js";
+import { mergeBatch, printerOf, batchCode } from "./desk-pdf.js";
 
 const API = (globalThis.PL && globalThis.PL.API) || "";
 const TK = "pl-desk-tk";
@@ -151,7 +151,9 @@ function row(o) {
     act.push(el("button", { class: "b quiet danger", "data-dispute": o.id, title: "No credit in the shop's UPI app \u2014 send it back" }, "Not received"));
   }
   if (o.state === "printed" || o.state === "collecting") act.push(el("button", { class: "b primary", "data-collect": o.id }, "Handed over"));
-  act.push(el("button", { class: "b quiet", "data-open": o.id, title: "Open this file on its own" }, "Open"));
+  // 7.6.0 — print, not open. Opening a file on the counter PC is a step the operator then has to finish by hand;
+  // this builds the PDF with the copies baked in and calls the printer, exactly as the batch does.
+  act.push(el("button", { class: "b print", "data-printone": o.id, title: "Print this one file" }, "Print"));
   return el("div", { class: "row", "data-s": o.state },
     el("div", { class: "main" },
       el("div", { class: "file" }, o.file),
@@ -345,6 +347,30 @@ const loadLib = () => LIB || (LIB = window.PDFLib ? Promise.resolve(window.PDFLi
   document.head.appendChild(s);
 }));
 
+async function printOne(o) {
+  busy = o.id; render();
+  try {
+    const lib = await loadLib();
+    const { bytes, merged, failed } = await mergeBatch(lib, {
+      name: board?.name, group: { name: o.gname, batch: o.owner?.batch }, orders: [o], printer: printerOf(o),
+      getBytes: fileOf, withCover: false,
+    });
+    if (!merged) return nothingToPrint(failed);
+    printPdf(new Blob([bytes], { type: "application/pdf" }));
+    confirmPrinted([o], 1, printerOf(o), "");
+  } catch (e) { toast(e.message) }
+  busy = ""; render();
+}
+
+// a batch that could not read anything must say so instead of sending a cover sheet to the printer
+function nothingToPrint(failed) {
+  showSheet(el("div", { class: "sheet" },
+    el("h2", null, "Nothing to print"),
+    el("div", { class: "sub" }, "The file could not be read as a document, so no pages were built."),
+    el("div", { class: "hint" }, failed.map(f => f.file + " \u2014 " + f.error).join("\n")),
+    el("div", { class: "row2" }, el("button", { class: "b quiet", "data-close": "" }, "Close"))));
+}
+
 async function printBatch(gid, printer) {
   const g = (board?.groups || []).find(x => x.gid === gid);
   if (!g) return;
@@ -355,20 +381,25 @@ async function printBatch(gid, printer) {
   busy = key; render();
   try {
     const lib = await loadLib();
-    const { bytes, merged, failed } = await mergeBatch(lib, { name: board?.name, group: g, orders: list, printer, getBytes: fileOf });
+    const code = batchCode(list.map(o => o.id));
+    const { bytes, merged, failed, withCover } = await mergeBatch(lib, {
+      name: board?.name, group: g, orders: list, printer, getBytes: fileOf, code,
+    });
+    // 7.6.0 — a batch that merged nothing used to print the cover sheet and look like a bill. It stops here.
+    if (!merged) return nothingToPrint(failed);
     if (failed.length) toast(plural(failed.length, "file", "files") + " skipped \u2014 " + failed[0].file);
     printPdf(new Blob([bytes], { type: "application/pdf" }));
-    confirmPrinted(list.filter(o => !failed.some(f => f.id === o.id)), merged, printer);
+    confirmPrinted(list.filter(o => !failed.some(f => f.id === o.id)), merged, printer, withCover ? code : "");
   } catch (e) { toast(e.message) }
   busy = ""; render();
 }
 
-function confirmPrinted(list, n, printer) {
+function confirmPrinted(list, n, printer, code) {
   const yes = el("button", { class: "b primary" }, "Mark " + n + " printed");
   yes.onclick = async () => { closeSheet(); await mark(list.map(o => o.id), "printed") };
   showSheet(el("div", { class: "sheet" },
     el("h2", null, "Sent to the printer"),
-    el("div", { class: "sub" }, n + " of " + list.length + " files, one document, cover sheet first \u2014 " + printer + "."),
+    el("div", { class: "sub" }, n + " of " + list.length + " files, one document" + (code ? ", cover sheet first \u00b7 batch " + code : "") + " \u2014 " + printer + "."),
     el("div", { class: "hint" }, "Set the machine to " + printer + ", copies 1, 2-sided as the cover says. If the dialog did not open, allow printing for this site and try again."),
     el("div", { class: "row2" }, yes, el("button", { class: "b quiet", "data-close": "" }, "Not yet"))));
 }
@@ -386,6 +417,10 @@ document.addEventListener("click", async e => {
   }
   if (t.dataset.mark) return mark([t.dataset.id], t.dataset.mark);
   if (t.dataset.open) return openFile(t.dataset.open);
+  if (t.dataset.printone) {
+    const o = allOrders().find(x => x.id === t.dataset.printone);
+    return o ? printOne(o) : toast("That order moved");
+  }
   if (t.dataset.print) { const [gid, printer] = t.dataset.print.split("|"); return printBatch(gid, printer) }
   if (t.dataset.dispute) {
     const o = allOrders().find(x => x.id === t.dataset.dispute);

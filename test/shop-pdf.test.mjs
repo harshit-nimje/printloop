@@ -38,12 +38,46 @@ test("copies are baked in, and colour or A3 never shares a batch", { skip }, asy
   const { mergeBatch, printerOf } = await import("../pages/desk-pdf.js");
   const orders = [order("a", 2, false, { copies: 3 })];
   const r = await mergeBatch(lib, { name: "X", group, orders, getBytes: async () => await pdf(2) });
-  // 1 cover + 2 pages x 3 copies
-  assert.equal((await lib.PDFDocument.load(r.bytes)).getPageCount(), 1 + 6);
+  // one order, so no cover: 2 pages x 3 copies
+  assert.equal(r.withCover, false);
+  assert.equal((await lib.PDFDocument.load(r.bytes)).getPageCount(), 6);
+  const withCover = await mergeBatch(lib, { name: "X", group, orders, getBytes: async () => await pdf(2), withCover: true });
+  assert.equal((await lib.PDFDocument.load(withCover.bytes)).getPageCount(), 1 + 6);
   // the desk buckets by these strings, so two orders that share one are printed together and two that do not are not
   assert.equal(printerOf(order("x", 1, false, { colour: false, size: "A4" })), "Black & white \u00b7 A4");
   assert.equal(printerOf(order("x", 1, false, { colour: true, size: "A4" })), "Colour \u00b7 A4");
   assert.equal(printerOf(order("x", 1, false, { colour: false, size: "A3" })), "Black & white \u00b7 A3");
+});
+
+test("one file prints as itself: no cover sheet in front of a single page", { skip }, async () => {
+  const { mergeBatch } = await import("../pages/desk-pdf.js");
+  const r = await mergeBatch(lib, { name: "X", group, orders: [order("a", 2, false)], getBytes: async () => await pdf(2) });
+  assert.equal(r.withCover, false);
+  assert.equal((await lib.PDFDocument.load(r.bytes)).getPageCount(), 2, "a single file carried a cover sheet");
+  // two files still get the batch sheet, because that is the page with the codes on it
+  const two = await mergeBatch(lib, { name: "X", group, orders: [order("a", 1, false), order("b", 1, false)], getBytes: async () => await pdf(1) });
+  assert.equal(two.withCover, true);
+  assert.equal((await lib.PDFDocument.load(two.bytes)).getPageCount(), 1 + 1 + 1);
+});
+
+test("a PDF with no pages is a failure, not an empty merge", { skip }, async () => {
+  const { mergeBatch } = await import("../pages/desk-pdf.js");
+  // a real PDF with an empty page tree. pdf-lib parses it, finds no pages, and does not throw — the order counted as
+  // merged and contributed nothing, so the batch printed the cover sheet alone and looked exactly like a bill.
+  const empty = new TextEncoder().encode("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+  const r = await mergeBatch(lib, { name: "X", group, orders: [order("a", 1, false)], getBytes: async () => empty });
+  assert.equal(r.merged, 0);
+  assert.equal(r.failed.length, 1);
+  assert.match(r.failed[0].error, /no readable pages|not a PDF/);
+});
+
+test("a photo of a page prints: a PNG is embedded, not skipped", { skip }, async () => {
+  const { mergeBatch } = await import("../pages/desk-pdf.js");
+  const png = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+  const r = await mergeBatch(lib, { name: "X", group, orders: [order("a", 1, false, { copies: 2 })], getBytes: async () => png, withCover: false });
+  assert.equal(r.merged, 1);
+  assert.deepEqual(r.failed, []);
+  assert.equal((await lib.PDFDocument.load(r.bytes)).getPageCount(), 2, "two copies of one photo are two pages");
 });
 
 test("a broken file is skipped, named, and the rest of the batch still prints", { skip }, async () => {

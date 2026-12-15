@@ -689,7 +689,10 @@ test("the print is in the chat before the server has the file", () => {
   // 6.16.2 — the XHR lives in pages/net.js now; app.js asks for an upload with progress.
   assert.match(net, /x\.upload\.onprogress/, "there is no upload progress to draw");
   assert.match(app, /net\.upload\("\/api\/jobs", body, onp, onwait\)/, "the send action no longer uploads with progress");
-  assert.match(app, /u\.real && jobs\.some\(j => j\.id === u\.real\)/, "a settled block is never retired");
+  // 7.6.0 — retired three ways now: by id, by the file it was posted as, and by a clock, so a block whose row never
+  // arrived cannot sit in the feed for ever with no buttons on it
+  assert.match(app, /jobs\.some\(j => j\.id === u\.real\) \|\| jobs\.some\(mineNow\)/, "a settled block is never retired");
+  assert.match(app, /Date\.now\(\) - \(u\.doneAt \|\| u\.at \|\| 0\) > 10000/, "a block whose row never arrives is never dropped");
   // it is not a print yet: nothing that acts on a print, and no state push, may see it
   assert.match(app, /const ups = new Map\(\)/, "the pending block has no home of its own");
   assert.ok(!/(^|[^.\w])jobs\.push\(/m.test(app), "the pending block is pushed into jobs");

@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.5.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.6.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,28 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.6.0
+
+**A batch printed a bill and no documents.** Also: a post could leave a card with no buttons on it, for ever.
+
+- **The merge was counting files it never added.** `PDFDocument.load` is lenient — a PDF it cannot find a page tree
+  in *loads*, reports zero pages, and throws nothing. That order counted as merged and contributed no pages, so the
+  printer got the cover sheet alone: one sheet, the batch sheet, no documents. A file with no pages is now a failure
+  with a sentence, and the desk **refuses to print** a batch that merged nothing instead of sending a cover sheet.
+- **A photo of a page now prints.** Most of what a class sends is a phone photo, and the old path dropped it as
+  unreadable. A PNG or JPEG is embedded on an A4 page at its own aspect ratio, copies included.
+- **One file prints as itself.** A single order is no longer wrapped in a cover sheet — a bill in front of one page
+  is not a batch. Two or more keep the sheet, because that is the page with the codes on it, and it now carries the
+  **batch code** (four digits derived from the order ids) so the counter and the student can name the same stack.
+- **Every row has a purple Print.** It replaces Open: it builds the PDF with the copies baked in and calls the
+  printer, the same path the batch uses. Opening a file on the counter PC was a step the operator then finished by
+  hand.
+- **The stuck "Posted · the class can see it" card is gone.** A block whose row never arrived stayed in the feed for
+  ever with no actions on it. It is now matched by id, then by file name, then dropped after ten seconds — a block is
+  a receipt for an upload, not a row. A reply with no id is a failure instead of a permanent block.
+
+**Version.** 7.6.0; the cache key moves to `pl-v207`.
 
 ## What's new in 7.5.0
 

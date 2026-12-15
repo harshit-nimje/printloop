@@ -9,7 +9,7 @@
 :root{
   --bg:#0F1115; --panel:#15181D; --panel2:#1A1E25; --line:#262B33; --line2:#333B47;
   --ink:#E7EAEF; --dim:#98A2B3; --faint:#6B7686;
-  --amber:#D08C2E; --green:#3AA76D; --blue:#4A7BE8; --red:#D9534F;
+  --amber:#D08C2E; --green:#3AA76D; --blue:#4A7BE8; --red:#D9534F; --violet:#7C5CFF;
   --r:6px;
   --sans:"Instrument Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
@@ -104,6 +104,9 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .b.primary{background:var(--green);border-color:var(--green);color:#08130D}
 .b.primary:hover{background:#44b87b;border-color:#44b87b}
 .b.next{background:var(--blue);border-color:var(--blue);color:#fff}
+/* the one button that goes to the printer, on every row and on every batch */
+.b.print{background:var(--violet);border-color:var(--violet);color:#fff}
+.b.print:hover{background:#8f74ff;border-color:#8f74ff}
 .b.next:hover{background:#5a88ee;border-color:#5a88ee}
 .b.quiet{background:none;border-color:var(--line);color:var(--dim)}
 .b.quiet:hover{color:var(--ink);border-color:var(--line2);background:none}

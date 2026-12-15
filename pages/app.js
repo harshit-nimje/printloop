@@ -815,6 +815,7 @@ function upStart(d) {
     // the same deadline arithmetic the server does, so the block is in the bucket its card will land in
     j: { file: d.file, pages: d.pages, copies: d.copies, colour: !!d.colour, two: !!d.two, note: d.note || "",
       due: Date.now() + Math.min(72, Math.max(1, +d.due || 4)) * 36e5 } };
+  u.at = Date.now();
   ups.set(u.id, u); syncFeed();
   // the block is where the print went: bring it into view rather than scrolling the feed to the end
   try { feedEl.querySelector('[data-id="' + u.id + '"]')?.scrollIntoView({ block: "nearest" }) } catch (_) { }
@@ -825,12 +826,23 @@ const upProgress = (u, p) => { u.wait = 0; u.pct = Math.max(0, Math.min(1, p)); 
 // see the attempt number knows the app is working rather than stuck. The bar empties, because the next try is
 // sending those bytes from zero.
 const upWait = (u, n, ms) => { u.try = n; u.wait = ms; u.pct = 0; upPaint(u) };
-function upDone(u, id) { u.pct = 1; u.done = true; u.real = id || ""; syncFeed() }
+// 7.6.0 — a reply with no id used to leave the block stuck on "Posted · the class can see it" for ever, because
+// nothing could ever match it to a row. A post that cannot be named is a failure, and says so.
+function upDone(u, id) { if (!id) return upFail(u); u.pct = 1; u.done = true; u.real = id; u.doneAt = Date.now(); syncFeed() }
 function upFail(u) { ups.delete(u.id); syncFeed() }
-// the row has arrived from the server: the block was its stand-in and it is the row now
+/* The row has arrived from the server: the block was its stand-in and it is the row now.
+   7.6.0 — it could also fail to arrive, and then the block sat in the feed for ever as a card with no buttons on it:
+   "Posted · the class can see it", and nothing to tap. So a finished block is matched three ways — by id, and by the
+   file it was posted as, in case the state carries it under another id — and, failing both, it is dropped after ten
+   seconds. A block is a receipt for an upload, not a row. */
 function upSettle() {
   if (!ups.size) return;
-  for (const [k, u] of ups) if (u.real && jobs.some(j => j.id === u.real)) ups.delete(k);
+  for (const [k, u] of ups) {
+    if (!u.done) continue;
+    const mineNow = j => j.owner === me.id && j.file === u.j.file && (j.created || 0) >= (u.at || 0) - 2000;
+    if (jobs.some(j => j.id === u.real) || jobs.some(mineNow)) { ups.delete(k); continue }
+    if (Date.now() - (u.doneAt || u.at || 0) > 10000) ups.delete(k);
+  }
 }
 const clock = ts => new Date(ts).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 function syncFeed() {
@@ -2663,6 +2675,9 @@ document.addEventListener("click", async e => {
       const d = await sendFile(fd, p => upProgress(u, p), (n, ms) => upWait(u, n, ms));
       upDone(u, d.id);
       await refresh();          // syncFeed settles the block into the card the state carries
+      // the state is written before the reply is sent, but a read replica can be a moment behind: look once more
+      if (ups.has(u.id)) setTimeout(() => { refresh().catch(() => { }) }, 1200);
+      if (ups.has(u.id)) setTimeout(() => { upSettle(); syncFeed() }, 11000);
       // the first thing they will want to hear about is this print being accepted: ask now, from a tap they made
       if (pushNow() === "ask") askPush();
     } catch (e) {
