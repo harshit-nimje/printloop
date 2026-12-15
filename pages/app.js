@@ -2637,8 +2637,11 @@ document.addEventListener("click", async e => {
   // 7.0.0 — hand this print to the shop, and open the shop's UPI for it. Both answer on the tap: the card says
   // what happened, and the desk board is what actually moves the order on.
   if (a === "toshop") {
-    const d = await run(() => api("/api/shop/send", { method: "POST", json: { id } }), "Couldn\u2019t send it to the shop");
-    if (!d) return;
+    // 7.3.2 — the server's own sentence, not a shrug. "No shop is set up (SHOP_UPI)" is a fixable message;
+    // "Couldn't send it to the shop" is the same shrug for a missing secret and for a job that moved on.
+    let d;
+    try { d = await api("/api/shop/send", { method: "POST", json: { id } }) }
+    catch (e) { return toast(e.message || "Couldn\u2019t send it to the shop") }
     await refresh();
     return toast("At the shop \u00b7 pay " + (d.upi ? "on UPI" : "at the counter") + " and it prints");
   }

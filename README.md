@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.3.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.3.2-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,16 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.3.2
+
+**"Couldn't send it to the shop" told you nothing.** The card swallowed the server's sentence and printed a shrug, so
+a missing `SHOP_UPI` — a one-line fix — read exactly like a print that had already moved on.
+
+- **The server's own words reach the card.** `POST /api/shop/send` refuses with a reason (`No shop is set up on this
+  deployment (SHOP_UPI)`, `That print is not yours`, `Already at the shop`); the toast now shows it.
+
+**Version.** 7.3.2; the cache key moves to `pl-v203`.
 
 ## What's new in 7.3.1
 
