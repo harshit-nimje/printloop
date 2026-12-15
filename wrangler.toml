@@ -38,6 +38,15 @@ OAUTH_REDIRECT = "https://printloop.pages.dev/auth/callback"
 # key). Unset, it only logs — which is what nobody reads at 3 a.m.
 # WORKER_ALERT_TO = "you@example.com"
 
+# 7.0.0 — the shop desk (/desk.html). The counter signs in with a PIN instead of a student session, and its key
+# lives twelve hours. Without DESK_PIN the desk route answers 503 and nothing else changes.
+#   npx wrangler secret put DESK_PIN
+# SHOP_UPI is the shop's own UPI, printed on the counter and shown to students who tap Pay. It is not a secret and
+# never touches our money: the student pays the shop, the desk confirms the credit it can see, and only then does the
+# print button unlock. Leave it empty and /api/shop/send refuses every order with a 503 that says so.
+SHOP_UPI = ""            # e.g. "xerox@sfit"
+SHOP_NAME = "Xerox counter"
+
 # Email codes try each sender in turn (src/worker.js SENDERS); one without its secrets is skipped.
 #   Brevo (~300/day):  wrangler secret put BREVO_API_KEY, plus MAIL_FROM (a Brevo-verified sender)
 #   Gmail (~500/day):  wrangler secret put GMAIL_REFRESH_TOKEN, a refresh token with the gmail.send scope.

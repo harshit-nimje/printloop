@@ -1,0 +1,193 @@
+// 7.0.0 — the shop side.
+//
+// PrintLoop used to end at the counter: a runner carried the class's prints there, the shop PC received the bytes
+// over a peer-to-peer socket from that runner's phone, and the money moved between classmates afterwards. Every
+// step of that depends on one student being free at 11 a.m.
+//
+// This is the other shape. The student hands the file to the shop instead of to a classmate. The bytes are already
+// on the server (that is what posting a print does), so the shop PC needs no runner, no phone and no download: it
+// opens its own board, sees the batch, and prints. Money is settled before the paper exists — the student pays the
+// shop's own UPI, the desk confirms the credit on the phone in its hand, and only then does the print button work.
+//
+// State lives in one column, `jobs.shop`, because everything else about an order (pages, copies, sides, colour,
+// price, the bytes, the class) is already on the job row. Four values, in order, and every transition is a
+// guarded UPDATE, so two desk tabs tapping at once cannot skip a step:
+//
+//   ''            not a shop order — the runner flow, untouched
+//   'q'           queued: submitted, not yet paid
+//   'paid'        money is in — this is the only state that may print
+//   'printed'     paper is on the counter
+//   'collected'   handed over; the row becomes status='paid' and the existing sweep clears it
+//
+// The desk is not a student, so these routes run before the class gate in src/worker.js and carry their own
+// staff token: a PIN login, a random bearer key in KV, twelve hours.
+import { CE } from "../lib/price-sql.js";
+import { sha, rnd } from "../crypto.js";
+
+const TOK = "d:";                     // KV prefix for a staff key
+const LIFE = 12 * 3600;               // seconds a desk stays signed in
+const PIN = env => String(env.DESK_PIN || "");
+const shopName = env => String(env.SHOP_NAME || "Xerox counter");
+const shopUpi = env => String(env.SHOP_UPI || "");
+const ids = b => (Array.isArray(b && b.ids) ? b.ids : []).filter(x => typeof x === "string" && x).slice(0, 60);
+
+// one row shape for the board and for the student's own card: the job, its price, who sent it, where it is
+// CE() prices a row by its table name, so this one stays `jobs` — no alias, and every column carries it
+const ROW = `jobs.id, jobs.gid, jobs.owner, jobs.file, jobs.pages, jobs.copies, jobs.colour, jobs.two, jobs.size,
+  jobs.note, jobs.created, jobs.shop, jobs.utr, ${CE("jobs")} AS amount,
+  u.name AS oname, u.batch AS obatch, u.sec AS osec, g.name AS gname`;
+
+export async function deskRoutes(c) {
+  const { env, req, p, now, J, limit, me, ip } = c;
+  const isDesk = p.startsWith("/api/desk/"), isShop = p.startsWith("/api/shop/");
+  if (!isDesk && !isShop) return null;
+  // the column may not exist yet on a live database: the worker adds it before anything reads it
+  await c.ready(env, "shop");
+
+  // ---- who is at this keyboard -------------------------------------------------
+  const bearer = (req.headers.get("authorization") || "").replace(/^Bearer /, "");
+  const staff = async () => {
+    if (!/^dk_[a-f0-9]{32,}$/.test(bearer)) return false;
+    return !!(await env.FILES.get(TOK + bearer));
+  };
+
+  // ---- public: what to pay, and to whom ---------------------------------------
+  // A student's phone needs the shop's UPI string to open the payment app. It is not a secret, it is printed on
+  // the counter, and it is cached for a minute so the feed does not ask for it on every card.
+  if (isShop && p === "/api/shop/info" && req.method === "GET")
+    return J({ name: shopName(env), upi: shopUpi(env) }, 200, { "cache-control": "public, max-age=60" });
+
+  // ---- desk: sign in ----------------------------------------------------------
+  if (p === "/api/desk/login" && req.method === "POST") {
+    if (!PIN(env)) return J({ error: "The desk is not set up: no DESK_PIN on this deployment." }, 503);
+    if (await limit("desk:" + ip, 10, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
+    const b = await req.json().catch(() => ({}));
+    // constant-ish work either way: a wrong PIN costs the same as a right one
+    const got = await sha(String(b.pin || "")), want = await sha(PIN(env));
+    if (got !== want) return J({ error: "Wrong PIN" }, 401);
+    const key = "dk_" + rnd(24);
+    await env.FILES.put(TOK + key, "1", { expirationTtl: LIFE });
+    return J({ token: key, name: shopName(env), upi: shopUpi(env), exp: now + LIFE * 1000 });
+  }
+
+  if (p === "/api/desk/out" && req.method === "POST") {
+    if (bearer.startsWith("dk_")) await env.FILES.delete(TOK + bearer);
+    return J({ ok: true });
+  }
+
+  // ---- desk: the board --------------------------------------------------------
+  if (p === "/api/desk/board" && req.method === "GET") {
+    if (!(await staff())) return J({ error: "Sign in at the desk" }, 401);
+    const rs = (await env.DB.prepare(
+      `SELECT ${ROW} FROM jobs LEFT JOIN users u ON u.id=jobs.owner LEFT JOIN groups g ON g.id=jobs.gid
+        WHERE COALESCE(jobs.shop,'') NOT IN ('','collected') ORDER BY jobs.gid, jobs.created LIMIT 300`).all()).results;
+    // grouped the way the shop thinks: one class, one batch, one stack of paper
+    const by = new Map();
+    for (const o of rs) {
+      const k = o.gid || "?";
+      if (!by.has(k)) by.set(k, { gid: k, name: o.gname || "Class", batch: o.obatch, orders: [] });
+      by.get(k).orders.push({
+        id: o.id, file: o.file, pages: o.pages, copies: o.copies, colour: !!o.colour, two: !!o.two,
+        size: o.size || "A4", amount: o.amount, state: o.shop, at: o.created, note: o.note || "",
+        utr: o.utr || "", owner: { name: o.oname || "Student", batch: o.obatch, sec: o.osec },
+      });
+    }
+    const all = [...by.values()].flatMap(g => g.orders);
+    return J({
+      name: shopName(env), upi: shopUpi(env), now,
+      stats: {
+        queued: all.filter(o => o.state === "q").length,
+        paid: all.filter(o => o.state === "paid").length,
+        printed: all.filter(o => o.state === "printed").length,
+        sheets: all.filter(o => o.state !== "q").reduce((s, o) => s + (o.two ? Math.ceil(o.pages / 2) : o.pages) * o.copies, 0),
+        money: all.filter(o => o.state !== "q").reduce((s, o) => s + o.amount, 0),
+      },
+      groups: [...by.values()],
+    });
+  }
+
+  // ---- desk: the bytes --------------------------------------------------------
+  // Same store the class previews from (src/files.js), served under the staff key so the shop PC never needs a
+  // student's session, and never a peer-to-peer socket to somebody's phone.
+  if (p === "/api/desk/file" && req.method === "GET") {
+    if (!(await staff())) return J({ error: "Sign in at the desk" }, 401);
+    const id = new URL(req.url).searchParams.get("id") || "";
+    if (!/^[\w-]{4,64}$/.test(id)) return J({ error: "Bad id" }, 400);
+    const row = await env.DB.prepare("SELECT file FROM jobs WHERE id=? AND COALESCE(shop,'') NOT IN ('','')").bind(id).first();
+    if (!row) return J({ error: "Not a shop order" }, 404);
+    const f = await c.getFile(env, id);
+    if (!f || !f.value) return J({ error: "The file is gone — ask the student to send it again" }, 410);
+    return new Response(f.value, {
+      headers: {
+        "content-type": f.type || "application/pdf",
+        "content-disposition": `inline; filename="${String(row.file || id).replace(/[^\w.\-]/g, "_")}"`,
+        "cache-control": "no-store",
+      },
+    });
+  }
+
+  // ---- desk: move an order along ----------------------------------------------
+  if (p === "/api/desk/mark" && req.method === "POST") {
+    if (!(await staff())) return J({ error: "Sign in at the desk" }, 401);
+    const b = await req.json().catch(() => ({})), list = ids(b), to = String(b.to || "");
+    if (!list.length) return J({ error: "No orders picked" }, 400);
+    const q = list.map(() => "?").join(",");
+    let r, ev = "";
+    if (to === "paid") {          // money seen in the shop's own UPI app; the only way into the print queue
+      r = await env.DB.prepare(`UPDATE jobs SET shop='paid' WHERE id IN (${q}) AND shop='q'`).bind(...list).run();
+      ev = "shop-paid";
+    } else if (to === "printed") {
+      // prepaid, enforced in the WHERE clause: an unpaid row cannot be printed by a stray tap
+      r = await env.DB.prepare(`UPDATE jobs SET shop='printed' WHERE id IN (${q}) AND shop='paid'`).bind(...list).run();
+      ev = "shop-printed";
+    } else if (to === "collected") {
+      // handed over: settle it the way the runner flow settles, so the existing cleanup owns the row from here
+      r = await env.DB.prepare(`UPDATE jobs SET shop='collected', status='paid', hasfile=0, amt=${CE("jobs")}
+        WHERE id IN (${q}) AND shop='printed'`).bind(...list).run();
+      ev = "shop-collected";
+    } else if (to === "cancel") {  // the shop refusing an order (wrong file, unreadable) sends it back to the feed
+      r = await env.DB.prepare(`UPDATE jobs SET shop='' WHERE id IN (${q}) AND shop IN ('q','paid')`).bind(...list).run();
+      ev = "shop-cancel";
+    } else return J({ error: "Unknown step" }, 400);
+    if (ev && r.meta.changes) {
+      const rows = (await env.DB.prepare(`SELECT id, gid, owner, file FROM jobs WHERE id IN (${q})`).bind(...list).all()).results;
+      for (const j of rows) c.ping(j.gid, { k: ev, id: j.id, owner: j.owner, file: j.file });
+    }
+    return J({ ok: true, changed: r.meta.changes, to });
+  }
+
+  // ---- student: hand this print to the shop ------------------------------------
+  if (p === "/api/shop/send" && req.method === "POST") {
+    if (!me) return J({ error: "Please sign in" }, 401);
+    if (!me.gid) return J({ error: "Finish your profile" }, 403);
+    if (!shopUpi(env)) return J({ error: "No shop is set up on this deployment (SHOP_UPI)." }, 503);
+    if (await limit("shop:" + me.id, 30, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
+    const b = await req.json().catch(() => ({})), id = String(b.id || "");
+    const j = await env.DB.prepare("SELECT id, owner, file, status, COALESCE(shop,'') shop, gid, pages, copies FROM jobs WHERE id=? AND gid=?").bind(id, me.gid).first();
+    if (!j) return J({ error: "No such print" }, 404);
+    if (j.owner !== me.id) return J({ error: "That print is not yours" }, 403);
+    if (j.status !== "open") return J({ error: "Only a live print can go to the shop" }, 409);
+    if (j.shop) return J({ error: "Already at the shop", shop: j.shop }, 409);
+    // the bytes are already stored; re-stamp the TTL so a print posted yesterday is still there at 9 a.m. tomorrow
+    const f = await c.getFile(env, id);
+    if (!f || !f.value) return J({ error: "The file is gone — post it again" }, 410);
+    await c.putFile(env, id, f.value, 7 * 86400, f.type);
+    const r = await env.DB.prepare("UPDATE jobs SET shop='q' WHERE id=? AND owner=? AND status='open' AND COALESCE(shop,'')=''").bind(id, me.id).run();
+    if (!r.meta.changes) return J({ error: "It moved. Pull to refresh." }, 409);
+    c.ping(me.gid, { k: "shop-send", id, owner: me.id, file: j.file });
+    return J({ ok: true, shop: "q", upi: shopUpi(env), name: shopName(env) });
+  }
+
+  // ---- student: "I paid" — the reference the desk checks its own phone against ----
+  if (p === "/api/shop/utr" && req.method === "POST") {
+    if (!me) return J({ error: "Please sign in" }, 401);
+    const b = await req.json().catch(() => ({})), id = String(b.id || ""), utr = String(b.utr || "").trim().slice(0, 32);
+    if (!/^[\w-]{4,32}$/.test(utr)) return J({ error: "That does not look like a UPI reference" }, 400);
+    const r = await env.DB.prepare("UPDATE jobs SET utr=? WHERE id=? AND owner=? AND shop='q'").bind(utr, id, me.id).run();
+    if (!r.meta.changes) return J({ error: "That order is not waiting for payment" }, 409);
+    if (me.gid) c.ping(me.gid, { k: "shop-utr", id, owner: me.id });
+    return J({ ok: true });
+  }
+
+  return J({ error: "Not found" }, 404);
+}

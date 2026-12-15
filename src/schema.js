@@ -11,6 +11,12 @@ const SELF = {
   size:       "ALTER TABLE jobs ADD COLUMN size TEXT",
   edited:     "ALTER TABLE jobs ADD COLUMN edited INTEGER",
   unverified: "ALTER TABLE jobs ADD COLUMN unverified INTEGER DEFAULT 0",
+  // 7.0.0 — the shop desk. The board and the student's card both read `shop`, so the column is added by the worker
+  // itself rather than waiting for a hand-run migration: a deploy that ships the desk without it would 500 every
+  // request that touches a job.
+  shop:       "ALTER TABLE jobs ADD COLUMN shop TEXT DEFAULT ''",
+  utr:        "ALTER TABLE jobs ADD COLUMN utr TEXT",
+  idx_shop:   "CREATE INDEX IF NOT EXISTS jobs_shop ON jobs(shop) WHERE shop <> ''",
   seen:       "CREATE TABLE IF NOT EXISTS seen(jid TEXT NOT NULL, uid TEXT NOT NULL, ts INTEGER, PRIMARY KEY(jid, uid))",
   drive:      "CREATE TABLE IF NOT EXISTS drive_grants(uid TEXT PRIMARY KEY, rt TEXT NOT NULL, created INTEGER)",
   // 6.19.3 — the sweeps ask `WHERE status=… AND <clock>` and jobs_g leads on gid, so neither could use it; `seen`

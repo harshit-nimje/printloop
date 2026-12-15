@@ -11,7 +11,7 @@ export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 // field that stops being sent is invisible on both sides — the client just reads undefined and renders a blank.
 export const JOB_WIRE = ["id", "batch", "owner", "file", "pages", "due", "colour", "two", "size", "copies", "note",
   "status", "runner", "sent", "wants", "pp", "amt", "hasfile", "pays", "done", "lease", "run", "created", "edited",
-  "vis", "unverified", "upi"];
+  "vis", "shop", "unverified", "upi"];
 export const T = j => j.copies + Object.values(j.wants || {}).reduce((a, b) => a + b, 0);
 // Original = print rate. Every extra copy (owner extras + classmates' +1) costs the same as the print, so
 // one number prices the whole job: sheets × Rs a sheet.
@@ -22,6 +22,10 @@ export const sheets = j => j.two ? Math.ceil(j.pages / 2) : j.pages;
 // an odd count, which puts whatever comes next back on a fresh sheet. Nothing follows the last run, so the caller
 // decides about that one — this rule only answers "how many blanks does this run need behind it".
 export const padFor = (pages, two) => two && pages > 0 && pages % 2 ? 1 : 0;
+// 7.1.0 — the four digits the counter asks for when it hands the stack over. Derived from the job id, so both
+// sides compute the same number without a column, a table or a round trip: the student's card shows it, the desk
+// asks for it, and a sheet that walks away without its code is a sheet somebody has to explain.
+export const pickupCode = id => { let h = 7; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) % 10000; return String(h).padStart(4, "0") };
 // 6.0.1 — paper size. One page is still one side of one sheet, whatever the size, so sheets() is unchanged; an
 // A3 sheet is two A4 sheets of paper and is priced at twice the sheet rate. This is the only place the rule
 // lives: the worker imports it, so the cap and the bill cannot disagree about an A3 job.

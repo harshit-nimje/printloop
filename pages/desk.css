@@ -1,0 +1,118 @@
+/* desk.css — the shop's own screen. Nothing here is shared with the student app on purpose: this is a terminal
+   that sits on a counter all day, at arm's length, in daylight. Bigger type, harder edges, one colour per state,
+   and no animation that would make a list of sixty orders feel busy. */
+:root{
+  --bg:#0E1116; --card:#171B22; --line:#242A33; --ink:#E8ECF2; --dim:#93A0B1; --faint:#5D6B7D;
+  --new:#F0A11A; --paid:#2FBF71; --print:#2447F5; --done:#6E7C8F; --bad:#E5484D;
+  --r:12px; --sans:"Instrument Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.45 var(--sans);-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+#app{max-width:1180px;margin:0 auto;padding:18px 16px 60px}
+
+/* ---- header ---- */
+.top{display:flex;align-items:center;gap:14px;padding:6px 0 14px;border-bottom:1px solid var(--line);margin-bottom:16px}
+.brand{font-weight:650;font-size:19px;letter-spacing:-.2px}
+.brand small{display:block;font-weight:400;font-size:12px;color:var(--faint);letter-spacing:.4px;text-transform:uppercase}
+.spacer{flex:1}
+.clock{font-variant-numeric:tabular-nums;color:var(--dim);font-size:13px;text-align:right}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--paid);display:inline-block;margin-right:6px;vertical-align:1px}
+.dot.off{background:var(--bad)}
+.ghost{border:1px solid var(--line);border-radius:9px;padding:8px 12px;font-size:13px;color:var(--dim)}
+.ghost:hover{color:var(--ink);border-color:#39424F}
+
+/* ---- stats ---- */
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:18px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px 14px}
+.tile b{display:block;font-size:26px;font-weight:650;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
+.tile span{font-size:11px;text-transform:uppercase;letter-spacing:.7px;color:var(--faint)}
+.tile.n b{color:var(--new)} .tile.p b{color:var(--paid)} .tile.r b{color:var(--print)} .tile.m b{color:var(--ink)}
+
+/* ---- search + tabs ---- */
+.bar{display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
+.search{flex:1;min-width:180px;background:var(--card);border:1px solid var(--line);border-radius:999px;
+  padding:9px 15px;color:var(--ink);font:inherit;font-size:13.5px;outline:none}
+.search::placeholder{color:var(--faint)}
+.search:focus{border-color:var(--print)}
+.search::-webkit-search-cancel-button{filter:invert(.6)}
+
+/* ---- tabs ---- */
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab{padding:8px 13px;border-radius:999px;border:1px solid var(--line);font-size:13px;color:var(--dim)}
+.tab.on{background:var(--ink);color:#0E1116;border-color:var(--ink);font-weight:600}
+
+/* ---- a class, and the stack of orders in it ---- */
+.group{margin-bottom:22px}
+.ghead{display:flex;align-items:center;gap:12px;margin-bottom:8px}
+.ghead h2{font-size:14px;font-weight:600;margin:0;letter-spacing:.2px}
+.ghead .meta{font-size:12px;color:var(--faint)}
+.printall{margin-left:auto;background:var(--print);color:#fff;font-weight:600;font-size:13px;padding:9px 14px;border-radius:9px}
+.printall:disabled{background:#232A35;color:var(--faint);cursor:not-allowed}
+.orders{display:flex;flex-direction:column;gap:8px}
+.o{display:grid;grid-template-columns:4px 1fr auto;gap:12px;background:var(--card);border:1px solid var(--line);
+  border-radius:var(--r);padding:12px 14px 12px 0;overflow:hidden;align-items:center}
+.o .edge{width:4px;height:100%;border-radius:4px;background:var(--faint)}
+.o[data-s="q"] .edge{background:var(--new)} .o[data-s="paid"] .edge{background:var(--paid)} .o[data-s="printed"] .edge{background:var(--print)}
+.o .fn{font-weight:600;font-size:15px;word-break:break-all;line-height:1.3}
+.o .spec{font-size:12.5px;color:var(--dim);margin-top:3px}
+.o .who{font-size:12px;color:var(--faint);margin-top:2px}
+.o .utr{font-size:11.5px;color:var(--new);margin-top:3px;font-variant-numeric:tabular-nums}
+.o .right{display:flex;align-items:center;gap:8px;padding-right:2px}
+/* the four digits the counter asks for at hand-over: derived from the id, printed on the student's card */
+.code{font-variant-numeric:tabular-nums;font-size:13px;letter-spacing:2px;color:var(--ink);background:#10151C;
+  border:1px solid var(--line);border-radius:7px;padding:4px 7px}
+.amt{font-variant-numeric:tabular-nums;font-weight:650;font-size:16px;margin-right:4px;white-space:nowrap}
+.badge{font-size:11px;text-transform:uppercase;letter-spacing:.6px;padding:3px 8px;border-radius:999px;border:1px solid}
+.badge.q{color:var(--new);border-color:#4a3a12;background:#241c08}
+.badge.paid{color:var(--paid);border-color:#1b3a29;background:#0f2318}
+.badge.printed{color:#8fa2ff;border-color:#222c58;background:#141a33}
+.b{font-size:13px;padding:9px 13px;border-radius:9px;border:1px solid var(--line);color:var(--ink);white-space:nowrap}
+.b:hover{border-color:#39424F}
+.b.go{background:var(--paid);border-color:var(--paid);color:#04150C;font-weight:600}
+.b.pr{background:var(--print);border-color:var(--print);color:#fff;font-weight:600}
+.b.gh{color:var(--dim)}
+.empty{border:1px dashed var(--line);border-radius:var(--r);padding:34px 18px;text-align:center;color:var(--faint);font-size:14px}
+.err{background:#2A1113;border:1px solid #4a1b1f;color:#ffb4b6;padding:10px 14px;border-radius:10px;margin-bottom:14px;font-size:13.5px}
+
+/* ---- sign in ---- */
+.gate{max-width:360px;margin:14vh auto 0;text-align:center}
+.gate h1{font-size:22px;margin:0 0 4px;font-weight:650;letter-spacing:-.3px}
+.gate p{color:var(--dim);font-size:13.5px;margin:0 0 22px}
+.gate input{width:100%;text-align:center;letter-spacing:9px;font-size:26px;font-variant-numeric:tabular-nums;
+  background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;color:var(--ink);outline:none}
+.gate input:focus{border-color:var(--print)}
+.gate button{width:100%;margin-top:12px;background:var(--print);color:#fff;font-weight:600;padding:14px;border-radius:12px;font-size:15px}
+.gate button:disabled{background:#232A35;color:var(--faint)}
+.gate .hint{margin-top:16px;font-size:12px;color:var(--faint)}
+
+/* ---- a sheet over the board: collect, or confirm a batch ---- */
+.backdrop{position:fixed;inset:0;background:rgba(6,8,11,.72);display:grid;place-items:center;padding:20px;z-index:8;
+  opacity:0;pointer-events:none;transition:opacity .16s}
+.backdrop.on{opacity:1;pointer-events:auto}
+.sheet{width:min(420px,100%);background:#161A21;border:1px solid var(--line);border-radius:16px;padding:20px}
+.sheet h2{margin:0 0 4px;font-size:17px;font-weight:650;letter-spacing:-.2px;word-break:break-word}
+.sheet .sub{color:var(--dim);font-size:13px;margin-bottom:14px}
+.sheet .hint{color:var(--faint);font-size:12px;margin-top:12px;line-height:1.5}
+.sheet .row{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+.sheet .row .b{flex:1;text-align:center;padding:12px}
+.sheet .row .b.go:disabled{background:#232A35;border-color:#232A35;color:var(--faint);cursor:not-allowed}
+.pinwrap{display:flex;justify-content:center;margin-top:6px}
+.pin{width:100%;text-align:center;letter-spacing:12px;font-size:30px;font-variant-numeric:tabular-nums;
+  background:#10151C;border:1px solid var(--line);border-radius:12px;padding:12px;color:var(--ink);outline:none}
+.pin:focus{border-color:var(--paid)}
+.linkish{display:block;width:100%;margin-top:12px;font-size:13px;color:var(--faint);text-align:center}
+.linkish:hover{color:var(--ink)}
+
+/* ---- toast ---- */
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(20px);background:#E8ECF2;color:#0E1116;
+  padding:11px 18px;border-radius:999px;font-size:13.5px;font-weight:550;opacity:0;pointer-events:none;transition:.2s;z-index:9}
+#toast.on{opacity:1;transform:translateX(-50%)}
+
+@media(max-width:720px){
+  .code{display:none}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .o{grid-template-columns:4px 1fr;gap:10px}
+  .o .right{grid-column:2;justify-content:flex-start;flex-wrap:wrap;padding:0 14px 0 0}
+  .amt{margin-left:auto}
+}

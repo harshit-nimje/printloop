@@ -44,6 +44,9 @@ sub("package.json", `"version": "${oldVer}"`, `"version": "${ver}"`);
 sub("README.md", `badge/version-${oldVer}-`, `badge/version-${ver}-`);
 // 4. index.html — every entry-point tag
 sub("pages/index.html", `?v=${oldV}`, `?v=${V}`, true);
+// 7.1.0 — the shop desk is its own page, with its own three tags. Same rule: a deploy that changes desk.js and
+// leaves a cached one on the counter is the failure this file exists to stop.
+sub("pages/desk.html", `?v=${oldV}`, `?v=${V}`, true);
 // 5. the service worker — nothing to rewrite, and this is the point: sw.js does `const C = V` off its import, and
 // test/version.test.mjs fails if a literal ever comes back. The step here used to look for `const C = "pl-vN"`, so it
 // warned "not found" on every run from 6.17.0 (when the literal was removed) until 6.20.8.

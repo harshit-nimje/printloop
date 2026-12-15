@@ -1,5 +1,5 @@
 import { startScan } from "./scan.js";
-import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, ppOf, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState, visible, pl } from "./core.js";
+import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, ppOf, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState, visible, pl, pickupCode } from "./core.js";
 import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
 import { createWrites } from "./opt.js";
 import { V, VER, vq } from "./version.js";
@@ -448,6 +448,20 @@ function tlV(j) {
 }
 function actionV(j) {
   const mine = j.owner === me.id, id = j.id;
+  /* 7.0.0 — a print handed to the shop instead of to a classmate (src/routes/desk.js). There is no runner and no
+     run: the card is the receipt. Money goes straight to the shop's own UPI before the paper exists, and the card
+     only ever says where the order stands — sent, paid, printed, collect. */
+  if (j.shop && j.shop !== "collected") {
+    const amt = "Rs " + billed(j);
+    if (j.shop === "q") return mine
+      ? [h("span", { class: "status" }, "At the shop \u00b7 " + amt),
+        h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw"),
+        h("button", { class: "act green", "data-act": "shoppay", "data-id": id }, "Pay " + amt)]
+      : [h("span", { class: "status" }, "Sent to the shop \u00b7 " + amt)];
+    if (j.shop === "paid") return [h("span", { class: "status" }, "Paid \u00b7 queued at the counter")];
+    // the four digits the counter asks for: same function the desk uses, so the two screens cannot disagree
+    return [h("span", { class: "status" }, "Printed \u00b7 collect with code "), h("b", { class: "pcode" }, pickupCode(id))];
+  }
   if (j.status === "open" && mine && stale(j)) {
     const hrs = Math.max(1, Math.round((goneAt(j) - Date.now()) / 36e5));
     // the chip on the same card already says Overdue: this line is only the clock
@@ -470,6 +484,7 @@ function actionV(j) {
   if (j.status === "open") {
     if (mine) return [h("span", { class: "status" }, "Copies"), stepperV(j.copies, "mc", id),
       h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw"),
+      h("button", { class: "act ghost", "data-act": "toshop", "data-id": id, title: "Pay the xerox and collect it there \u2014 no runner needed" }, "Shop"),
       h("button", { class: "act", "data-act": "take1", "data-id": id, title: "Carry this to the xerox yourself" }, "Carry it")];
     const w = j.wants?.[me.id];
     if (w) return [h("span", { class: "status" }, "Your copies \u00b7 ", h("b", null, "Rs " + bill(j, me.id).total)), stepperV(w, "wc", id)];
@@ -2617,6 +2632,26 @@ document.addEventListener("click", async e => {
     if (!d) return;
     if (d.failed?.length) { await refresh(); return toast(d.failed[0].error) }
     if (myRun().length) showRun();
+    return;
+  }
+  // 7.0.0 — hand this print to the shop, and open the shop's UPI for it. Both answer on the tap: the card says
+  // what happened, and the desk board is what actually moves the order on.
+  if (a === "toshop") {
+    const d = await run(() => api("/api/shop/send", { method: "POST", json: { id } }), "Couldn\u2019t send it to the shop");
+    if (!d) return;
+    await refresh();
+    return toast("At the shop \u00b7 pay " + (d.upi ? "on UPI" : "at the counter") + " and it prints");
+  }
+  if (a === "shoppay") {
+    const j = jobs.find(x => x.id === id); if (!j) return;
+    const info = await run(() => api("/api/shop/info"), "Couldn\u2019t reach the shop");
+    if (!info || !info.upi) return toast("No shop UPI is set up yet");
+    const amt = billed(j);
+    const link = "upi://pay?pa=" + encodeURIComponent(info.upi) + "&pn=" + encodeURIComponent(info.name || "Xerox") +
+      "&am=" + amt + "&cu=INR&tn=" + encodeURIComponent("PrintLoop " + id);
+    // the payment happens in the shop's own app, not here: this is a hand-off, and the desk confirms the credit
+    try { location.href = link } catch (_) { }
+    setTimeout(() => toast("Paid? Quote the reference on your order at the counter"), 1200);
     return;
   }
   if (a === "share") {

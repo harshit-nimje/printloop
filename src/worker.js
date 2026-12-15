@@ -15,6 +15,7 @@ import { profilePut, profileRest } from "./routes/profile.js";
 import { stateRoutes } from "./routes/state.js";
 import { fileRoutes } from "./routes/files.js";
 import { jobRoutes } from "./routes/jobs.js";
+import { deskRoutes } from "./routes/desk.js";
 
 import { putFile, getFile, delFile, fileStore, sweepFiles } from "./files.js";
 import { VER } from "../pages/version.js";
@@ -87,7 +88,7 @@ const cost = j => costOf(row(j));
 const paysOf = r => { try { const p = JSON.parse(r.pays || "{}"), d = +p._done || null; delete p._done; return [p, d] } catch { return [{}, null] } };
 // jobs.pp arrived in 5.23. The worker deploys on merge, the SQL is run by hand, and a missing column would fail
 // every insert and every take in between — so the worker adds it itself, once per isolate, and remembers.
-const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, size: r.size || null, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), pp: r.pp ?? null, amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, edited: r.edited || null, vis: r.vis || null, unverified: !!r.unverified, upi: r.status === "printed" && r.runner !== me && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
+const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, size: r.size || null, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), pp: r.pp ?? null, amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, edited: r.edited || null, vis: r.vis || null, shop: r.shop || "", unverified: !!r.unverified, upi: r.status === "printed" && r.runner !== me && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
 /* ---- code email: try each free sender in turn, so one provider's daily cap (Brevo 300, Gmail ~500, Mailjet 200) isn't the app's.
    A sender without its secrets is skipped. ---- */
 const SENDERS = [
@@ -241,6 +242,10 @@ export default {
         wantsOf, watchdog,
       };
       { const r = await publicRoutes(c); if (r) return r }   // before the gate: /ws/* must answer before we ask who you are
+      // 7.0.0 — the shop desk is not a student and has no session: it signs in with its own PIN and carries a
+      // staff key, so its routes answer before the class gate. /api/shop/* here are the student's two calls into
+      // that flow (hand a print over, quote the UPI reference) and read `me` themselves.
+      { const r = await deskRoutes(c); if (r) return r }
       if (!me) return J({ error: "Please sign in" }, 401);
       if (p === "/api/todo" || p.startsWith("/api/todo/")) {
         // todo.js builds its own responses: without CORS the browser drops every reply from another origin
@@ -345,7 +350,7 @@ async function actOn(env, gid, me, id, act, b, pre) {
     // nothing is owed either way. The cap still counts the paper.
     // cap + claim in one statement: two runners can't both slip under Rs 200
     await ready(env, "size");   // the cap SQL prices an A3 sheet, and this is the query that reads it
-    r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=?,lease=? WHERE id=? AND gid=? AND status='open' AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(COALESCE(t.amt, ${CE("t")})),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
+    r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=?,lease=? WHERE id=? AND gid=? AND status='open' AND COALESCE(shop,'')='' AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(COALESCE(t.amt, ${CE("t")})),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
       .bind(me.id, Date.now() + LEASE_TAKE, id, gid, j.copies, j.wants || "{}", cost(j), me.id).run();
     if (!r.meta.changes) {
       const now2 = await env.DB.prepare("SELECT status FROM jobs WHERE id=?").bind(id).first();

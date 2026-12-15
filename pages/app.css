@@ -284,6 +284,8 @@ input[type=text],input[type=number],textarea{width:100%;height:44px;border-radiu
 textarea{height:auto;padding:12px;resize:vertical}
 .pick{display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);cursor:pointer;min-height:56px}
 .pick input{width:20px;height:20px;accent-color:var(--accent)}.grow{flex:1;min-width:0}
+/* 7.1.0 — the pickup code on a shop order's card: four digits, spaced like the counter reads them out */
+.pcode{font-variant-numeric:tabular-nums;letter-spacing:2px;font-weight:650}
 .ln{display:flex;justify-content:space-between;padding:4px 0}
 .tot{border-top:1px solid var(--line);margin-top:8px;padding-top:8px;font-weight:600;font-size:16px}
 .code{display:flex;gap:8px;justify-content:center;margin:16px 0}

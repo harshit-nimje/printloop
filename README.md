@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-6.20.10-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.3.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,107 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.3.0
+
+**The shop desk ships in this deployment.** It was built on a fork, because a push to this repo is a deploy and the
+class app had to keep working while it was being built. It works, the tests are green, and this is the direction — so
+it comes home.
+
+- **The whole 7.0.0 → 7.2.0 line, in one release.** A student can hand a print to the shop instead of to a
+  classmate; the counter gets its own screen at `/desk.html`; a class batch is one merged PDF behind a cover sheet;
+  hand-over asks for a four-digit code both screens compute. The runner flow is untouched and still works.
+- **Nothing about this deployment moved.** The fork had been retargeted at its own worker, database, Pages project
+  and origin (`printloop-shop-api`, `printloop-shop.pages.dev`) so it could run beside the class app. All of that is
+  reverted here: same worker, same D1, same domain. The only new account-level things are the three secrets below.
+- **One column, added by the worker itself.** `jobs.shop` (`''`, `q`, `paid`, `printed`, `collected`) and `jobs.utr`;
+  `src/schema.js` applies them on the first desk request, and `migrate-v7.0.0.sql` is the hand-run copy.
+
+**Version.** 7.3.0; the cache key moves to `pl-v201`.
+
+### Turning the desk on
+
+```bash
+npx wrangler secret put DESK_PIN        # the counter's PIN — without it /api/desk/login answers 503
+npx wrangler secret put SHOP_UPI        # the xerox's own UPI, e.g. xerox@sfit
+npx wrangler secret put SHOP_NAME       # what the desk calls itself
+```
+
+Then open `https://printloop.pages.dev/desk.html` on the shop PC. The board is empty until a student taps **Shop** on
+their print. No new worker, no new database, no new domain, no repo secret: this is the deployment that already exists.
+
+## What's new in 7.1.0
+
+**The counter presses print once.** 7.0.0 gave the shop a board; it still opened twelve files and printed twelve
+times, which is the same work the runner flow asked of a student. This release makes the batch one document.
+
+- **A class batch is a single PDF.** pdf-lib (already the Tools tab's engine, same CDN, same CSP) merges every paid
+  file behind a drawn cover sheet — order number, spec, sheets, amount, pickup code — and the shop prints one thing.
+  Odd two-sided files get the blank page the runner flow already used (`padFor`), so the next student's page 1 never
+  lands on the back of the last one's.
+- **`pages/desk-pdf.js` is pure, and tested as a document.** `test/shop-pdf.test.mjs` builds real PDFs, merges them,
+  and asserts the page count: cover + pages + padding. A corrupt file is skipped and named instead of taking the
+  batch down.
+- **A pickup code both screens compute.** `pickupCode(id)` in `pages/core.js` — four digits, derived, no column and
+  no round trip. The student's card shows it, the desk asks for it at hand-over, and "no code" is an explicit
+  override rather than a silent tap.
+- **The board earns its place on a counter:** search by file, student or code; `/` focuses it; a soft chime and a
+  live dot when an order lands; every row carries its code, UPI reference and spec; per-file `Open` is still there
+  for the one-off.
+- **`desk.html` now carries the cache key**, and `scripts/bump.mjs` rewrites it — a deploy that changes `desk.js`
+  and leaves a cached one on the counter was the obvious next version of a bug this repo has had before.
+
+**Version.** 7.1.0; the cache key moves to `pl-v199`.
+
+## What's new in 7.0.0
+
+**The shop is a customer now, not a destination.** Print pooling still needs one person to stand at the counter —
+that was always the weak joint. This release gives the counter its own screen, so nobody has to be that person.
+
+- **The runner is optional.** A student taps **Shop** on their own print instead of **Carry it**. The file stays on
+  the server (it was already there), the order appears on the shop's board, and the print is done before anyone walks
+  over. The pool flow is untouched: same feed, same run, same cap, and a job sent to the shop cannot be taken by a
+  runner.
+- **Prepaid, enforced in the statement.** `UPDATE jobs SET shop='printed' WHERE shop='paid'` — an unpaid order
+  cannot be printed by a stray tap, and there is no state in between. Money goes to the shop's own UPI; the desk
+  confirms the credit it can see on its phone, and that tap is what unlocks the print button.
+- **A new screen at `/desk.html`.** Not part of the PWA, on purpose: it is a terminal that sits on a counter, so it
+  is bigger, flatter and quieter than the phone app. PIN sign-in (12-hour staff key), four tiles, one class per
+  section, one **Print N paid** button per class that writes the batch cover sheet and opens the files chained.
+- **One column, four states.** `jobs.shop` is `''`, `q`, `paid`, `printed`, `collected`. The worker adds the column
+  itself (`src/schema.js`), so a deploy cannot outrun the migration; `migrate-v7.0.0.sql` is the hand-run copy.
+- **`utr`** is the UPI reference a student can quote, so the desk can match a credit it did not have to type in.
+
+**Version.** 7.0.0; the cache key moves to `pl-v198`.
+
+### Setting it up
+
+```
+npx wrangler secret put DESK_PIN        # the counter's PIN; without it /api/desk/login answers 503
+# in wrangler.toml [vars]
+SHOP_UPI  = "xerox@sfit"                # where students pay — the shop's own UPI, never ours
+SHOP_NAME = "SFIT Xerox"
+```
+
+Then open `/desk.html` on the shop PC and sign in.
+
+### What this prototype does not do yet
+
+- **The browser cannot press Ctrl+P.** A class batch is now one merged PDF behind a cover sheet, so the counter
+  presses print once per class — but it is still a press. Closing that needs a local print agent (or Chrome
+  `--kiosk-printing`) on the shop PC, which is a desktop install, not a deploy.
+- **No payment gateway.** Money moves on the shop's own UPI and the desk confirms it by hand — deliberately, because
+  a gateway means a merchant account, a settlement cycle and a fee on a Rs 12 order. The `utr` column is the hook a
+  gateway or a UPI webhook would fill later.
+- **No print settings on the desk.** Sides, colour and copies are chosen by the student; the desk cannot fix a wrong
+  one. A "reprint as…" action is the obvious next step.
+- **Collection proof is a shared code, not a signature.** 7.1.0 added `pickupCode()` — four digits, derived, shown on
+  the card and typed at the counter — with an explicit override. It stops the accidental hand-over; it is not
+  evidence.
+- **The desk is one screen, one shop.** `SHOP_UPI`/`SHOP_NAME` are deployment-wide; two counters in one college would
+  need a shop row and a shop id on the order.
+- **Nothing here is wired into the deploy check.** `test/shop.test.mjs` covers the six-step flow, but `/desk.html`
+  itself has no browser test.
 
 ## What's new in 6.20.10
 
