@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.3.2-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.3.3-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,26 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.3.3
+
+**The desk could not open the file it was looking at, and the search field typed backwards.**
+
+- **`/api/desk/file` carried no CORS headers.** Every other reply on that route goes through `J()`, which adds them;
+  the one that returns bytes did not. A cross-origin fetch of a PDF without `access-control-allow-origin` is not a
+  4xx the page can report — the browser refuses the body and the desk shows `NetworkError when attempting to fetch
+  resource`. The board worked, which is why it looked like a file problem.
+- **The search field was rebuilt on every keystroke.** A brand-new `<input>` comes with its caret at position 0, so
+  "harshit" arrived as "tihsrah". The field is now one node that is moved, never recreated, and typing repaints the
+  list only — its value, caret and focus are its own.
+- **Refuse is a queued-only door.** Once the money is in, the shop cannot hand the file back: that is money taken for
+  paper nobody hands over. The button is gone from a paid row and `WHERE shop='q'` enforces it, so it holds even if
+  the screen is stale.
+- **The board is laid out, not decorated.** Hairlines instead of floating cards, five fixed columns so codes,
+  amounts and state words line up down the page, tabular numerals, three muted state colours used only as a 2px rule
+  and a word, buttons that move one pixel when pressed. No gradients.
+
+**Version.** 7.3.3; the cache key moves to `pl-v204`.
 
 ## What's new in 7.3.2
 

@@ -1,17 +1,13 @@
-// desk.js — the shop counter's own screen.
+// desk.js — the counter's own screen.
 //
-// Deliberately not part of the student PWA. That app is a phone app: a feed, a tab bar, a bottom sheet, a thumb
-// reaching the top of the screen. This is a terminal that sits on a counter next to a printer and a UPI phone, and
-// it answers three questions all day: what came in, what is paid, what is still on the counter. Nothing else.
+// Not part of the student PWA. That app is a phone app: a feed, a tab bar, a bottom sheet, a thumb reaching the top
+// of the screen. This is a terminal next to a printer and a UPI phone, and it answers three questions all day: what
+// came in, what is paid, what is still on the counter.
 //
-// 7.1.0 — the batch is now one document. The counter used to open twelve PDFs and press print twelve times, which
-// is the same work the runner flow asked of a student. pdf-lib (already a dependency of the Tools tab, same CDN,
-// same CSP) merges every paid file in a class into a single PDF behind a cover sheet: order numbers, specs, pickup
-// codes, sheet count, total. One Ctrl+P per class, a stack with a front page that can be ticked off, and the shop
-// never has to match a loose sheet to a student by hand.
-//
-// What a browser still cannot do is press the button itself. That last step is a print agent on the PC, and it is
-// named in the README rather than pretended away.
+// The batch is one document. pdf-lib (the Tools tab's engine, same CDN, same CSP) merges every paid file in a class
+// behind a drawn cover sheet — order numbers, specs, pickup codes, sheet count, total — so the counter prints one
+// thing and has a front page to tick off. What a browser cannot do is press the button itself; that last step is a
+// print agent on the PC, and it is named in the README rather than pretended away.
 import { pickupCode } from "./core.js";
 import { mergeBatch } from "./desk-pdf.js";
 
@@ -28,19 +24,20 @@ const el = (t, a = {}, ...k) => {
   return n;
 };
 const money = n => "Rs " + (Math.round(+n || 0));
+const sheetsOf = o => (o.two ? Math.ceil(o.pages / 2) : o.pages) * o.copies;
+const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
 const spec = o => [
-  o.pages + (o.pages === 1 ? " page" : " pages"),
-  o.copies + (o.copies === 1 ? " copy" : " copies"),
+  plural(o.pages, "page", "pages"),
+  plural(o.copies, "copy", "copies"),
   o.colour ? "Colour" : "B&W",
   o.two ? "2-sided" : "1-sided",
   o.size && o.size !== "A4" ? o.size : null,
 ].filter(Boolean).join(" \u00b7 ");
-const sheetsOf = o => (o.two ? Math.ceil(o.pages / 2) : o.pages) * o.copies;
-const stateWord = s => s === "q" ? "unpaid" : s === "paid" ? "paid" : "on counter";
+const stateWord = s => s === "q" ? "Unpaid" : s === "paid" ? "Paid" : "On counter";
 
 let tk = "";
 try { tk = localStorage.getItem(TK) || "" } catch (_) { }
-let board = null, tab = "all", q = "", busy = "", timer = 0, err = "", lastIds = "";
+let board = null, tab = "all", busy = "", timer = 0, err = "", lastIds = "";
 
 // ---- talking to the worker ---------------------------------------------------
 async function call(path, o = {}) {
@@ -64,7 +61,7 @@ function toast(t) {
   let n = $("#toast");
   if (!n) { n = el("div", { id: "toast" }); document.body.append(n) }
   n.textContent = t; n.classList.add("on");
-  clearTimeout(toast.t); toast.t = setTimeout(() => n.classList.remove("on"), 2600);
+  clearTimeout(toast.t); toast.t = setTimeout(() => n.classList.remove("on"), 2800);
 }
 
 // a counter has a queue behind it and nobody watching the screen: one soft chime when something lands
@@ -74,9 +71,9 @@ function chime() {
     const a = new C(), o = a.createOscillator(), g = a.createGain();
     o.type = "sine"; o.frequency.value = 880;
     g.gain.setValueAtTime(.0001, a.currentTime);
-    g.gain.exponentialRampToValueAtTime(.12, a.currentTime + .02);
-    g.gain.exponentialRampToValueAtTime(.0001, a.currentTime + .35);
-    o.connect(g).connect(a.destination); o.start(); o.stop(a.currentTime + .36);
+    g.gain.exponentialRampToValueAtTime(.1, a.currentTime + .02);
+    g.gain.exponentialRampToValueAtTime(.0001, a.currentTime + .3);
+    o.connect(g).connect(a.destination); o.start(); o.stop(a.currentTime + .31);
     setTimeout(() => a.close(), 600);
   } catch (_) { }
 }
@@ -113,80 +110,93 @@ function gate() {
 // ---- the board --------------------------------------------------------------
 const ORDER = { q: 0, paid: 1, printed: 2 };
 const allOrders = () => (board?.groups || []).flatMap(g => g.orders.map(o => ({ ...o, gid: g.gid, gname: g.name })));
-const matches = o => !q || (o.file + " " + o.owner.name + " " + (o.gname || "") + " " + pickupCode(o.id)).toLowerCase().includes(q.toLowerCase());
-const inTab = o => tab === "all" || (tab === "new" ? o.state === "q" : tab === "paid" ? o.state === "paid" : o.state === "printed");
-const shown = () => allOrders().filter(o => inTab(o) && matches(o)).sort((x, y) => ORDER[x.state] - ORDER[y.state] || x.at - y.at);
 const groupOf = gid => (board?.groups || []).find(g => g.gid === gid);
+
+/* The search field is built once and moved, never rebuilt. 7.3.3 — it used to be recreated on every keystroke, and a
+   brand-new input comes with its caret at position 0, so "harshit" arrived as "tihsrah". Typing now repaints the
+   list only; the field keeps its own value, its caret and its focus. */
+const searchEl = el("input", { type: "search", id: "q", placeholder: "File, student or code", autocomplete: "off", spellcheck: "false", "aria-label": "Filter orders" });
+const query = () => searchEl.value.trim().toLowerCase();
+const matches = o => !query() || (o.file + " " + o.owner.name + " " + (o.gname || "") + " " + pickupCode(o.id)).toLowerCase().includes(query());
+const inTab = o => tab === "all" || (tab === "new" ? o.state === "q" : tab === "paid" ? o.state === "paid" : o.state === "printed");
 
 function row(o) {
   const act = [];
+  // refuse is a queued-only door: once the money is in, the shop cannot hand the file back (the server enforces it)
   if (o.state === "q") {
-    act.push(el("button", { class: "b go", "data-mark": "paid", "data-id": o.id }, "Money in"));
-    act.push(el("button", { class: "b gh", "data-mark": "cancel", "data-id": o.id, title: "Send it back to the class feed" }, "Refuse"));
+    act.push(el("button", { class: "b primary", "data-mark": "paid", "data-id": o.id }, "Money in"));
+    act.push(el("button", { class: "b quiet", "data-mark": "cancel", "data-id": o.id, title: "Send it back to the class feed" }, "Refuse"));
   }
-  if (o.state === "paid") act.push(el("button", { class: "b pr", "data-mark": "printed", "data-id": o.id }, "Printed"));
-  if (o.state === "printed") act.push(el("button", { class: "b go", "data-collect": o.id }, "Handed over"));
-  return el("div", { class: "o", "data-s": o.state },
-    el("div", { class: "edge" }),
-    el("div", { class: "mid" },
-      el("div", { class: "fn" }, o.file),
-      el("div", { class: "spec" }, spec(o), " \u00b7 ", sheetsOf(o) + (sheetsOf(o) === 1 ? " sheet" : " sheets")),
+  if (o.state === "paid") act.push(el("button", { class: "b next", "data-mark": "printed", "data-id": o.id }, "Printed"));
+  if (o.state === "printed") act.push(el("button", { class: "b primary", "data-collect": o.id }, "Handed over"));
+  act.push(el("button", { class: "b quiet", "data-open": o.id, title: "Open this file on its own" }, "Open"));
+  return el("div", { class: "row", "data-s": o.state },
+    el("div", { class: "main" },
+      el("div", { class: "file" }, o.file),
+      el("div", { class: "spec" }, spec(o), " \u00b7 ", plural(sheetsOf(o), "sheet", "sheets")),
       el("div", { class: "who" }, (o.owner.name || "Student") + (o.owner.batch ? " \u00b7 batch " + o.owner.batch : "") + " \u00b7 " + o.gname),
       o.note ? el("div", { class: "who" }, "\u201c" + o.note + "\u201d") : null,
-      o.utr ? el("div", { class: "utr" }, "UPI ref " + o.utr) : null),
-    el("div", { class: "right" },
-      el("span", { class: "code", title: "Pickup code \u2014 ask for this at the counter" }, pickupCode(o.id)),
-      el("span", { class: "badge " + o.state }, stateWord(o.state)),
-      el("span", { class: "amt" }, money(o.amount)),
-      el("button", { class: "b gh", "data-open": o.id, title: "Open this file on its own" }, "Open"),
-      ...act));
+      o.utr ? el("div", { class: "ref" }, "UPI " + o.utr) : null),
+    el("div", { class: "code", title: "Pickup code \u2014 ask for this at the counter" }, pickupCode(o.id)),
+    el("div", { class: "amount" }, money(o.amount)),
+    el("div", { class: "state" }, stateWord(o.state)),
+    el("div", { class: "acts" }, ...act));
 }
 
-function group(g) {
+function classBlock(g) {
   // the row prints the class name too, and a group's own orders do not carry it until it is added here
   const rows = g.orders.filter(o => inTab(o) && matches(o)).map(o => ({ ...o, gname: g.name, gid: g.gid }));
   if (!rows.length) return null;
   const paid = rows.filter(o => o.state === "paid");
   const sheets = rows.reduce((s, o) => s + sheetsOf(o), 0);
   const total = rows.reduce((s, o) => s + o.amount, 0);
-  return el("section", { class: "group" },
-    el("div", { class: "ghead" },
+  return el("section", { class: "class" },
+    el("div", { class: "class-head" },
       el("h2", null, g.name || "Class"),
-      el("span", { class: "meta" }, rows.length + " order" + (rows.length === 1 ? "" : "s") + " \u00b7 " + sheets + " sheets \u00b7 " + money(total)),
-      el("button", { class: "printall", "data-batch": g.gid, disabled: busy || !paid.length ? "" : null },
-        busy === g.gid ? "Merging\u2026" : paid.length ? "Print " + paid.length + " paid \u2192 one file" : "Nothing paid yet")),
-    el("div", { class: "orders" }, ...rows.map(row)));
+      el("span", { class: "meta" }, plural(rows.length, "order", "orders") + " \u00b7 " + plural(sheets, "sheet", "sheets") + " \u00b7 " + money(total)),
+      el("div", { class: "go" },
+        el("button", { class: "b primary", "data-batch": g.gid, disabled: busy || !paid.length ? "" : null },
+          busy === g.gid ? "Merging\u2026" : paid.length ? "Print " + paid.length + " paid" : "Nothing paid yet"))),
+    el("div", { class: "list" }, ...rows.map(row)));
 }
+
+// rows only: what a keystroke and a tab both need, and nothing else
+function paint() {
+  const host = $("#list"); if (!host) return;
+  const blocks = (board?.groups || []).map(classBlock).filter(Boolean);
+  host.replaceChildren(...(blocks.length ? blocks : [el("div", { class: "empty" },
+    board ? (query() || tab !== "all" ? "Nothing matches that." : "Nothing in the queue. Orders land here the moment a student sends a file.")
+      : "Loading\u2026")]));
+}
+
+const TABS = [["all", "Everything"], ["new", "Unpaid"], ["paid", "To print"], ["printed", "Counter"]];
 
 function render() {
   if (!tk) return gate();
-  const app = $("#app");
   const st = board?.stats || { queued: 0, paid: 0, printed: 0, money: 0, sheets: 0 };
-  const groups = (board?.groups || []).map(group).filter(Boolean);
-  const keep = document.activeElement === $("#q") ? q : null;
-  // one flat list, nulls dropped: replaceChildren() stringifies an array and prints a null as the word "null"
-  app.replaceChildren(...[
+  $("#app").replaceChildren(...[
     el("div", { class: "top" },
       el("div", { class: "brand" }, board?.name || "Shop desk", el("small", null, "PrintLoop \u00b7 counter")),
       el("div", { class: "spacer" }),
-      el("div", { class: "clock" },
-        el("div", null, el("span", { class: "dot" + (err ? " off" : "") }), err ? "reconnecting" : "live"),
-        el("div", null, new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }))),
-      el("button", { class: "ghost", "data-act": "out" }, "Sign out")),
+      el("div", { class: "status" + (err ? " off" : "") }, el("i"), err ? "reconnecting" : "live"),
+      el("div", { class: "sep" }),
+      el("div", { class: "clock" }, new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })),
+      el("div", { class: "sep" }),
+      el("button", { class: "txt", "data-act": "out" }, "Sign out")),
     err ? el("div", { class: "err" }, err) : null,
     el("div", { class: "stats" },
-      el("div", { class: "tile n" }, el("b", null, st.queued), el("span", null, "unpaid")),
-      el("div", { class: "tile p" }, el("b", null, st.paid), el("span", null, "paid \u00b7 to print")),
-      el("div", { class: "tile r" }, el("b", null, st.printed), el("span", null, "on the counter")),
-      el("div", { class: "tile m" }, el("b", null, money(st.money)), el("span", null, st.sheets + " sheets"))),
-    el("div", { class: "bar" },
-      el("div", { class: "tabs" }, ...[["all", "Everything"], ["new", "Unpaid"], ["paid", "To print"], ["printed", "Counter"]]
-        .map(([k, l]) => el("button", { class: "tab" + (tab === k ? " on" : ""), "data-tab": k }, l))),
-      el("input", { class: "search", id: "q", type: "search", placeholder: "File, student or code", value: q, autocomplete: "off" })),
-    ...(groups.length ? groups : [el("div", { class: "empty" },
-      board ? (q || tab !== "all" ? "Nothing matches that." : "Nothing in the queue. Orders land here the moment a student sends a file.") : "Loading\u2026")]),
+      el("div", { class: "tile n" }, el("span", null, "Unpaid"), el("b", null, st.queued)),
+      el("div", { class: "tile p" }, el("span", null, "Paid \u00b7 to print"), el("b", null, st.paid)),
+      el("div", { class: "tile r" }, el("span", null, "On the counter"), el("b", null, st.printed)),
+      el("div", { class: "tile" }, el("span", null, "Collected"), el("b", null, money(st.money)), el("i", null, plural(st.sheets, "sheet", "sheets")))),
+    el("div", { class: "toolbar" },
+      el("div", { class: "seg", role: "group", "aria-label": "Filter" },
+        ...TABS.map(([k, l]) => el("button", { "data-tab": k, "aria-pressed": tab === k ? "true" : "false" }, l))),
+      el("label", { class: "field" }, searchEl, el("kbd", null, "/"))),
+    el("div", { id: "list" }),
   ].filter(Boolean));
-  if (keep != null) { const i = $("#q"); if (i) { i.value = keep; i.focus() } }
+  paint();
+  if (document.activeElement !== searchEl) searchEl.value = searchEl.value; // keep the field's own state
 }
 
 async function load() {
@@ -223,8 +233,8 @@ function collectSheet(o) {
   const want = pickupCode(o.id);
   const inp = el("input", { class: "pin", inputmode: "numeric", maxlength: 4, placeholder: "\u2022\u2022\u2022\u2022", "aria-label": "Pickup code" });
   const msg = el("div", { class: "hint" }, "Ask the student for the code on their card, or hand it over without one.");
-  const done = el("button", { class: "b go", disabled: "" }, "Hand over");
-  const over = el("button", { class: "b gh" }, "No code \u00b7 hand over anyway");
+  const done = el("button", { class: "b primary", disabled: "" }, "Hand over");
+  const over = el("button", { class: "b quiet" }, "No code");
   const check = () => { done.disabled = inp.value.trim() !== want };
   inp.oninput = check;
   inp.onkeydown = e => { if (e.key === "Enter" && !done.disabled) done.click() };
@@ -233,9 +243,8 @@ function collectSheet(o) {
   showSheet(el("div", { class: "sheet" },
     el("h2", null, o.file),
     el("div", { class: "sub" }, (o.owner.name || "Student") + " \u00b7 " + spec(o) + " \u00b7 " + money(o.amount)),
-    el("div", { class: "pinwrap" }, inp),
-    msg,
-    el("div", { class: "row" }, done, over),
+    inp, msg,
+    el("div", { class: "row2" }, done, over),
     el("button", { class: "linkish", "data-close": "" }, "Cancel")));
   setTimeout(() => inp.focus(), 60);
 }
@@ -275,7 +284,7 @@ async function batch(gid) {
     const lib = await loadLib();
     // the bytes come over the staff key, one file at a time: a class of sixty is sixty small reads, not one spike
     const { bytes, merged, failed } = await mergeBatch(lib, { name: board?.name, group: g, orders: list, getBytes: fileOf });
-    if (failed.length) toast(failed.length + " file(s) skipped \u2014 " + failed[0].file);
+    if (failed.length) toast(plural(failed.length, "file", "files") + " skipped \u2014 " + failed[0].file);
     const blob = new Blob([bytes], { type: "application/pdf" });
     const u = URL.createObjectURL(blob);
     const w = window.open(u, "_blank");
@@ -288,13 +297,13 @@ async function batch(gid) {
 }
 
 function confirmPrinted(list, n, g) {
-  const yes = el("button", { class: "b go" }, "Mark " + n + " printed");
+  const yes = el("button", { class: "b primary" }, "Mark " + n + " printed");
   yes.onclick = async () => { closeSheet(); await mark(list.map(o => o.id), "printed") };
   showSheet(el("div", { class: "sheet" },
     el("h2", null, "Batch ready to print"),
     el("div", { class: "sub" }, n + " of " + list.length + " files merged behind the cover sheet for " + (g.name || "this class") + "."),
     el("div", { class: "hint" }, "The PDF opened in a new tab \u2014 print it there. If the tab was blocked, allow pop-ups for this site and try again."),
-    el("div", { class: "row" }, yes, el("button", { class: "b gh", "data-close": "" }, "Not yet"))));
+    el("div", { class: "row2" }, yes, el("button", { class: "b quiet", "data-close": "" }, "Not yet"))));
 }
 
 // ---- wiring -----------------------------------------------------------------
@@ -303,22 +312,32 @@ document.addEventListener("click", async e => {
   if (!t) return;
   if (t.dataset.close != null) return closeSheet();
   if (t.dataset.act === "out") return signOut();
-  if (t.dataset.tab) { tab = t.dataset.tab; return render() }
+  if (t.dataset.tab) {
+    tab = t.dataset.tab;
+    for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed", b.dataset.tab === tab ? "true" : "false");
+    return paint();
+  }
   if (t.dataset.mark) return mark([t.dataset.id], t.dataset.mark);
   if (t.dataset.open) return openFile(t.dataset.open);
   if (t.dataset.batch) return batch(t.dataset.batch);
   if (t.dataset.collect) {
     const o = allOrders().find(x => x.id === t.dataset.collect); if (o) collectSheet(o);
-    return;
   }
 });
 
-document.addEventListener("input", e => { if (e.target.id === "q") { q = e.target.value; render() } });
+// typing repaints rows, never the field
+searchEl.addEventListener("input", () => paint());
 
-// the counter has no mouse hand free: / focuses the search, Esc clears it
+// the counter has no hand free: / focuses the filter, Esc clears it or closes the sheet
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") { if ($("#sheet")) return closeSheet(); if (document.activeElement === $("#q")) { q = ""; render() } }
-  if (e.key === "/" && document.activeElement.tagName !== "INPUT") { e.preventDefault(); $("#q")?.focus() }
+  if (e.key === "Escape") {
+    if ($("#sheet") && $("#sheet").classList.contains("on")) return closeSheet();
+    if (searchEl.value) { searchEl.value = ""; paint() }
+    searchEl.blur(); return;
+  }
+  if (e.key === "/" && document.activeElement !== searchEl && document.activeElement.tagName !== "INPUT") {
+    e.preventDefault(); searchEl.focus();
+  }
 });
 
 render();

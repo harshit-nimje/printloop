@@ -113,7 +113,7 @@ export async function deskRoutes(c) {
     if (!(await staff())) return J({ error: "Sign in at the desk" }, 401);
     const id = new URL(req.url).searchParams.get("id") || "";
     if (!/^[\w-]{4,64}$/.test(id)) return J({ error: "Bad id" }, 400);
-    const row = await env.DB.prepare("SELECT file FROM jobs WHERE id=? AND COALESCE(shop,'') NOT IN ('','')").bind(id).first();
+    const row = await env.DB.prepare("SELECT file FROM jobs WHERE id=? AND COALESCE(shop,'')<>''").bind(id).first();
     if (!row) return J({ error: "Not a shop order" }, 404);
     const f = await c.getFile(env, id);
     if (!f || !f.value) return J({ error: "The file is gone — ask the student to send it again" }, 410);
@@ -122,6 +122,10 @@ export async function deskRoutes(c) {
         "content-type": f.type || "application/pdf",
         "content-disposition": `inline; filename="${String(row.file || id).replace(/[^\w.\-]/g, "_")}"`,
         "cache-control": "no-store",
+        // 7.3.3 — every other reply on this route goes through J(), which carries CORS. This one did not, and a
+        // cross-origin fetch of a PDF with no `access-control-allow-origin` is not a 4xx the caller can read: the
+        // browser refuses the body outright and the desk saw "NetworkError when attempting to fetch resource".
+        ...c.cors,
       },
     });
   }
@@ -146,7 +150,9 @@ export async function deskRoutes(c) {
         WHERE id IN (${q}) AND shop='printed'`).bind(...list).run();
       ev = "shop-collected";
     } else if (to === "cancel") {  // the shop refusing an order (wrong file, unreadable) sends it back to the feed
-      r = await env.DB.prepare(`UPDATE jobs SET shop='' WHERE id IN (${q}) AND shop IN ('q','paid')`).bind(...list).run();
+      // 7.3.3 — unpaid only. A refused order that has been paid for is money taken for paper nobody hands over;
+      // the honest exits for it are printed, or a refund path later. The WHERE clause is the rule, not the button.
+      r = await env.DB.prepare(`UPDATE jobs SET shop='' WHERE id IN (${q}) AND shop='q'`).bind(...list).run();
       ev = "shop-cancel";
     } else return J({ error: "Unknown step" }, 400);
     if (ev && r.meta.changes) {

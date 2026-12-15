@@ -96,6 +96,9 @@ test("send, pay, print, hand over — and no step can be skipped", { skip }, asy
   const f = await req(api, api.ctx, "/api/desk/file?id=" + id, { token: key });
   assert.equal(f.status, 200);
   assert.equal(f.headers.get("content-type"), "application/pdf");
+  // 7.3.3 — and readable across origins. The desk is pages.dev and this is workers.dev; a response with no
+  // access-control-allow-origin is not a 4xx the page can report, it is "NetworkError when attempting to fetch".
+  assert.equal(f.headers.get("access-control-allow-origin"), "https://printloop.pages.dev");
 
   // prepaid is enforced in the statement: printed is not reachable from queued
   const early = await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "printed" } }));
@@ -144,10 +147,19 @@ test("a shop order cannot be carried by a runner, and a student can only send th
   const take = await json(await req(api, api.ctx, "/api/jobs/batch", { method: "POST", token: b, body: { act: "take", ids: [id] } }));
   assert.equal(take.failed?.length, 1, JSON.stringify(take));
 
-  // the desk can refuse it, and then it is a normal print again
-  const no = await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "cancel" } }));
+  // once the money is in, the shop cannot refuse it: money taken for paper nobody hands over
+  await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "paid" } }));
+  const late = await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "cancel" } }));
+  assert.equal(late.changed, 0, "a paid order was refused");
+  await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "printed" } }));
+  await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "collected" } }));
+
+  // and the same order, while still unpaid, is a normal print again
+  const id2 = (await postJob(api, a)).id;
+  await json(await req(api, api.ctx, "/api/shop/send", { method: "POST", token: a, body: { id: id2 } }));
+  const no = await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id2], to: "cancel" } }));
   assert.equal(no.changed, 1);
-  const take2 = await json(await req(api, api.ctx, "/api/jobs/batch", { method: "POST", token: b, body: { act: "take", ids: [id] } }));
+  const take2 = await json(await req(api, api.ctx, "/api/jobs/batch", { method: "POST", token: b, body: { act: "take", ids: [id2] } }));
   assert.equal(take2.failed?.length || 0, 0, JSON.stringify(take2));
 });
 
