@@ -451,16 +451,20 @@ function actionV(j) {
   /* 7.0.0 — a print handed to the shop instead of to a classmate (src/routes/desk.js). There is no runner and no
      run: the card is the receipt. Money goes straight to the shop's own UPI before the paper exists, and the card
      only ever says where the order stands — sent, paid, printed, collect. */
+  /* 7.4.0 — a shop order has no runner and no withdraw. It is paid, then accepted, then printed, then it is a queue
+     at a window: "I'm here" is what turns a printed order into somebody standing at the counter. */
   if (j.shop && j.shop !== "collected") {
     const amt = "Rs " + billed(j);
-    if (j.shop === "q") return mine
+    if (j.shop === "q") return mine   // legacy rows: queued before the student paid up front
       ? [h("span", { class: "status" }, "At the shop \u00b7 " + amt),
         h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw"),
         h("button", { class: "act green", "data-act": "shoppay", "data-id": id }, "Pay " + amt)]
       : [h("span", { class: "status" }, "Sent to the shop \u00b7 " + amt)];
-    if (j.shop === "paid") return [h("span", { class: "status" }, "Paid \u00b7 queued at the counter")];
-    // the four digits the counter asks for: same function the desk uses, so the two screens cannot disagree
-    return [h("span", { class: "status" }, "Printed \u00b7 collect with code "), h("b", { class: "pcode" }, pickupCode(id))];
+    if (j.shop === "paid") return [h("span", { class: "status" }, "Accepted by the shop \u00b7 queued to print")];
+    if (j.shop === "printed") return [h("span", { class: "status" }, "Printed \u00b7 "),
+      h("button", { class: "act green", "data-act": "shophere", "data-id": id }, "I\u2019m here")];
+    // at the window: the four digits the counter asks for, computed by the same function the desk uses
+    return [h("span", { class: "status" }, "At the counter \u00b7 show code "), h("b", { class: "pcode" }, pickupCode(id))];
   }
   if (j.status === "open" && mine && stale(j)) {
     const hrs = Math.max(1, Math.round((goneAt(j) - Date.now()) / 36e5));
@@ -605,7 +609,9 @@ function toggleSel(id) {
   syncFeed(); syncSel();
 }
 // the eligible ones: only an open print can be carried, and a shop order has nothing to print
-const selOpen = () => [...sel].filter(id => jobs.find(j => j.id === id)?.status === "open");
+// 7.4.0 — a print that is at the shop is status 'open' but belongs to the counter; no picker may offer it
+const atShop = j => !!j.shop;
+const selOpen = () => [...sel].filter(id => { const j = jobs.find(x => x.id === id); return j?.status === "open" && !atShop(j) });
 const selFiles = () => [...sel].filter(id => jobs.find(j => j.id === id)?.hasfile);
 function syncSel() {
   const bar = $("#selbar"); if (!bar) return;
@@ -1698,7 +1704,7 @@ async function startDraft(f) {
 function pickSheet() {
   // your own prints are here too: if you are already going to the xerox, carrying your own pages costs nobody
   // anything. They are listed first, because they are the ones you know the deadline for.
-  const Lst = jobs.filter(j => j.status === "open").sort((a, b) => (a.owner === me.id ? 0 : 1) - (b.owner === me.id ? 0 : 1) || a.due - b.due);
+  const Lst = jobs.filter(j => j.status === "open" && !atShop(j)).sort((a, b) => (a.owner === me.id ? 0 : 1) - (b.owner === me.id ? 0 : 1) || a.due - b.due);
   const have = myRun().reduce((a, j) => a + cost(j), 0), S = Lst.filter(j => picks.has(j.id)), sum = S.reduce((a, j) => a + cost(j), 0) + have;
   open([
     h("h2", null, have ? "Add to your run" : "I\u2019m heading to the xerox"),
@@ -2182,6 +2188,67 @@ const upiUrl = (p, s) => `${s}?pa=${encodeURIComponent(p.upi)}&pn=${encodeURICom
 // one tap from the run page, not a QR code and a wait for everyone to settle first.
 const XEROX_UPI = "Q631060516@ybl";
 let xp = null;   // the xerox sheet's payment, shaped like `pay` so one chooser and one editor serve both
+/* ---------- paying the shop, and surviving the trip to a UPI app ----------
+   7.4.0 — the file is sent to the shop only after the student says the payment went through. That sentence is
+   asked twice, because the first time is the least reliable moment in the whole flow: tapping Pay hands the phone
+   to another app, and Android is free to kill this tab while it is away. So the pending payment is written to
+   localStorage before the app opens, and the question is asked on the way back — from a cold start if it has to
+   be. "Yes" sends the file; "Not yet" clears the record and leaves the print exactly as it was. */
+let sp = null;                       // the shop sheet's payment, shaped like `pay` and `xp`
+const PEND = "pl-shop-pend";
+const pendSave = o => { try { localStorage.setItem(PEND, JSON.stringify(o)) } catch (_) { } };
+const pendRead = () => { try { return JSON.parse(localStorage.getItem(PEND) || "null") } catch (_) { return null } };
+const pendClear = () => { try { localStorage.removeItem(PEND) } catch (_) { } };
+const SHOP_PEND_MS = 45 * 60000;     // long enough for a UPI app, its OTP and a phone call; short enough to expire
+
+function shopSheet() {
+  const j = jobs.find(x => x.id === sp?.id);
+  if (!j) { sp = null; return close() }
+  const total = billed(j), T$ = "Rs " + amtOf(sp);
+  open([
+    h("h2", null, "Send to the shop"),
+    h("div", { class: "sub" }, `${T$} to ${sp.upi} \u00b7 pay first, the counter prints it`),
+    h("div", { class: "bill" },
+      h("div", { class: "bl" },
+        h("span", null, j.file, h("small", null, `${j.pages} pages \u00b7 ${pl(T(j), "copy")} \u00b7 ${j.two ? "2-sided" : "1-sided"} \u00b7 ${j.colour ? "colour" : "B&W"}`)),
+        h("b", null, "Rs " + total)),
+      h("div", { class: "bl tot" }, h("span", null, "To pay"), h("b", null, "Rs " + total))),
+    amountRow(sp),
+    amtOf(sp) === total ? null : h("div", { class: "sub" }, `Bill is Rs ${total} \u00b7 the UPI note tells the shop this is an edited amount.`),
+    h("div", { class: "two" },
+      upiPay(sp, T$, "shoppay"),
+      h("button", { class: "big ghost narrow", "data-act": "close" }, "Not yet")),
+    h("div", { class: "sub", style: "margin-top:12px" }, "After paying, come back and confirm \u2014 nothing is sent until you do."),
+  ]);
+}
+
+async function shopSend(id) {
+  const j = jobs.find(x => x.id === id);
+  try {
+    await api("/api/shop/send", { method: "POST", json: { id } });
+    pendClear(); sp = null; close();
+    await refresh();
+    toast("Sent \u00b7 the shop has it" + (j ? " (" + j.file + ")" : ""));
+  } catch (e) { toast(e.message || "Couldn\u2019t send it to the shop") }
+}
+
+// asked on return from the UPI app, and once at boot for the case where the tab did not survive the trip
+function maybeAskPaid() {
+  const p = pendRead(); if (!p) return;
+  if (Date.now() - (p.at || 0) > SHOP_PEND_MS) return pendClear();
+  if (sh.open) return;                                  // something is already on screen
+  const j = jobs.find(x => x.id === p.id);
+  if (!j || j.shop) return pendClear();                  // already sent, or gone
+  open([
+    h("h2", null, "Did the payment go through?"),
+    h("div", { class: "sub" }, `Rs ${p.amt} to the shop, for ${j.file}.`),
+    h("div", { class: "two" },
+      h("button", { class: "big", "data-act": "shopyes", "data-id": j.id }, "Yes, paid"),
+      h("button", { class: "big ghost", "data-act": "shopno" }, "Not yet")),
+    h("div", { class: "sub", style: "margin-top:12px" }, "Nothing has been sent to the shop yet."),
+  ]);
+}
+
 function openPay(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
   // never open checkout on a job you carry: there is nobody to pay but the xerox, and that is the run's
@@ -2206,8 +2273,8 @@ function amountRow(p) {
     h("input", { id: "payamt", type: "text", inputmode: "decimal", autocomplete: "off", "aria-label": `Amount to pay ${p.who}`, value: p.amtx, oninput: e => { p.amtx = e.target.value; rerenderPay() } }),
     amtOf(p) === p.b.total ? null : h("button", { class: "act", "data-act": "amtreset" }, "Reset"));
 }
-const activePay = () => (sh.open && xp ? xp : pay);
-const rerenderPay = () => (sh.open && xp ? xeroxSheet() : renderPay());
+const activePay = () => (sh.open && sp ? sp : sh.open && xp ? xp : pay);
+const rerenderPay = () => (sh.open && sp ? shopSheet() : sh.open && xp ? xeroxSheet() : renderPay());
 // Paying the xerox is the same payment as any other: a bill, an app, and a way out when the bill is wrong.
 function xeroxSheet() {
   const J = myRun();
@@ -2637,25 +2704,24 @@ document.addEventListener("click", async e => {
   // 7.0.0 — hand this print to the shop, and open the shop's UPI for it. Both answer on the tap: the card says
   // what happened, and the desk board is what actually moves the order on.
   if (a === "toshop") {
-    // 7.3.2 — the server's own sentence, not a shrug. "No shop is set up (SHOP_UPI)" is a fixable message;
-    // "Couldn't send it to the shop" is the same shrug for a missing secret and for a job that moved on.
-    let d;
-    try { d = await api("/api/shop/send", { method: "POST", json: { id } }) }
-    catch (e) { return toast(e.message || "Couldn\u2019t send it to the shop") }
-    await refresh();
-    return toast("At the shop \u00b7 pay " + (d.upi ? "on UPI" : "at the counter") + " and it prints");
+    const j = jobs.find(x => x.id === id); if (!j) return;
+    let info;
+    try { info = await api("/api/shop/info") } catch (e) { return toast(e.message || "Couldn\u2019t reach the shop") }
+    if (!info || !info.upi) return toast("No shop UPI is set up yet");
+    sp = { id, who: info.name || "Xerox", upi: info.upi, b: { total: billed(j) }, amtx: String(billed(j)), tn: "PrintLoop " + String(j.file || "").slice(0, 24) };
+    return shopSheet();
   }
   if (a === "shoppay") {
-    const j = jobs.find(x => x.id === id); if (!j) return;
-    const info = await run(() => api("/api/shop/info"), "Couldn\u2019t reach the shop");
-    if (!info || !info.upi) return toast("No shop UPI is set up yet");
-    const amt = billed(j);
-    const link = "upi://pay?pa=" + encodeURIComponent(info.upi) + "&pn=" + encodeURIComponent(info.name || "Xerox") +
-      "&am=" + amt + "&cu=INR&tn=" + encodeURIComponent("PrintLoop " + id);
-    // the payment happens in the shop's own app, not here: this is a hand-off, and the desk confirms the credit
-    try { location.href = link } catch (_) { }
-    setTimeout(() => toast("Paid? Quote the reference on your order at the counter"), 1200);
-    return;
+    // the phone is about to leave this page for a UPI app, and Android may kill the tab while it is away. The
+    // record is what brings the question back — not a flag in memory, which is exactly what a kill takes.
+    if (sp) pendSave({ id: sp.id, amt: amtOf(sp), at: Date.now() });
+    return;   // the anchor's own href opens the app
+  }
+  if (a === "shopyes") return shopSend(id);
+  if (a === "shopno") { pendClear(); close(); return toast("Nothing sent \u00b7 the print is still yours") }
+  if (a === "shophere") {
+    try { await api("/api/shop/collect", { method: "POST", json: { id } }); await refresh(); return toast("The counter knows you\u2019re there") }
+    catch (e) { return toast(e.message) }
   }
   if (a === "share") {
     // a live pairing is only reusable when it already covers the whole run. A job taken after sending was
@@ -2809,7 +2875,7 @@ document.addEventListener("change", async e => {
 // confirm unlocks only after the person really left for the UPI app and came back (a PC has no UPI app, so it unlocks after 8s there)
 document.addEventListener("visibilitychange", () => {
   if (pay?.step === "upi") { if (document.hidden) pay.left = true; else if (pay.left) unlock() }
-  if (!document.hidden && me) kick();
+  if (!document.hidden && me) { kick(); maybeAskPaid() }
 });
 /* ---------- shop PC <-> class feed: one tab, both alive, no reload ---------- */
 async function toShop(on) {
@@ -2873,6 +2939,7 @@ try { navigator.serviceWorker?.addEventListener("message", e => { const d = e.da
   const dr = h.get("drive");
   if (dr) history.replaceState(null, "", location.pathname + location.search);
   await start();
+  maybeAskPaid();   // a UPI trip that killed the tab: the question is waiting on the other side
   if (glassOn()) glassSet(true);   // the look was on from the last visit: bring its engine up now the feed exists
   if (dr && me) {
     toast(dr === "ok" ? "Google Drive connected. No device will ask again." : dr === "denied" ? "Google Drive wasn\u2019t connected" : dr === "wrongaccount" ? "Use the Google account you sign in to PrintLoop with" : "Couldn\u2019t connect Google Drive. Try again.");

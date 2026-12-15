@@ -34,6 +34,18 @@ test("a batch is one document: cover, every file, and a blank behind an odd two-
   assert.equal(out.getPageCount(), 1 + 2 + 3 + padFor(3, true) + 1);
 });
 
+test("copies are baked in, and colour or A3 never shares a batch", { skip }, async () => {
+  const { mergeBatch, printerOf } = await import("../pages/desk-pdf.js");
+  const orders = [order("a", 2, false, { copies: 3 })];
+  const r = await mergeBatch(lib, { name: "X", group, orders, getBytes: async () => await pdf(2) });
+  // 1 cover + 2 pages x 3 copies
+  assert.equal((await lib.PDFDocument.load(r.bytes)).getPageCount(), 1 + 6);
+  // the desk buckets by these strings, so two orders that share one are printed together and two that do not are not
+  assert.equal(printerOf(order("x", 1, false, { colour: false, size: "A4" })), "Black & white \u00b7 A4");
+  assert.equal(printerOf(order("x", 1, false, { colour: true, size: "A4" })), "Colour \u00b7 A4");
+  assert.equal(printerOf(order("x", 1, false, { colour: false, size: "A3" })), "Black & white \u00b7 A3");
+});
+
 test("a broken file is skipped, named, and the rest of the batch still prints", { skip }, async () => {
   const { mergeBatch } = await import("../pages/desk-pdf.js");
   const orders = [order("a", 1, false), order("bad", 1, false), order("c", 1, false)];

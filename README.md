@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.3.3-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.4.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,33 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.4.0
+
+**The shop stops being the gatekeeper.** Paying is the student's job now, and the counter's only lever over a paid
+order is to say the money never arrived.
+
+- **Pay first, then send.** **Shop** opens the same bill-and-UPI sheet the xerox run uses, with an editable amount;
+  the file reaches the shop only after the student confirms the payment went through. The pending payment is written
+  to `localStorage` *before* the UPI app opens, because Android is free to kill the tab while it is away — on return
+  (or on a cold start) the question is waiting: *Did the payment go through?* **Yes** sends, **Not yet** leaves the
+  print exactly as it was.
+- **No "Money in" at the counter.** A paid order arrives already paid. The desk's buttons are **Printed** and
+  **Not received** — and the second one hands the file straight back to the student with a push, which is the whole
+  dispute story. It is refused once the paper exists: at that point the exits are handed over, or a refund.
+- **`paid → printed → collecting → collected`.** A printed order is a silent pile, so the card grows **I'm here**;
+  that is what puts it in the desk's "at the window" pile with the pickup code on screen. Withdraw is gone — a shop
+  order has nothing to withdraw.
+- **Batches split by printer, not by student.** Colour and A3 cannot come out of the same run as black-and-white A4,
+  so a class is bucketed by `colour · size` and each bucket prints its own document. The cover sheet carries the
+  setting: *Set the printer to: Colour · A4 · 2-sided · copies 1*. Copies are baked into the PDF, so the dialog stays
+  on 1.
+- **The print button actually prints.** The merged PDF goes into a hidden iframe that calls `print()` — the legacy
+  shop PC's own trick, and the reason the dialog opens instead of a blocked pop-up.
+- **A print at the shop cannot be carried.** It is `status='open'` but `shop<>''`, so `take` refuses it and every
+  picker (the run sheet, the selection bar) excludes it.
+
+**Version.** 7.4.0; the cache key moves to `pl-v205`.
 
 ## What's new in 7.3.3
 

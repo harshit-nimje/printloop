@@ -44,7 +44,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .tile span{display:block;font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--faint);margin-bottom:5px}
 .tile b{font-size:24px;font-weight:600;letter-spacing:-.5px;line-height:1;font-variant-numeric:tabular-nums}
 .tile i{display:block;font-style:normal;font-size:11.5px;color:var(--faint);margin-top:3px;font-variant-numeric:tabular-nums}
-.tile.n b{color:var(--amber)} .tile.p b{color:var(--green)} .tile.r b{color:var(--blue)}
+.tile.n b{color:var(--amber)} .tile.p b{color:var(--green)} .tile.r b{color:var(--blue)} .tile.h b{color:var(--ink)}
 
 /* ---- toolbar: a segmented control and a field ---- */
 .toolbar{display:flex;align-items:center;gap:12px;margin-bottom:22px;flex-wrap:wrap}
@@ -68,9 +68,15 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .class-head h2{margin:0;font-size:13px;font-weight:600;letter-spacing:.02em}
 .class-head .meta{font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
 .class-head .go{margin-left:auto}
+.bucket{margin-bottom:14px}
+.bucket-head{display:flex;align-items:baseline;gap:10px;padding:0 2px 7px}
+.printer{font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--dim);
+  border:1px solid var(--line2);border-radius:4px;padding:3px 7px}
+.bucket-head .meta{font-size:11.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+.bucket-head .go{margin-left:auto}
 .list{border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--panel)}
 
-.row{display:grid;grid-template-columns:minmax(0,1fr) 62px 76px 88px 212px;gap:14px;align-items:center;
+.row{display:grid;grid-template-columns:minmax(0,1fr) 62px 72px 84px 252px;gap:14px;align-items:center;
   padding:11px 14px 11px 16px;border-top:1px solid var(--line);position:relative}
 .row:first-child{border-top:0}
 .row:hover{background:var(--panel2)}
@@ -78,6 +84,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .row[data-s="q"]::before{background:var(--amber)}
 .row[data-s="paid"]::before{background:var(--green)}
 .row[data-s="printed"]::before{background:var(--blue)}
+.row[data-s="collecting"]::before{background:var(--amber)}
+.row[data-s="collecting"]{background:#1B1A15}
 .row .file{font-size:13.5px;font-weight:550;line-height:1.3;word-break:break-word}
 .row .spec{font-size:12px;color:var(--dim);margin-top:2px;font-variant-numeric:tabular-nums}
 .row .who{font-size:11.5px;color:var(--faint);margin-top:1px}
@@ -99,12 +107,15 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .b.next:hover{background:#5a88ee;border-color:#5a88ee}
 .b.quiet{background:none;border-color:var(--line);color:var(--dim)}
 .b.quiet:hover{color:var(--ink);border-color:var(--line2);background:none}
+.b.danger{color:#E39A98;border-color:#4a2426}
+.b.danger:hover{color:#F3B3B1;border-color:#6a3033;background:#1E1416}
 .go .b{padding:8px 14px;font-size:12.5px}
 
 .state{font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--faint);justify-self:end}
 .row[data-s="q"] .state{color:var(--amber)}
 .row[data-s="paid"] .state{color:var(--green)}
 .row[data-s="printed"] .state{color:var(--blue)}
+.row[data-s="collecting"] .state{color:var(--amber)}
 
 .empty{border:1px dashed var(--line);border-radius:var(--r);padding:40px 20px;text-align:center;
   color:var(--faint);font-size:13px;line-height:1.6}

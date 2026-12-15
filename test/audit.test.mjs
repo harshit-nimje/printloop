@@ -212,7 +212,8 @@ test("the card menu: long press opens it, and the seen line left the card", () =
   const html = read("pages/index.html") + read("pages/boot.js");
   assert.match(html, /id="selbar"[^>]*hidden/, "no selection bar");
   for (const a of ["selx", "seldl", "selrun"]) assert.ok(html.includes(`data-act="${a}"`), `the bar has no ${a}`);
-  assert.match(app, /const selOpen = \(\) => \[\.\.\.sel\]\.filter\(id => jobs\.find\(j => j\.id === id\)\?\.status === "open"\)/, "the run button would carry non-open prints");
+  // 7.4.0 — and not a print that is at the shop: it is status 'open' but it belongs to the counter
+  assert.match(app, /const selOpen = \(\) => \[\.\.\.sel\]\.filter\(id => \{ const j = jobs\.find\(x => x\.id === id\); return j\?\.status === "open" && !atShop\(j\) \}\)/, "the run button would carry non-open or counter prints");
   // and it wears the glass material like every other floating bar
   assert.match(read("pages/glass.css"), /html\.lg \.navpill,html\.lg \.cartbar,html\.lg #selbar/, "#selbar is not glass");
 });

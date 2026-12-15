@@ -1,13 +1,15 @@
 // desk-pdf.js — the batch, as one document.
 //
 // The counter's whole promise is "hit print once". A browser cannot drive the printer, but it can hand the printer
-// one file instead of twelve, and that is the difference between a batch and twelve interruptions. So this module
-// does the one thing that matters: every paid file in a class, in arrival order, behind a cover sheet the shop can
-// tick off — order number, spec, sheet count, what was paid, and the four-digit pickup code for each.
+// one file instead of twelve, with the copies already in it and a front page that says what the machine has to be
+// set to. So this module does three things and nothing else:
+//
+//   · the copies are baked in (pages repeated), so the print dialog stays on 1 copy and nobody has to trust it
+//   · a blank goes behind an odd two-sided file, so the next student's page 1 is not on the back of the last one's
+//   · a cover sheet names every order, its code, its sheets and its price
 //
 // It is pure on purpose. No DOM, no fetch, no globals: the desk passes in the engine (pdf-lib) and a way to get
 // bytes, so test/shop-pdf.test.mjs can run the same code in Node over real PDFs and count the pages it produces.
-// That test is the reason this file exists as a file rather than as forty lines inside desk.js.
 import { pickupCode, padFor } from "./core.js";
 
 const A4 = [595.28, 841.89];
@@ -17,15 +19,20 @@ const sheetsOf = o => (o.two ? Math.ceil(o.pages / 2) : o.pages) * o.copies;
 const money = n => "Rs " + (Math.round(+n || 0));
 const cut = (t, n) => { t = String(t || ""); return t.length > n ? t.slice(0, n - 1) + "\u2026" : t };
 
+/* What the operator has to set on the machine before pressing anything. 7.4.0 — this is the line that makes the
+   batch honest: a colour file and a black-and-white one cannot come out of the same run, so the desk never puts
+   them in one document, and the cover says which setting this document is for. */
+export const printerOf = o => (o.colour ? "Colour" : "Black & white") + " \u00b7 " + (o.size || "A4");
+
 /* The cover. Drawn rather than rendered from HTML because it has to live inside the same document as the pages it
-   describes: one file, one print, nothing to pair up afterwards. Paginates at 34 rows, so a class of sixty prints
-   two cover sheets and still names every order. */
-export async function cover(lib, doc, { name, group, orders, at = new Date() }) {
+   describes: one file, one print, nothing to pair up afterwards. Paginates at 34 rows. */
+export async function cover(lib, doc, { name, group, orders, printer, at = new Date() }) {
   const font = await doc.embedFont(lib.StandardFonts.Helvetica);
   const bold = await doc.embedFont(lib.StandardFonts.HelveticaBold);
   const grey = lib.rgb(.42, .45, .5), ink = lib.rgb(.07, .09, .11), rule = lib.rgb(.8, .82, .85);
   const sheets = orders.reduce((s, o) => s + sheetsOf(o), 0);
   const total = orders.reduce((s, o) => s + o.amount, 0);
+  const sides = [...new Set(orders.map(o => (o.two ? "2-sided" : "1-sided")))].join(" + ");
   const cols = { n: 0, file: 22, spec: 300, sheets: 372, paid: 404, code: 505 };
 
   let page, y;
@@ -52,6 +59,9 @@ export async function cover(lib, doc, { name, group, orders, at = new Date() }) 
   fresh(true);
   page.drawText(name || "PrintLoop", { x: M, y, size: 15, font: bold, color: ink }); y -= 17;
   page.drawText("Batch sheet \u00b7 " + (group.name || "Class") + (group.batch ? " \u00b7 batch " + group.batch : ""), { x: M, y, size: 11, font, color: ink }); y -= 14;
+  // the one instruction the paper cannot carry: which machine, and how it is set
+  page.drawText("Set the printer to: " + (printer || "Black & white \u00b7 A4") + " \u00b7 " + sides + " \u00b7 copies 1",
+    { x: M, y, size: 9.5, font: bold, color: ink }); y -= 13;
   page.drawText(orders.length + " orders \u00b7 " + sheets + " sheets \u00b7 " + money(total) + " collected \u00b7 " + at.toLocaleString("en-IN"), { x: M, y, size: 8.5, font, color: grey }); y -= 22;
   head();
 
@@ -59,7 +69,7 @@ export async function cover(lib, doc, { name, group, orders, at = new Date() }) 
     if (y < M + 40) { fresh(false); head() }
     text(String(i + 1).padStart(2, "0"), cols.n, 8.5, { grey: true });
     text(cut(o.file, 44), cols.file, 8.5);
-    text((o.pages + "p\u00d7" + o.copies) + " " + (o.colour ? "clr" : "b&w") + " " + (o.two ? "2s" : "1s"), cols.spec, 8);
+    text((o.pages + "p\u00d7" + o.copies) + " " + (o.two ? "2s" : "1s"), cols.spec, 8);
     text(String(sheetsOf(o)), cols.sheets, 8.5);
     text(money(o.amount), cols.paid, 8.5);
     text(pickupCode(o.id), cols.code, 9, { bold: true });
@@ -77,16 +87,18 @@ export async function cover(lib, doc, { name, group, orders, at = new Date() }) 
     { x: M, y, size: 7.5, font, color: grey });
 }
 
-/* Every paid order in a class, merged. `getBytes(id)` is the caller's problem (the desk passes a fetch with the
-   staff key), which is what keeps this file testable without a server. */
-export async function mergeBatch(lib, { name, group, orders, getBytes, at = new Date() }) {
+/* Every order in a batch, merged. `getBytes(id)` is the caller's problem (the desk passes a fetch with the staff
+   key), which is what keeps this file testable without a server. Copies are repeated here rather than left to the
+   print dialog: a batch of sixty is printed by someone in a hurry. */
+export async function mergeBatch(lib, { name, group, orders, printer, getBytes, at = new Date() }) {
   const out = await lib.PDFDocument.create();
-  await cover(lib, out, { name, group, orders, at });
+  await cover(lib, out, { name, group, orders, printer, at });
   let ok = 0, failed = [];
   for (const o of orders) {
     try {
       const src = await lib.PDFDocument.load(await getBytes(o.id), { ignoreEncryption: true });
-      for (const p of await out.copyPages(src, src.getPageIndices())) out.addPage(p);
+      const pages = await out.copyPages(src, src.getPageIndices());
+      for (let c = 0; c < Math.max(1, o.copies || 1); c++) for (const p of pages) out.addPage(p);
       // a two-sided batch with an odd file would print the next student's page 1 on its back: pad it, the same rule
       // the runner flow has always used (pages/core.js padFor)
       for (let i = 0; i < padFor(o.pages, o.two); i++) out.addPage(A4);

@@ -4,12 +4,12 @@
 // of the screen. This is a terminal next to a printer and a UPI phone, and it answers three questions all day: what
 // came in, what is paid, what is still on the counter.
 //
-// The batch is one document. pdf-lib (the Tools tab's engine, same CDN, same CSP) merges every paid file in a class
-// behind a drawn cover sheet — order numbers, specs, pickup codes, sheet count, total — so the counter prints one
-// thing and has a front page to tick off. What a browser cannot do is press the button itself; that last step is a
-// print agent on the PC, and it is named in the README rather than pretended away.
+// 7.4.0 — the shop is now the *receiver*, not the gatekeeper. A student pays first and the order arrives already
+// paid; the desk's only lever over it is "payment not received", which hands the file straight back. And a batch is
+// one document per printer: colour and A3 cannot come out of the same run as black-and-white A4, so they are never
+// clubbed. The cover sheet carries the setting the operator has to put on the machine.
 import { pickupCode } from "./core.js";
-import { mergeBatch } from "./desk-pdf.js";
+import { mergeBatch, printerOf } from "./desk-pdf.js";
 
 const API = (globalThis.PL && globalThis.PL.API) || "";
 const TK = "pl-desk-tk";
@@ -33,7 +33,7 @@ const spec = o => [
   o.two ? "2-sided" : "1-sided",
   o.size && o.size !== "A4" ? o.size : null,
 ].filter(Boolean).join(" \u00b7 ");
-const stateWord = s => s === "q" ? "Unpaid" : s === "paid" ? "Paid" : "On counter";
+const stateWord = s => s === "q" ? "Unpaid" : s === "paid" ? "Paid" : s === "collecting" ? "At counter" : "Printed";
 
 let tk = "";
 try { tk = localStorage.getItem(TK) || "" } catch (_) { }
@@ -108,27 +108,30 @@ function gate() {
 }
 
 // ---- the board --------------------------------------------------------------
-const ORDER = { q: 0, paid: 1, printed: 2 };
+const RANK = { collecting: 0, paid: 1, q: 2, printed: 3 };
 const allOrders = () => (board?.groups || []).flatMap(g => g.orders.map(o => ({ ...o, gid: g.gid, gname: g.name })));
-const groupOf = gid => (board?.groups || []).find(g => g.gid === gid);
 
-/* The search field is built once and moved, never rebuilt. 7.3.3 — it used to be recreated on every keystroke, and a
-   brand-new input comes with its caret at position 0, so "harshit" arrived as "tihsrah". Typing now repaints the
-   list only; the field keeps its own value, its caret and its focus. */
+/* The search field is built once and moved, never rebuilt: a fresh <input> comes with its caret at position 0, so
+   rebuilding it on every keystroke typed the query backwards. Typing repaints the list only. */
 const searchEl = el("input", { type: "search", id: "q", placeholder: "File, student or code", autocomplete: "off", spellcheck: "false", "aria-label": "Filter orders" });
 const query = () => searchEl.value.trim().toLowerCase();
 const matches = o => !query() || (o.file + " " + o.owner.name + " " + (o.gname || "") + " " + pickupCode(o.id)).toLowerCase().includes(query());
-const inTab = o => tab === "all" || (tab === "new" ? o.state === "q" : tab === "paid" ? o.state === "paid" : o.state === "printed");
+const inTab = o => tab === "all" || (tab === "new" ? o.state === "q" : tab === "paid" ? o.state === "paid" : o.state === "printed" || o.state === "collecting");
 
 function row(o) {
   const act = [];
-  // refuse is a queued-only door: once the money is in, the shop cannot hand the file back (the server enforces it)
+  // legacy rows queued before 7.4.0 (student paid at the counter, not on their phone)
   if (o.state === "q") {
     act.push(el("button", { class: "b primary", "data-mark": "paid", "data-id": o.id }, "Money in"));
     act.push(el("button", { class: "b quiet", "data-mark": "cancel", "data-id": o.id, title: "Send it back to the class feed" }, "Refuse"));
   }
-  if (o.state === "paid") act.push(el("button", { class: "b next", "data-mark": "printed", "data-id": o.id }, "Printed"));
-  if (o.state === "printed") act.push(el("button", { class: "b primary", "data-collect": o.id }, "Handed over"));
+  // the student says they paid. The desk cannot take that as true, and it cannot undo it either — what it can do
+  // is say the money never arrived, which puts the file straight back in the student's hands.
+  if (o.state === "paid") {
+    act.push(el("button", { class: "b next", "data-mark": "printed", "data-id": o.id }, "Printed"));
+    act.push(el("button", { class: "b quiet danger", "data-dispute": o.id, title: "No credit in the shop's UPI app \u2014 send it back" }, "Not received"));
+  }
+  if (o.state === "printed" || o.state === "collecting") act.push(el("button", { class: "b primary", "data-collect": o.id }, "Handed over"));
   act.push(el("button", { class: "b quiet", "data-open": o.id, title: "Open this file on its own" }, "Open"));
   return el("div", { class: "row", "data-s": o.state },
     el("div", { class: "main" },
@@ -143,21 +146,43 @@ function row(o) {
     el("div", { class: "acts" }, ...act));
 }
 
-function classBlock(g) {
-  // the row prints the class name too, and a group's own orders do not carry it until it is added here
+/* A class is split by printer, not by student: colour and A3 cannot come out of the same run as black-and-white
+   A4, so they are never clubbed into one document. The key is the setting, and the header says what to put on the
+   machine before the first page comes out. */
+function buckets(g) {
   const rows = g.orders.filter(o => inTab(o) && matches(o)).map(o => ({ ...o, gname: g.name, gid: g.gid }));
-  if (!rows.length) return null;
-  const paid = rows.filter(o => o.state === "paid");
-  const sheets = rows.reduce((s, o) => s + sheetsOf(o), 0);
-  const total = rows.reduce((s, o) => s + o.amount, 0);
+  const map = new Map();
+  for (const o of rows) {
+    const k = printerOf(o);
+    if (!map.has(k)) map.set(k, []);
+    map.get(k).push(o);
+  }
+  return [...map.entries()]
+    .map(([printer, list]) => ({ printer, list: list.sort((a, b) => RANK[a.state] - RANK[b.state] || a.at - b.at) }))
+    .sort((a, b) => a.printer.localeCompare(b.printer));
+}
+
+function classBlock(g) {
+  const bs = buckets(g);
+  if (!bs.length) return null;
+  const all = bs.flatMap(b => b.list);
   return el("section", { class: "class" },
     el("div", { class: "class-head" },
       el("h2", null, g.name || "Class"),
-      el("span", { class: "meta" }, plural(rows.length, "order", "orders") + " \u00b7 " + plural(sheets, "sheet", "sheets") + " \u00b7 " + money(total)),
-      el("div", { class: "go" },
-        el("button", { class: "b primary", "data-batch": g.gid, disabled: busy || !paid.length ? "" : null },
-          busy === g.gid ? "Merging\u2026" : paid.length ? "Print " + paid.length + " paid" : "Nothing paid yet"))),
-    el("div", { class: "list" }, ...rows.map(row)));
+      el("span", { class: "meta" }, plural(all.length, "order", "orders") + " \u00b7 "
+        + plural(all.reduce((s, o) => s + sheetsOf(o), 0), "sheet", "sheets") + " \u00b7 " + money(all.reduce((s, o) => s + o.amount, 0)))),
+    ...bs.map(b => {
+      const paid = b.list.filter(o => o.state === "paid");
+      const key = g.gid + "|" + b.printer;
+      return el("div", { class: "bucket" },
+        el("div", { class: "bucket-head" },
+          el("span", { class: "printer" }, b.printer),
+          el("span", { class: "meta" }, plural(b.list.length, "file", "files") + " \u00b7 " + plural(paid.length, "paid", "paid")),
+          el("div", { class: "go" },
+            el("button", { class: "b primary", "data-print": key, disabled: busy || !paid.length ? "" : null },
+              busy === key ? "Merging\u2026" : paid.length ? "Print " + paid.length + (paid.length === 1 ? " file" : " files") : "Nothing paid"))),
+        el("div", { class: "list" }, ...b.list.map(row)));
+    }));
 }
 
 // rows only: what a keystroke and a tab both need, and nothing else
@@ -173,7 +198,7 @@ const TABS = [["all", "Everything"], ["new", "Unpaid"], ["paid", "To print"], ["
 
 function render() {
   if (!tk) return gate();
-  const st = board?.stats || { queued: 0, paid: 0, printed: 0, money: 0, sheets: 0 };
+  const st = board?.stats || { queued: 0, paid: 0, printed: 0, here: 0, money: 0, sheets: 0 };
   $("#app").replaceChildren(...[
     el("div", { class: "top" },
       el("div", { class: "brand" }, board?.name || "Shop desk", el("small", null, "PrintLoop \u00b7 counter")),
@@ -185,9 +210,9 @@ function render() {
       el("button", { class: "txt", "data-act": "out" }, "Sign out")),
     err ? el("div", { class: "err" }, err) : null,
     el("div", { class: "stats" },
-      el("div", { class: "tile n" }, el("span", null, "Unpaid"), el("b", null, st.queued)),
       el("div", { class: "tile p" }, el("span", null, "Paid \u00b7 to print"), el("b", null, st.paid)),
       el("div", { class: "tile r" }, el("span", null, "On the counter"), el("b", null, st.printed)),
+      el("div", { class: "tile h" }, el("span", null, "At the window"), el("b", null, st.here || 0)),
       el("div", { class: "tile" }, el("span", null, "Collected"), el("b", null, money(st.money)), el("i", null, plural(st.sheets, "sheet", "sheets")))),
     el("div", { class: "toolbar" },
       el("div", { class: "seg", role: "group", "aria-label": "Filter" },
@@ -196,13 +221,11 @@ function render() {
     el("div", { id: "list" }),
   ].filter(Boolean));
   paint();
-  if (document.activeElement !== searchEl) searchEl.value = searchEl.value; // keep the field's own state
 }
 
 async function load() {
   try {
     const d = await call("/api/desk/board");
-    // a new order is the one thing worth interrupting a shop for
     const ids = d.groups.flatMap(g => g.orders.map(o => o.id)).sort().join(",");
     if (board && ids !== lastIds && ids.length > lastIds.length) chime();
     lastIds = ids; board = d; err = "";
@@ -222,17 +245,25 @@ function start() {
 async function mark(list, to, note) {
   try {
     const d = await call("/api/desk/mark", { method: "POST", json: { ids: list, to } });
-    toast(note || ({ paid: "Money in \u00b7 ready to print", printed: "Printed \u00b7 on the counter", collected: "Handed over", cancel: "Sent back to the class" }[to]) + (d.changed < list.length ? " (" + d.changed + "/" + list.length + ")" : ""));
+    toast(note || ({ paid: "Money in \u00b7 ready to print", printed: "Printed \u00b7 on the counter", collected: "Handed over", cancel: "Sent back to the class" }[to])
+      + (d.changed < list.length ? " (" + d.changed + "/" + list.length + ")" : ""));
     await load();
     return d;
   } catch (e) { toast(e.message); return null }
+}
+
+async function dispute(id, name) {
+  try {
+    const d = await call("/api/desk/dispute", { method: "POST", json: { ids: [id] } });
+    toast(d.changed ? "Sent back \u00b7 " + name + " was told to pay again" : "That order had already moved");
+    await load();
+  } catch (e) { toast(e.message) }
 }
 
 // the code on the student's card, typed at the counter: a stack that leaves without one is a phone call later
 function collectSheet(o) {
   const want = pickupCode(o.id);
   const inp = el("input", { class: "pin", inputmode: "numeric", maxlength: 4, placeholder: "\u2022\u2022\u2022\u2022", "aria-label": "Pickup code" });
-  const msg = el("div", { class: "hint" }, "Ask the student for the code on their card, or hand it over without one.");
   const done = el("button", { class: "b primary", disabled: "" }, "Hand over");
   const over = el("button", { class: "b quiet" }, "No code");
   const check = () => { done.disabled = inp.value.trim() !== want };
@@ -242,8 +273,10 @@ function collectSheet(o) {
   over.onclick = async () => { closeSheet(); await mark([o.id], "collected", "Handed over without a code") };
   showSheet(el("div", { class: "sheet" },
     el("h2", null, o.file),
-    el("div", { class: "sub" }, (o.owner.name || "Student") + " \u00b7 " + spec(o) + " \u00b7 " + money(o.amount)),
-    inp, msg,
+    el("div", { class: "sub" }, (o.owner.name || "Student") + " \u00b7 " + spec(o) + " \u00b7 " + money(o.amount)
+      + (o.state === "collecting" ? " \u00b7 at the window" : "")),
+    inp,
+    el("div", { class: "hint" }, "Ask the student for the code on their card, or hand it over without one."),
     el("div", { class: "row2" }, done, over),
     el("button", { class: "linkish", "data-close": "" }, "Cancel")));
   setTimeout(() => inp.focus(), 60);
@@ -265,6 +298,19 @@ async function openFile(id) {
   } catch (e) { toast(e.message) }
 }
 
+/* Printing. 7.4.0 — this is the legacy shop PC's own trick, which the desk did not have: the merged PDF goes into a
+   hidden iframe and that frame calls print(). A window.open() after an await is a blocked pop-up; an iframe that
+   has already loaded is not, and the print dialog opens on its own. */
+function printPdf(blob) {
+  const url = URL.createObjectURL(blob), fr = document.createElement("iframe");
+  fr.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
+  fr.src = url;
+  // the PDF viewer needs a beat after load, or the dialog opens on a blank page
+  fr.onload = () => setTimeout(() => { try { fr.contentWindow.focus(); fr.contentWindow.print() } catch (_) { } }, 700);
+  document.body.append(fr);
+  setTimeout(() => { fr.remove(); URL.revokeObjectURL(url) }, 120000);
+}
+
 // ---- the batch: one cover sheet, one document, one print ---------------------
 let LIB = null;
 const loadLib = () => LIB || (LIB = window.PDFLib ? Promise.resolve(window.PDFLib) : new Promise((res, rej) => {
@@ -275,40 +321,37 @@ const loadLib = () => LIB || (LIB = window.PDFLib ? Promise.resolve(window.PDFLi
   document.head.appendChild(s);
 }));
 
-async function batch(gid) {
-  const g = groupOf(gid); if (!g) return;
-  const list = g.orders.filter(o => o.state === "paid");
-  if (!list.length) return toast("Nothing paid in this class yet");
-  busy = gid; render();
+async function printBatch(gid, printer) {
+  const g = (board?.groups || []).find(x => x.gid === gid);
+  if (!g) return;
+  const list = g.orders.map(o => ({ ...o, gname: g.name, gid: g.gid }))
+    .filter(o => o.state === "paid" && printerOf(o) === printer);
+  if (!list.length) return toast("Nothing paid for " + printer + " yet");
+  const key = gid + "|" + printer;
+  busy = key; render();
   try {
     const lib = await loadLib();
-    // the bytes come over the staff key, one file at a time: a class of sixty is sixty small reads, not one spike
-    const { bytes, merged, failed } = await mergeBatch(lib, { name: board?.name, group: g, orders: list, getBytes: fileOf });
+    const { bytes, merged, failed } = await mergeBatch(lib, { name: board?.name, group: g, orders: list, printer, getBytes: fileOf });
     if (failed.length) toast(plural(failed.length, "file", "files") + " skipped \u2014 " + failed[0].file);
-    const blob = new Blob([bytes], { type: "application/pdf" });
-    const u = URL.createObjectURL(blob);
-    const w = window.open(u, "_blank");
-    if (!w) { const a = el("a", { href: u, download: (g.name || "batch").replace(/\W+/g, "-") + ".pdf" }); document.body.append(a); a.click(); a.remove() }
-    setTimeout(() => URL.revokeObjectURL(u), 600000);
-    // the file is on the tray; the row is not printed until somebody says so
-    confirmPrinted(list.filter(o => !failed.some(f => f.id === o.id)), merged, g);
+    printPdf(new Blob([bytes], { type: "application/pdf" }));
+    confirmPrinted(list.filter(o => !failed.some(f => f.id === o.id)), merged, printer);
   } catch (e) { toast(e.message) }
   busy = ""; render();
 }
 
-function confirmPrinted(list, n, g) {
+function confirmPrinted(list, n, printer) {
   const yes = el("button", { class: "b primary" }, "Mark " + n + " printed");
   yes.onclick = async () => { closeSheet(); await mark(list.map(o => o.id), "printed") };
   showSheet(el("div", { class: "sheet" },
-    el("h2", null, "Batch ready to print"),
-    el("div", { class: "sub" }, n + " of " + list.length + " files merged behind the cover sheet for " + (g.name || "this class") + "."),
-    el("div", { class: "hint" }, "The PDF opened in a new tab \u2014 print it there. If the tab was blocked, allow pop-ups for this site and try again."),
+    el("h2", null, "Sent to the printer"),
+    el("div", { class: "sub" }, n + " of " + list.length + " files, one document, cover sheet first \u2014 " + printer + "."),
+    el("div", { class: "hint" }, "Set the machine to " + printer + ", copies 1, 2-sided as the cover says. If the dialog did not open, allow printing for this site and try again."),
     el("div", { class: "row2" }, yes, el("button", { class: "b quiet", "data-close": "" }, "Not yet"))));
 }
 
 // ---- wiring -----------------------------------------------------------------
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-open],[data-batch],[data-collect],[data-close]");
+  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-open],[data-print],[data-collect],[data-dispute],[data-close]");
   if (!t) return;
   if (t.dataset.close != null) return closeSheet();
   if (t.dataset.act === "out") return signOut();
@@ -319,7 +362,11 @@ document.addEventListener("click", async e => {
   }
   if (t.dataset.mark) return mark([t.dataset.id], t.dataset.mark);
   if (t.dataset.open) return openFile(t.dataset.open);
-  if (t.dataset.batch) return batch(t.dataset.batch);
+  if (t.dataset.print) { const [gid, printer] = t.dataset.print.split("|"); return printBatch(gid, printer) }
+  if (t.dataset.dispute) {
+    const o = allOrders().find(x => x.id === t.dataset.dispute);
+    return dispute(t.dataset.dispute, o ? (o.owner.name || "the student") : "the student");
+  }
   if (t.dataset.collect) {
     const o = allOrders().find(x => x.id === t.dataset.collect); if (o) collectSheet(o);
   }

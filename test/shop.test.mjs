@@ -68,7 +68,7 @@ test("a wrong PIN is 401, the right one is a twelve-hour key", { skip }, async (
   assert.equal(junk.status, 401);
 });
 
-test("send, pay, print, hand over — and no step can be skipped", { skip }, async () => {
+test("send, print, at the counter, handed over — and no step can be skipped", { skip }, async () => {
   const api = await load();
   const stu = await signup(api, "a@student.sfit.ac.in");
   const { id } = await postJob(api, stu, { pages: 5, copies: 2, two: true });   // 3 sheets x 2 copies
@@ -78,19 +78,20 @@ test("send, pay, print, hand over — and no step can be skipped", { skip }, asy
   let b = await json(await req(api, api.ctx, "/api/desk/board", { token: key }));
   assert.equal(b.groups.length, 0);
 
+  // 7.4.0 — the student pays first, so the order is born paid
   const s = await json(await req(api, api.ctx, "/api/shop/send", { method: "POST", token: stu, body: { id } }));
   assert.equal(s.status, 200, JSON.stringify(s));
-  assert.equal(s.shop, "q");
+  assert.equal(s.shop, "paid");
 
   b = await json(await req(api, api.ctx, "/api/desk/board", { token: key }));
   assert.equal(b.groups.length, 1);
   const o = b.groups[0].orders[0];
   assert.equal(o.id, id);
-  assert.equal(o.state, "q");
+  assert.equal(o.state, "paid");
   assert.equal(o.pages, 5);
   assert.equal(o.amount, WANT);
-  assert.equal(b.stats.queued, 1);
-  assert.equal(b.stats.money, 0);                      // unpaid money is not money yet
+  assert.equal(b.stats.paid, 1);
+  assert.equal(b.stats.money, WANT);
 
   // the bytes are the ones the class previews, served under the staff key
   const f = await req(api, api.ctx, "/api/desk/file?id=" + id, { token: key });
@@ -100,21 +101,20 @@ test("send, pay, print, hand over — and no step can be skipped", { skip }, asy
   // access-control-allow-origin is not a 4xx the page can report, it is "NetworkError when attempting to fetch".
   assert.equal(f.headers.get("access-control-allow-origin"), "https://printloop.pages.dev");
 
-  // prepaid is enforced in the statement: printed is not reachable from queued
-  const early = await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "printed" } }));
+  // nothing may be collected before it is printed, and printed is not reachable from nowhere
+  const early = await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "collected" } }));
   assert.equal(early.changed, 0);
-  const collectEarly = await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "collected" } }));
-  assert.equal(collectEarly.changed, 0);
-
-  const paid = await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "paid" } }));
-  assert.equal(paid.changed, 1);
-  b = await json(await req(api, api.ctx, "/api/desk/board", { token: key }));
-  assert.equal(b.groups[0].orders[0].state, "paid");
-  assert.equal(b.stats.money, WANT);
-  assert.equal(b.stats.sheets, 6);
 
   const pr = await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "printed" } }));
   assert.equal(pr.changed, 1);
+
+  // the student says they are at the window: that is the only thing that fills the counter's "at the window" pile
+  const here = await json(await req(api, api.ctx, "/api/shop/collect", { method: "POST", token: stu, body: { id } }));
+  assert.equal(here.status, 200, JSON.stringify(here));
+  b = await json(await req(api, api.ctx, "/api/desk/board", { token: key }));
+  assert.equal(b.groups[0].orders[0].state, "collecting");
+  assert.equal(b.stats.here, 1);
+
   const co = await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "collected" } }));
   assert.equal(co.changed, 1);
 
@@ -128,7 +128,7 @@ test("send, pay, print, hand over — and no step can be skipped", { skip }, asy
   assert.equal(row.hasfile, 0);
 });
 
-test("a shop order cannot be carried by a runner, and a student can only send their own live print", { skip }, async () => {
+test("a shop order cannot be carried, and only a missing payment hands it back", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in");
   const b = await signup(api, "b@student.sfit.ac.in");
@@ -147,20 +147,28 @@ test("a shop order cannot be carried by a runner, and a student can only send th
   const take = await json(await req(api, api.ctx, "/api/jobs/batch", { method: "POST", token: b, body: { act: "take", ids: [id] } }));
   assert.equal(take.failed?.length, 1, JSON.stringify(take));
 
-  // once the money is in, the shop cannot refuse it: money taken for paper nobody hands over
-  await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "paid" } }));
-  const late = await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "cancel" } }));
-  assert.equal(late.changed, 0, "a paid order was refused");
-  await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "printed" } }));
-  await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "collected" } }));
+  // the shop cannot refuse a paid order either: that is money taken for paper nobody hands over
+  const no = await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "cancel" } }));
+  assert.equal(no.changed, 0);
 
-  // and the same order, while still unpaid, is a normal print again
-  const id2 = (await postJob(api, a)).id;
-  await json(await req(api, api.ctx, "/api/shop/send", { method: "POST", token: a, body: { id: id2 } }));
-  const no = await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id2], to: "cancel" } }));
-  assert.equal(no.changed, 1);
-  const take2 = await json(await req(api, api.ctx, "/api/jobs/batch", { method: "POST", token: b, body: { act: "take", ids: [id2] } }));
+  // what it can do is say the money never arrived — and that puts the file straight back in the student's hands
+  const dis = await json(await req(api, api.ctx, "/api/desk/dispute", { method: "POST", token: key, body: { ids: [id] } }));
+  assert.equal(dis.changed, 1);
+  const row = api.db.prepare("SELECT shop FROM jobs WHERE id=?").get(id);
+  assert.equal(row.shop, "");
+  const take2 = await json(await req(api, api.ctx, "/api/jobs/batch", { method: "POST", token: b, body: { act: "take", ids: [id] } }));
   assert.equal(take2.failed?.length || 0, 0, JSON.stringify(take2));
+});
+
+test("a dispute is refused once the paper exists", { skip }, async () => {
+  const api = await load();
+  const stu = await signup(api, "a@student.sfit.ac.in");
+  const { id } = await postJob(api, stu);
+  const key = await desk(api);
+  await json(await req(api, api.ctx, "/api/shop/send", { method: "POST", token: stu, body: { id } }));
+  await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "printed" } }));
+  const dis = await json(await req(api, api.ctx, "/api/desk/dispute", { method: "POST", token: key, body: { ids: [id] } }));
+  assert.equal(dis.changed, 0, "a printed order was handed back as unpaid");
 });
 
 test("the student quotes a UPI reference and the desk sees it", { skip }, async () => {
@@ -175,7 +183,7 @@ test("the student quotes a UPI reference and the desk sees it", { skip }, async 
   assert.equal(ok.status, 200, JSON.stringify(ok));
   const b = await json(await req(api, api.ctx, "/api/desk/board", { token: key }));
   assert.equal(b.groups[0].orders[0].utr, "432198765432");
-  assert.equal(b.groups[0].orders[0].state, "q", "a quoted reference is not a confirmed payment");
+  assert.equal(b.groups[0].orders[0].state, "paid", "a quoted reference changes no state");
 });
 
 test("the shop info a phone needs is public, and says nothing else", { skip }, async () => {
