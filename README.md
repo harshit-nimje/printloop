@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.18.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.19.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,23 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.19.0
+
+**The counter on a phone, and a contract for what may import what.**
+
+- **The desk was unusable on a phone, and nobody had looked.** Every header item wrapped onto two lines ("SFIT /
+  Xerox", "04:35 / pm", "Sign / out"), and the row **dropped its pickup code** — the one thing the shopkeeper asks
+  the student for. The code now sits on the action line, the state word goes (the 2px rule already says it), and the
+  responsive rules live in **one** block instead of two that disagreed.
+- **`test/wiring.test.mjs`** — every `data-act` a page draws must reach a handler, and no module may import across a
+  layer it shouldn't. A `data-act` is a string in one file and a branch in another; rename one side and nothing
+  throws, the button just stops working. It found one orphan on its first run.
+- **The layer contract is written down** in `DEVELOPING.md`: `pages/` never imports `src/`, and the worker may share
+  only `core.js`, `rules.js` and `version.js` — which must therefore stay DOM-free. That is the whole reason the
+  worker and the client cannot disagree about a price.
+
+**Version.** 7.19.0; the cache key moves to `pl-v225`.
 
 ## What's new in 7.18.0
 

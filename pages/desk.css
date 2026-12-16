@@ -268,17 +268,29 @@ a.door:hover .btn-student{background:#8f74ff}
   font-weight:700;padding:0 0 1px;cursor:pointer}
 #toast .tact:hover{opacity:.75}
 
+/* 7.19.0 — the counter on a phone, in one block. Two real bugs at this width: every header item wrapped onto two
+   lines ("SFIT / Xerox", "04:35 / pm", "Sign / out"), and the row dropped its pickup code — the one thing the
+   shopkeeper asks the student for. The code stays, on the action line; the state word goes, because the 2px rule
+   already says it. */
 @media(max-width:820px){
   #app{padding:0 14px 56px}
+  .top{gap:10px;padding:0 12px;height:52px}
+  .brand{white-space:nowrap;font-size:14px}
+  .brand small{display:none}
+  .clock{white-space:nowrap;font-size:12px}
+  .status span{display:none}                     /* the dot alone says live / reconnecting */
+  .top .txt{white-space:nowrap;font-size:12px}
   .stats{grid-template-columns:repeat(2,1fr)}
   .tile:nth-child(2){border-right:0}
   .tile:nth-child(1),.tile:nth-child(2){border-bottom:1px solid var(--line)}
-  .row{grid-template-columns:1fr auto;grid-template-areas:"main amount" "acts acts";gap:8px 12px}
+  .row{grid-template-columns:1fr auto;grid-template-areas:"main amount" "acts code";gap:10px 12px}
   .row .main{grid-area:main}
   .row .amount{grid-area:amount;align-self:start}
   .row .acts{grid-area:acts;justify-self:start;flex-wrap:wrap}
-  .row .code,.row .state{display:none}
+  .row .code{grid-area:code;justify-self:end;align-self:center;font-size:14px}
+  .row .state{display:none}
+  .go-btn{padding:8px 14px}
   .class-head{flex-wrap:wrap}
   .class-head .go{margin-left:0;width:100%}
-  .go .b{width:100%}
+  .go .b,.go .go-btn{width:100%;justify-content:center}
 }

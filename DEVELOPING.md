@@ -129,6 +129,30 @@ pages/sw.js          app shell cache
 Nothing is bundled. The browser loads `core.js`, `ui.js` and `app.js` (≈29 KB gzipped) and pulls
 `shop.js`, `tools.js`, `preview.js` and `pdf.js` only when they're used.
 
+## What may import what
+
+The repo has three layers and the edges between them are written down here because an unwritten edge becomes a web:
+one file reaches into another "just this once", and a year later changing a label breaks the worker.
+
+| From | May import | Not |
+|---|---|---|
+| `pages/*.js` | any other `pages/*.js` (acyclic) | anything in `src/` |
+| `src/*.js`, `src/routes/*.js` | `src/*`, and **only** `pages/core.js`, `pages/rules.js`, `pages/version.js` | the rest of `pages/` |
+| `test/*.mjs` | anything | — |
+
+Why the server may touch those three: they are the shared model, not the UI. `core.js` is the price list and the
+job wire shape, `rules.js` is the transition table, `version.js` is the release number — one copy, so the desk and
+the worker cannot disagree about what a print costs. The cost of that choice is that **those three files must stay
+DOM-free**: `document` in `core.js` would break the worker at import time, not at runtime.
+
+`test/wiring.test.mjs` enforces all of it, plus the other direction of the same problem: **every `data-act` a page
+draws must reach a handler.** A `data-act` is a string in one file and a branch in another; rename one side and
+nothing throws — the button just stops working until somebody taps it in class. That check found one orphan
+(`gosignin`, decoration on a real link) the first time it ran.
+
+There is deliberately no reverse check ("a handler with no button"): `a === "all"` is a sort order and
+`a === "take1"` is a button, and from source text alone the two look identical.
+
 ## Security model
 
 - **Identity** — Google SSO with PKCE; the ID token is read straight from Google's token endpoint

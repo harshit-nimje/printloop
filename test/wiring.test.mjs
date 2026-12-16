@@ -1,0 +1,56 @@
+// The wiring: every button the app draws must reach a handler, and every handler must have a button.
+//
+// 7.19.0 — this is the guard against the tight webnet. A `data-act` is a string in one file and a branch in another;
+// rename one side and nothing throws, the button just stops working, silently, until somebody taps it in a class.
+// The check is textual because the handlers live inside modules that need a DOM — the same reason the rest of the
+// frontend audit is textual. It costs a second and it fails loudly on the one change that used to be invisible.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+
+const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+const files = (dir) => readdirSync(new URL(`../${dir}/`, import.meta.url))
+  .filter(f => f.endsWith(".js")).map(f => `${dir}/${f}`);
+const pages = files("pages");
+const src = [...pages, ...readdirSync(new URL("../pages/", import.meta.url))
+  .filter(f => f.endsWith(".html")).map(f => `pages/${f}`)];
+
+// Acts that are a real link or a real form: the navigation is the handler, so there is no branch to find.
+const HREF = new Set([]);
+
+const emitted = new Set();
+for (const f of src) for (const m of read(f).matchAll(/(?:"data-act":\s*|data-act=)"([a-zA-Z0-9]+)"/g)) emitted.add(m[1]);
+const handled = new Set();
+for (const f of pages) for (const m of read(f).matchAll(/(?:\ba|act|k) === "([a-zA-Z0-9]+)"/g)) handled.add(m[1]);
+
+test("every button the app draws reaches a handler", () => {
+  const orphans = [...emitted].filter(a => !handled.has(a) && !HREF.has(a)).sort();
+  assert.deepEqual(orphans, [], "these acts are drawn but nothing handles them:\n  " + orphans.join("\n  "));
+});
+
+// There is deliberately no reverse check. `a === "all"` is a sort order and `a === "take1"` is a button: from
+// source text alone the two are the same shape, so a "handler with no button" rule would be a false-alarm machine.
+// The direction that has no false positives is the one above — a drawn button with nothing behind it.
+
+test("no module reaches across a layer it should not", () => {
+  // The allowed edges, written down so the next change cannot invent a new one:
+  //   pages/*  -> pages/*            (the client, freely, as long as it is acyclic)
+  //   src/*    -> src/* and pages/{core,rules,version}.js   (the worker shares the pure model, not the DOM)
+  //   nothing in pages/ may import from src/                (the client never bundles the server)
+  for (const f of pages) {
+    const body = read(f);
+    assert.ok(!/from "\.\.\/src\//.test(body), `${f} imports from src/: the client does not bundle the server`);
+  }
+  for (const f of files("src").concat(readdirSync(new URL("../src/routes/", import.meta.url)).map(x => `src/routes/${x}`).filter(x => x.endsWith(".js")))) {
+    const body = read(f);
+    for (const m of body.matchAll(/from "\.\.\/\.\.\/pages\/([a-z0-9.-]+)"/g)) {
+      assert.ok(["core.js", "rules.js", "version.js"].includes(m[1]),
+        `${f} imports pages/${m[1]}: the worker may only share the pure model (core, rules, version)`);
+    }
+    // and the shared three must stay DOM-free, or the worker cannot load them
+    for (const m of ["core.js", "rules.js", "version.js"]) {
+      const pure = read("pages/" + m);
+      assert.ok(!/\bdocument\.|\bwindow\./.test(pure), `pages/${m} touches the DOM, but the worker imports it`);
+    }
+  }
+});

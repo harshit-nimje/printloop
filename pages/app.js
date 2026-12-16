@@ -163,7 +163,7 @@ const authStart = (err = "") => authShow([
   h("div", { class: "av", style: "--c:var(--accent);width:56px;height:56px;font-size:24px" }, "P"),
   h("h2", { style: "font-size:28px;font-weight:600" }, "PrintLoop"),
   h("div", { class: "sub" }, "Print pooling for SFIT. Sign in with your college account."),
-  h("a", { class: "big", href: googleHref(), "data-act": "gosignin", style: "margin-top:8px" }, "Continue with college Google"),
+  h("a", { class: "big", href: googleHref(), style: "margin-top:8px" }, "Continue with college Google"),
   h("button", { class: "big ghost", "data-act": "reemail" }, "Use an email code instead"),
   h("div", { class: "sub" }, "Only @student.sfit.ac.in accounts. No passwords."),
   err ? h("div", { class: "warn" }, err) : null,
