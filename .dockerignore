@@ -1,0 +1,11 @@
+node_modules
+docker/node_modules
+.git
+.wrangler
+.selfhost
+data
+test
+docs
+.env
+.dev.vars
+*.log
