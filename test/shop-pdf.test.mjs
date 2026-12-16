@@ -21,17 +21,18 @@ const order = (id, pages, two, extra = {}) => ({
   at: 0, note: "", utr: "", owner: { name: "Student " + id, batch: 1 }, ...extra,
 });
 
-test("a batch is one document: cover, every file, and a blank behind an odd two-sided one", { skip }, async () => {
+test("a batch is one document: every file, and a blank behind an odd two-sided one", { skip }, async () => {
   const { mergeBatch } = await import("../pages/desk-pdf.js");
   const orders = [order("a", 2, true), order("b", 3, true), order("c", 1, false)];
   const bytes = { a: await pdf(2), b: await pdf(3), c: await pdf(1) };
   const r = await mergeBatch(lib, { name: "SFIT Xerox", group, orders, getBytes: async id => bytes[id], at: new Date(0) });
+  assert.equal(r.withCover, false);
 
   assert.equal(r.merged, 3);
   assert.deepEqual(r.failed, []);
   const out = await lib.PDFDocument.load(r.bytes);
-  // 1 cover + 2 + (3 + 1 pad) + 1 = 8
-  assert.equal(out.getPageCount(), 1 + 2 + 3 + padFor(3, true) + 1);
+  // 2 + (3 + 1 pad) + 1 = 7, no cover
+  assert.equal(out.getPageCount(), 2 + 3 + padFor(3, true) + 1);
 });
 
 test("copies are baked in, and colour or A3 never shares a batch", { skip }, async () => {
@@ -54,10 +55,10 @@ test("one file prints as itself: no cover sheet in front of a single page", { sk
   const r = await mergeBatch(lib, { name: "X", group, orders: [order("a", 2, false)], getBytes: async () => await pdf(2) });
   assert.equal(r.withCover, false);
   assert.equal((await lib.PDFDocument.load(r.bytes)).getPageCount(), 2, "a single file carried a cover sheet");
-  // two files still get the batch sheet, because that is the page with the codes on it
+  // two files are stitched back to back with no cover either; the cover is opt-in
   const two = await mergeBatch(lib, { name: "X", group, orders: [order("a", 1, false), order("b", 1, false)], getBytes: async () => await pdf(1) });
-  assert.equal(two.withCover, true);
-  assert.equal((await lib.PDFDocument.load(two.bytes)).getPageCount(), 1 + 1 + 1);
+  assert.equal(two.withCover, false);
+  assert.equal((await lib.PDFDocument.load(two.bytes)).getPageCount(), 1 + 1);
 });
 
 test("a PDF with no pages is a failure, not an empty merge", { skip }, async () => {
@@ -88,14 +89,14 @@ test("a broken file is skipped, named, and the rest of the batch still prints", 
   assert.equal(r.merged, 2);
   assert.equal(r.failed.length, 1);
   assert.equal(r.failed[0].file, "bad.pdf");
-  assert.equal((await lib.PDFDocument.load(r.bytes)).getPageCount(), 1 + 1 + 1);
+  assert.equal((await lib.PDFDocument.load(r.bytes)).getPageCount(), 1 + 1);
 });
 
-test("a class of sixty still names every order: the cover paginates", { skip }, async () => {
+test("a class of sixty, cover opted in: the cover still paginates", { skip }, async () => {
   const { mergeBatch } = await import("../pages/desk-pdf.js");
   const orders = Array.from({ length: 60 }, (_, i) => order("o" + i, 1, false));
   const one = await pdf(1);
-  const r = await mergeBatch(lib, { name: "X", group, orders, getBytes: async () => one });
+  const r = await mergeBatch(lib, { name: "X", group, orders, getBytes: async () => one, withCover: true });
   const out = await lib.PDFDocument.load(r.bytes);
   // two cover sheets (34 rows a page) + sixty one-page files
   assert.ok(out.getPageCount() >= 60 + 2, "the cover did not paginate: " + out.getPageCount());

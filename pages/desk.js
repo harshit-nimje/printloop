@@ -133,7 +133,7 @@ const allOrders = () => (board?.groups || []).flatMap(g => g.orders.map(o => ({ 
 
 /* The search field is built once and moved, never rebuilt: a fresh <input> comes with its caret at position 0, so
    rebuilding it on every keystroke typed the query backwards. Typing repaints the list only. */
-const closeMenus = () => { for (const x of document.querySelectorAll(".row.menu-open")) { x.classList.remove("menu-open"); x.querySelector("[data-menu]")?.setAttribute("aria-expanded", "false") } };
+const closeMenus = () => { try { if (menuEl?.matches(":popover-open")) menuEl.hidePopover() } catch (_) { } };
 
 const searchEl = el("input", { type: "search", id: "q", placeholder: "File, student or code", autocomplete: "off", spellcheck: "false", "aria-label": "Filter orders" });
 const query = () => searchEl.value.trim().toLowerCase();
@@ -164,15 +164,32 @@ const NEXT = {
   collecting: { k: "hand", mark: "collected", label: "Hand over" },
 };
 
-// the rare and the destructive: one menu, not three buttons in the row
-function menuFor(o) {
+/* The rare and the destructive: one menu, not three buttons in the row.
+   7.15.1 — it used to be a child of the row, so the list's `overflow:hidden` cut it off and the last item was
+   unreachable. It is one popover now: the top layer, above every card, immune to any ancestor's overflow, and
+   light-dismissed by the browser. It springs open from the corner of the button it came from. */
+function menuItems(o) {
   const items = [];
   if (o.state === "paid") items.push({ t: "Payment didn't arrive \u00b7 send it back", act: "dispute", id: o.id, danger: true });
   if (o.state === "printed" || o.state === "collecting") items.push({ t: "Print again", act: "printone", id: o.id });
   if (o.state === "q") items.push({ t: "Send back to the class", act: "cancel", id: o.id, danger: true });
   items.push({ t: "Open the file", act: "open", id: o.id });
-  return el("div", { class: "menu", role: "menu" },
-    ...items.map(i => el("button", { class: "mi" + (i.danger ? " danger" : ""), role: "menuitem", "data-mi": i.act, "data-id": i.id }, i.t)));
+  return items;
+}
+
+let menuEl = null;
+function openMenu(btn, o) {
+  if (!menuEl) { menuEl = el("div", { id: "rowmenu", popover: "auto", role: "menu" }); document.body.append(menuEl) }
+  if (menuEl.matches(":popover-open")) { menuEl.hidePopover(); return }
+  menuEl.replaceChildren(...menuItems(o).map(i => el("button", { class: "mi" + (i.danger ? " danger" : ""), role: "menuitem", "data-mi": i.act, "data-id": i.id }, i.t)));
+  // place it under the button, right-aligned; flip above when the row is near the bottom of the window
+  const r = btn.getBoundingClientRect(), w = 216;
+  const below = r.bottom + 6, flip = below + 150 > innerHeight;
+  menuEl.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.right - w)) + "px";
+  menuEl.style.top = (flip ? Math.max(8, r.top - 6 - 150) : below) + "px";
+  menuEl.style.setProperty("--ox", "calc(100% - 18px)");
+  menuEl.style.setProperty("--oy", flip ? "100%" : "0%");
+  menuEl.showPopover();
 }
 
 function row(o) {
@@ -195,7 +212,7 @@ function row(o) {
     el("div", { class: "code", title: "The code the student reads out" }, pickupCode(o.id)),
     el("div", { class: "amount" }, money(o.amount)),
     el("div", { class: "state" }, stateWord(o.state)),
-    el("div", { class: "acts" }, ...act, menuFor(o)));
+    el("div", { class: "acts" }, ...act));
 }
 
 /* A class is split by printer, not by student: colour and A3 cannot come out of the same run as black-and-white
@@ -363,7 +380,7 @@ function printPdf(blob) {
   setTimeout(() => { fr.remove(); URL.revokeObjectURL(url) }, 120000);
 }
 
-// ---- the batch: one cover sheet, one document, one print ---------------------
+// ---- the batch: one document, one print ---------------------
 let LIB = null;
 const loadLib = () => LIB || (LIB = window.PDFLib ? Promise.resolve(window.PDFLib) : new Promise((res, rej) => {
   const s = document.createElement("script");
@@ -412,8 +429,11 @@ async function printBatch(gid, printer) {
   try {
     const lib = await loadLib();
     const code = batchCode(list.map(o => o.id));
-    const { bytes, merged, failed, withCover } = await mergeBatch(lib, {
+    const { bytes, merged, failed } = await mergeBatch(lib, {
       name: board?.name, group: g, orders: list, printer, getBytes: fileOf, code,
+      // 7.15.1 — Print all sends the files and nothing else. The cover sheet read as a bill at the front of the stack
+      // and cost a sheet of paper; the codes, sheets and prices are already on the desk rows.
+      withCover: false,
     });
     // 7.6.0 — a batch that merged nothing used to print the cover sheet and look like a bill. It stops here.
     if (!merged) return nothingToPrint(failed);
@@ -421,7 +441,7 @@ async function printBatch(gid, printer) {
     printPdf(new Blob([bytes], { type: "application/pdf" }));
     // one handshake: the batch goes to the printer and its rows move with it
     await mark(list.filter(o => !failed.some(f => f.id === o.id)).map(o => o.id), "printed",
-      pl(merged, "file") + " sent to the printer" + (withCover ? " \u00b7 batch " + code : ""));
+      pl(merged, "file") + " sent to the printer \u00b7 batch " + code);
   } catch (e) { toast(e.message) }
   finally { busy = ""; render() }
 }
@@ -448,11 +468,10 @@ document.addEventListener("click", async e => {
     return o ? printOne(o) : toast("That order moved");
   }
   if (t.dataset.print) { const [gid, printer] = t.dataset.print.split("|"); return printBatch(gid, printer) }
-  // the three dots: one menu per row, closed by anything else on the page
+  // the three dots: one popover, positioned against the button it came from
   if (t.dataset.menu) {
-    const r = t.closest(".row"), isOpen = r.classList.contains("menu-open");
-    closeMenus();
-    if (!isOpen) { r.classList.add("menu-open"); t.setAttribute("aria-expanded", "true") }
+    const o = allOrders().find(x => x.id === t.dataset.menu);
+    if (o) openMenu(t, o);
     return;
   }
   if (t.dataset.mi) {

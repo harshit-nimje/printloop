@@ -227,6 +227,13 @@ test("the desk asks for one thing per row, and never types the student's code", 
   // the rare and the destructive live behind the dots, not beside the primary action
   assert.match(js, /data-mi/, "there is no overflow menu");
   assert.ok(!/data-dispute/.test(js), "the dispute is still a button in the row");
+  // 7.15.1 — the menu is a popover, not a child of the row: the list clips its children, and the last item was
+  // unreachable. `popover` puts it in the browser's top layer, where no ancestor's overflow can touch it.
+  assert.match(js, /popover: "auto"/, "the row menu is not a popover");
+  assert.match(js, /showPopover\(\)/, "the menu is never shown");
+  assert.ok(!/class: "menu"/.test(js), "the menu is a child of the row again");
+  assert.match(read("pages/desk.css"), /#rowmenu\{position:fixed/, "the menu is not positioned in the top layer");
+  assert.match(read("pages/desk.css"), /@keyframes menu-in\{[^}]*filter:blur/, "the menu does not resolve out of a blur");
   // and a control may only be violet: state is a rule and a word
   assert.match(css, /\.go-btn\{display:inline-flex[\s\S]{0,200}var\(--violet\)/, "the row action is not the one accent");
   assert.ok(!/\.b\.primary\{background:var\(--green\)/.test(css), "the green filled button is back");

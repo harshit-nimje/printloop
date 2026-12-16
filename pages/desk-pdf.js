@@ -138,11 +138,11 @@ async function addOne(lib, out, o, buf) {
    key), which is what keeps this file testable without a server. Copies are repeated here rather than left to the
    print dialog: a batch of sixty is printed by someone in a hurry.
 
-   `withCover` is off for a single file: a cover sheet in front of one page is a bill, not a batch, and the counter
-   was printing exactly that. A batch of two or more keeps it — that is the sheet with the codes on it. */
+   `withCover` is opt-in: a cover sheet in front of the stack reads as a bill, not a batch, so the desk passes false
+   for every print. The cover() builder stays for anyone who asks for it with withCover: true. */
 export async function mergeBatch(lib, { name, group, orders, printer, getBytes, at = new Date(), withCover, code }) {
   const out = await lib.PDFDocument.create();
-  const coverWanted = withCover == null ? orders.length > 1 : withCover;
+  const coverWanted = withCover === true;
   if (coverWanted) await cover(lib, out, { name, group, orders, printer, at, code });
   let ok = 0, failed = [];
   for (const o of orders) {

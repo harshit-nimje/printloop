@@ -179,19 +179,38 @@ a.door:hover .btn-student{background:#8f74ff}
 .ib{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:var(--r);border:1px solid var(--line);
   color:var(--dim);background:none;cursor:pointer}
 .ib:hover{color:var(--ink);border-color:var(--line2)}
-.ib[aria-expanded="true"]{color:var(--ink);border-color:var(--line2);background:var(--panel2)}
 .ico{display:inline-grid;place-items:center}
 .ico svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .acts{position:relative;display:flex;align-items:center;gap:6px;justify-content:flex-end}
-/* the row's own menu: rare and destructive things, out of the way until asked for */
-.menu{display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:6;min-width:214px;padding:4px;
-  background:var(--panel2);border:1px solid var(--line2);border-radius:8px}
-.row.menu-open .menu{display:block}
-.mi{display:block;width:100%;text-align:left;padding:9px 10px;border-radius:5px;font-size:12.5px;color:var(--ink);
-  background:none;border:0;cursor:pointer}
-.mi:hover{background:#242B36}
-.mi.danger{color:#E39A98}
-.mi.danger:hover{background:#241618}
+/* ---- the row's menu: top layer, and it springs ------------------------------
+   7.15.1 — it was a child of the row, so the list's `overflow:hidden` clipped it and the last item could not be
+   reached. It is a popover now: the browser's top layer, above every card, out of reach of any ancestor's clipping,
+   light-dismissed for free. It opens from the corner of the button it came from, with a short overshoot and a
+   blur that resolves — the thing reads as one surface unfolding, not a box appearing. */
+#rowmenu{position:fixed;inset:auto;margin:0;padding:5px;min-width:216px;background:var(--panel2);
+  border:1px solid var(--line2);border-radius:10px;color:var(--ink);
+  box-shadow:0 16px 40px rgba(0,0,0,.5),0 2px 6px rgba(0,0,0,.4);
+  transform-origin:var(--ox,100%) var(--oy,0%);
+  animation:menu-in .26s cubic-bezier(.34,1.46,.64,1) both}
+#rowmenu::backdrop{background:transparent}
+@keyframes menu-in{
+  from{opacity:0;transform:scale(.72) translateY(-4px);filter:blur(6px)}
+  60%{opacity:1;filter:blur(0)}
+  to{opacity:1;transform:none;filter:blur(0)}
+}
+#rowmenu .mi{display:block;width:100%;text-align:left;padding:9px 11px;border-radius:6px;font-size:12.5px;
+  color:var(--ink);background:none;border:0;cursor:pointer;opacity:0;
+  animation:mi-in .3s cubic-bezier(.34,1.46,.64,1) both}
+#rowmenu .mi:nth-child(1){animation-delay:.04s}
+#rowmenu .mi:nth-child(2){animation-delay:.08s}
+#rowmenu .mi:nth-child(3){animation-delay:.12s}
+@keyframes mi-in{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:none}}
+#rowmenu .mi:hover{background:#242B36}
+#rowmenu .mi.danger{color:#E39A98}
+#rowmenu .mi.danger:hover{background:#241618}
+@media(prefers-reduced-motion:reduce){
+  #rowmenu,#rowmenu .mi{animation:none;opacity:1}
+}
 
 /* ---- the one plain button left: a sheet's way out ---- */
 .b{font-size:12.5px;font-weight:550;padding:6px 11px;border-radius:var(--r);border:1px solid var(--line2);

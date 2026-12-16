@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.15.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.15.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,23 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.15.1
+
+**The row menu was clipped, and the batch was printing a bill in front of the stack.**
+
+- **`⋯` is a popover now.** It was a child of the row, and the list clips its children — so the last item was cut
+  off and unreachable. `popover="auto"` puts it in the browser's top layer, above every card, immune to any
+  ancestor's `overflow`, and light-dismissed for free. It is placed under the button it came from and flips above
+  when the row is near the bottom of the window.
+- **It springs.** A 260 ms open from the button's own corner with an overshoot and a blur that resolves (6px → 0),
+  and the items stagger in behind it. Reduced motion gets the menu with no animation at all.
+- **Print all no longer prepends a cover sheet.** The batch sheet read as a bill at the front of the stack and cost
+  a sheet of paper; the codes, sheets and prices are already on the desk rows. `cover()` stays in `desk-pdf.js` for
+  anyone who asks for it with `withCover: true` — it is opt-in now, not automatic above two files.
+- **The batch code still gets named**, in the toast that follows the print, since the cover was its only home.
+
+**Version.** 7.15.1; the cache key moves to `pl-v220`.
 
 ## What's new in 7.15.0
 
