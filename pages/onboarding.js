@@ -1,322 +1,191 @@
-/* PrintLoop onboarding — concept B, show the app.
-   ---------------------------------------------------------------------------------------------
-   One lazily imported ES module. app.js imports it only when there is no session, so a phone that has
-   already signed in never downloads it; `?onboarding` runs it again on demand.
-
-   WHAT IT IS. Four short screens that explain by showing static copies of the real UI: a feed card with its
-   price, a runner ticking prints against the cap, the shop PC with its QR and six digits, then sign-in (Google,
-   an email code, or the demo). No gestures to perform, nothing to read twice.
-
-   THE HANDS-ON PART IS NOT HERE. "Start the walkthrough" opens the real app in demo mode (`?demo&coach`) and
-   coach.js points a guiding hand at the real buttons. The first tour (5.26) was a mock-up of the app inside the
-   app, and it had drifted from the facts: it showed the PHONE displaying the pairing code. The shop PC shows
-   the code and the phone scans or types it. Moving the lesson onto the real screens removes that whole class
-   of drift.
-
-   MONEY. The prices on screen come from core.js (`sheets()`, `rate()`, `rateOf()`, `bill()`, `L.CAP`), so it can never differ from what the
-   shop charges. Colours are app.css's tokens, including `data-theme="dark"`, `.amoled` and `.md`.
-
-   ACCESSIBILITY. A real modal: `role="dialog"` + `aria-modal`, the page behind goes `inert`, focus is trapped and
-   restored, Esc leaves, every step is announced through an aria-live heading, and arrow keys move between
-   steps. prefers-reduced-motion stops the travel, not the feedback.                                  */
-
+/* PrintLoop onboarding — the welcome film.
+   Four scenes that play by themselves: tap right or left to move, hold to pause, Space pauses, Esc leaves.
+   Lazily imported by app.js when there is no session; `?onboarding` runs it again. Prices come from core.js.
+   prefers-reduced-motion gets still frames and no auto-advance. The hands-on tour stays in coach.js. */
 import { h, mk } from "./ui.js";
-import { sheets, rate, rateOf, bill, money, L } from "./core.js";
+const el = (tag, props, ...kids) => { const n = mk(h(tag, props)); n.append(...kids); return n };
+import { sheets, rate, bill, money, L } from "./core.js";
 
 const CSS = `
-.plob{--ob-pop:var(--pop,cubic-bezier(.2,.8,.2,1));--ob-ease:var(--ease,cubic-bezier(.2,.8,.2,1));
-  --ob-card:var(--surface,#fff);--ob-line:var(--line,#E4E7EC);--ob-mut:var(--muted,#5B6270);
-  --ob-chip:var(--chip,#EFF1F4);--ob-ac:var(--accent,#2447F5);--ob-on:var(--on,#fff);
-  position:fixed;inset:0;z-index:900;display:flex;flex-direction:column;gap:14px;
-  padding:max(10px,env(safe-area-inset-top)) 20px max(16px,env(safe-area-inset-bottom));
-  background:var(--bg,#F5F6F8);color:var(--ink,#14171C);
-  font:500 16px/1.35 "Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
-  user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
-  overscroll-behavior:contain;transition:opacity .24s var(--ob-ease),scale .24s var(--ob-ease)}
+@font-face{font-family:"PL Serif";src:url(fonts/instrument-serif-latin-400-normal.woff2) format("woff2");font-display:swap}
+@font-face{font-family:"PL Serif";src:url(fonts/instrument-serif-latin-400-italic.woff2) format("woff2");font-style:italic;font-display:swap}
+.plob{--e:cubic-bezier(.22,1,.36,1);--a:var(--accent,#2447F5);position:fixed;inset:0;z-index:900;overflow:hidden;background:var(--bg,#F5F6F8);color:var(--ink,#14171C);
+  font-family:"Instrument Sans",system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;transition:opacity .4s var(--e)}
 html.amoled .plob{background:#000}
-.plob.out{opacity:0;scale:1.02;pointer-events:none}
-.plob *{box-sizing:border-box}
-.plob [hidden]{display:none!important}
-.plob :focus-visible{outline:2px solid var(--ob-ac);outline-offset:3px;border-radius:12px}
-
-/* ---- top bar: back, progress, skip ---- */
-.plob .ob-top{display:flex;align-items:center;justify-content:space-between;gap:8px;height:44px;width:100%;max-width:430px;margin:0 auto;flex:none}
-.plob .ob-ib{border:0;background:none;color:var(--ob-mut);font:inherit;font-size:14px;font-weight:600;
-  height:44px;padding:0 6px;cursor:pointer;border-radius:12px;min-width:56px;text-align:left}
-.plob .ob-ib.sk{text-align:right}
-.plob .gone{visibility:hidden}
-.plob .dots{display:flex;gap:6px;align-items:center}
-.plob .dots i{width:7px;height:7px;border-radius:9px;background:var(--ob-line);transition:width .4s var(--ob-pop),background .3s}
-.plob .dots i.on{width:22px;background:var(--ob-ac)}
-.plob .dots i.dn{background:var(--ob-ac);opacity:.4}
-
-/* ---- stage: heading on top, the picture in the middle ---- */
-.plob .stage{flex:1;display:flex;flex-direction:column;width:100%;max-width:430px;margin:0 auto;min-height:0;
-  overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding-top:10px}
-.plob .stage>*{animation:obIn .4s var(--ob-pop) both}
-@keyframes obIn{from{opacity:0;translate:var(--dx,18px) 0;scale:.99}}
-.plob h1{font-size:30px;line-height:1.1;letter-spacing:-.03em;margin:0 0 6px;font-weight:700}
-.plob .sub{color:var(--ob-mut);margin:0 0 18px;font-size:15.5px}
-.plob .fine{color:var(--ob-mut);font-size:13px;margin:0}
-.plob .ob-mid{flex:1;display:flex;flex-direction:column;justify-content:center;gap:12px;min-height:0}
-
-/* ---- buttons ---- */
-.plob .btn{border:0;border-radius:16px;min-height:52px;padding:0 20px;font:inherit;font-weight:650;cursor:pointer;
-  background:var(--ink,#14171C);color:var(--bg,#F5F6F8);text-align:center;text-decoration:none;width:100%;
-  display:flex;align-items:center;justify-content:center;gap:8px;transition:scale .15s var(--ob-pop),opacity .2s}
-.plob .btn:active{scale:.97}
-.plob .btn.ac{background:var(--ob-ac);color:var(--ob-on)}
-.plob .btn.gh{background:transparent;color:var(--ink,#14171C);border:1px solid var(--ob-line)}
-.plob .ob-lnk{border:0;background:none;color:var(--ob-mut);font:inherit;font-size:14.5px;font-weight:600;min-height:44px;width:100%;
-  cursor:pointer;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--ob-line)}
-.plob .ob-bar{display:flex;flex-direction:column;gap:8px;width:100%;max-width:430px;margin:0 auto;flex:none}
-.plob .ob-gg{width:20px;height:20px;border-radius:50%;background:#fff;color:#4285F4;font-weight:800;font-size:13px;display:grid;place-items:center;flex:none}
-
-/* ---- the app, drawn small: a feed card, the run page, the shop PC ---- */
-.plob .ob-card{background:var(--ob-card);border:1px solid var(--ob-line);border-radius:20px;padding:14px;display:flex;flex-direction:column;gap:10px}
-.plob .ob-card.hl{border-color:var(--ob-ac);box-shadow:0 0 0 3px color-mix(in srgb,var(--ob-ac) 18%,transparent)}
-.plob .ob-jr{display:flex;gap:12px;align-items:center;min-width:0}
-.plob .ob-jr>div{min-width:0}
-.plob .ob-jr b{display:block;font-weight:650;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.plob .ob-jr small{display:block;color:var(--ob-mut);font-size:13px}
-.plob .ob-ico{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;flex:none;
-  background:color-mix(in srgb,var(--ob-ac) 14%,transparent);color:var(--ob-ac)}
-.plob .ob-price{margin-left:auto;font-weight:750;font-variant-numeric:tabular-nums;white-space:nowrap}
-.plob .ob-chip{display:inline-flex;align-items:center;gap:6px;border-radius:99px;background:var(--ob-chip);padding:5px 11px;
-  font-size:12.5px;font-weight:650;color:var(--ob-mut);white-space:nowrap}
-.plob .ob-chip.ok{background:var(--dbg,color-mix(in srgb,var(--done,#15703F) 16%,transparent));color:var(--done,#15703F)}
-.plob .ob-arrow{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--ob-mut);font-size:13px;font-weight:600}
-.plob .ob-ck{width:24px;height:24px;border-radius:8px;border:2px solid var(--ob-line);flex:none;display:grid;place-items:center;color:transparent}
-.plob .ob-ck.on{background:var(--ob-ac);border-color:var(--ob-ac);color:var(--ob-on)}
-.plob .ob-pick{flex-direction:row;align-items:center;gap:12px;padding:12px}
-.plob .ob-meter{height:8px;border-radius:9px;background:var(--ob-chip);overflow:hidden}
-.plob .ob-meter i{display:block;height:100%;border-radius:9px;background:var(--ob-ac)}
-.plob .ob-cap{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;color:var(--ob-mut)}
-.plob .ob-cap b{color:var(--ink,#14171C);font-variant-numeric:tabular-nums}
-.plob .ob-pc{background:#14171C;border:1px solid #2B2F37;border-radius:16px;padding:10px 10px 0;color:#fff}
-.plob .ob-pc .ob-scrn{background:#F5F6F8;color:#14171C;border-radius:8px 8px 0 0;padding:12px;display:flex;gap:14px;align-items:center}
-.plob .ob-pc .ob-scrn svg{flex:none}
-.plob .ob-pc .ob-lbl{font-size:12.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#5B6270}
-.plob .ob-digits{font-size:28px;font-weight:750;letter-spacing:.12em;font-variant-numeric:tabular-nums;line-height:1;margin-top:6px}
-.plob .ob-pcbase{height:10px;background:#2B2F37;border-radius:0 0 8px 8px;margin:0 -10px}
-
-/* ---- reduced motion: the feedback stays, the travel goes ---- */
-@media (prefers-reduced-motion:reduce){
-  .plob,.plob *{animation-duration:.01ms!important;animation-iteration-count:1!important;
-    transition-duration:.01ms!important;scroll-behavior:auto!important}
-}
+.plob.out{opacity:0;pointer-events:none}
+.plob *{box-sizing:border-box;margin:0;padding:0}
+.plob :focus-visible{outline:2px solid var(--a);outline-offset:3px}
+.plob .ob-top{position:absolute;z-index:5;left:0;right:0;top:env(safe-area-inset-top,0px);max-width:430px;margin:auto;padding:14px 28px;display:grid;grid-template-columns:repeat(4,1fr);gap:4px 6px;align-items:center}
+.plob .ob-mast{grid-column:1/4;font:italic 22px "PL Serif",serif}
+.plob .ob-skip{justify-self:end;border:0;background:none;color:inherit;font:500 14px "Instrument Sans",sans-serif;padding:10px 0 10px 12px;cursor:pointer}
+.plob .ob-seg{height:1px;background:color-mix(in srgb,currentColor 18%,transparent)}
+.plob .ob-seg i{display:block;height:2px;background:currentColor;transform-origin:left;transform:scaleX(0)}
+.plob .ob-seg.dn i{transform:none}
+.plob .ob-seg.on i{animation:ob-fill 6.5s linear forwards}
+.plob .ob-sc{position:absolute;inset:0;max-width:430px;margin:auto;display:flex;flex-direction:column;padding:90px 28px max(22px,env(safe-area-inset-bottom));animation:ob-in .7s var(--e) both}
+.plob .ob-sc[inert]{animation:ob-out .35s ease forwards}
+.plob .ob-art{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+.plob svg{width:100%;height:100%;max-height:370px;overflow:visible;fill:none;stroke:currentColor;stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round}
+.plob svg text{fill:currentColor;stroke:none;font-family:"PL Serif",Georgia,serif}
+.plob svg .s{font:500 13px "Instrument Sans",sans-serif}
+.plob h1{font:400 clamp(44px,14vw,60px)/.98 "PL Serif",Georgia,serif;letter-spacing:-.02em}
+.plob h1 span{display:block;overflow:hidden;padding-bottom:.08em}
+.plob h1 b{display:block;font-weight:400;animation:ob-line 1.1s .15s var(--e) both}
+.plob h1 span+span b{font-style:italic;color:var(--a);animation-delay:.28s}
+.plob .ob-tx p{font-size:16px;line-height:1.5;margin-top:14px;padding-top:14px;border-top:1px solid color-mix(in srgb,currentColor 18%,transparent);animation:ob-rise 1s .5s var(--e) both}
+.plob .ob-btn{display:block;width:100%;margin-top:18px;padding:16px;border:0;border-radius:99px;background:var(--ink,#14171C);color:var(--bg,#F5F6F8);font:600 16px "Instrument Sans",sans-serif;text-align:center;text-decoration:none;cursor:pointer}
+.plob .ob-lnk{display:block;margin:12px auto 0;border:0;background:none;color:inherit;font:500 14px "Instrument Sans",sans-serif;text-decoration:underline;text-underline-offset:4px;cursor:pointer}
+.plob .d{stroke-dasharray:1;animation:ob-draw 1.4s var(--d,0s) var(--e) both}
+.plob .r{animation:ob-rise 1s var(--d,0s) var(--e) both}
+.plob .a{stroke:var(--a)}
+.plob .sheet{fill:var(--surface,#fff)}
+.plob .spin{transform-origin:170px 170px;animation:ob-spin 36s linear infinite}
+.plob .go{offset-path:path("M62 292C40 190 300 230 275 118");animation:ob-go 2.8s var(--d) cubic-bezier(.5,0,.3,1) infinite both}
+.plob.hold,.plob.hold *{animation-play-state:paused!important}
+@keyframes ob-fill{to{transform:scaleX(1)}}
+@keyframes ob-in{from{opacity:0}}
+@keyframes ob-out{to{opacity:0;transform:translateY(-10px)}}
+@keyframes ob-line{from{transform:translateY(108%)}}
+@keyframes ob-rise{from{opacity:0;transform:translateY(16px)}}
+@keyframes ob-draw{from{stroke-dashoffset:1;opacity:0}8%{opacity:1}}
+@keyframes ob-spin{to{transform:rotate(360deg)}}
+@keyframes ob-go{0%{offset-distance:0%;opacity:0}20%,75%{opacity:1}100%{offset-distance:100%;opacity:0}}
+@media (max-height:700px){.plob h1{font-size:42px}.plob .ob-sc{padding-top:76px}}
+@media (prefers-reduced-motion:reduce){.plob,.plob *{animation:none!important;transition:none!important}.plob .go{display:none}}
 `;
 
-/* ---------- tiny helpers ---------- */
-// el() builds a node and accepts BOTH vnodes and real DOM nodes as children, in order. It cannot go through
-// h()/mk() alone: a ui.js vnode has no place for an already-built element, so icon() and tile() would be
-// dropped. Everything this module draws is built here, so the order of a card's children stays the order
-// they are written in.
-const el = (tag, props, ...kids) => {
-  const n = mk(h(tag, props));
-  for (const k of kids.flat(9)) {
-    if (k == null || k === false || k === "") continue;
-    n.append(k.nodeType ? k : mk(k));
-  }
-  return n;
-};
-const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const get = k => { try { return localStorage.getItem(k) } catch (_) { return null } };
 const set = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch (_) { } };
 
-/* ---------- the story ----------
-   Four screens and no gestures. Each draws the real UI as a static copy (never a live component), and every
-   number on it is computed by core.js from an example job. The hands-on part is coach.js, which runs on the
-   actual app in demo mode (?demo&coach). */
-const svg = (w, d, sw = 1.7) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
-const I = {
-  file: svg(20, '<path d="M7 3h6l5 5v13H7z M13 3v5h5 M10 12h6 M10 16h6"/>'),
-  tick: svg(14, '<path d="M5 12.5l4.5 4.5L19 7"/>', 3.2),
-  down: svg(18, '<path d="M12 4v15M6 13l6 6 6-6"/>', 2),
-};
-// a drawn pattern, not a scannable code: seeded so it never changes between renders
-function qr(n, px) {
-  let s = 7, d = "";
-  const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    let on;
-    if ((x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7)) {
-      const lx = x >= n - 7 ? x - (n - 7) : x, ly = y >= n - 7 ? y - (n - 7) : y;
-      on = Math.max(Math.abs(lx - 3), Math.abs(ly - 3)) !== 2;
-    } else on = r() > .52;
-    if (on) d += `M${x} ${y}h1v1h-1z`;
-  }
-  return `<svg width="${px}" height="${px}" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" role="img" aria-label="QR code on the shop PC"><path d="${d}" fill="currentColor"/></svg>`;
-}
-
-// Example jobs, priced by core.js. bill(j, owner).total is what the owner owes the runner: sheets x rate x copies.
+// example jobs, priced by core.js
 const job = o => ({ owner: "me", runner: null, wants: {}, copies: 1, size: "A4", colour: false, two: false, pages: 1, ...o });
+const EX = job({ pages: 10, two: true }), LAB = job({ pages: 5 });
 const cost = j => bill(j, "me").total;
-const EX = job({ pages: 10, two: true });                       // two pages a sheet: 5 sheets
-const PICKS = [
-  [job({ pages: 10, two: true }), "DSP Unit 3 notes.pdf", "Aditi", 1],
-  [job({ pages: 5 }), "Lab record, exp 4.pdf", "Kabir", 1],
-  [job({ pages: 4, colour: true }), "Circuit diagrams.pdf", "Meera", 0],
-];
-const sh = j => `${sheets(j)} ${sheets(j) === 1 ? "sheet" : "sheets"}`;
-const CAP = L.CAP;
-
-const gmark = () => { const n = el("span", { class: "ob-gg", "aria-hidden": "true" }); n.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24"><path fill="#4285F4" d="M23 12.3c0-.8-.1-1.5-.2-2.2H12v4.2h6.2a5.3 5.3 0 0 1-2.3 3.5v2.9h3.7c2.2-2 3.4-5 3.4-8.4z"/><path fill="#34A853" d="M12 23.5c3.1 0 5.7-1 7.6-2.8l-3.7-2.9c-1 .7-2.3 1.1-3.9 1.1-3 0-5.5-2-6.4-4.7H1.8v3C3.7 21 7.6 23.5 12 23.5z"/><path fill="#FBBC05" d="M5.6 14.2a6.9 6.9 0 0 1 0-4.4v-3H1.8a11.5 11.5 0 0 0 0 10.4z"/><path fill="#EA4335" d="M12 5.1c1.7 0 3.2.6 4.4 1.7l3.3-3.3A11.4 11.4 0 0 0 12 .5C7.6.5 3.7 3 1.8 6.8l3.8 3c.9-2.7 3.4-4.7 6.4-4.7z"/></svg>'; return n };
+// one drawing per scene: ink lines that draw themselves, set like a magazine spread
+const art = x => `<svg viewBox="0 0 340 340" aria-hidden="true">${x}</svg>`;
+const line = (d, delay, cls = "") => `<path class="d ${cls}" style="--d:${delay}s" pathLength="1" d="${d}"/>`;
+const word = (x, y, size, text, delay, more = "") => `<g class="r" style="--d:${delay}s"><text x="${x}" y="${y}" font-size="${size}" ${more}>${text}</text></g>`;
+const sheet = "M80 34H222L260 72V300H80Z";
 
 const S = [
   {
-    t: "Post the print. See the price.", s: "Pick a file, say when you need it. That is the whole job.",
-    body: () => `
-      <div class="ob-card hl"><div class="ob-jr"><div class="ob-ico">${I.file}</div><div><b>DSP Unit 3 notes.pdf</b><small>${EX.pages} pages, two-sided, ${EX.copies} copy</small></div></div>
-        <div class="ob-jr" style="gap:8px"><span class="ob-chip">B&amp;W</span><span class="ob-chip">Need by 4:30 pm</span><span class="ob-price">${money(cost(EX))}</span></div></div>
-      <div class="ob-arrow">${sh(EX)} &times; ${money(rateOf(EX))} a sheet</div>
-      <p class="fine" style="text-align:center">B&amp;W is ${money(L.RB)} a sheet one-sided and ${money(L.RB2)} two-sided (two pages a sheet). Each extra copy costs the same again.</p>`,
+    h: ["Skip the", "xerox queue."], p: "Post your PDF to the class and see the price before anyone prints it.",
+    art: () => art(`<g class="r"><path class="sheet" transform="rotate(-7 170 170)" d="${sheet}"/></g><g class="r" style="--d:.12s"><path class="sheet" transform="rotate(4 170 170)" d="${sheet}"/></g><path class="sheet" d="${sheet}"/>
+      ${line(sheet, .2)}${line("M222 34V72H260", .9)}
+      ${word(102, 92, 30, "Unit 3 notes", .45)}
+      ${[118, 134, 150, 166].map((y, k) => line(`M102 ${y}H${k === 3 ? 180 : 238}`, .7 + k * .12)).join("")}
+      ${word(102, 248, 68, money(cost(EX)), 1.3)}
+      ${word(104, 274, 13, `${sheets(EX)} sheets, two-sided`, 1.5, 'class="s"')}
+      ${line("M96 236C84 190 230 180 244 214C258 254 150 274 108 258C90 250 90 232 112 216", 1.8, "a")}`),
   },
   {
-    t: "A classmate carries it.", s: "Going to the shop? Tick the prints you will take.",
-    body: () => {
-      const on = PICKS.filter(p => p[3]), tot = on.reduce((a, p) => a + cost(p[0]), 0);
-      return PICKS.map(([j, f, who, k]) => `
-        <div class="ob-card ob-pick"><span class="ob-ck ${k ?"on" : ""}">${I.tick}</span><div class="ob-jr" style="flex:1"><div><b>${f}</b><small>${who}, ${j.colour ? "colour, " : ""}${sh(j)}</small></div></div><span class="ob-price" style="font-size:15px">${money(cost(j))}</span></div>`).join("") + `
-        <div class="ob-meter" role="img" aria-label="${money(tot)} of ${money(CAP)}"><i style="width:${Math.min(100, tot / CAP * 100)}%"></i></div>
-        <div class="ob-cap"><span>Carrying ${on.length} prints: <b>${money(tot)}</b></span><span>Cap <b>${money(CAP)}</b> per run</span></div>`;
-    },
+    h: ["One goes.", "All get prints."], p: "A classmate carries the run. You pay them directly, by UPI or cash.",
+    art: () => art(`<defs><path id="ob-ring" d="M170 34a136 136 0 1 1-.1 0"/></defs>
+      <g class="spin"><text font-size="27" font-style="italic"><textPath href="#ob-ring" textLength="850">Aditi carries, Kabir collects, Meera pays, Riya relaxes, </textPath></text></g>
+      ${line("M170 66a104 104 0 1 1-.1 0", .3)}
+      ${word(170, 220, 164, "1", .6, 'text-anchor="middle"')}
+      ${word(170, 250, 13, "trip to the shop", .9, 'text-anchor="middle" class="s"')}
+      ${line("M132 263C155 256 190 256 211 261", 1.5, "a")}`),
   },
   {
-    t: "The shop PC takes the files.", s: "No pendrive, no mail to yourself.",
-    body: () => `
-      <div class="ob-pc"><div class="ob-scrn">${qr(21, 104)}<div><div class="ob-lbl">Shop PC</div><div class="ob-digits">482 173</div><div style="font-size:12.5px;color:#5B6270;margin-top:6px">Scan or type</div></div></div><div class="ob-pcbase"></div></div>
-      <div class="ob-arrow">${I.down} The runner&rsquo;s phone scans it, or types the six digits</div>
-      <div class="ob-card"><div class="ob-jr"><span class="ob-chip ok">${I.tick} Sent</span><div><b>${PICKS.filter(p => p[3]).length} prints</b><small>Pay the runner by UPI or cash. PrintLoop never holds the money.</small></div></div></div>`,
+    h: ["Straight to", "the shop PC."], p: "Your runner scans the code on the screen and the files go across. No pendrive.",
+    art: () => art(`${line("M108 24H332V142H108Z", .1)}${line("M196 142L188 164H254L246 142", .6)}
+      ${[..."482173"].map((n, k) => word(132 + k * 32 + (k > 2 ? 14 : 0), 102, 62, n, .7 + k * .11, 'text-anchor="middle"')).join("")}
+      ${line("M22 224h62q8 0 8 8v92q0 8-8 8H22q-8 0-8-8v-92q0-8 8-8ZM42 320h22", .4)}
+      <path d="M62 292C40 190 300 230 275 118" stroke-dasharray="1 9" opacity=".5"/>
+      ${[0, .9, 1.8].map(d => `<path class="go sheet a" style="--d:${1 + d}s" d="M-9-12H4L10-6V12H-9Z"/>`).join("")}
+      ${word(120, 300, 24, "six digits, one run", 1.6, 'font-style="italic"')}`),
   },
-  {
-    end: 1, t: "Your class is already printing.", s: "Sign in to see the feed. Or look around a demo first.",
-    body: () => {
-      const f = (j, name, who, state, cls) => `
-        <div class="ob-card"><div class="ob-jr"><div class="ob-ico">${I.file}</div><div><b>${name}</b><small>${who}, ${sh(j)}</small></div><span class="ob-price">${money(cost(j))}</span></div>
-          <div><span class="ob-chip ${cls}">${state}</span></div></div>`;
-      return f(job({ pages: 8 }), "Maths 3 tutorial.pdf", "Riya", "Waiting for a runner", "") +
-        f(job({ pages: 6, two: true }), "Lab record, exp 5.pdf", "Kabir", "Taken by Aditi", "") +
-        f(job({ pages: 12 }), "Viva questions.pdf", "Meera", `${I.tick} Paid`, "ok");
-    },
+  { end: 1, h: ["Your class", "is in the loop."], p: "Sign in with your college account and join your division.",
+    art: () => art(`${line("M20 30H320M20 36H320", 0)}${word(20, 76, 34, "Price list", .25, 'font-style="italic"')}
+      ${[["Your notes", money(cost(EX))], ["Lab record", money(cost(LAB))], ["B&amp;W, one side", money(rate(LAB))], ["Cap per run", money(L.CAP)]].map(([a, b], k) =>
+        `<g class="r" style="--d:${.45 + k * .16}s"><text x="20" y="${124 + k * 48}" font-size="24">${a}</text><text x="320" y="${124 + k * 48}" font-size="30" text-anchor="end">${b}</text><path opacity=".25" d="M20 ${140 + k * 48}H320"/></g>`).join("")}
+      ${word(170, 324, 38, "Received", 1.5, 'text-anchor="middle" font-style="italic"')}
+      ${line("M245 298C190 276 75 290 82 318C90 348 245 342 263 314C270 298 235 286 190 288", 1.9, "a")}`),
   },
 ];
 
-
-/* ---------- the shell ---------- */
-const FOCUSABLE = 'button:not([disabled]),a[href],input,select,textarea,[tabindex]:not([tabindex="-1"])';
-
 export function start(o = {}) {
   if (document.querySelector(".plob")) return false;
-
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const style = el("style"); style.textContent = CSS; document.head.append(style);
-
-  const dots = el("div", { class: "dots", role: "progressbar", "aria-label": "Tour progress", "aria-valuemin": "1" });
-  const back = el("button", { class: "ob-ib bk gone", type: "button" }, "‹ Back");
-  const skip = el("button", { class: "ob-ib sk", type: "button" }, "Skip");
-  const stage = el("div", { class: "stage" });
-  const bar = el("div", { class: "ob-bar" });
-  const root = el("div", { class: "plob", role: "dialog", "aria-modal": "true", "aria-label": "PrintLoop tour" },
-    el("div", { class: "ob-top" }, back, dots, skip), stage, bar);
-
-  // the page behind goes inert, and comes back exactly as it was
-  const behind = [document.getElementById("app"), document.getElementById("boot")].filter(Boolean);
-  const wasInert = behind.map(n => n.hasAttribute("inert"));
-  const wasOverflow = document.body.style.overflow;
+  const segs = S.map(() => el("span", { class: "ob-seg" }, el("i")));
+  const skip = el("button", { class: "ob-skip", type: "button" }, "Skip");
+  const top = el("div", { class: "ob-top" }, el("span", { class: "ob-mast" }, "PrintLoop"), skip, ...segs);
+  const root = el("div", { class: "plob", role: "dialog", "aria-modal": "true", "aria-label": "Welcome to PrintLoop", tabindex: "-1" }, top);
+  const behind = ["app", "boot"].map(id => document.getElementById(id)).filter(n => n && !n.hasAttribute("inert"));
   behind.forEach(n => n.setAttribute("inert", ""));
+  const overflow = document.body.style.overflow;
   document.body.style.overflow = "hidden";
-
   document.body.append(root);
-  root.tabIndex = -1;
-  S.forEach(() => dots.append(el("i")));
 
   const last = S.length - 1;
-  let i = 0, dead = false;
-
-  const alive = () => !dead && document.body.contains(root);
-
+  let i = 0, down = 0;
+  const done = () => { set("pl_ob_done", "1"); set("pl_ob_at", null) };
   function close() {
-    if (dead) return;
-    dead = true;
     document.removeEventListener("keydown", key, true);
     root.classList.add("out");
-    behind.forEach((n, k) => { if (!wasInert[k]) n.removeAttribute("inert") });
-    document.body.style.overflow = wasOverflow;
-    setTimeout(() => { root.remove(); style.remove() }, 300);
+    behind.forEach(n => n.removeAttribute("inert"));
+    document.body.style.overflow = overflow;
+    setTimeout(() => { root.remove(); style.remove() }, 320);
+  }
+  const leave = fn => { done(); close(); fn?.() };
+
+  function show(n) {
+    if (n < 0 || n > last) return;
+    i = n;
+    const s = S[n], sc = el("div", { class: "ob-sc" });
+    sc.innerHTML = `<div class="ob-art">${s.art()}</div><div class="ob-tx" aria-live="polite"><h1>${s.h.map(t => `<span><b>${t}</b></span>`).join(" ")}</h1><p>${s.p}</p></div>`;
+    if (s.end) {
+      const tx = sc.lastChild;
+      const main = o.google && o.googleHref
+        ? el("a", { class: "ob-btn", href: o.googleHref }, "Continue with college Google")
+        : el("button", { class: "ob-btn", type: "button" }, "Sign in with an email code");
+      // a real anchor for Google, so app.js's login-started guard sees the tap
+      main.onclick = () => o.google && o.googleHref ? (done(), close()) : leave(o.onDone);
+      const demo = el("button", { class: "ob-lnk", type: "button" }, "Try the demo first");
+      demo.onclick = () => { set("pl_ob_at", null); location.href = location.pathname + "?demo&coach" };
+      tx.append(main, demo);
+      if (o.google) {
+        const mail = el("button", { class: "ob-lnk", type: "button" }, "Use an email code instead");
+        mail.onclick = () => leave(o.onEmail || o.onDone);
+        tx.append(mail);
+      }
+    }
+    const old = [...root.querySelectorAll(".ob-sc")];
+    root.append(sc);
+    setTimeout(() => old.forEach(x => x.remove()), still ? 0 : 400);
+    old.forEach(x => x.setAttribute("inert", ""));
+    skip.style.visibility = s.end ? "hidden" : "";
+    segs.forEach((d, k) => { d.className = "ob-seg" + (k < n || (k === n && (still || s.end)) ? " dn" : k === n ? " on" : "") });
+    set("pl_ob_at", String(n));
   }
 
-  const done = () => { set("pl_ob_done", "1"); set("pl_ob_at", null) };
-  function leave() { done(); close(); if (o.onDone) o.onDone(); }
-  function finish() {
-    done();
-    if (o.google && o.googleHref) location.href = o.googleHref;
-    else leave();
-  }
-
-  // focus stays in the dialog: Tab from the last control wraps to the first
   const key = e => {
-    if (e.key === "Escape") { e.preventDefault(); leave(); return }
-    if (e.key === "ArrowRight" && i < last) { e.preventDefault(); show(i + 1, 1); return }
-    if (e.key === "ArrowLeft" && i > 0) { e.preventDefault(); show(i - 1, -1); return }
-    if (e.key !== "Tab") return;
-    const f = [...root.querySelectorAll(FOCUSABLE)].filter(n => n.offsetParent !== null && getComputedStyle(n).visibility !== "hidden");
-    if (!f.length) return;
-    const first = f[0], lastEl = f[f.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); lastEl.focus() }
-    else if (!e.shiftKey && document.activeElement === lastEl) { e.preventDefault(); first.focus() }
+    if (e.key === "Escape") { e.preventDefault(); leave(o.onDone) }
+    else if (e.key === "ArrowRight") show(i + 1);
+    else if (e.key === "ArrowLeft") show(i - 1);
+    else if (e.key === " " && e.target === root) { e.preventDefault(); root.classList.toggle("hold") }
+    else if (e.key === "Tab") {
+      const f = [...root.querySelectorAll("button,a[href]")].filter(x => !x.closest("[inert]") && getComputedStyle(x).visibility !== "hidden");
+      const edge = e.shiftKey ? f[0] : f[f.length - 1];
+      if (f.length && (document.activeElement === edge || document.activeElement === root)) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus() }
+    }
   };
   document.addEventListener("keydown", key, true);
+  root.addEventListener("animationend", e => { if (e.animationName === "ob-fill") show(i + 1) });
+  root.onpointerdown = e => { if (!e.target.closest("button,a")) { down = Date.now(); root.classList.add("hold") } };
+  root.onpointercancel = () => { down = 0; root.classList.remove("hold") };
+  root.onpointerup = e => {
+    root.classList.remove("hold");
+    if (down && Date.now() - down < 250) show(i + (e.clientX < innerWidth / 3 ? -1 : 1));
+    down = 0;
+  };
+  skip.onclick = () => show(last);
 
-  function show(n, dir = 1) {
-    i = n;
-    const s = S[n];
-    stage.style.setProperty("--dx", (reduced() ? 0 : dir * 18) + "px");
-    stage.replaceChildren(); bar.replaceChildren();
-    set("pl_ob_at", String(n));
-
-    stage.append(el("div", { class: "ob-hd", "aria-live": "polite" }, el("h1", null, s.t), el("p", { class: "sub" }, s.s)));
-    if (s.body) { const mid = el("div", { class: "ob-mid" }); mid.innerHTML = s.body(); stage.append(mid); }
-
-    if (s.end) {
-      const demo = el("button", { class: "btn gh", type: "button" }, "Try the demo first");
-      // the hands-on part runs on the real app in demo mode; coach.js finishes the tour and hands back to sign-in
-      demo.onclick = () => { set("pl_ob_at", null); location.href = location.pathname + "?demo&coach" };
-      const mail = el("button", { class: "ob-lnk", type: "button" }, "Use an email code instead");
-      // the email door is the sign-in screen's own form; onEmail opens it (a signed-in look-around just closes)
-      mail.onclick = () => { done(); close(); (o.onEmail || o.onDone)?.() };
-      stage.append(el("p", { class: "fine", style: "text-align:center" }, "Only @student.sfit.ac.in accounts. The email code is 6 digits. You stay signed in for 90 days."));
-      if (o.google && o.googleHref) {
-        // a real anchor: app.js's login-started guard sees the tap, and the browser keeps the history entry
-        const g = el("a", { class: "btn ac", href: o.googleHref }, gmark(), "Continue with Google");
-        g.onclick = () => { done(); close() };
-        bar.append(g, mail, demo);
-      } else {
-        const go = el("button", { class: "btn ac", type: "button" }, "Sign in with an email code");
-        go.onclick = finish;
-        bar.append(go, demo);
-      }
-    } else {
-      const next = el("button", { class: "btn ac", type: "button" }, "Next");
-      next.onclick = () => show(n + 1, 1);
-      bar.append(next);
-    }
-
-    // hidden by visibility, not display: the progress dots must not jump when Back or Skip comes and goes
-    back.classList.toggle("gone", !n); back.onclick = () => n && show(n - 1, -1);
-    skip.classList.toggle("gone", !!s.end);
-    skip.onclick = () => show(last, 1);
-    [...dots.children].forEach((d, k) => { d.className = k === n ? "on" : k < n ? "dn" : "" });
-    dots.setAttribute("aria-valuemax", String(S.length));
-    dots.setAttribute("aria-valuenow", String(n + 1));
-
-    // focus the dialog itself, not a button: a screen reader reads the step heading, and no control draws a
-    // focus ring the user did not ask for. Tab still reaches everything from here.
-    root.focus({ preventScroll: true });
-  }
-
-  // a tour that was left half-finished picks up where it stopped
   const at = Number(get("pl_ob_at"));
-  show(Number.isFinite(at) && at > 0 && at < last ? at : 0);
+  show(at > 0 && at < last ? at : 0);
+  root.focus({ preventScroll: true });
   return true;
 }
 

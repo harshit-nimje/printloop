@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.13.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.14.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,23 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.14.0
+
+**The welcome is a film now.** 7.12.0's onboarding showed the app; this one sets a mood and then gets out of the way.
+
+- **Four scenes that play themselves** — tap right or left to move, hold to pause, Space pauses, Esc leaves, Skip
+  jumps to the sign-in. Progress is a hairline of four segments that fill as each scene plays, not a row of dots.
+- **Set in Instrument Serif** with the accent on the second line: *Skip the / xerox queue.* The prices in the price
+  list are `core.js`'s (`sheets`, `rate`, `L.CAP`), so the film cannot quote a number the shop does not charge.
+- **Two font files, in the shell only** (+44 KB, warmed after install, not on the critical path). A missing font does
+  not error — it silently renders the whole design in a fallback — so a test asserts both are in `SHELL`.
+- **Reduced motion gets still frames and no auto-advance**: the film advances on an `animationend`, so with
+  animations off it simply stops. Also asserted.
+- **The modal contract survives the rewrite**: `role="dialog"`, `aria-modal`, `inert` on the page behind and restored
+  on close, focus trapped and returned, `aria-live` on the copy, `pl_ob_at` resumes where it stopped.
+
+**Version.** 7.14.0; the cache key moves to `pl-v218`.
 
 ## What's new in 7.13.0
 

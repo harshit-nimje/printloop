@@ -531,6 +531,16 @@ test("the first-run tour is wired, themed by the app, and namespaced", () => {
   assert.ok(SHELL.includes("onboarding.js"), "onboarding.js is not in the app shell");
   // and it can never block sign-in
   assert.match(app, /catch \(_\) \{ return false \}/, "a failed tour import is not caught");
+  // 7.14.0 — the welcome film is set in Instrument Serif, so the two faces have to be in the shell: a font that is
+  // missing does not error, it silently renders the whole design in a fallback. And reduced motion must stop the
+  // auto-advance, which is driven by an animation ending: no animation, no advance.
+  const sh = read("pages/assets.js");
+  for (const f of ["fonts/instrument-serif-latin-400-normal.woff2", "fonts/instrument-serif-latin-400-italic.woff2"])
+    assert.ok(sh.includes(f), `${f} is not in the app shell, so the film renders in a fallback face`);
+  assert.match(ob, /prefers-reduced-motion:reduce/, "the film has no reduced-motion rule");
+  assert.match(ob, /const still = matchMedia\("\(prefers-reduced-motion: reduce\)"\)\.matches/, "reduced motion is not read");
+  assert.match(ob, /k === n && \(still \|\| s\.end\)/, "reduced motion still auto-advances: the segment animation runs");
+  assert.match(ob, /animationend[\s\S]{0,80}ob-fill/, "the film no longer advances on the segment animation");
   // the hands-on part is the real app in demo mode, pointed at by coach.js, and it tells the truth about pairing
   const co = read("pages/coach.js");
   assert.match(ob, /\?demo&coach/, "the story does not hand off to the real-app walkthrough");
