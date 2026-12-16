@@ -1,7 +1,9 @@
 services:
   printloop:
     build: .
-    ports: ["${PORT:-7420}:${PORT:-7420}"]   # PORT from .env; the container listens on the same number
+    # PORT from .env; the container listens on the same number. Only this machine can reach it: put a tunnel or proxy
+    # in front for everyone else (that is also the https the app needs). Drop "127.0.0.1:" to open it to your network.
+    ports: ["127.0.0.1:${PORT:-7420}:${PORT:-7420}"]
     env_file: .env
     volumes: ["./data:/data"]
     restart: unless-stopped
