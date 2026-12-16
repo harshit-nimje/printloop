@@ -1,10 +1,11 @@
-/* PrintLoop onboarding — the story (5.30).
+/* PrintLoop onboarding — concept B, show the app.
    ---------------------------------------------------------------------------------------------
    One lazily imported ES module. app.js imports it only when there is no session, so a phone that has
    already signed in never downloads it; `?onboarding` runs it again on demand.
 
-   WHAT IT IS. Four short screens: the problem (one shop, a whole class walking to it), the fix (post, carry,
-   pay), a door into the real app, and sign-in. No gestures to perform, nothing to read twice.
+   WHAT IT IS. Four short screens that explain by showing static copies of the real UI: a feed card with its
+   price, a runner ticking prints against the cap, the shop PC with its QR and six digits, then sign-in (Google,
+   an email code, or the demo). No gestures to perform, nothing to read twice.
 
    THE HANDS-ON PART IS NOT HERE. "Start the walkthrough" opens the real app in demo mode (`?demo&coach`) and
    coach.js points a guiding hand at the real buttons. The first tour (5.26) was a mock-up of the app inside the
@@ -12,7 +13,7 @@
    the code and the phone scans or types it. Moving the lesson onto the real screens removes that whole class
    of drift.
 
-   MONEY. The price on screen comes from core.js (`sheets()`, `rate()`), so it can never differ from what the
+   MONEY. The prices on screen come from core.js (`sheets()`, `rate()`, `rateOf()`, `bill()`, `L.CAP`), so it can never differ from what the
    shop charges. Colours are app.css's tokens, including `data-theme="dark"`, `.amoled` and `.md`.
 
    ACCESSIBILITY. A real modal: `role="dialog"` + `aria-modal`, the page behind goes `inert`, focus is trapped and
@@ -20,7 +21,7 @@
    steps. prefers-reduced-motion stops the travel, not the feedback.                                  */
 
 import { h, mk } from "./ui.js";
-import { sheets, rate } from "./core.js";
+import { sheets, rate, rateOf, bill, money, L } from "./core.js";
 
 const CSS = `
 .plob{--ob-pop:var(--pop,cubic-bezier(.2,.8,.2,1));--ob-ease:var(--ease,cubic-bezier(.2,.8,.2,1));
@@ -39,82 +40,70 @@ html.amoled .plob{background:#000}
 .plob :focus-visible{outline:2px solid var(--ob-ac);outline-offset:3px;border-radius:12px}
 
 /* ---- top bar: back, progress, skip ---- */
-.plob .ob-top{display:flex;align-items:center;justify-content:space-between;gap:8px;height:44px;width:100%;max-width:430px;margin:0 auto}
+.plob .ob-top{display:flex;align-items:center;justify-content:space-between;gap:8px;height:44px;width:100%;max-width:430px;margin:0 auto;flex:none}
 .plob .ob-ib{border:0;background:none;color:var(--ob-mut);font:inherit;font-size:14px;font-weight:600;
-  padding:10px 6px;cursor:pointer;border-radius:12px;min-width:56px;text-align:left}
+  height:44px;padding:0 6px;cursor:pointer;border-radius:12px;min-width:56px;text-align:left}
 .plob .ob-ib.sk{text-align:right}
-.plob .skl{border:0;background:none;color:var(--ob-mut);font:inherit;font-size:13.5px;font-weight:600;
-  padding:10px;cursor:pointer;align-self:center;border-radius:12px}
-.plob .ob-ib[hidden]{display:none}
+.plob .gone{visibility:hidden}
 .plob .dots{display:flex;gap:6px;align-items:center}
 .plob .dots i{width:7px;height:7px;border-radius:9px;background:var(--ob-line);transition:width .4s var(--ob-pop),background .3s}
 .plob .dots i.on{width:22px;background:var(--ob-ac)}
-.plob .dots i.dn{background:var(--ob-ac);opacity:.35}
+.plob .dots i.dn{background:var(--ob-ac);opacity:.4}
 
-/* ---- stage ---- */
-.plob .stage{overflow-x:hidden;flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;
-  gap:20px;width:100%;max-width:430px;margin:0 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+/* ---- stage: heading on top, the picture in the middle ---- */
+.plob .stage{flex:1;display:flex;flex-direction:column;width:100%;max-width:430px;margin:0 auto;min-height:0;
+  overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;padding-top:10px}
 .plob .stage>*{animation:obIn .4s var(--ob-pop) both}
-.plob .stage>*:nth-child(2){animation-delay:.05s}
-.plob .stage>*:nth-child(3){animation-delay:.1s}
-.plob .stage>*:nth-child(4){animation-delay:.14s}
 @keyframes obIn{from{opacity:0;translate:var(--dx,18px) 0;scale:.99}}
-.plob .hd{text-align:center;max-width:100%}
-.plob h1{font-size:29px;letter-spacing:-.03em;margin:0;line-height:1.12;font-weight:700}
-.plob .sub{color:var(--ob-mut);margin:8px 0 0;font-size:15.5px}
-.plob .fine{color:var(--ob-mut);font-size:13px;margin:0;text-align:center}
-.plob .box{width:100%;background:var(--ob-card);border:1px solid var(--ob-line);border-radius:24px;
-  padding:16px;box-shadow:0 14px 40px -24px rgba(20,23,28,.35);min-height:200px;
-  display:flex;flex-direction:column;justify-content:center;gap:10px}
+.plob h1{font-size:30px;line-height:1.1;letter-spacing:-.03em;margin:0 0 6px;font-weight:700}
+.plob .sub{color:var(--ob-mut);margin:0 0 18px;font-size:15.5px}
+.plob .fine{color:var(--ob-mut);font-size:13px;margin:0}
+.plob .ob-mid{flex:1;display:flex;flex-direction:column;justify-content:center;gap:12px;min-height:0}
 
 /* ---- buttons ---- */
-.plob .btn{border:0;border-radius:16px;padding:15px 20px;font:inherit;font-weight:650;cursor:pointer;
-  background:var(--ink,#14171C);color:var(--bg,#F5F6F8);text-align:center;text-decoration:none;
-  display:flex;align-items:center;justify-content:center;gap:8px;
-  transition:scale .2s var(--ob-pop),background .2s,opacity .2s}
-.plob .btn:active{scale:.96}
+.plob .btn{border:0;border-radius:16px;min-height:52px;padding:0 20px;font:inherit;font-weight:650;cursor:pointer;
+  background:var(--ink,#14171C);color:var(--bg,#F5F6F8);text-align:center;text-decoration:none;width:100%;
+  display:flex;align-items:center;justify-content:center;gap:8px;transition:scale .15s var(--ob-pop),opacity .2s}
+.plob .btn:active{scale:.97}
 .plob .btn.ac{background:var(--ob-ac);color:var(--ob-on)}
-.plob .btn.gh{background:transparent;color:var(--ob-mut);border:1px solid var(--ob-line)}
-.plob .btn[disabled]{opacity:.5;pointer-events:none}
-.plob .bar{display:flex;gap:10px;width:100%;max-width:430px;margin:0 auto}
-.plob .bar .btn{flex:1}
-.plob .bar .btn.ready{animation:obBob 1.6s var(--ob-ease) infinite}
-@keyframes obBob{50%{translate:0 -4px}}
-.plob .ob-row{display:flex;gap:10px}
-.plob .ob-row .btn{flex:1}
+.plob .btn.gh{background:transparent;color:var(--ink,#14171C);border:1px solid var(--ob-line)}
+.plob .ob-lnk{border:0;background:none;color:var(--ob-mut);font:inherit;font-size:14.5px;font-weight:600;min-height:44px;width:100%;
+  cursor:pointer;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--ob-line)}
+.plob .ob-bar{display:flex;flex-direction:column;gap:8px;width:100%;max-width:430px;margin:0 auto;flex:none}
+.plob .ob-gg{width:20px;height:20px;border-radius:50%;background:#fff;color:#4285F4;font-weight:800;font-size:13px;display:grid;place-items:center;flex:none}
 
-/* ---- cards: the same shape as a feed card ---- */
-.plob .ob-card{display:flex;flex-direction:row;align-items:center;gap:12px;width:100%;min-width:0;text-align:left;font:inherit;color:inherit;
-  background:var(--ob-chip);border:1px solid transparent;border-radius:16px;padding:12px 14px}
-.plob button.ob-card{cursor:pointer;transition:scale .2s var(--ob-pop),background .25s}
-.plob button.ob-card:active{scale:.975}
-.plob .ob-card b{display:block;font-weight:650;letter-spacing:-.01em}
-.plob .ob-card small{display:block;color:var(--ob-mut);font-size:12.5px;margin-top:1px}
-.plob .ob-card.dim{opacity:.4;pointer-events:none}
-.plob .ob-card .ico{width:34px;height:34px;border-radius:10px;flex:none;display:grid;place-items:center;
-  background:color-mix(in srgb,var(--c,#2447F5) 14%,transparent);color:var(--c,#2447F5)}
-.plob .ob-card .ico svg{width:19px;height:19px}
-.plob .pop{animation:obPop .45s var(--ob-pop) both}
-@keyframes obPop{from{opacity:0;scale:.9;translate:0 10px}}
-.plob .tick{color:var(--done,#15703F);font-weight:700;margin-left:auto}
-
-/* ---- story: the three beats ---- */
-.plob .ob-big{font-size:34px;font-weight:800;letter-spacing:-.03em;text-align:center;line-height:1.05;font-variant-numeric:tabular-nums}
-.plob .ob-n{flex:none;width:26px;height:26px;border-radius:9px;display:grid;place-items:center;font-size:13px;font-weight:750;
+/* ---- the app, drawn small: a feed card, the run page, the shop PC ---- */
+.plob .ob-card{background:var(--ob-card);border:1px solid var(--ob-line);border-radius:20px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.plob .ob-card.hl{border-color:var(--ob-ac);box-shadow:0 0 0 3px color-mix(in srgb,var(--ob-ac) 18%,transparent)}
+.plob .ob-jr{display:flex;gap:12px;align-items:center;min-width:0}
+.plob .ob-jr>div{min-width:0}
+.plob .ob-jr b{display:block;font-weight:650;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.plob .ob-jr small{display:block;color:var(--ob-mut);font-size:13px}
+.plob .ob-ico{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;flex:none;
   background:color-mix(in srgb,var(--ob-ac) 14%,transparent);color:var(--ob-ac)}
-
-/* ---- hero ---- */
-.plob .logo{width:88px;height:88px;border-radius:26px;background:var(--ob-ac);color:var(--ob-on);
-  display:grid;place-items:center;box-shadow:0 18px 40px -18px color-mix(in srgb,var(--ob-ac) 70%,transparent);
-  animation:obFloat 3.4s var(--ob-ease) infinite!important}
-.plob .logo svg{width:44px;height:44px}
-@keyframes obFloat{50%{translate:0 -7px}}
+.plob .ob-price{margin-left:auto;font-weight:750;font-variant-numeric:tabular-nums;white-space:nowrap}
+.plob .ob-chip{display:inline-flex;align-items:center;gap:6px;border-radius:99px;background:var(--ob-chip);padding:5px 11px;
+  font-size:12.5px;font-weight:650;color:var(--ob-mut);white-space:nowrap}
+.plob .ob-chip.ok{background:var(--dbg,color-mix(in srgb,var(--done,#15703F) 16%,transparent));color:var(--done,#15703F)}
+.plob .ob-arrow{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--ob-mut);font-size:13px;font-weight:600}
+.plob .ob-ck{width:24px;height:24px;border-radius:8px;border:2px solid var(--ob-line);flex:none;display:grid;place-items:center;color:transparent}
+.plob .ob-ck.on{background:var(--ob-ac);border-color:var(--ob-ac);color:var(--ob-on)}
+.plob .ob-pick{flex-direction:row;align-items:center;gap:12px;padding:12px}
+.plob .ob-meter{height:8px;border-radius:9px;background:var(--ob-chip);overflow:hidden}
+.plob .ob-meter i{display:block;height:100%;border-radius:9px;background:var(--ob-ac)}
+.plob .ob-cap{display:flex;justify-content:space-between;gap:10px;font-size:13.5px;color:var(--ob-mut)}
+.plob .ob-cap b{color:var(--ink,#14171C);font-variant-numeric:tabular-nums}
+.plob .ob-pc{background:#14171C;border:1px solid #2B2F37;border-radius:16px;padding:10px 10px 0;color:#fff}
+.plob .ob-pc .ob-scrn{background:#F5F6F8;color:#14171C;border-radius:8px 8px 0 0;padding:12px;display:flex;gap:14px;align-items:center}
+.plob .ob-pc .ob-scrn svg{flex:none}
+.plob .ob-pc .ob-lbl{font-size:12.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#5B6270}
+.plob .ob-digits{font-size:28px;font-weight:750;letter-spacing:.12em;font-variant-numeric:tabular-nums;line-height:1;margin-top:6px}
+.plob .ob-pcbase{height:10px;background:#2B2F37;border-radius:0 0 8px 8px;margin:0 -10px}
 
 /* ---- reduced motion: the feedback stays, the travel goes ---- */
 @media (prefers-reduced-motion:reduce){
   .plob,.plob *{animation-duration:.01ms!important;animation-iteration-count:1!important;
     transition-duration:.01ms!important;scroll-behavior:auto!important}
-  .plob .logo{animation:none!important}
 }
 `;
 
@@ -131,47 +120,86 @@ const el = (tag, props, ...kids) => {
   }
   return n;
 };
-const money = n => "Rs " + n;
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-const vib = n => { try { navigator.vibrate?.(n) } catch (_) { } };
-const wait = ms => new Promise(r => setTimeout(r, ms));
 const get = k => { try { return localStorage.getItem(k) } catch (_) { return null } };
 const set = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v) } catch (_) { } };
 
-const MARK = '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M9.6 12.2h5.8M9.6 15.6h5.8"/>';
-// a path-only icon needs SVG children, so it is built with the namespace rather than through h()
-const icon = (paths, w = 20) => {
-  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  s.setAttribute("width", w); s.setAttribute("height", w); s.setAttribute("viewBox", "0 0 24 24");
-  s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor"); s.setAttribute("stroke-width", "1.7");
-  s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round"); s.setAttribute("aria-hidden", "true");
-  s.innerHTML = paths; return s;
-};
-
-/* the file tile is ui.js's own drawing, so the tour shows the icon the feed shows */
-const tile = () => mk(h("div", { class: "ico" },
-  h("svg", { width: 19, height: 19, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.7, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" },
-    h("path", { d: "M7 3h6l5 5v13H7z M13 3v5h5 M10 12h6 M10 16h6" }))));
-
 /* ---------- the story ----------
-   Four screens and no gestures: the problem, the fix, and a door into the real app. The "hands-on" part is
-   coach.js, which runs on the actual app in demo mode (?demo&coach), so the buttons it points at are the ones
-   the person will tap tomorrow. */
-const J = { pages: 4, copies: 1, two: false, colour: false };
+   Four screens and no gestures. Each draws the real UI as a static copy (never a live component), and every
+   number on it is computed by core.js from an example job. The hands-on part is coach.js, which runs on the
+   actual app in demo mode (?demo&coach). */
+const svg = (w, d, sw = 1.7) => `<svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const I = {
+  file: svg(20, '<path d="M7 3h6l5 5v13H7z M13 3v5h5 M10 12h6 M10 16h6"/>'),
+  tick: svg(14, '<path d="M5 12.5l4.5 4.5L19 7"/>', 3.2),
+  down: svg(18, '<path d="M12 4v15M6 13l6 6 6-6"/>', 2),
+};
+// a drawn pattern, not a scannable code: seeded so it never changes between renders
+function qr(n, px) {
+  let s = 7, d = "";
+  const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    let on;
+    if ((x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7)) {
+      const lx = x >= n - 7 ? x - (n - 7) : x, ly = y >= n - 7 ? y - (n - 7) : y;
+      on = Math.max(Math.abs(lx - 3), Math.abs(ly - 3)) !== 2;
+    } else on = r() > .52;
+    if (on) d += `M${x} ${y}h1v1h-1z`;
+  }
+  return `<svg width="${px}" height="${px}" viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges" role="img" aria-label="QR code on the shop PC"><path d="${d}" fill="currentColor"/></svg>`;
+}
+
+// Example jobs, priced by core.js. bill(j, owner).total is what the owner owes the runner: sheets x rate x copies.
+const job = o => ({ owner: "me", runner: null, wants: {}, copies: 1, size: "A4", colour: false, two: false, pages: 1, ...o });
+const cost = j => bill(j, "me").total;
+const EX = job({ pages: 10, two: true });                       // two pages a sheet: 5 sheets
+const PICKS = [
+  [job({ pages: 10, two: true }), "DSP Unit 3 notes.pdf", "Aditi", 1],
+  [job({ pages: 5 }), "Lab record, exp 4.pdf", "Kabir", 1],
+  [job({ pages: 4, colour: true }), "Circuit diagrams.pdf", "Meera", 0],
+];
+const sh = j => `${sheets(j)} ${sheets(j) === 1 ? "sheet" : "sheets"}`;
+const CAP = L.CAP;
+
+const gmark = () => { const n = el("span", { class: "ob-gg", "aria-hidden": "true" }); n.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24"><path fill="#4285F4" d="M23 12.3c0-.8-.1-1.5-.2-2.2H12v4.2h6.2a5.3 5.3 0 0 1-2.3 3.5v2.9h3.7c2.2-2 3.4-5 3.4-8.4z"/><path fill="#34A853" d="M12 23.5c3.1 0 5.7-1 7.6-2.8l-3.7-2.9c-1 .7-2.3 1.1-3.9 1.1-3 0-5.5-2-6.4-4.7H1.8v3C3.7 21 7.6 23.5 12 23.5z"/><path fill="#FBBC05" d="M5.6 14.2a6.9 6.9 0 0 1 0-4.4v-3H1.8a11.5 11.5 0 0 0 0 10.4z"/><path fill="#EA4335" d="M12 5.1c1.7 0 3.2.6 4.4 1.7l3.3-3.3A11.4 11.4 0 0 0 12 .5C7.6.5 3.7 3 1.8 6.8l3.8 3c.9-2.7 3.4-4.7 6.4-4.7z"/></svg>'; return n };
+
 const S = [
   {
-    hero: 1, go: 1, t: "PrintLoop", s: "Your class prints together. One person goes to the shop, everyone else posts.",
-    mount(box) {
-      const beat = (n, b, d) => el("div", { class: "ob-card pop" }, el("span", { class: "ob-n" }, n), el("div", null, el("b", null, b), el("small", null, d)));
-      box.append(
-        beat("1", "Post it", "Tap Add a print. The price shows before you post."),
-        beat("2", "A classmate carries it", "They announce a xerox run and take the jobs."),
-        beat("3", "Pay them back", `UPI or cash. ${sheets(J)} sheets of B&W is ${money(rate(J))} a sheet.`),
-        el("p", { class: "fine" }, "PrintLoop never touches your money."));
+    t: "Post the print. See the price.", s: "Pick a file, say when you need it. That is the whole job.",
+    body: () => `
+      <div class="ob-card hl"><div class="ob-jr"><div class="ob-ico">${I.file}</div><div><b>DSP Unit 3 notes.pdf</b><small>${EX.pages} pages, two-sided, ${EX.copies} copy</small></div></div>
+        <div class="ob-jr" style="gap:8px"><span class="ob-chip">B&amp;W</span><span class="ob-chip">Need by 4:30 pm</span><span class="ob-price">${money(cost(EX))}</span></div></div>
+      <div class="ob-arrow">${sh(EX)} &times; ${money(rateOf(EX))} a sheet</div>
+      <p class="fine" style="text-align:center">B&amp;W is ${money(L.RB)} a sheet one-sided and ${money(L.RB2)} two-sided (two pages a sheet). Each extra copy costs the same again.</p>`,
+  },
+  {
+    t: "A classmate carries it.", s: "Going to the shop? Tick the prints you will take.",
+    body: () => {
+      const on = PICKS.filter(p => p[3]), tot = on.reduce((a, p) => a + cost(p[0]), 0);
+      return PICKS.map(([j, f, who, k]) => `
+        <div class="ob-card ob-pick"><span class="ob-ck ${k ?"on" : ""}">${I.tick}</span><div class="ob-jr" style="flex:1"><div><b>${f}</b><small>${who}, ${j.colour ? "colour, " : ""}${sh(j)}</small></div></div><span class="ob-price" style="font-size:15px">${money(cost(j))}</span></div>`).join("") + `
+        <div class="ob-meter" role="img" aria-label="${money(tot)} of ${money(CAP)}"><i style="width:${Math.min(100, tot / CAP * 100)}%"></i></div>
+        <div class="ob-cap"><span>Carrying ${on.length} prints: <b>${money(tot)}</b></span><span>Cap <b>${money(CAP)}</b> per run</span></div>`;
     },
   },
-
-  { end: 1, t: "You’re in the loop", s: "One tap with your college account." },
+  {
+    t: "The shop PC takes the files.", s: "No pendrive, no mail to yourself.",
+    body: () => `
+      <div class="ob-pc"><div class="ob-scrn">${qr(21, 104)}<div><div class="ob-lbl">Shop PC</div><div class="ob-digits">482 173</div><div style="font-size:12.5px;color:#5B6270;margin-top:6px">Scan or type</div></div></div><div class="ob-pcbase"></div></div>
+      <div class="ob-arrow">${I.down} The runner&rsquo;s phone scans it, or types the six digits</div>
+      <div class="ob-card"><div class="ob-jr"><span class="ob-chip ok">${I.tick} Sent</span><div><b>${PICKS.filter(p => p[3]).length} prints</b><small>Pay the runner by UPI or cash. PrintLoop never holds the money.</small></div></div></div>`,
+  },
+  {
+    end: 1, t: "Your class is already printing.", s: "Sign in to see the feed. Or look around a demo first.",
+    body: () => {
+      const f = (j, name, who, state, cls) => `
+        <div class="ob-card"><div class="ob-jr"><div class="ob-ico">${I.file}</div><div><b>${name}</b><small>${who}, ${sh(j)}</small></div><span class="ob-price">${money(cost(j))}</span></div>
+          <div><span class="ob-chip ${cls}">${state}</span></div></div>`;
+      return f(job({ pages: 8 }), "Maths 3 tutorial.pdf", "Riya", "Waiting for a runner", "") +
+        f(job({ pages: 6, two: true }), "Lab record, exp 5.pdf", "Kabir", "Taken by Aditi", "") +
+        f(job({ pages: 12 }), "Viva questions.pdf", "Meera", `${I.tick} Paid`, "ok");
+    },
+  },
 ];
 
 
@@ -184,10 +212,10 @@ export function start(o = {}) {
   const style = el("style"); style.textContent = CSS; document.head.append(style);
 
   const dots = el("div", { class: "dots", role: "progressbar", "aria-label": "Tour progress", "aria-valuemin": "1" });
-  const back = el("button", { class: "ob-ib bk hide", type: "button" }, "‹ Back");
+  const back = el("button", { class: "ob-ib bk gone", type: "button" }, "‹ Back");
   const skip = el("button", { class: "ob-ib sk", type: "button" }, "Skip");
   const stage = el("div", { class: "stage" });
-  const bar = el("div", { class: "bar" });
+  const bar = el("div", { class: "ob-bar" });
   const root = el("div", { class: "plob", role: "dialog", "aria-modal": "true", "aria-label": "PrintLoop tour" },
     el("div", { class: "ob-top" }, back, dots, skip), stage, bar);
 
@@ -246,39 +274,36 @@ export function start(o = {}) {
     stage.replaceChildren(); bar.replaceChildren();
     set("pl_ob_at", String(n));
 
-    if (s.hero) stage.append(el("div", { class: "logo" }, icon(MARK, 44)));
-    const hd = el("div", { class: "hd", "aria-live": "polite" }, el("h1", null, s.t), el("p", { class: "sub" }, s.s));
-    stage.append(hd);
+    stage.append(el("div", { class: "ob-hd", "aria-live": "polite" }, el("h1", null, s.t), el("p", { class: "sub" }, s.s)));
+    if (s.body) { const mid = el("div", { class: "ob-mid" }); mid.innerHTML = s.body(); stage.append(mid); }
 
-    const next = el("button", { class: "btn ac", type: "button" }, "Next");
-    let lead = next;   // what goes in the action bar: the Next button, or the sign-in link on the last step
-    if (s.mount) {
-      const box = el("div", { class: "box" });
-      stage.append(box);
-      const ctx = { ok: () => next.classList.add("ready"), alive };
-      try { s.mount(box, ctx) } catch (_) { next.classList.add("ready") }
-    }
-
-    if (s.go) {
+    if (s.end) {
+      const demo = el("button", { class: "btn gh", type: "button" }, "Try the demo first");
       // the hands-on part runs on the real app in demo mode; coach.js finishes the tour and hands back to sign-in
-      next.textContent = "Try it, one minute"; next.classList.add("ready");
-      next.onclick = () => { set("pl_ob_at", null); location.href = location.pathname + "?demo&coach" };
-      const all = el("button", { class: "skl", type: "button" }, "Skip, take me to sign up →");
-      all.onclick = () => show(last, 1);
-      stage.append(all);
-    } else if (s.end) {
-      stage.append(el("p", { class: "fine" }, "Use your @student.sfit.ac.in account. No passwords."));
+      demo.onclick = () => { set("pl_ob_at", null); location.href = location.pathname + "?demo&coach" };
+      const mail = el("button", { class: "ob-lnk", type: "button" }, "Use an email code instead");
+      // the email door is the sign-in screen's own form; onEmail opens it (a signed-in look-around just closes)
+      mail.onclick = () => { done(); close(); (o.onEmail || o.onDone)?.() };
+      stage.append(el("p", { class: "fine", style: "text-align:center" }, "Only @student.sfit.ac.in accounts. The email code is 6 digits. You stay signed in for 90 days."));
       if (o.google && o.googleHref) {
         // a real anchor: app.js's login-started guard sees the tap, and the browser keeps the history entry
-        lead = el("a", { class: "btn ac", href: o.googleHref }, "Continue with Google");
-        lead.onclick = () => { done(); close() };
-      } else { next.textContent = "Sign up"; next.onclick = finish }
-    } else next.onclick = () => show(n + 1, 1);
-    bar.append(lead);
+        const g = el("a", { class: "btn ac", href: o.googleHref }, gmark(), "Continue with Google");
+        g.onclick = () => { done(); close() };
+        bar.append(g, mail, demo);
+      } else {
+        const go = el("button", { class: "btn ac", type: "button" }, "Sign in with an email code");
+        go.onclick = finish;
+        bar.append(go, demo);
+      }
+    } else {
+      const next = el("button", { class: "btn ac", type: "button" }, "Next");
+      next.onclick = () => show(n + 1, 1);
+      bar.append(next);
+    }
 
     // hidden by visibility, not display: the progress dots must not jump when Back or Skip comes and goes
-    back.classList.toggle("hide", !n); back.onclick = () => n && show(n - 1, -1);
-    skip.classList.toggle("hide", !n || !!s.end);
+    back.classList.toggle("gone", !n); back.onclick = () => n && show(n - 1, -1);
+    skip.classList.toggle("gone", !!s.end);
     skip.onclick = () => show(last, 1);
     [...dots.children].forEach((d, k) => { d.className = k === n ? "on" : k < n ? "dn" : "" });
     dots.setAttribute("aria-valuemax", String(S.length));

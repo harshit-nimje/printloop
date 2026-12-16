@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.11.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.12.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,21 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.12.0
+
+**The onboarding shows the app instead of describing it.** The old four screens were a glowing icon and a sentence each:
+they looked like every other generated app and said nothing a first-year could picture.
+
+- **Every screen is the real thing, drawn small.** A print card with its price, a runner ticking prints against the
+  Rs 200 cap, the shop PC showing its QR and six digits, and a class feed with prints waiting, taken and paid.
+- **The numbers are the app's own.** Every price on these screens comes from `bill()`, `sheets()` and `rateOf()` in
+  `pages/core.js`, so the tour can never quote a price the shop does not charge.
+- **The fine print is true:** only @student.sfit.ac.in accounts, a 6-digit email code, 90 days signed in.
+- **Back is gone on the first screen.** It used a `.hide` class that had no CSS, so it showed and did nothing.
+- **"Use an email code instead" opens the email form directly**, through a new `onEmail` hand-off from `app.js`.
+
+**Version.** 7.12.0; the cache key moves to `pl-v216`.
 
 ## What's new in 7.11.0
 

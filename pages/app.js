@@ -308,6 +308,7 @@ async function tour(look, force) {
     const opts = {
       google, googleHref: google ? googleHref() : "",
       onDone: look ? () => { } : () => (google ? authStart() : authEmail()),
+      onEmail: look ? () => { } : authEmail,
     };
     return force ? m.start(opts) : m.maybe(opts);
   } catch (_) { return false }
