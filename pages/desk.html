@@ -15,27 +15,53 @@
   <div class="land">
     <header class="land-top">
       <span class="mark">PrintLoop</span>
-      <span class="mark-sub">Counter</span>
+      <span class="mark-sub">Xerox counter</span>
     </header>
-    <h1>Two ways in.</h1>
+
+    <h1>What do you need?</h1>
+    <p class="lead">This is the screen at the xerox counter. Pick the side you are on.</p>
+
     <div class="doors">
       <a class="door" href="?as=student">
-        <span class="no">01</span>
-        <h2>Student</h2>
-        <p>Self service, no PIN. A code on this screen, a file from your phone, printed here.</p>
-        <span class="go">Open self&#8209;service &rarr;</span>
-      </a>
-      <div class="door">
-        <span class="no">02</span>
-        <h2>Shop</h2>
-        <p>Paid orders, batches by printer, pickup codes. Needs the counter PIN.</p>
-        <div class="pinrow">
-          <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="PIN" aria-label="Counter PIN">
-          <button id="pingo" class="go-btn" disabled>Open &rarr;</button>
+        <div class="door-head">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3h10v5M7 18H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 14h10v7H7z"/></svg>
+          <div>
+            <h2>Print something</h2>
+            <span class="who">For students</span>
+          </div>
         </div>
-        <p class="pinmsg" id="pinmsg">Set on the deployment as <code>DESK_PIN</code>.</p>
+        <ol class="steps">
+          <li>Scan the code on this screen with your phone</li>
+          <li>Pick your file and send it</li>
+          <li>Pay at the counter and collect your pages</li>
+        </ol>
+        <span class="btn btn-student">Start printing</span>
+        <span class="fine">No PIN needed. Nothing to install.</span>
+      </a>
+
+      <div class="door">
+        <div class="door-head">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h16l-1 11H5L4 9zM8 9V6a4 4 0 0 1 8 0v3"/></svg>
+          <div>
+            <h2>Open the counter</h2>
+            <span class="who">For the shop</span>
+          </div>
+        </div>
+        <ol class="steps">
+          <li>Enter the counter PIN</li>
+          <li>See what has been paid for</li>
+          <li>Print the batch and hand it over</li>
+        </ol>
+        <label class="pinlabel" for="pin">Counter PIN</label>
+        <div class="pinrow">
+          <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="Enter PIN" aria-label="Counter PIN">
+          <button id="pingo" class="btn btn-shop" disabled>Open</button>
+        </div>
+        <p class="pinmsg" id="pinmsg">Set once by whoever deployed this, as <code>DESK_PIN</code>.</p>
       </div>
     </div>
+
+    <p class="foot">Not sure which one? Ask at the counter &mdash; they will point you at the right half.</p>
   </div>
 </div>
 <div id="student" hidden><iframe id="ss" title="Student self service" src="about:blank"></iframe></div>

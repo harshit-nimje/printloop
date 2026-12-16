@@ -195,8 +195,12 @@ test("the counter screen offers both doors, and the frame that needs it is allow
   const html = read("pages/desk.html"), hdr = read("pages/_headers"), js = read("pages/desk.js");
   assert.match(html, /id="choose"/, "no chooser");
   assert.match(html, /href="\?as=student"/, "no student door");
-  // the shop door is not a link any more: it carries the PIN field itself (7.8.1)
-  assert.match(html, /<h2>Shop<\/h2>/, "no shop door");
+  // the shop door is not a link any more: it carries the PIN field itself (7.8.1), and it says what it is for in
+  // three plain steps, because the person reading it may never have seen this app before (7.9.0)
+  assert.match(html, /<h2>Open the counter<\/h2>/, "no shop door");
+  assert.match(html, /<h2>Print something<\/h2>/, "no student door");
+  assert.equal((html.match(/<ol class="steps">/g) || []).length, 2, "a door explains itself without steps");
+  assert.match(html, /<label class="pinlabel" for="pin">/, "the PIN field has no label");
   assert.match(html, /id="student"[\s\S]*?<iframe id="ss"/, "the student half is not a frame");
   assert.match(js, /index\.html#shoppc/, "the student frame does not open the old receiver");
   assert.match(js, /MODE === "student"/, "the mode is not read from the URL");
