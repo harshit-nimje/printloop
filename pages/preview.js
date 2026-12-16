@@ -17,7 +17,7 @@ function load(key, { src, sri }, ready) {
   return (pending[key] = new Promise((res, rej) => {
     const s = document.createElement("script");
     s.src = src; s.integrity = sri; s.crossOrigin = "anonymous";
-    s.onload = () => (ready() ? res() : rej(new Error("Reader loaded but didn't start.")));
+    s.onload = () => (ready() ? res() : (pending[key] = null, rej(new Error("Reader loaded but didn't start."))));
     s.onerror = () => { pending[key] = null; rej(new Error("Couldn't load the " + (key === "docx" ? "Word" : "Excel") + " reader. Check your connection.")) };
     document.head.appendChild(s);
   }));

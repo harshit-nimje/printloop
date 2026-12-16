@@ -97,6 +97,8 @@ export function start(o = {}) {
     try { localStorage.setItem("pl_ob_done", "1"); localStorage.removeItem("pl_ob_at") } catch (_) { }
     document.removeEventListener("keydown", key, true);
     clearInterval(poll); root.remove(); style.remove();
+    if (tapOff) { tapOff(); tapOff = null }   // the step's own click listener and gate timer outlived the walk
+    removeEventListener("resize", place); removeEventListener("scroll", place, true);
     if (o.onDone) o.onDone(skipped);
   }
   const key = e => { if (e.key === "Escape") finish(true) };

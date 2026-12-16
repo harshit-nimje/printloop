@@ -25,12 +25,14 @@ const pdfjs = () => PJ || (PJ = (window.pdfjsLib ? Promise.resolve(window.pdfjsL
 const bytes = async f => new Uint8Array(await f.arrayBuffer());
 const kb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
 const MM = 2.8346, A4 = [595, 842];
-const san = t => String(t == null ? "" : t).replace(/\u20B9\s?/g, "Rs ").replace(/[^\x09\x0A\x0D\x20-\x7E\u00A0-\u00FF\u2018-\u201D\u2013\u2014\u2022\u2026]/g, "?");
+const san = t => String(t == null ? "" : t).replace(/\u20B9\s?/g, "Rs ").replace(/\t/g, " ").replace(/[^\x09\x0A\x0D\x20-\x7E\u00A0-\u00FF\u2018-\u201D\u2013\u2014\u2022\u2026]/g, "?");
 const load = async (L, f) => L.PDFDocument.load(await f.arrayBuffer(), { ignoreEncryption: true });
 const bmp = f => createImageBitmap(f).catch(() => { throw new Error("That image format can\u2019t be read here. Try a JPG or PNG.") });
 async function canv(f, max, q, type = "image/png") {
   const bm = await bmp(f), k = Math.min(1, max / Math.max(bm.width, bm.height)), c = document.createElement("canvas");
-  c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k); c.getContext("2d").drawImage(bm, 0, 0, c.width, c.height);
+  c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k);
+  const x = c.getContext("2d"); if (type === "image/jpeg") { x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height) } // JPEG has no alpha: transparent pixels came out black
+  x.drawImage(bm, 0, 0, c.width, c.height); bm.close();
   return new Promise(r => c.toBlob(r, type, q));
 }
 const wrap = (f, text, sz, max) => {
@@ -71,10 +73,12 @@ async function splitPdf(L, f, n) {
 }
 async function pdfJpg(f, dpi) {
   const doc = await openPdf(f), zip = new (await jszip())(), base = f.name.replace(/\.pdf$/i, "");
-  for (let p = 1; p <= doc.numPages; p++) {
-    const c = await pageCanvas(doc, p, dpi / 72), b = await new Promise(r => c.toBlob(r, "image/jpeg", .9));
-    zip.file(`${base}-${String(p).padStart(2, "0")}.jpg`, b);
-  }
+  try {
+    for (let p = 1; p <= doc.numPages; p++) {
+      const c = await pageCanvas(doc, p, dpi / 72), b = await new Promise(r => c.toBlob(r, "image/jpeg", .9));
+      zip.file(`${base}-${String(p).padStart(2, "0")}.jpg`, b);
+    }
+  } finally { doc.destroy() }
   return { blob: await zip.generateAsync({ type: "blob" }), name: base + "-jpg.zip", note: doc.numPages + " images at " + dpi + " dpi" };
 }
 async function orderPdf(L, f, order) {
@@ -152,7 +156,7 @@ async function photoPdf(L, f, o) {
 async function scan(f, o) {
   const bm = await bmp(f), k = Math.min(1, 2400 / Math.max(bm.width, bm.height)), c = document.createElement("canvas");
   c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k);
-  const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(bm, 0, 0, c.width, c.height);
+  const x = c.getContext("2d", { willReadFrequently: true }); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(bm, 0, 0, c.width, c.height); bm.close();
   const im = x.getImageData(0, 0, c.width, c.height), d = im.data, clean = o.m === "clean";
   let lo = 0, hi = 255;
   if (clean) { // auto-levels: paper (most pixels) goes white, ink goes black
@@ -339,7 +343,7 @@ const TL = [
           out.addPage([vp.width, vp.height]).drawImage(im, { x: 0, y: 0, width: vp.width, height: vp.height });
           c.width = 0; c.height = 0;   // a phone holding sixty canvases loses the tab
         }
-      } catch (e) { throw new Error("Couldn\u2019t read every page \u2014 " + (e.message || "try another file")) }
+      } catch (e) { throw new Error("Couldn\u2019t read every page \u2014 " + (e.message || "try another file")) } finally { src.destroy() }
       prog && prog(1);
       const blob = await pdfBlob(out);
       // never hand back something bigger than what went in: fall to the re-save, and say so
@@ -403,9 +407,11 @@ export function mount(root, { onPrint, toast, preview, onBack, pushLayer, popLay
   const $ = s => root.querySelector(s), col = t => CATS[t.cat][1];
 
   const setOut = r => { if (outUrl) URL.revokeObjectURL(outUrl); outUrl = URL.createObjectURL(r.blob); out = { blob: r.blob, name: r.name, url: outUrl, size: r.blob.size, note: r.note || "" } };
+  // what organize and blackout read off the file: a different file must start from none of it
+  const clr = () => { ord = []; ordImg = []; ordSel = -1; ordBusy = false; ordDead = false; ordHist = []; bx = []; bPage = 0; bxImg = null; bxPage = -1; bxDrag = null; bxBusy = false; bxDead = false };
   const open = id => {
     hubY = $("#runbody")?.scrollTop || 0; tool = id; files = []; o = defaults(BY[id]); out = null; err = "";
-    ord = []; ordImg = []; ordSel = -1; ordBusy = false; ordDead = false; ordHist = []; bx = []; bPage = 0; bxImg = null; bxPage = -1; bxDrag = null; bxBusy = false; bxDead = false;
+    clr();
     try { const k = JSON.parse(localStorage.getItem("pl-tools") || "[]").filter(x => x !== id); k.unshift(id); localStorage.setItem("pl-tools", JSON.stringify(k.slice(0, 3))) } catch (_) { }
     draw(); const rb = $("#runbody"); if (rb) rb.scrollTop = 0;
     if (pushLayer) pushLayer("tool", home); // the gesture and the header button then do the same thing
@@ -510,24 +516,32 @@ export function mount(root, { onPrint, toast, preview, onBack, pushLayer, popLay
   const renderBk = async () => {
     if (bxBusy || !files.length) return;
     bxBusy = true;
+    const f0 = files[0]; let doc;
     try {
-      const doc = await openPdf(files[0]);
+      doc = await openPdf(f0);
       if (bPage > doc.numPages - 1) bPage = Math.max(0, doc.numPages - 1);
-      const w = (await doc.getPage(bPage + 1)).getViewport({ scale: 1 }).width;
-      bxImg = await pageCanvas(doc, bPage + 1, Math.min(2, 600 / w)); bxPage = bPage;
+      const pn = bPage, w = (await doc.getPage(pn + 1)).getViewport({ scale: 1 }).width, img = await pageCanvas(doc, pn + 1, Math.min(2, 600 / w));
+      if (files[0] !== f0) return; // another file now: this picture is not its page
+      bxImg = img; bxPage = pn;
       const c = $("#bk"); if (c) { c.width = bxImg.width; c.height = bxImg.height }
       drawBk();
-    } catch (e) { err = e.message || "Couldn\u2019t read that PDF"; bxDead = true }
+    } catch (e) { if (files[0] === f0) { err = e.message || "Couldn\u2019t read that PDF"; bxDead = true } }
+    finally { doc?.destroy() }
+    if (files[0] !== f0) return;
     bxBusy = false;
+    if (bxPage !== bPage && !bxDead) draw(); // the page was turned while this one drew: catch up
   };
   const ordInit = async () => {
     if (ordBusy || !files.length) return;
     ordBusy = true;
+    const f0 = files[0], imgs = []; let doc;
     try {
-      const doc = await openPdf(files[0]); ordImg = [];
-      for (let i = 1; i <= doc.numPages; i++) ordImg.push((await pageCanvas(doc, i, .34)).toDataURL("image/jpeg", .6));
-      ord = ordImg.map((_, i) => i); ordSel = -1;
-    } catch (e) { err = e.message || "Couldn\u2019t read that PDF"; ordDead = true }
+      doc = await openPdf(f0);
+      for (let i = 1; i <= doc.numPages; i++) { imgs.push((await pageCanvas(doc, i, .34)).toDataURL("image/jpeg", .6)); if (files[0] !== f0) return }
+      ordImg = imgs; ord = imgs.map((_, i) => i); ordSel = -1;
+    } catch (e) { if (files[0] === f0) { err = e.message || "Couldn\u2019t read that PDF"; ordDead = true } }
+    finally { doc?.destroy() }
+    if (files[0] !== f0) return; // the tool was left or the file swapped: that state belongs to someone else now
     ordBusy = false; draw();
   };
   const draw = () => {
@@ -587,6 +601,7 @@ export function mount(root, { onPrint, toast, preview, onBack, pushLayer, popLay
     const i = e.target, k = i.dataset.fi; if (!k) return;
     const picked = [...i.files]; i.value = ""; if (!picked.length) return;
     if (k === "txt") { o.t = (await picked[0].text()).slice(0, 60000); reset(); return draw() }
+    if (k === "set") clr(); // Remove + choose another file used to keep the first file's page grid, and ran it on the new one
     files = k === "add" ? [...files, ...picked] : picked; reset(); draw();
   };
   root.oninput = e => {
