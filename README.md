@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.14.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.15.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,29 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.15.0
+
+**The counter screen asked five questions per row.** A paid row carried a blue `Printed`, a red `Not received` and a
+violet `Print` at once, beside a green batch button and a green `Handed over`: five colours, and no order of
+operations. Every row now offers exactly one thing to do.
+
+- **One action per row, in one colour.** `Print` (printer icon) while it is paid, `Hand over` (tick) once it is
+  printed. Violet is the only colour a control may use, and it always means "the next step". State keeps its colour
+  as a 2px rule and a neutral word — never as a button.
+- **The rare and the destructive moved behind the dots.** `Payment didn't arrive · send it back`, `Print again` and
+  `Open the file` are in a `⋯` menu, out of the row. The red button that sat beside the primary action is gone.
+- **Handing over is one tap.** It used to open a sheet and make the shopkeeper type the student's four digits.
+  Nobody at a counter does that: the student reads the number, the shopkeeper looks at the row, the paper changes
+  hands. The code is still on the row, and still on the student's card — the typing was a second handshake for a
+  check a human had already done by eye.
+- **Printing moves the row.** No confirm sheet after the print dialog: the batch goes to the printer and its rows
+  become `Printed` with it. A jam is a `Print again` from the dots.
+- **The batch button is the same violet printer** as the row's, so the two print paths look like one idea.
+- **`Iconography over prose`**: printer, tick, banknote, three dots — inline SVG, `aria-label` and `title` on every
+  icon button, no icon font.
+
+**Version.** 7.15.0; the cache key moves to `pl-v219`.
 
 ## What's new in 7.14.0
 

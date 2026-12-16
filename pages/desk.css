@@ -109,7 +109,9 @@ a.door:hover .btn-student{background:#8f74ff}
 .tile span{display:block;font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--faint);margin-bottom:5px}
 .tile b{font-size:24px;font-weight:600;letter-spacing:-.5px;line-height:1;font-variant-numeric:tabular-nums}
 .tile i{display:block;font-style:normal;font-size:11.5px;color:var(--faint);margin-top:3px;font-variant-numeric:tabular-nums}
-.tile.n b{color:var(--amber)} .tile.p b{color:var(--green)} .tile.r b{color:var(--blue)} .tile.h b{color:var(--ink)}
+/* 7.15.0 — the numbers are ink. Only the pile that needs work keeps a colour, and the state of each row is
+   already a rule and a word below. Four coloured numbers read as four alerts. */
+.tile.p b{color:var(--violet)}
 
 /* ---- toolbar: a segmented control and a field ---- */
 .toolbar{display:flex;align-items:center;gap:12px;margin-bottom:22px;flex-wrap:wrap}
@@ -150,41 +152,59 @@ a.door:hover .btn-student{background:#8f74ff}
 .row[data-s="paid"]::before{background:var(--green)}
 .row[data-s="printed"]::before{background:var(--blue)}
 .row[data-s="collecting"]::before{background:var(--amber)}
-.row[data-s="collecting"]{background:#1B1A15}
+.row[data-s="collecting"]{background:#191C22}
 .row .file{font-size:14.5px;font-weight:550;line-height:1.3;word-break:break-word}
 .row .spec{font-size:12.5px;color:var(--dim);margin-top:2px;font-variant-numeric:tabular-nums}
 .row .who{font-size:12px;color:var(--faint);margin-top:1px}
 .row .ref{font:11px var(--mono);color:var(--amber);margin-top:3px}
-.row .ref.warn{color:#c2410c}
+.row .ref.warn{color:#9A7B4F}
 .code{font:600 12px var(--mono);letter-spacing:.12em;color:var(--dim);border:1px solid var(--line);
   border-radius:4px;padding:3px 6px;text-align:center;justify-self:start}
 .amount{font-size:13.5px;font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
 .acts{display:flex;align-items:center;gap:6px;justify-content:flex-end}
 
-/* ---- buttons: flat, ruled, and they move a pixel ---- */
+/* ---- one accent, one action ----------------------------------------------
+   7.15.0 — a row used to carry a blue, a red and a violet button at once, beside a green batch button and a green
+   hand-over. Five colours, no order of operations. Violet is now the only colour a *control* may use, and only for
+   the one thing to do next; everything rare lives behind the dots in neutral ink. State keeps its colour, but as a
+   2px rule and a word — never as a button. */
+.go-btn{display:inline-flex;align-items:center;gap:7px;background:var(--violet);border:1px solid var(--violet);
+  color:#fff;font-size:12.5px;font-weight:600;padding:7px 12px;border-radius:var(--r);white-space:nowrap;
+  transition:background .1s linear}
+.go-btn:hover{background:#8f74ff;border-color:#8f74ff}
+.go-btn:active{transform:translateY(1px)}
+.go-btn:disabled{background:none;border-color:var(--line);color:var(--faint);cursor:not-allowed;transform:none}
+.go-btn:disabled .ico{opacity:.55}
+.go-btn .ico svg{width:15px;height:15px}
+.ib{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:var(--r);border:1px solid var(--line);
+  color:var(--dim);background:none;cursor:pointer}
+.ib:hover{color:var(--ink);border-color:var(--line2)}
+.ib[aria-expanded="true"]{color:var(--ink);border-color:var(--line2);background:var(--panel2)}
+.ico{display:inline-grid;place-items:center}
+.ico svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.acts{position:relative;display:flex;align-items:center;gap:6px;justify-content:flex-end}
+/* the row's own menu: rare and destructive things, out of the way until asked for */
+.menu{display:none;position:absolute;right:0;top:calc(100% + 6px);z-index:6;min-width:214px;padding:4px;
+  background:var(--panel2);border:1px solid var(--line2);border-radius:8px}
+.row.menu-open .menu{display:block}
+.mi{display:block;width:100%;text-align:left;padding:9px 10px;border-radius:5px;font-size:12.5px;color:var(--ink);
+  background:none;border:0;cursor:pointer}
+.mi:hover{background:#242B36}
+.mi.danger{color:#E39A98}
+.mi.danger:hover{background:#241618}
+
+/* ---- the one plain button left: a sheet's way out ---- */
 .b{font-size:12.5px;font-weight:550;padding:6px 11px;border-radius:var(--r);border:1px solid var(--line2);
-  color:var(--ink);white-space:nowrap;background:var(--panel2);transition:background .1s linear}
+  color:var(--ink);white-space:nowrap;background:var(--panel2)}
 .b:hover{background:#212731}
 .b:active{transform:translateY(1px)}
-.b:disabled{color:var(--faint);background:none;border-color:var(--line);cursor:not-allowed;transform:none}
-.b.primary{background:var(--green);border-color:var(--green);color:#08130D}
-.b.primary:hover{background:#44b87b;border-color:#44b87b}
-.b.next{background:var(--blue);border-color:var(--blue);color:#fff}
-/* the one button that goes to the printer, on every row and on every batch */
-.b.print{background:var(--violet);border-color:var(--violet);color:#fff}
-.b.print:hover{background:#8f74ff;border-color:#8f74ff}
-.b.next:hover{background:#5a88ee;border-color:#5a88ee}
 .b.quiet{background:none;border-color:var(--line);color:var(--dim)}
 .b.quiet:hover{color:var(--ink);border-color:var(--line2);background:none}
-.b.danger{color:#E39A98;border-color:#4a2426}
-.b.danger:hover{color:#F3B3B1;border-color:#6a3033;background:#1E1416}
-.go .b{padding:8px 14px;font-size:12.5px}
 
 .state{font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--faint);justify-self:end}
-.row[data-s="q"] .state{color:var(--amber)}
-.row[data-s="paid"] .state{color:var(--green)}
-.row[data-s="printed"] .state{color:var(--blue)}
-.row[data-s="collecting"] .state{color:var(--amber)}
+/* 7.15.0 — the word is ink. The 2px rule on the left is the status; a green "PAID" beside a violet button beside a
+   red link was three colours saying one thing. */
+.row .state{color:var(--dim)}
 
 .empty{border:1px dashed var(--line);border-radius:var(--r);padding:40px 20px;text-align:center;
   color:var(--faint);font-size:13px;line-height:1.6}

@@ -133,41 +133,69 @@ const allOrders = () => (board?.groups || []).flatMap(g => g.orders.map(o => ({ 
 
 /* The search field is built once and moved, never rebuilt: a fresh <input> comes with its caret at position 0, so
    rebuilding it on every keystroke typed the query backwards. Typing repaints the list only. */
+const closeMenus = () => { for (const x of document.querySelectorAll(".row.menu-open")) { x.classList.remove("menu-open"); x.querySelector("[data-menu]")?.setAttribute("aria-expanded", "false") } };
+
 const searchEl = el("input", { type: "search", id: "q", placeholder: "File, student or code", autocomplete: "off", spellcheck: "false", "aria-label": "Filter orders" });
 const query = () => searchEl.value.trim().toLowerCase();
 const matches = o => !query() || (o.file + " " + o.owner.name + " " + (o.gname || "") + " " + pickupCode(o.id)).toLowerCase().includes(query());
 const inTab = o => tab === "all" || (tab === "new" ? o.state === "q" : tab === "paid" ? o.state === "paid" : o.state === "printed" || o.state === "collecting");
 
+/* One action per row.
+   ---------------------------------------------------------------------------------------------
+   7.15.0 — a paid row used to carry three filled buttons in three different colours (blue "Printed", red
+   "Not received", violet "Print"), next to a green batch button, next to a green "Handed over". Five colours and no
+   order of operations: the shopkeeper had to work out which of them was the next thing to do, every row.
+   Now every row offers exactly one button — the next step — in the one accent colour, and everything rare or
+   destructive lives behind the three dots. State is a hairline and a word, not a button. */
+const ICO = {
+  print: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3h10v5M7 18H5a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-2M7 14h10v7H7z"/></svg>',
+  hand: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5l5 5L20 6.5"/></svg>',
+  cash: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/></svg>',
+  dots: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>',
+};
+const ico = k => { const n = el("span", { class: "ico" }); n.innerHTML = ICO[k]; return n };
+const icon = (k, label, props) => el("button", { class: "ib", "aria-label": label, title: label, ...props }, ico(k));
+
+// what this order needs next, and nothing else
+const NEXT = {
+  q: { k: "cash", mark: "paid", label: "Payment in" },
+  paid: { k: "print", print: true, label: "Print" },
+  printed: { k: "hand", mark: "collected", label: "Hand over" },
+  collecting: { k: "hand", mark: "collected", label: "Hand over" },
+};
+
+// the rare and the destructive: one menu, not three buttons in the row
+function menuFor(o) {
+  const items = [];
+  if (o.state === "paid") items.push({ t: "Payment didn't arrive \u00b7 send it back", act: "dispute", id: o.id, danger: true });
+  if (o.state === "printed" || o.state === "collecting") items.push({ t: "Print again", act: "printone", id: o.id });
+  if (o.state === "q") items.push({ t: "Send back to the class", act: "cancel", id: o.id, danger: true });
+  items.push({ t: "Open the file", act: "open", id: o.id });
+  return el("div", { class: "menu", role: "menu" },
+    ...items.map(i => el("button", { class: "mi" + (i.danger ? " danger" : ""), role: "menuitem", "data-mi": i.act, "data-id": i.id }, i.t)));
+}
+
 function row(o) {
+  const next = NEXT[o.state];
   const act = [];
-  // legacy rows queued before 7.4.0 (student paid at the counter, not on their phone)
-  if (o.state === "q") {
-    act.push(el("button", { class: "b primary", "data-mark": "paid", "data-id": o.id }, "Money in"));
-    act.push(el("button", { class: "b quiet", "data-mark": "cancel", "data-id": o.id, title: "Send it back to the class feed" }, "Refuse"));
+  if (next) {
+    const props = next.print ? { "data-printone": o.id } : { "data-mark": next.mark, "data-id": o.id };
+    act.push(el("button", { class: "go-btn", "aria-label": next.label + " \u2014 " + o.file, title: next.label, ...props },
+      ico(next.k), el("span", null, next.label)));
   }
-  // the student says they paid. The desk cannot take that as true, and it cannot undo it either — what it can do
-  // is say the money never arrived, which puts the file straight back in the student's hands.
-  if (o.state === "paid") {
-    act.push(el("button", { class: "b next", "data-mark": "printed", "data-id": o.id }, "Printed"));
-    act.push(el("button", { class: "b quiet danger", "data-dispute": o.id, title: "No credit in the shop's UPI app \u2014 send it back" }, "Not received"));
-  }
-  if (o.state === "printed" || o.state === "collecting") act.push(el("button", { class: "b primary", "data-collect": o.id }, "Handed over"));
-  // 7.6.0 — print, not open. Opening a file on the counter PC is a step the operator then has to finish by hand;
-  // this builds the PDF with the copies baked in and calls the printer, exactly as the batch does.
-  act.push(el("button", { class: "b print", "data-printone": o.id, title: "Print this one file" }, "Print"));
-  // twenty rows of "Print" are indistinguishable to a screen reader: name the file
-  for (const b of act) b.setAttribute("aria-label", b.textContent + " \u2014 " + o.file);
+  act.push(icon("dots", "More \u2014 " + o.file, { "data-menu": o.id, "aria-expanded": "false" }));
   return el("div", { class: "row", "data-s": o.state },
     el("div", { class: "main" },
       el("div", { class: "file" }, o.file),
       el("div", { class: "spec" }, spec(o), " \u00b7 ", pl(sheetsOf(o), "sheet")),
       el("div", { class: "who" }, (o.owner.name || "Student") + (o.owner.batch ? " \u00b7 batch " + o.owner.batch : "") + " \u00b7 " + o.gname),
       o.note ? el("div", { class: "who" }, "\u201c" + o.note + "\u201d") : null,
-      o.utr ? el("div", { class: "ref" }, "UPI " + o.utr + (o.dup ? " \u00b7 also on another order" : "")) : (o.state === "paid" ? el("div", { class: "ref warn" }, "no UPI reference \u2014 check your phone") : null)),
-    el("div", { class: "code", title: "Pickup code \u2014 ask for this at the counter" }, pickupCode(o.id)),
+      o.utr ? el("div", { class: "ref" }, "UPI " + o.utr + (o.dup ? " \u00b7 also on another order" : ""))
+        : (o.state === "paid" ? el("div", { class: "ref warn" }, "no UPI reference \u2014 check your phone") : null)),
+    el("div", { class: "code", title: "The code the student reads out" }, pickupCode(o.id)),
     el("div", { class: "amount" }, money(o.amount)),
     el("div", { class: "state" }, stateWord(o.state)),
-    el("div", { class: "acts" }, ...act));
+    el("div", { class: "acts" }, ...act, menuFor(o)));
 }
 
 /* A class is split by printer, not by student: colour and A3 cannot come out of the same run as black-and-white
@@ -203,8 +231,9 @@ function classBlock(g) {
           el("span", { class: "printer" }, b.printer),
           el("span", { class: "meta" }, pl(b.list.length, "file") + " \u00b7 " + paid.length + " paid"),
           el("div", { class: "go" },
-            el("button", { class: "b primary", "data-print": key, disabled: busy || !paid.length ? "" : null },
-              busy === key ? "Merging\u2026" : paid.length ? "Print " + paid.length + (paid.length === 1 ? " file" : " files") : "Nothing paid"))),
+            // the same violet, the same printer, as the row's own button: one action, one look
+            el("button", { class: "go-btn", "data-print": key, disabled: busy || !paid.length ? "" : null },
+              ico("print"), el("span", null, busy === key ? "Merging\u2026" : paid.length ? "Print " + pl(paid.length, "file") : "Nothing paid")))),
         el("div", { class: "list" }, ...b.list.map(row)));
     }));
 }
@@ -297,29 +326,12 @@ async function dispute(id, name) {
   } catch (e) { toast(e.message) }
 }
 
-// the code on the student's card, typed at the counter: a stack that leaves without one is a phone call later
-function collectSheet(o) {
-  const want = pickupCode(o.id);
-  const inp = el("input", { class: "pin", inputmode: "numeric", maxlength: 4, placeholder: "\u2022\u2022\u2022\u2022", "aria-label": "Pickup code" });
-  const done = el("button", { class: "b primary", disabled: "" }, "Hand over");
-  const over = el("button", { class: "b quiet" }, "No code");
-  const check = () => { done.disabled = inp.value.trim() !== want };
-  inp.oninput = check;
-  inp.onkeydown = e => { if (e.key === "Enter" && !done.disabled) done.click() };
-  done.onclick = async () => { closeSheet(); await mark([o.id], "collected", "Handed over \u00b7 code " + want) };
-  over.onclick = async () => { closeSheet(); await mark([o.id], "collected", "Handed over without a code") };
-  showSheet(el("div", { class: "sheet" },
-    el("h2", null, o.file),
-    el("div", { class: "sub" }, (o.owner.name || "Student") + " \u00b7 " + spec(o) + " \u00b7 " + money(o.amount)
-      + (o.state === "collecting" ? " \u00b7 at the window" : "")),
-    inp,
-    el("div", { class: "hint" }, "Ask the student for the code on their card, or hand it over without one."),
-    el("div", { class: "row2" }, done, over),
-    el("button", { class: "linkish", "data-close": "" }, "Cancel")));
-  setTimeout(() => inp.focus(), 60);
-}
+/* 7.15.0 — handing over used to open a sheet and ask the shopkeeper to type the student's four digits. Nobody at a
+   counter does that: the student reads the number, the shopkeeper looks at the row, the paper changes hands. The
+   code is on the row for exactly that reason; typing it back in was a second handshake for a check a human had
+   already done by eye. One tap now. */
+async function handOver(o) { await mark([o.id], "collected", "Handed over \u00b7 " + (o.owner.name || "student")) }
 
-let opener = null;
 function showSheet(node) {
   let s = $("#sheet");
   if (!s) { s = el("div", { id: "sheet", class: "backdrop" }); document.body.append(s); s.onclick = e => { if (e.target === s) closeSheet() } }
@@ -372,7 +384,8 @@ async function printOne(o) {
     });
     if (!merged) return nothingToPrint(failed);
     printPdf(new Blob([bytes], { type: "application/pdf" }));
-    confirmPrinted([o], 1, printerOf(o), "");
+    // 7.15.0 — no confirm sheet. The shopkeeper pressed Print; the row moves. A jam is a reprint from the dots.
+    await mark([o.id], "printed", "Sent to the printer");
   } catch (e) { toast(e.message) }
   // finally: an early return (nothing to print) used to leave `busy` set, and a busy desk skips every reload
   finally { busy = ""; render() }
@@ -406,25 +419,18 @@ async function printBatch(gid, printer) {
     if (!merged) return nothingToPrint(failed);
     if (failed.length) toast(pl(failed.length, "file") + " skipped \u2014 " + failed[0].file);
     printPdf(new Blob([bytes], { type: "application/pdf" }));
-    confirmPrinted(list.filter(o => !failed.some(f => f.id === o.id)), merged, printer, withCover ? code : "");
+    // one handshake: the batch goes to the printer and its rows move with it
+    await mark(list.filter(o => !failed.some(f => f.id === o.id)).map(o => o.id), "printed",
+      pl(merged, "file") + " sent to the printer" + (withCover ? " \u00b7 batch " + code : ""));
   } catch (e) { toast(e.message) }
   finally { busy = ""; render() }
 }
 
-function confirmPrinted(list, n, printer, code) {
-  const yes = el("button", { class: "b primary" }, "Mark " + n + " printed");
-  yes.onclick = async () => { closeSheet(); await mark(list.map(o => o.id), "printed") };
-  showSheet(el("div", { class: "sheet" },
-    el("h2", null, "Sent to the printer"),
-    el("div", { class: "sub" }, n + " of " + list.length + " files, one document" + (code ? ", cover sheet first \u00b7 batch " + code : "") + " \u2014 " + printer + "."),
-    el("div", { class: "hint" }, "Set the machine to " + printer + ", copies 1, 2-sided as the cover says. If the dialog did not open, allow printing for this site and try again."),
-    el("div", { class: "row2" }, yes, el("button", { class: "b quiet", "data-close": "" }, "Not yet"))));
-}
-
 // ---- wiring -----------------------------------------------------------------
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-print],[data-printone],[data-collect],[data-dispute],[data-close]");
-  if (!t) return;
+  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-print],[data-printone],[data-close],[data-menu],[data-mi]");
+  // a tap anywhere else puts the three-dot menu away
+  if (!t) { closeMenus(); return }
   if (t.dataset.close != null) return closeSheet();
   if (t.dataset.act === "out") return signOut();
   if (t.dataset.tab) {
@@ -432,18 +438,30 @@ document.addEventListener("click", async e => {
     for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed", b.dataset.tab === tab ? "true" : "false");
     return paint();
   }
+  if (t.dataset.mark === "collected") {
+    const o = allOrders().find(x => x.id === t.dataset.id);
+    if (o) return handOver(o);
+  }
   if (t.dataset.mark) return mark([t.dataset.id], t.dataset.mark);
   if (t.dataset.printone) {
     const o = allOrders().find(x => x.id === t.dataset.printone);
     return o ? printOne(o) : toast("That order moved");
   }
   if (t.dataset.print) { const [gid, printer] = t.dataset.print.split("|"); return printBatch(gid, printer) }
-  if (t.dataset.dispute) {
-    const o = allOrders().find(x => x.id === t.dataset.dispute);
-    return dispute(t.dataset.dispute, o ? (o.owner.name || "the student") : "the student");
+  // the three dots: one menu per row, closed by anything else on the page
+  if (t.dataset.menu) {
+    const r = t.closest(".row"), isOpen = r.classList.contains("menu-open");
+    closeMenus();
+    if (!isOpen) { r.classList.add("menu-open"); t.setAttribute("aria-expanded", "true") }
+    return;
   }
-  if (t.dataset.collect) {
-    const o = allOrders().find(x => x.id === t.dataset.collect); if (o) collectSheet(o);
+  if (t.dataset.mi) {
+    const id = t.dataset.id, act = t.dataset.mi;
+    closeMenus();
+    if (act === "open") return openFile(id);
+    if (act === "printone") { const o = allOrders().find(x => x.id === id); return o ? printOne(o) : toast("That order moved") }
+    if (act === "dispute") { const o = allOrders().find(x => x.id === id); return dispute(id, o ? (o.owner.name || "the student") : "the student") }
+    if (act === "cancel") return mark([id], "cancel");
   }
 });
 

@@ -214,6 +214,25 @@ test("the counter screen offers both doors, and the frame that needs it is allow
   assert.match(read("pages/desk.css"), /\[hidden\]\{display:none !important\}/, "a panel told to go away stays on screen");
 });
 
+test("the desk asks for one thing per row, and never types the student's code", () => {
+  // 7.15.0 — a paid row carried a blue "Printed", a red "Not received" and a violet "Print" at once, beside a green
+  // batch button and a green "Handed over": five colours, no order of operations. One action per row now, and the
+  // hand-over sheet that made the shopkeeper type the student's four digits is gone — the student reads it out.
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const js = read("pages/desk.js"), css = read("pages/desk.css");
+  assert.ok(!/collectSheet/.test(js), "the code-typing sheet is back");
+  assert.ok(!/class="pin"/.test(js), "the desk asks for the code again");
+  assert.match(js, /const NEXT = \{/, "the next action is not declared in one place");
+  for (const k of ["print", "hand", "cash", "dots"]) assert.ok(js.includes(k + ":"), `the ${k} icon is missing`);
+  // the rare and the destructive live behind the dots, not beside the primary action
+  assert.match(js, /data-mi/, "there is no overflow menu");
+  assert.ok(!/data-dispute/.test(js), "the dispute is still a button in the row");
+  // and a control may only be violet: state is a rule and a word
+  assert.match(css, /\.go-btn\{display:inline-flex[\s\S]{0,200}var\(--violet\)/, "the row action is not the one accent");
+  assert.ok(!/\.b\.primary\{background:var\(--green\)/.test(css), "the green filled button is back");
+  assert.ok(!/\.row\[data-s="paid"\] \.state\{color/.test(css), "the state word is coloured again");
+});
+
 test("the card and the worker read one table: every shop state has a card, and no card invents one", () => {
   // 7.7.0 — this is the drift that made v7 a mess: eighteen WHERE clauses and three if-branches, no single
   // declaration. The table is in pages/rules.js, the card is a dispatcher in pages/app.js, and this fails if they
