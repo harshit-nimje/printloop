@@ -17,12 +17,14 @@ const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none"
 const DL = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }, h("path", { d: "M12 4v11M7 10l5 5 5-5M5 20h14" }));
 
 let staleVer = "";   // set when the worker reports a version this shell does not have
-let token = "", me = null, group = null, members = {}, pfps = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, live = false, ctl = null, finishing = false, sd = null, slideRaf = 0, runs = [];
+let token = "", me = null, group = null, members = {}, pfps = {}, rolls = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, live = false, ctl = null, finishing = false, sd = null, slideRaf = 0, runs = [];
 const pend = {}, burstWas = {};   // the value the server last confirmed, per stepper, for the whole burst
 // demo.js is imported above, so __demo is already set here: a demo session lives in memory, never in storage
 try { token = (window.__demo ? "demo" : localStorage.getItem("pl-token")) || "" } catch (_) { }
 
 const nm = id => members[id] || "Someone";
+// 7.20.0 — the roll number, for the one screen that lists people: a name can be anything, a roll finds you
+const rl = id => rolls[id] || "";
 const col = id => { let x = 0; for (const c of String(id)) x = (x * 31 + c.charCodeAt(0)) % 360; return `hsl(${x} 55% 45%)` };
 const avV = (id, c = "") => h("span", { class: "av " + c, style: `--c:${col(id)}` }, nm(id)[0] || "?");
 const myRun = () => jobs.filter(j => j.runner === me.id && j.status === "taken");
@@ -195,6 +197,8 @@ const authProfile = () => authShow([
   h("div", { class: "sub" }, "This puts you in your class group."),
   h("input", { type: "text", id: "pn", placeholder: "Full name", maxlength: "40", value: pf.name || "" }),
   h("input", { type: "text", id: "pu", placeholder: "UPI ID (name@bank)", "aria-label": "UPI ID", autocapitalize: "off", value: pf.upi || "" }),
+  // 7.20.0 — set once, never editable: it is how the class finds you whatever you call yourself
+  h("input", { type: "text", id: "pr", placeholder: "Roll number (e.g. 07)", "aria-label": "Roll number", autocapitalize: "characters", maxlength: "20", value: pf.roll || "" }),
   h("div", { class: "lbl" }, "Branch"), chipRowV("branch", cfg.branches, pf.branch),
   h("div", { class: "lbl" }, "Year"), chipRowV("yr", cfg.years, pf.yr),
   h("div", { class: "lbl" }, "Division"), chipRowV("sec", cfg.divs, pf.sec),
@@ -219,7 +223,7 @@ const stateCache = {
 const applyState = (d, s) => {
   if (s != null) { if (s < applied) return false; applied = s }
   clearTimeout(skelT);   // the state beat the skeleton: it never paints, so a fast open shows the app, not grey blocks
-  me = d.me; group = d.group; members = d.members; pfps = d.pfps || {}; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || [];
+  me = d.me; group = d.group; members = d.members; pfps = d.pfps || {}; rolls = d.rolls || {}; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || [];
   authEl.classList.remove("on"); sync(); return true;
 };
 // The boot screen leaves only when there is something to look at AND the stylesheet has applied, so the app is
@@ -1107,7 +1111,7 @@ function pushCard() {
     h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" }, text),
     st === "ask" ? h("button", { class: "big", style: "margin-top:12px", "data-act": "pushon" }, "Turn on notifications") : null);
 }
-let profD = null, cf = {};
+let profD = null, cf = {}, profWait = 0;
 const chipCf = (k, arr, cur) => h("div", { class: "opts" }, ...arr.map(v =>
   h("button", { class: "opt" + (cur === v ? " on" : ""), "data-act": "cf", "data-k": k, "data-v": v }, String(v))));
 // 6.3.3 — there is no request sheet any more. Batch and name are yours to change, once a month each; the
@@ -1122,10 +1126,12 @@ const SEEDS = [["#2447F5", "Blue"], ["#B3263E", "Red"], ["#1E7A46", "Green"], ["
 const seed = () => { try { return localStorage.getItem("pl-seed") || SEEDS[0][0] } catch (_) { return SEEDS[0][0] } };
 // the status bar takes the page colour, so the Material theme reaches the top of the screen
 const tint = () => { const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = getComputedStyle(document.body).backgroundColor };
-// "Switch theme" told a screen reader nothing about what would happen; the button now names its destination
+// 7.20.0 — the header's theme button is gone (the moon is a wallet now, and the theme lives on Appearance with the
+// rest of the look). This still keeps the *page* honest: the option you are on says so, to a screen reader too.
 const themeName = () => {
-  const b = document.querySelector('[data-act="theme"]'), dark = getComputedStyle(document.documentElement).colorScheme === "dark";
-  if (b) b.setAttribute("aria-label", dark ? "Light theme" : "Dark theme");
+  const dark = getComputedStyle(document.documentElement).colorScheme === "dark";
+  for (const b of document.querySelectorAll('[data-act="themev"]'))
+    b.setAttribute("aria-pressed", String((b.dataset.v === "dark") === dark));
 };
 themeName();
 tint(); matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tint);
@@ -1321,11 +1327,22 @@ async function shrinkWall(f) {
 }
 // 6.3.3 — a 256px square is all an avatar needs: ~20 kB, under the server's 60 kB ceiling, and still sharp
 // at 2x on a 56px circle
+// 7.20.0 — a square crop at 256, then the *lowest* quality that still fits the budget, not a fixed 0.82: a photo of
+// a face and a flat logo cost very different bytes at the same setting, and the server refuses anything over 60 kB.
+// The size the picture is drawn at is 40 px, so this is already more pixels than any screen here uses.
+const PFP_BUDGET = 24 * 1024;   // bytes of data URL, well under the 60 kB the route accepts
 async function shrinkPfp(f) {
-  const bm = await createImageBitmap(f), s = Math.min(bm.width, bm.height), c = document.createElement("canvas");
+  // EXIF first: a phone photo is landscape until its orientation is applied, and a face would be cropped sideways
+  const bm = await createImageBitmap(f, { imageOrientation: "from-image" }).catch(() => createImageBitmap(f));
+  const s = Math.min(bm.width, bm.height), c = document.createElement("canvas");
   c.width = c.height = 256;
-  c.getContext("2d").drawImage(bm, (bm.width - s) / 2, (bm.height - s) / 2, s, s, 0, 0, 256, 256);
-  return c.toDataURL("image/jpeg", .82);
+  const g = c.getContext("2d");
+  g.imageSmoothingQuality = "high";
+  g.drawImage(bm, (bm.width - s) / 2, (bm.height - s) / 2, s, s, 0, 0, 256, 256);
+  bm.close?.();
+  let out = c.toDataURL("image/jpeg", .82);
+  for (const q of [.72, .62, .52, .42]) { if (out.length <= PFP_BUDGET) break; out = c.toDataURL("image/jpeg", q) }
+  return out;
 }
 async function addOwnWall(f) {
   const list = ownList();
@@ -1527,6 +1544,12 @@ function profileV(d) {
     h("div", { class: "pcard" }, h("h3", null, "Name and UPI"),
       h("input", { type: "text", id: "pfn", value: me.name || "", maxlength: "40", "aria-label": "Full name", placeholder: "Full name", disabled: !!nameLock() }),
       h("input", { type: "text", id: "pfu", value: me.upi || "", "aria-label": "UPI ID", autocapitalize: "off", placeholder: "UPI ID (name@bank)" }),
+      // 7.20.0 — once it is set the field is closed: the whole point is that it is the one thing about a person
+      // that cannot be re-chosen, so it is a value here, not an input
+      me.roll
+        ? h("div", { class: "prow", style: "padding:10px 0" }, h("span", null, "Roll number"), h("b", { class: "roll" }, "#" + me.roll))
+        : h("input", { type: "text", id: "pfr", value: "", "aria-label": "Roll number", autocapitalize: "characters", maxlength: "20", placeholder: "Roll number (e.g. 07)" }),
+      me.roll ? h("div", { class: "sub", style: "margin-bottom:8px" }, "Your roll number is set once and cannot be changed.") : null,
       nameLock() ? h("div", { class: "sub", style: "margin-bottom:8px" }, nameLock()) : null,
       h("button", { class: "big", style: "margin-top:2px", "data-act": "saveprofile" }, "Save")),
     // 6.3.1 — the colour seeds moved to Appearance, with the rest of the look
@@ -1618,6 +1641,13 @@ function confetti() {
 
 async function renderProfile() {
   const el = $("#pgprofile"); if (!el) return;
+  // 7.20.0 — profileV reads `me` on its first line, so opening this page before the state has landed used to throw
+  // inside a click handler and leave the page half-painted. It says so, and draws itself when the state arrives.
+  if (!me) {
+    mountAll(el, [h("div", { class: "profbody" }, h("div", { class: "pcard" }, h("div", { class: "sub" }, "Loading your profile\u2026")))]);
+    clearTimeout(profWait); profWait = setTimeout(renderProfile, 400);
+    return;
+  }
   mountAll(el, profileV(profD));
   if (profD === null) {
     try { profD = await api("/api/profile") } catch (e) { profD = { error: e.message } }
@@ -1744,8 +1774,12 @@ function boardSheet() {
     h("h2", null, "Group"),
     h("div", { class: "sub" }, `${group?.name || ""} \u00b7 ${ids.length} classmates`),
     h("div", { style: "margin-top:8px" }, ...ids.map(id => h("div", { class: "lb", style: "display:flex;align-items:center;gap:12px;padding:10px 0" },
-      h("span", { class: "av sm", style: `--c:${col(id)}` }, (nm(id) || "?")[0]),
-      h("span", { class: "lbnm" }, nm(id), id === me.id ? h("small", null, " you") : null)))),
+      // 7.20.0 — the picture, not the initial: it was being stored, served and drawn on your own card, and the one
+      // screen where you look at your classmates showed a letter anyway
+      avEl(id, nm(id), "sm"),
+      h("span", { class: "lbnm" }, nm(id),
+        rl(id) ? h("span", { class: "roll", title: "Roll number" }, "#" + rl(id)) : null,
+        id === me.id ? h("small", null, " you") : null)))),
   ]);
 }
 
@@ -2506,7 +2540,7 @@ document.addEventListener("click", async e => {
   }
   if (a === "pf") { pf.name = $("#pn").value; pf.upi = $("#pu").value; pf[t.dataset.k] = t.dataset.v; return authProfile() }
   if (a === "saveprof") {
-    const d = await run(() => api("/api/profile", { method: "PUT", json: { name: $("#pn").value, upi: $("#pu").value, branch: pf.branch, yr: pf.yr, sec: pf.sec } }));
+    const d = await run(() => api("/api/profile", { method: "PUT", json: { name: $("#pn").value, upi: $("#pu").value, roll: $("#pr")?.value || "", branch: pf.branch, yr: pf.yr, sec: pf.sec } }));
     return d ? run(boot) : null;
   }
   if (a === "me") return setPage("profile");
@@ -2597,8 +2631,8 @@ document.addEventListener("click", async e => {
     toast("Batch saved"); return renderProfile();
   }
   if (a === "saveprofile") {
-    const name = $("#pfn").value.trim(), upi = $("#pfu").value.trim();
-    const d = await opt(() => { me = { ...me, name, upi }; renderProfile() }, () => api("/api/profile", { method: "PUT", json: { ...me, name, upi } }), "Couldn’t save");
+    const name = $("#pfn").value.trim(), upi = $("#pfu").value.trim(), roll = ($("#pfr")?.value || "").trim();
+    const d = await opt(() => { me = { ...me, name, upi, roll: me.roll || roll }; renderProfile() }, () => api("/api/profile", { method: "PUT", json: { ...me, name, upi, roll } }), "Couldn’t save");
     if (!d) return;
     me = d.me; toast("Saved"); return renderProfile();
   }

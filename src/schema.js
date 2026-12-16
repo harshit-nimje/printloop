@@ -17,6 +17,8 @@ const SELF = {
   shop:       "ALTER TABLE jobs ADD COLUMN shop TEXT DEFAULT ''",
   utr:        "ALTER TABLE jobs ADD COLUMN utr TEXT",
   idx_shop:   "CREATE INDEX IF NOT EXISTS jobs_shop ON jobs(shop) WHERE shop <> ''",
+  // 7.20.0 — the roll number. A name is a person's own business; the roll number is how the class finds them.
+  roll:       "ALTER TABLE users ADD COLUMN roll TEXT",
   seen:       "CREATE TABLE IF NOT EXISTS seen(jid TEXT NOT NULL, uid TEXT NOT NULL, ts INTEGER, PRIMARY KEY(jid, uid))",
   drive:      "CREATE TABLE IF NOT EXISTS drive_grants(uid TEXT PRIMARY KEY, rt TEXT NOT NULL, created INTEGER)",
   // 6.19.3 — the sweeps ask `WHERE status=… AND <clock>` and jobs_g leads on gid, so neither could use it; `seen`

@@ -245,6 +245,11 @@ a.big{color:var(--on)}
 .lb{border-bottom:1px solid var(--line)}
 .lb:last-child{border-bottom:0}
 .lb.self{background:color-mix(in srgb,var(--accent) 5%,transparent);border-radius:10px;padding:0 6px;margin:0 -6px}
+/* 7.20.0 — the roll number: a quiet grey #tag after a name, so a classmate who calls themselves something
+   unguessable is still findable. Not a chip, not a colour: it is a fact, not a state. */
+.roll{display:inline-block;margin-left:6px;font-size:11.5px;font-weight:500;color:var(--muted);
+  font-variant-numeric:tabular-nums;letter-spacing:.01em}
+.prow .roll{color:var(--ink);font-weight:600;font-size:13px}
 .lbnm{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lbnm small{color:var(--muted);font-weight:400}
 #sheet h2{font-size:20px;font-weight:600;margin-bottom:12px}

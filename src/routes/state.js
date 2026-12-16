@@ -39,11 +39,15 @@ export async function stateRoutes(c) {
       env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND ((${LIVE}) OR j.status='printed' OR (j.status='paid' AND COALESCE(json_extract(j.pays,'$._done'),j.created)>?)) AND ${PARTY} AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, now - 864e5, me.id, me.id, me.id, ...seesParams(me)),
     ]);
     const g = gR.results[0] || null, ms = msR, js = jsR;
-    const [pfps, sn, runs] = await Promise.all([
+    const [pfps, rolls, sn, runs] = await Promise.all([
       // 6.3.3 — who has a picture, and which version of it: the image itself is /api/pfp/:id, so the state
       // stays a few hundred bytes instead of a megabyte of base64 avatars
       env.DB.prepare("SELECT id,pfp_at FROM users WHERE gid=? AND pfp_at>0").bind(gid).all()
         .then(r => Object.fromEntries(r.results.map(x => [x.id, x.pfp_at]))).catch(() => ({})),
+      // 7.20.0 — the roll number beside the picture: names are a person's own business, and a class still has to be
+      // able to find somebody. Optional in the map, so an older database just has none.
+      ready(env, "roll").then(() => env.DB.prepare("SELECT id,roll FROM users WHERE gid=? AND roll IS NOT NULL AND roll<>''").bind(gid).all())
+        .then(r => Object.fromEntries(r.results.map(x => [x.id, x.roll]))).catch(() => ({})),
       // your own prints carry who has seen them, oldest first; nobody else's do
       env.DB.prepare("SELECT s.jid,s.uid FROM seen s JOIN jobs j ON j.id=s.jid WHERE j.gid=? AND j.owner=? AND j.created>? ORDER BY s.ts").bind(gid, me.id, now - 7 * 864e5).all()
         .then(r => { const o = {}; for (const x of r.results) (o[x.jid] ||= []).push(x.uid); return o }).catch(e => { console.error("seen", e && e.message); return {} }),
@@ -67,7 +71,7 @@ export async function stateRoutes(c) {
     // a finished run is only worth showing for a day; the row stays for the leaderboard
     const live = js.results.slice(0, 300).map(r => pj(r, me.id)).filter(j => !hidden.has(j.id));   // 6.3.3 — "delete for me" is a filter on your own window, not a delete
     for (const j of live) if (j.owner === me.id) j.seen = sn[j.id] || [];
-    return J({ ver: VER, me: meOut(me), needsBatch: !me.batch, group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), pfps, jobs: live, runs, truncated });
+    return J({ ver: VER, me: meOut(me), needsBatch: !me.batch, group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), pfps, rolls, jobs: live, runs, truncated });
   }
   // one row per classmate, over the last 30 days. Aggregated here because /api/state deliberately
   // hides other people's finished jobs — a leaderboard built from it would be wrong.

@@ -18,16 +18,16 @@
 <link rel="modulepreload" href="scan.js">
 <!-- app.css is not render-blocking: the boot screen below paints on the first packet, and the shell is revealed
      only once this sheet has actually applied (see plCssReady in app.js) -->
-<link rel="stylesheet" href="app.css?v=pl-v225" media="print" id="plcss">
+<link rel="stylesheet" href="app.css?v=pl-v226" media="print" id="plcss">
 <!-- 6.11.2 — todo.css used to be fetched on the first tap of that tab, so that first tap painted unstyled rows for
      a frame and then snapped into place. The dock offers To-Do to everyone, every selector in this sheet is scoped
      under #pgtodo, and it is 20 KB: it belongs with the shell. media=print for the same reason as app.css — it must
      not block the boot screen — and boot.js flips it. -->
-<link rel="stylesheet" href="todo.css?v=pl-v225" media="print" id="todocss">
-<noscript><link rel="stylesheet" href="app.css?v=pl-v225"></noscript>
+<link rel="stylesheet" href="todo.css?v=pl-v226" media="print" id="todocss">
+<noscript><link rel="stylesheet" href="app.css?v=pl-v226"></noscript>
 <!-- after the sheet link, so it can flip it to media=all itself: an onload= attribute is an inline script,
      and the CSP no longer allows one. Still in <head>, so the look class lands before anything paints. -->
-<script src="boot.js?v=pl-v225"></script>
+<script src="boot.js?v=pl-v226"></script>
 <style>
 /* The boot screen. Inline and dependency-free on purpose: it has to paint before a single other file arrives. */
 /* var(--bg, …): the fallback paints before app.css; after it, the app's own palette (Android tint, AMOLED) wins */
@@ -66,7 +66,7 @@ html,body{margin:0;background:var(--bg,#F5F6F8)}
     <div class="boot-tip" id="boot-tip">Waking the xerox…</div>
   </div>
 </div>
-<script src="boot-tips.js?v=pl-v225"></script>
+<script src="boot-tips.js?v=pl-v226"></script>
 <div id="app" data-page="chat">
   <header class="top">
     <button class="av" id="hav" data-act="me" aria-label="Profile and UPI ID"></button>
@@ -77,7 +77,9 @@ html,body{margin:0;background:var(--bg,#F5F6F8)}
     <span class="sp"></span>
     <button class="act ghost" id="pcbtn" data-act="shoppc" hidden>Shop PC</button>
     <button class="ib" data-act="reload" aria-label="Refresh the app"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
-    <button class="ib" data-act="theme" aria-label="Switch theme"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+    <!-- 7.20.0 — the moon was the least-used control on the busiest screen, and the theme lives on Appearance with
+         the rest of the look. What a student opens this app to check is money, so the ledger is what sits here. -->
+    <button class="ib" data-act="ledger" aria-label="Ledger: who owes you, and who you owe"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="13" rx="2.5"/><path d="M2.5 10.5h19"/><path d="M16.5 15h2.5"/></svg></button>
   </header>
   <div id="saved" hidden role="status" aria-live="polite"><span class="sdot"></span><span id="savedtxt">Saved copy</span></div>
   <div class="pinwrap" id="pinwrap" role="region" aria-label="Xerox runs"><div class="pinclip"><div class="pin" id="pin"></div></div></div>
@@ -123,6 +125,6 @@ html,body{margin:0;background:var(--bg,#F5F6F8)}
 <dialog id="pv" aria-label="Document preview"></dialog>
 <div id="toast" popover="manual" role="status"></div>
 <script src="config.js"></script>
-<script src="err.js?v=pl-v225"></script>
-<script type="module" src="app.js?v=pl-v225"></script>
+<script src="err.js?v=pl-v226"></script>
+<script type="module" src="app.js?v=pl-v226"></script>
 </body></html>

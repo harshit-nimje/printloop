@@ -1,7 +1,7 @@
 // Setting your own name, UPI id and class. Its own function because it runs *before* the "you must have a
 // class" gate — the route that gives you a class cannot require one.
 export async function profilePut(c) {
-  let { env, req, p, now, J, me, BRANCHES, DIVS, SELF_GAP, UPI, YEARS, batchOf, colMiss, meOut } = c;
+  let { env, req, p, now, J, me, BRANCHES, DIVS, SELF_GAP, UPI, YEARS, batchOf, colMiss, meOut, ready } = c;
   if (p === "/api/profile" && req.method === "PUT") {
     const b = await req.json().catch(() => ({})), name = String(b.name || "").trim(), upi = String(b.upi || "").trim();
     if (name.length < 2 || name.length > 40) return J({ error: "Enter your name" }, 400);
@@ -39,10 +39,18 @@ export async function profilePut(c) {
     if (wantBatch && hadBatch && now - (me.batch_at || 0) < SELF_GAP) return J({ error: "You can change your batch once a month", batchAt: me.batch_at + SELF_GAP }, 429);
     // no batch yet is allowed (needsBatch tells the app to ask): a server that demanded one would lock out
     // every sign-up until the frontend that asks for it ships
+    // 7.20.0 — the roll number. One write, ever: it is how a class finds a person whose name is their own business,
+    // so it cannot be changed later. Set here on the first save (onboarding) or from Settings before it is used.
+    await ready(env, "roll");
+    const wantRoll = String(b.roll == null ? "" : b.roll).trim().toUpperCase();
+    if (wantRoll && !/^[A-Z0-9][A-Z0-9/-]{1,19}$/.test(wantRoll)) return J({ error: "A roll number is letters and digits, like 07 or TE-214" }, 400);
+    const haveRoll = (me.roll || "").trim();
+    if (haveRoll && wantRoll && wantRoll !== haveRoll) return J({ error: "Your roll number is set once and cannot be changed. Ask your class rep." }, 409);
+    const roll = haveRoll || wantRoll;
     await env.DB.prepare("INSERT OR IGNORE INTO groups(id,name) VALUES(?,?)").bind(gid, `${b.yr} · ${b.branch} · ${b.sec}`).run();
     try {
-      await env.DB.prepare("UPDATE users SET name=?,upi=?,branch=?,yr=?,sec=?,gid=?,batch=?,name_at=?,batch_at=? WHERE id=?")
-        .bind(name, upi, b.branch, b.yr, b.sec, gid, batch,
+      await env.DB.prepare("UPDATE users SET name=?,upi=?,branch=?,yr=?,sec=?,gid=?,batch=?,roll=?,name_at=?,batch_at=? WHERE id=?")
+        .bind(name, upi, b.branch, b.yr, b.sec, gid, batch, roll || null,
           wantName && hadName ? now : (me.name_at || 0), wantBatch && hadBatch ? now : (me.batch_at || 0), me.id).run();
     } catch (e) {
       if (!colMiss(e)) throw e;   // the migration has not run: save, and the clock starts once it has

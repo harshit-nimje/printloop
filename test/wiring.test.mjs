@@ -54,3 +54,24 @@ test("no module reaches across a layer it should not", () => {
     }
   }
 });
+
+test("every self-applied column exists, and every caller can reach it", () => {
+  // 7.20.0 — the worker adds columns to a live database itself (src/schema.js SELF), which is the fix for the six
+  // copies of `let x = null; x ??= ALTER …` that used to live in worker.js. Two ways that still breaks, both silent
+  // until a 500: a `ready(env, "typo")` throws "no such self-applied column", and a route that calls `ready` without
+  // destructuring it out of the context throws ReferenceError. I hit the second one adding `roll`.
+  const schema = read("src/schema.js");
+  const names = new Set([...schema.matchAll(/^\s{2}([a-z_]+):\s+"/gm)].map(m => m[1]));
+  assert.ok(names.size > 8, "the SELF table lost its entries");
+  const srcFiles = files("src").concat(readdirSync(new URL("../src/routes/", import.meta.url))
+    .map(f => `src/routes/${f}`).filter(f => f.endsWith(".js")));
+  for (const f of srcFiles) {
+    const body = read(f);
+    for (const m of body.matchAll(/ready\(env, "([a-z_]+)"\)/g))
+      assert.ok(names.has(m[1]), `${f} asks for a column SELF does not have: ${m[1]}`);
+    if (/(?<![.\w])ready\(env,/.test(body) && !f.endsWith("src/schema.js")) {
+      const takes = /\{[^}]*\bready\b[^}]*\}\s*=\s*c/.test(body) || /^import .*\bready\b/m.test(body);
+      assert.ok(takes, `${f} calls ready() but never takes it from the context — that is a ReferenceError at runtime`);
+    }
+  }
+});

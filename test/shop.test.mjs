@@ -23,12 +23,12 @@ async function load(extra = {}) {
 
 const known = (api, email) => api.db.prepare("INSERT OR IGNORE INTO users(id,email,created) VALUES(?,?,0)").run(email.split("@")[0] + "-id", email);
 
-async function signup(api, email) {
+async function signup(api, email, extra = {}) {
   known(api, email);
   const o = await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email } }));
   const v = await json(await req(api, api.ctx, "/api/verify", { method: "POST", body: { email, code: o.dev_code } }));
   assert.equal(v.status, 200, JSON.stringify(v));
-  const p = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: v.token, body: { batch: 1, name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "TE", sec: "A" } }));
+  const p = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: v.token, body: { batch: 1, name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "TE", sec: "A", ...extra } }));
   assert.equal(p.status, 200, JSON.stringify(p));
   return v.token;
 }
@@ -185,6 +185,29 @@ test("the student quotes a UPI reference and the desk sees it", { skip }, async 
   const b = await json(await req(api, api.ctx, "/api/desk/board", { token: key }));
   assert.equal(b.groups[0].orders[0].utr, "432198765432");
   assert.equal(b.groups[0].orders[0].state, "paid", "a quoted reference changes no state");
+});
+
+test("a roll number is set once and never re-chosen", { skip }, async () => {
+  // 7.20.0 — a name is a person's own business; the roll number is how the class finds them. So it is written on the
+  // first profile save and refused after that, and it rides along with the pictures so the group list can show it.
+  const api = await load();
+  const stu = await signup(api, "a@student.sfit.ac.in", { roll: "07" });
+  const me = (await json(await req(api, api.ctx, "/api/profile", { token: stu }))).me;
+  assert.equal(me.roll, "07", "the roll number was not saved on the first save");
+
+  const again = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: stu,
+    body: { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "TE", sec: "A", roll: "99" } }));
+  assert.equal(again.status, 409, "the roll number was changed: it is supposed to be immutable");
+  assert.match(again.error, /set once/);
+
+  // saving the same one again is not a change, so it is allowed
+  const same = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: stu,
+    body: { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "TE", sec: "A", roll: "07" } }));
+  assert.equal(same.status, 200);
+
+  // and the group's state carries it, so the member list can draw the tag
+  const st = await json(await req(api, api.ctx, "/api/state", { token: stu }));
+  assert.equal(st.rolls[api.db.prepare("SELECT id FROM users WHERE email=?").get("a@student.sfit.ac.in").id], "07");
 });
 
 test("the counter screen offers both doors, and the frame that needs it is allowed", () => {

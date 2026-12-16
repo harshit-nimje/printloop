@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.19.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.20.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,35 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.20.0
+
+**Your picture, your roll number, and a wallet where the moon was.**
+
+- **The picture is compressed to a budget, not a guess.** 256 px square, cropped from the centre with EXIF applied
+  first (a phone photo used to be cropped sideways), then the lowest JPEG quality that fits **24 kB** — stepped down
+  from 0.82. A 251 kB photo goes in, a 22.6 kB data URL comes out, and the route's 60 kB limit is never near.
+- **The group list shows the picture.** It was being stored, served and drawn on your own card, and the one screen
+  where you look at your classmates drew a letter anyway.
+- **A roll number, set once.** In onboarding and in Settings, written on the first profile save and refused after
+  that (`409`, with the reason). It appears as a quiet grey `#tag` beside a name in the group list — so a classmate
+  who calls themselves something unguessable is still findable. It is not a chip and not a colour: a fact, not a
+  state. Once set, the field is a value, not an input.
+- **The moon is a wallet.** The header's theme toggle was the least-used control on the busiest screen, and the theme
+  already lives on Appearance with the rest of the look. That slot opens the **ledger** now, which is the thing a
+  student opens this app to check.
+- **A profile page opened too early crashed.** `profileV` reads `me` on its first line, so tapping Profile before the
+  state had landed threw inside a click handler and left the page half-painted. It says "Loading your profile…" and
+  draws itself when the state arrives.
+
+### On the migrations
+They are consolidated: `src/schema.js` is one table of columns the worker adds to a live database itself, and its
+header records what it replaced — six copies of `let x = null; x ??= ALTER …`, each with its own opinion about which
+errors to swallow. The remaining sharp edge was that a caller had to *remember* to `ready(env, "col")` and to take
+`ready` out of the context; I hit both while adding `roll` (a 500, caught by the suite). `test/wiring.test.mjs` now
+fails on an unknown column name and on a caller that cannot reach `ready`.
+
+**Version.** 7.20.0; the cache key moves to `pl-v226`.
 
 ## What's new in 7.19.0
 
