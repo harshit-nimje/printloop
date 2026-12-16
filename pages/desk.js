@@ -91,9 +91,10 @@ function signOut(silent) {
 /* The live channel. 7.5.0 — the board used to poll every five seconds, which is 17,280 requests a day from a screen
    that is idle most of the time. The socket carries the change the moment it happens; the poll is now a 30-second
    reconciliation for the case where the socket is down (a proxy that eats WebSockets, a sleeping PC). */
-function live() {
+async function live() {
   if (!tk) return;
-  try { ws = new WebSocket(API.replace(/^http/, "ws") + "/ws/desk?t=" + encodeURIComponent(tk)) }
+  // the staff key stays in the header; the socket URL carries a one-use, two-minute ticket
+  try { const { ticket } = await call("/api/desk/ticket", { method: "POST" }); if (!tk) return; ws = new WebSocket(API.replace(/^http/, "ws") + "/ws/desk?t=" + ticket) }
   catch (_) { return wsRetry() }
   ws.onopen = () => { wsTries = 0; if (!wsLive) { wsLive = true; render() } };
   // an event is a hint, not a payload: one debounced reload for a burst of them
@@ -344,7 +345,8 @@ function printPdf(blob) {
 let LIB = null;
 const loadLib = () => LIB || (LIB = window.PDFLib ? Promise.resolve(window.PDFLib) : new Promise((res, rej) => {
   const s = document.createElement("script");
-  s.src = PDFLIB;
+  // the same pin and SRI hash as pages/tools.js: the desk holds a staff key that opens every shop order's file
+  s.src = PDFLIB; s.integrity = "sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI"; s.crossOrigin = "anonymous";
   s.onload = () => res(window.PDFLib);
   s.onerror = () => { LIB = null; rej(new Error("Couldn't load the PDF engine \u2014 check this PC's connection")) };
   document.head.appendChild(s);
@@ -362,7 +364,8 @@ async function printOne(o) {
     printPdf(new Blob([bytes], { type: "application/pdf" }));
     confirmPrinted([o], 1, printerOf(o), "");
   } catch (e) { toast(e.message) }
-  busy = ""; render();
+  // finally: an early return (nothing to print) used to leave `busy` set, and a busy desk skips every reload
+  finally { busy = ""; render() }
 }
 
 // a batch that could not read anything must say so instead of sending a cover sheet to the printer
@@ -394,7 +397,7 @@ async function printBatch(gid, printer) {
     printPdf(new Blob([bytes], { type: "application/pdf" }));
     confirmPrinted(list.filter(o => !failed.some(f => f.id === o.id)), merged, printer, withCover ? code : "");
   } catch (e) { toast(e.message) }
-  busy = ""; render();
+  finally { busy = ""; render() }
 }
 
 function confirmPrinted(list, n, printer, code) {
@@ -409,7 +412,7 @@ function confirmPrinted(list, n, printer, code) {
 
 // ---- wiring -----------------------------------------------------------------
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-open],[data-print],[data-collect],[data-dispute],[data-close]");
+  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-open],[data-print],[data-printone],[data-collect],[data-dispute],[data-close]");
   if (!t) return;
   if (t.dataset.close != null) return closeSheet();
   if (t.dataset.act === "out") return signOut();

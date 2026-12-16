@@ -104,33 +104,36 @@ async function addOne(lib, out, o, buf) {
   const copies = Math.max(1, o.copies || 1);
   let pages = [];
   try {
-    const src = await lib.PDFDocument.load(buf, { ignoreEncryption: true });
-    if (src.getPageCount() > 0) pages = await out.copyPages(src, src.getPageIndices());
+    const src = await lib.PDFDocument.load(buf, { ignoreEncryption: true }), n = src.getPageCount();
+    // the price is on the pages the student declared (the server only counts PDFs up to 8 MB): a file that holds
+    // more than were paid for is held back, not printed at the smaller price
+    if (n > (o.pages || 1)) throw new Error(`has ${n} pages, paid for ${o.pages || 1}`);
+    if (n > 0) pages = await out.copyPages(src, src.getPageIndices());
     else throw new Error("no readable pages");
   } catch (e) {
     // not a PDF, or a PDF with nothing in it: a photograph of the page is still a page to print
     const b = u8(buf);
+    if (/paid for/.test(e.message)) throw e;
     const img = isPng(b) ? await out.embedPng(buf).catch(() => null)
       : isJpg(b) ? await out.embedJpg(buf).catch(() => null) : null;
     if (!img) throw new Error(/no readable pages/.test(e.message) ? "no readable pages" : "not a PDF this browser can read");
-    const page = out.addPage(A4);
     const m = 24, w = A4[0] - m * 2, h = A4[1] - m * 2;
     const k = Math.min(w / img.width, h / img.height);
     const dw = img.width * k, dh = img.height * k;
-    page.drawImage(img, { x: (A4[0] - dw) / 2, y: (A4[1] - dh) / 2, width: dw, height: dh });
-    pages = [page];
-    // the page is already in the document: copies are added below, so hold it back out of the loop
-    for (let c = 1; c < copies; c++) {
-      const again = out.addPage(A4);
-      again.drawImage(img, { x: (A4[0] - dw) / 2, y: (A4[1] - dh) / 2, width: dw, height: dh });
+    // each copy is its own sheet, as it was priced: two-sided, the next copy must not land on this one's back
+    for (let c = 0; c < copies; c++) {
+      out.addPage(A4).drawImage(img, { x: (A4[0] - dw) / 2, y: (A4[1] - dh) / 2, width: dw, height: dh });
+      for (let i = 0; i < padFor(1, o.two); i++) out.addPage(A4);
     }
-    for (let i = 0; i < padFor(1, o.two); i++) out.addPage(A4);
     return;
   }
-  for (let c = 0; c < copies; c++) for (const p of pages) out.addPage(p);
-  // a two-sided batch with an odd file would print the next student's page 1 on its back: pad it, the same rule the
-  // runner flow has always used (pages/core.js padFor)
-  for (let i = 0; i < padFor(o.pages, o.two); i++) out.addPage(A4);
+  // a two-sided print with an odd file would put the next page 1 (the next copy's, or the next student's) on its
+  // back: pad after every copy, the same rule the runner flow has always used (pages/core.js padFor). The price
+  // counts sheets per copy, so this is also what was paid for.
+  for (let c = 0; c < copies; c++) {
+    for (const p of pages) out.addPage(p);
+    for (let i = 0; i < padFor(pages.length, o.two); i++) out.addPage(A4);
+  }
 }
 
 /* Every order in a batch, merged. `getBytes(id)` is the caller's problem (the desk passes a fetch with the staff
