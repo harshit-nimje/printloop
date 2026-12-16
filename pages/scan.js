@@ -34,6 +34,7 @@ export function startScan(video, onCode, onFail, opts = {}) {
     let det = null, jsqr = null;
     try { if ("BarcodeDetector" in self) det = new BarcodeDetector({ formats: ["qr_code"] }) } catch (_) { }
     if (!det) { try { jsqr = (await import(vq("./jsqr.js"))).default } catch (_) { stop(); return onFail({ msg: "Couldn\u2019t load the scanner. Type the code instead.", state: "decoder:missing" }) } } // iOS Safari has no BarcodeDetector
+    if (stopped) return; // stopped while the decoder loaded: a timer started now would never be cleared
     const cv = document.createElement("canvas"), cx = cv.getContext("2d", { willReadFrequently: true });
     let busy = false;
     timer = setInterval(async () => {

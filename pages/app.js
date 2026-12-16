@@ -16,7 +16,7 @@ const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none"
 const DL = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }, h("path", { d: "M12 4v11M7 10l5 5 5-5M5 20h14" }));
 
 let staleVer = "";   // set when the worker reports a version this shell does not have
-let token = "", me = null, group = null, members = {}, pfps = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, live = false, ctl = null, finishing = false, sd = null, slideRaf = 0, board = null, boardAt = 0, boardOpen = new Set(), boardSeq = 0, runs = [], runMin = 30;
+let token = "", me = null, group = null, members = {}, pfps = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, live = false, ctl = null, finishing = false, sd = null, slideRaf = 0, runs = [];
 const pend = {}, burstWas = {};   // the value the server last confirmed, per stepper, for the whole burst
 // demo.js is imported above, so __demo is already set here: a demo session lives in memory, never in storage
 try { token = (window.__demo ? "demo" : localStorage.getItem("pl-token")) || "" } catch (_) { }
@@ -258,6 +258,7 @@ function logout() {
   // through it would be circular. Fire and forget: a logout that fails still ends the session on this device.
   if (token) fetch(API + "/api/logout", { method: "POST", headers: { Authorization: "Bearer " + token } }).catch(() => { });
   try { localStorage.removeItem("pl-token"); Object.keys(localStorage).filter(k => k.startsWith("pl_todo_cache") || k.startsWith("pl_gd")).forEach(k => localStorage.removeItem(k)) } catch (_) { } // a shared phone keeps no one's To-Do, and no one's Drive grant
+  ctl?.abort(); clearTimeout(rt); applied = ++seq;   // a refresh still in the air must not repaint the feed we are signing out of
   token = ""; me = null; online = true; live = false; pairC = null; stopScan(); stateCache.drop();   // the saved copy is one person's feed
   if (ws) { ws.onclose = null; ws.close(); ws = null }
   layers.splice(0).forEach(l => l.close()); // drop every open overlay without fighting history
@@ -1006,7 +1007,7 @@ function closeSheet() {
 function close() {
   if (!popLayer("sheet")) closeSheet(); // closed by something else: just make sure it is shut
 }
-sh.addEventListener("close", () => { stopScan(); clearInterval(timer); sh.classList.remove("closing"); sh.style.transform = sh.style.transition = sh.style.animation = ""; popLayer("sheet") }); // covers Esc and a backdrop tap
+sh.addEventListener("close", () => { stopScan(); clearInterval(timer); sh.classList.remove("closing"); sh.style.transform = sh.style.transition = sh.style.animation = ""; popLayer("sheet"); if (pay && pay.kind !== "classmate") pay = null }); // covers Esc and a backdrop tap; a closed xerox/shop sheet leaves no payment behind
 sh.addEventListener("click", e => { if (e.target === sh) close() });
 // no close button: the sheet follows a finger on its handle or title and goes if pulled down far enough
 let sdrag = null;
@@ -1724,11 +1725,13 @@ async function takeShared() {
     return true;
   } catch (_) { return false }
 }
+// the Add sheet is on screen (a page count that lands late must not replace whatever else the person opened since)
+const addOpen = () => sh.open && !!sh.querySelector('[data-act="send"]');
 async function startDraft(f) {
   draft = { file: f.name, fileObj: f, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", size: null, busy: false, counting: /pdf$/i.test(f.name), run: draft?.run || "" };
   addSheet();
   const d = draft, n = await countPages(f);
-  if (draft === d) { d.pages = n; d.counting = false; if (sh.open) addSheet() }
+  if (draft === d) { d.pages = n; d.counting = false; if (addOpen()) addSheet() }
 }
 
 function pickSheet() {
@@ -1781,7 +1784,7 @@ function orderSheet() {
 const showRun = () => { runEl.classList.add("on"); pushLayer("run", () => runEl.classList.remove("on")); syncRun() };
 const hideRun = () => { slideClear(); if (!popLayer("run")) runEl.classList.remove("on") };
 /* bottom-nav pages: chat | shop | tools. Overlays (run, pay, sheet, preview) still sit on top of whichever page is open. */
-let toolsReady = false, toolsMod = null, toolsSeed = null, shopMod = null, shopLoading = false, cartReady = false, cartMod = null;
+let toolsReady = false, toolsMod = null, toolsSeed = null, shopMod = null, shopLoading = null, cartReady = false, cartMod = null;
 let toolSeed = null;   // { tool, file }: a handoff from the print sheet into a tool, taken once by mount() or seed()
 let shareMod = null, shareReady = false, sharePrefill = "", sharePrefillKey = ""; // a scanned QR arrives as #share=123456&k=…
 let todoReady = false, todoMod = null;
@@ -1952,9 +1955,10 @@ async function setPage(p) {
     todoMod.show(undefined, me?.id || "");
   }
   if (p === "shop" && !shopMod) {
-    if (shopLoading) return; // a second tap while the module is still loading
-    shopLoading = true;
-    const m = await run(() => import(vq("./store.js")), "Couldn\u2019t load shop"); shopLoading = false; if (my !== pageSeq) return; if (!m) return;
+    // a second tap while the module is loading shares the load: it used to return here, and the first tap then
+    // saw it was no longer the newest and returned too, so neither one ever opened the page
+    const m = await (shopLoading ||= run(() => import(vq("./store.js")), "Couldn\u2019t load shop")); shopLoading = null; if (my !== pageSeq) return; if (!m) return;
+    if (!shopMod) {
     m.mount($("#pgshop .pgbody")); shopMod = m;
     const cb = $(".cartb"), bd = $(".cbadge"), bar = $(".cartbar"), bn = $(".cbn"), bt = $(".cbt");
     const paint = () => {
@@ -1966,6 +1970,7 @@ async function setPage(p) {
       if (n) { bn.textContent = `${n} item${n === 1 ? "" : "s"}`; bt.textContent = "Rs " + m.total(); }
     };
     m.onChange(paint); paint();
+    }
   }
   if (my !== pageSeq) return;   // a newer tap arrived while a module was loading: it owns the page now
   app.dataset.page = p;
@@ -2267,7 +2272,7 @@ async function shopSend(id) {
 function maybeAskPaid() {
   const p = pendRead(); if (!p) return;
   if (Date.now() - (p.at || 0) > SHOP_PEND_MS) return pendClear();
-  if (sh.open) return;                                  // something is already on screen
+  if (sh.open && pay?.kind !== "shop") return;         // something else is on screen; the shop sheet we came back to is not "something else"
   const j = jobs.find(x => x.id === p.id);
   if (!j || j.shop) return pendClear();                  // already sent, or gone
   open([
@@ -2537,12 +2542,6 @@ document.addEventListener("click", async e => {
     return toast(ok ? "Notifications on" : "Notifications were not allowed");
   }
   if (a === "board") return openBoard();
-  if (a === "saveupi") {
-    const upi = $("#mu").value; close();
-    const d = await opt(() => { me = { ...me, upi } }, () => api("/api/profile", { method: "PUT", json: { ...me, upi } }), "Couldn’t save the UPI ID");
-    if (d) me = d.me;
-    return d ? toast("UPI ID saved") : null;
-  }
   if (a === "logout") return logout();
   if (a === "nav") return setPage(t.dataset.p);
   if (a === "cart") { if (!shopMod) return; if (!cartReady) { cartMod = shopMod.mountCart(cartEl, { onBack: hideCart }); cartReady = true } return showCart() }
@@ -2578,7 +2577,7 @@ document.addEventListener("click", async e => {
   }
   if (a === "back") return hideRun();
   if (a === "runset") { draft.note = $("#nt").value; draft.run = t.dataset.v; return addSheet() }
-  if (a === "runnew") { runMin = 30; return runNewSheet() }
+  if (a === "runnew") return runNewSheet();
   if (a === "vis") {
     draft.note = $("#nt").value;
     // "only me" is its own axis, not a batch: a private print has no batch and rides no run
@@ -2622,7 +2621,6 @@ document.addEventListener("click", async e => {
     if (!d) return;
     me = d.me; toast("Saved"); return renderProfile();
   }
-  if (a === "runpick") { runMin = +t.dataset.v; return runNewSheet() }
   if (a === "runpost") {
     const note = ($("#rn")?.value || "").trim();
     const dv = $("#rd")?.value, tv = $("#rt")?.value;
@@ -2751,7 +2749,7 @@ document.addEventListener("click", async e => {
     if (pay?.kind === "shop") pendSave({ id: pay.id, amt: amtOf(pay), at: Date.now() });
     return;   // the anchor's own href opens the app
   }
-  if (a === "shopyes") return shopSend(id);
+  if (a === "shopyes") { if (t.disabled) return; t.disabled = true; await shopSend(id); t.disabled = false; return }
   if (a === "shopno") { pendClear(); close(); return toast("Nothing sent \u00b7 the print is still yours") }
   if (a === "shophere") {
     try { await api("/api/shop/collect", { method: "POST", json: { id } }); await refresh(); return toast("The counter knows you\u2019re there") }
@@ -2809,7 +2807,8 @@ document.addEventListener("click", async e => {
       if (!k || k.pays?.[me.id]) payEl.querySelector('[data-act="pclose"]')?.click(); else t.disabled = false;
       return;
     }
-    clearTimeout(p.t); payStep("done"); renderPay(); return refresh();
+    if (pay === p) { clearTimeout(p.t); payStep("done"); renderPay() }   // the sheet may have been closed while the request was out
+    return refresh();
   }
   if (a === "shoppc") { location.hash = "#shoppc"; return }
   if (a === "renew") { const d = await opt(() => { const j = jobs.find(x => x.id === id); if (j) j.lease = Date.now() + 24 * 36e5 }, () => post(id, "renew"), "Couldn’t renew"); return d ? toast("Renewed · due in 24h") : null }
@@ -2889,7 +2888,7 @@ document.addEventListener("change", async e => {
     draft.note = $("#nt")?.value ?? draft.note;
     draft.file = f.name; draft.fileObj = f; draft.pages = 1; draft.counting = /pdf$/i.test(f.name); addSheet();
     const d = draft, n = await countPages(f);
-    if (draft === d && d.fileObj === f) { d.pages = n; d.counting = false; if (sh.open) addSheet() }
+    if (draft === d && d.fileObj === f) { d.pages = n; d.counting = false; if (addOpen()) addSheet() }
   }
   if (e.target.id === "pfpi" && e.target.files[0]) {
     const f = e.target.files[0]; e.target.value = "";

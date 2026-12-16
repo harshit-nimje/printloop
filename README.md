@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.9.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.9.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,30 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.9.1
+
+**A front-end audit: double taps, late replies and leaks, fixed without changing the UI.**
+
+- **Checkout and the shop.** Back from the UPI app with the shop sheet still open, the "did it go through?"
+  question never came, so the order could not be sent. A double tap on "Yes, paid" sent twice and showed a failure.
+  Closing a xerox or shop sheet left a payment behind that blocked the fallback poll and the stale-shell reload.
+  Closing checkout before "I paid" came back threw.
+- **Feed.** Signing out during a refresh repainted the old account's feed. A late page count replaced whatever
+  sheet was open. Two quick taps on Shop opened nothing. Dead handlers and state are gone.
+- **To-Do.** A reload wiped a task typed while it was in flight. "Post" then "Post and carry" posted twice. A failed
+  post left a rule that fired 15 seconds later. Double tap on a reminder made two. Bulk done swallowed failures.
+- **Share.** A file with lost chunks was saved as if whole. A key from an old link broke a typed code. A double
+  tap or Back during the code request opened a second room. Files could not be added once the peer joined.
+  "Share..." showed on desktops that cannot share files.
+- **Tools.** A page range like `1-99999999999` froze the tab. Picking a new file kept the old file's pages in
+  Organize and Black out. Transparent PNGs came out black. A tab in the cover text failed the tool. pdf.js
+  documents and image bitmaps are freed.
+- **Smaller.** Coach marks and boot tips stopped leaking timers; the onboarding focus trap held on step 0; a
+  failed Word engine load no longer sticks until reload; keyed rows stopped replaying their animation; the QR
+  scanner stopped polling after a quick close; two demo prints shared an id.
+
+**Version.** 7.9.1; the cache key moves to `pl-v213`.
 
 ## What's new in 7.9.0
 
