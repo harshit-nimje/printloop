@@ -16,9 +16,15 @@ async function serve(env, roster) {
   await new Promise((ok, no) => { srv.stdout.on("data", d => /PrintLoop on/.test(d) && ok()); srv.on("exit", c => no(new Error("exited " + c))) });
   return { B: `http://localhost:${port}`, stop: () => { srv.kill(); rmSync(data, { recursive: true, force: true }) } };
 }
+/* workerd reserves about a gigabyte of address space for its heap. On a machine with less than that to spare it dies
+   with a tcmalloc "MmapAligned() failed" and the test sees "exited 1" — a crash, not a verdict on the code. So the
+   file skips on a small box the way better-sqlite3 skips when it will not build, and runs wherever the server can. */
+import { totalmem } from "node:os";
+const skip = totalmem() / 1024 ** 3 < 3 ? "docker/server.mjs needs ~1 GB of address space for workerd; this machine has less" : false;
+
 const post = (B, path, body, headers = {}) => fetch(B + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: typeof body === "string" || body instanceof Uint8Array ? body : JSON.stringify(body) });
 
-test("docker server: health, pages, roster sign-in, early replies, real client address", { timeout: 60000 }, async () => {
+test("docker server: health, pages, roster sign-in, early replies, real client address", { timeout: 60000, skip }, async () => {
   const { B, stop } = await serve({ DEV_OTP: "1", DESK_PIN: "424242" }, "email,class,batch\nRoster1@student.sfit.ac.in, SE-COMP-A, x\n");
   try {
     const h = await (await fetch(B + "/api/health")).json();
@@ -36,7 +42,7 @@ test("docker server: health, pages, roster sign-in, early replies, real client a
   } finally { stop() }
 });
 
-test("docker server: a spoofed Host cannot unlock DEV_OTP on a public address", { timeout: 60000 }, async () => {
+test("docker server: a spoofed Host cannot unlock DEV_OTP on a public address", { timeout: 60000, skip }, async () => {
   const { B, stop } = await serve({ DEV_OTP: "1", PUBLIC_URL: "https://print.example.com" }, "a@student.sfit.ac.in,SE-COMP-A,1\n");
   try {
     const r = await (await post(B, "/api/otp", { email: "a@student.sfit.ac.in" }, { host: "localhost" })).json();

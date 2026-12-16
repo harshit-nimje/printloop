@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.10.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.11.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,28 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.11.0
+
+**The review's leftovers, and a test that could not run honestly.** 7.10.0 came in as a patch; this is the rest of the
+code-quality review's list, done by hand.
+
+- **One spelling of "how many sheets" and "how much money".** `sheetsOf` and `money` lived twice — once in
+  `pages/desk.js`, once in `pages/desk-pdf.js` — and the desk carried a third, weaker `plural()` beside `pl()` in
+  `core.js` (which also knows "copies"). They are `core.js` exports now. This is the same drift
+  `lib/price-sql.js` exists to stop, one layer up.
+- **`test/docker.test.mjs` skips where workerd cannot run.** It spawns the self-hosted server, which needs ~1 GB of
+  address space; on a small machine that dies with a tcmalloc `MmapAligned() failed` and the suite reported two
+  failures that were the box, not the code. It now skips below 3 GB, the way `better-sqlite3` skips when it will not
+  build — so `npm test` is meaningful on a laptop and unchanged on CI.
+
+**Version.** 7.11.0; the cache key moves to `pl-v215`.
+
+### Still owed from the review
+B2 (`pages/shopflow.js` — the student-side shop code is ~90 lines inside `app.js`), B6 (`src/routes/shop.js`, so the
+student endpoints stop living in the desk module) and B8 (the three test files' `signup`/`postJob` scaffolding into
+`harness.mjs`). None are behaviour changes; all three are moves, and each wants its own release rather than a ride
+on someone else's patch.
 
 ## What's new in 7.10.0
 

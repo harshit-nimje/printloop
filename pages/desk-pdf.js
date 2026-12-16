@@ -10,13 +10,11 @@
 //
 // It is pure on purpose. No DOM, no fetch, no globals: the desk passes in the engine (pdf-lib) and a way to get
 // bytes, so test/shop-pdf.test.mjs can run the same code in Node over real PDFs and count the pages it produces.
-import { pickupCode, padFor } from "./core.js";
+import { pickupCode, padFor, sheetsOf, money } from "./core.js";
 
 const A4 = [595.28, 841.89];
 const M = 42;
 
-const sheetsOf = o => (o.two ? Math.ceil(o.pages / 2) : o.pages) * o.copies;
-const money = n => "Rs " + (Math.round(+n || 0));
 const cut = (t, n) => { t = String(t || ""); return t.length > n ? t.slice(0, n - 1) + "\u2026" : t };
 
 /* What the operator has to set on the machine before pressing anything. 7.4.0 — this is the line that makes the

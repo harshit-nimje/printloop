@@ -25,6 +25,11 @@ export const padFor = (pages, two) => two && pages > 0 && pages % 2 ? 1 : 0;
 // 7.1.0 — the four digits the counter asks for when it hands the stack over. Derived from the job id, so both
 // sides compute the same number without a column, a table or a round trip: the student's card shows it, the desk
 // asks for it, and a sheet that walks away without its code is a sheet somebody has to explain.
+// 7.11.0 — one spelling each. The desk and its PDF builder had their own copies of these two, and the desk's
+// "plural" was a second, weaker version of `pl` below.
+export const sheetsOf = j => sheets(j) * (j.copies || 1);
+export const money = n => "Rs " + (Math.round(+n || 0));
+
 export const pickupCode = id => { let h = 7; for (const ch of String(id)) h = (h * 31 + ch.charCodeAt(0)) % 10000; return String(h).padStart(4, "0") };
 // 6.0.1 — paper size. One page is still one side of one sheet, whatever the size, so sheets() is unchanged; an
 // A3 sheet is two A4 sheets of paper and is priced at twice the sheet rate. This is the only place the rule

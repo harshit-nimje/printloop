@@ -8,7 +8,7 @@
 // paid; the desk's only lever over it is "payment not received", which hands the file straight back. And a batch is
 // one document per printer: colour and A3 cannot come out of the same run as black-and-white A4, so they are never
 // clubbed. The cover sheet carries the setting the operator has to put on the machine.
-import { pickupCode } from "./core.js";
+import { pickupCode, sheetsOf, money, pl } from "./core.js";
 import { mergeBatch, printerOf, batchCode } from "./desk-pdf.js";
 
 const API = (globalThis.PL && globalThis.PL.API) || "";
@@ -23,12 +23,9 @@ const el = (t, a = {}, ...k) => {
   for (const c of k.flat()) if (c != null) n.append(c.nodeType ? c : document.createTextNode(String(c)));
   return n;
 };
-const money = n => "Rs " + (Math.round(+n || 0));
-const sheetsOf = o => (o.two ? Math.ceil(o.pages / 2) : o.pages) * o.copies;
-const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
 const spec = o => [
-  plural(o.pages, "page", "pages"),
-  plural(o.copies, "copy", "copies"),
+  pl(o.pages, "page"),
+  pl(o.copies, "copy"),
   o.colour ? "Colour" : "B&W",
   o.two ? "2-sided" : "1-sided",
   o.size && o.size !== "A4" ? o.size : null,
@@ -163,7 +160,7 @@ function row(o) {
   return el("div", { class: "row", "data-s": o.state },
     el("div", { class: "main" },
       el("div", { class: "file" }, o.file),
-      el("div", { class: "spec" }, spec(o), " \u00b7 ", plural(sheetsOf(o), "sheet", "sheets")),
+      el("div", { class: "spec" }, spec(o), " \u00b7 ", pl(sheetsOf(o), "sheet")),
       el("div", { class: "who" }, (o.owner.name || "Student") + (o.owner.batch ? " \u00b7 batch " + o.owner.batch : "") + " \u00b7 " + o.gname),
       o.note ? el("div", { class: "who" }, "\u201c" + o.note + "\u201d") : null,
       o.utr ? el("div", { class: "ref" }, "UPI " + o.utr + (o.dup ? " \u00b7 also on another order" : "")) : (o.state === "paid" ? el("div", { class: "ref warn" }, "no UPI reference \u2014 check your phone") : null)),
@@ -196,15 +193,15 @@ function classBlock(g) {
   return el("section", { class: "class" },
     el("div", { class: "class-head" },
       el("h2", null, g.name || "Class"),
-      el("span", { class: "meta" }, plural(all.length, "order", "orders") + " \u00b7 "
-        + plural(all.reduce((s, o) => s + sheetsOf(o), 0), "sheet", "sheets") + " \u00b7 " + money(all.reduce((s, o) => s + o.amount, 0)))),
+      el("span", { class: "meta" }, pl(all.length, "order") + " \u00b7 "
+        + pl(all.reduce((s, o) => s + sheetsOf(o), 0), "sheet") + " \u00b7 " + money(all.reduce((s, o) => s + o.amount, 0)))),
     ...bs.map(b => {
       const paid = b.list.filter(o => o.state === "paid");
       const key = g.gid + "|" + b.printer;
       return el("div", { class: "bucket" },
         el("div", { class: "bucket-head" },
           el("span", { class: "printer" }, b.printer),
-          el("span", { class: "meta" }, plural(b.list.length, "file", "files") + " \u00b7 " + plural(paid.length, "paid", "paid")),
+          el("span", { class: "meta" }, pl(b.list.length, "file") + " \u00b7 " + paid.length + " paid"),
           el("div", { class: "go" },
             el("button", { class: "b primary", "data-print": key, disabled: busy || !paid.length ? "" : null },
               busy === key ? "Merging\u2026" : paid.length ? "Print " + paid.length + (paid.length === 1 ? " file" : " files") : "Nothing paid"))),
@@ -242,7 +239,7 @@ function render() {
       el("div", { class: "tile p" }, el("span", null, "Paid \u00b7 to print"), el("b", null, st.paid)),
       el("div", { class: "tile r" }, el("span", null, "On the counter"), el("b", null, st.printed)),
       el("div", { class: "tile h" }, el("span", null, "At the window"), el("b", null, st.here || 0)),
-      el("div", { class: "tile" }, el("span", null, "Paid in"), el("b", null, money(st.money)), el("i", null, plural(st.sheets, "sheet", "sheets")))),
+      el("div", { class: "tile" }, el("span", null, "Paid in"), el("b", null, money(st.money)), el("i", null, pl(st.sheets, "sheet")))),
     el("div", { class: "toolbar" },
       el("div", { class: "seg", role: "group", "aria-label": "Filter" },
         ...TABS.map(([k, l]) => el("button", { "data-tab": k, "aria-pressed": tab === k ? "true" : "false" }, l))),
@@ -407,7 +404,7 @@ async function printBatch(gid, printer) {
     });
     // 7.6.0 — a batch that merged nothing used to print the cover sheet and look like a bill. It stops here.
     if (!merged) return nothingToPrint(failed);
-    if (failed.length) toast(plural(failed.length, "file", "files") + " skipped \u2014 " + failed[0].file);
+    if (failed.length) toast(pl(failed.length, "file") + " skipped \u2014 " + failed[0].file);
     printPdf(new Blob([bytes], { type: "application/pdf" }));
     confirmPrinted(list.filter(o => !failed.some(f => f.id === o.id)), merged, printer, withCover ? code : "");
   } catch (e) { toast(e.message) }
