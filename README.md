@@ -64,6 +64,9 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
   failed Word engine load no longer sticks until reload; keyed rows stopped replaying their animation; the QR
   scanner stopped polling after a quick close; two demo prints shared an id.
 
+**Host it yourself.** One Docker container runs the same worker on Miniflare, with the pages on the same port
+(7420 unless `PORT` says otherwise) and the data in `./data`. See [Host it yourself](#host-it-yourself).
+
 **Version.** 7.9.1; the cache key moves to `pl-v213`.
 
 ## What's new in 7.9.0
