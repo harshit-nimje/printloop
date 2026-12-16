@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.12.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.13.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,26 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.13.0
+
+**A boot that stops flashing, a refresh that stops cutting, and a transfer that stops waiting for its own plumbing.**
+
+- **The skeleton is a fallback, not a step.** It painted on the same frame as the shell, so a fast open flashed five
+  grey cards for one frame and then replaced them with the feed. It now waits 180 ms, and if the state lands first it
+  never exists. The splash fade went from 260 ms + a 320 ms removal to 120 ms + 150 ms, so a fast boot is one clean
+  paint instead of two.
+- **The refresh is one motion.** The icon turns on an eased curve with a hairline ring beside it, a 260 ms floor keeps
+  a fast check from reading as a blink, and the page fades for 130 ms before the reload so it lands on a fresh paint
+  instead of vanishing mid-rotation. A second tap can no longer queue a second reload.
+- **The transfer stops paying for its plumbing at the worst moment.** It used to fetch the ICE config and allocate a
+  TURN relay *after* the code was typed. `warmIce()` does both when the app opens, and the peer connection plus its
+  offer are built before the socket opens, so gathering and the relay allocation overlap the socket handshake.
+  Candidates that arrive early are held and flushed on open.
+- **Two D1 reads left the pairing path.** `/ws/d` read two rate-limit counters on every attempt, including every
+  successful one; they exist to slow guessing down, so they are read only when a guess is wrong.
+
+**Version.** 7.13.0; the cache key moves to `pl-v217`.
 
 ## What's new in 7.12.0
 
