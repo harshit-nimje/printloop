@@ -53,9 +53,11 @@ gateway exists, so the one thing the counter can rely on is that a paid order st
   in `actOn`, which the batch route goes through as well.
 - **The ten-minute edit window did not know about the shop.** A paid print could be re-specified inside it. It is
   refused now, with a sentence.
+- **And it could be renewed**, which buys nothing the counter reads and costs a KV write each time — a way to spend
+  the deployment's write allowance without posting anything. Refused with the same sentence as withdraw.
 - **The desk flags a UPI reference that is on two orders, and a paid order with none.** One payment did not buy two
   prints, and a blank reference is the thing to check the phone for. Both are shown on the row; nothing is blocked.
-- test/shop-locked.test.mjs: four tests, three of which failed before the fix. 319 in all.
+- test/shop-locked.test.mjs: five tests, four of which failed before the fix. 320 in all.
 
 **Version.** 7.6.1; the cache key moves to `pl-v208`.
 

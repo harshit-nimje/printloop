@@ -115,7 +115,9 @@ export async function deskRoutes(c) {
     }
     // 7.5.0 — a short stamp of "what is on the board": a poll that finds the same one repaints nothing, which is
     // most polls on a quiet morning
-    const stamp = all.length + ":" + all.map(o => o.id + o.state + o.amount).join("|").length + ":" + all.map(o => o.state[0]).join("");
+    // the duplicate-reference flag is in the stamp too: it is the one thing on the board that can change without a
+    // row changing, and the desk should not have to wait for the next order to see it
+    const stamp = all.length + ":" + all.map(o => o.id + o.state + o.amount).join("|").length + ":" + all.map(o => o.state[0] + (o.dup ? "!" : "")).join("");
     return J({
       name: shopName(env), upi: shopUpi(env), now, stamp,
       stats: {

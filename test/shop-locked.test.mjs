@@ -35,6 +35,12 @@ test("the owner cannot withdraw or renew a paid order", { skip }, async () => {
   assert.equal(d.status, 409, "a paid order was deleted");
   assert.equal((await board()).length, 1);
 });
+test("a paid order cannot be renewed either: it buys nothing, and each renew is a KV write", { skip }, async () => {
+  const { api, a, id } = await setup();
+  const r = await json(await req(api, api.ctx, `/api/jobs/${id}/renew`, { method: "POST", token: a }));
+  assert.equal(r.status, 409, "a paid order was renewed");
+});
+
 test("a classmate cannot add copies to someone's paid shop order", { skip }, async () => {
   const { api, b, id, board } = await setup(), before = (await board())[0];
   await json(await req(api, api.ctx, `/api/jobs/${id}/wants`, { method: "POST", token: b, body: { n: 5 } }));

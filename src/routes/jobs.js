@@ -118,8 +118,11 @@ export async function jobRoutes(c) {
   // renew a stale print: due again in 24 h, and the file saved again so it lives until the new delete time
   if ((m = p.match(/^\/api\/jobs\/(\w+)\/renew$/)) && req.method === "POST") {
     if (await limit("rn:" + me.id, 20, 3600000)) return J({ error: "Slow down a little." }, 429); // each renew is a KV write
-    const j = await env.DB.prepare("SELECT id,owner,file,hasfile,batch,vis FROM jobs WHERE id=? AND gid=? AND owner=? AND status='open'").bind(m[1], gid, me.id).first();
+    const j = await env.DB.prepare("SELECT id,owner,file,hasfile,batch,vis,COALESCE(shop,'') shop FROM jobs WHERE id=? AND gid=? AND owner=? AND status='open'").bind(m[1], gid, me.id).first();
     if (!j) return J({ error: "Only your own open prints can be renewed" }, 409);
+    // 7.6.1 — a paid order is not renewable either. It buys nothing the counter reads, and every renew is a KV write:
+    // the one thing a student could do with this route on a shop order is spend the deployment's write allowance.
+    if (j.shop) return J({ error: "That print is at the shop. Nothing to renew." }, 409);
     const f = j.hasfile ? await getFile(env, j.id) : null;
     if (f && !f.value) return J({ error: "The file has already expired. Post it again." }, 410); // posted before files lived this long
     const due = now + 24 * 36e5;
