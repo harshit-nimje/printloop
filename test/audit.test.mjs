@@ -549,8 +549,8 @@ test("the first-run tour is wired, themed by the app, and namespaced", () => {
   // the PC shows the code, the phone scans or types it: the first tour showed it the other way round
   assert.ok(!/This phone/.test(ob), "the tour shows a code on the phone again");
   assert.ok(/phone never shows a code/i.test(co), "the coach no longer says where the code lives");
-  // 6.16.0 (from #135): short on purpose — two story screens, five walkthrough steps (post, run, carry, pay, done)
-  assert.ok((ob.match(/^  \{(\n| end: 1)/gm) || []).length === 2, "the story grew past two screens");
+  // concept B: four screens that show the app (post, carry, shop PC, sign-in); the walkthrough stays at five steps
+  assert.ok((ob.match(/^  \{(\n| end: 1)/gm) || []).length === 4, "the story is no longer four screens");
   assert.ok((co.match(/^  \{ (sel|do|end)/gm) || []).length <= 6, "the walkthrough grew past six steps");
   // retakeable from Profile, not only on the first day
   assert.match(app, /"data-act": "tour"/, "Profile has no row that reruns the tour");
