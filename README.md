@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.20.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.21.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,27 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.21.0
+
+**A due date you can actually say, a run you can announce the night before, and Settings that stays put.**
+
+- **"Needed by" is a stepped slider, not three chips.** Eight sticky stops — 1h, 2h, 3h, 6h, 12h, 1d, 2d, 3d — for a
+  value the server has always taken in hours. The chips offered 1 hour, today and tomorrow, so a 3 pm lab could not
+  be said and a Monday deadline could not be said either. It reads in the unit you think in: hours while it is close,
+  days once it is not.
+- **A run may be announced a day ahead** (was 12 hours), in the picker and in the worker. "Tomorrow before the lab"
+  is the most common thing a runner wants to announce, and the old ceiling refused it.
+- **Back inside Settings goes back to Settings.** Appearance and Ledger are pages reached from Profile, and pages
+  were never in the history at all — so the phone's back gesture left the app. They push one layer now, like any
+  overlay, and back closes them onto Profile. The header's own back button closes the same layer, so the stack stays
+  honest either way.
+- **"Delete for me" has an edge.** A destructive action with no border read as a line of red text floating in the
+  sheet. Same colour, a real border: it should look pressable right up until it is pressed.
+- **The refresh is quieter.** It turned on an eased curve *with* a second hairline ring turning beside it, which read
+  as decoration on a control you press for half a second. One arc, one speed, same 130 ms fade before the reload.
+
+**Version.** 7.21.0; the cache key moves to `pl-v227`.
 
 ## What's new in 7.20.0
 

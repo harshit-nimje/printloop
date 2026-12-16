@@ -181,7 +181,8 @@ export async function jobRoutes(c) {
     if (await limit("run:" + me.id, 8, 3600000)) return J({ error: "Slow down a little." }, 429);
     const b = await req.json().catch(() => ({}));
     const starts = Math.round(+b.starts || 0), note = String(b.note || "").slice(0, 80);
-    if (!(starts > now + 3e5 && starts < now + 12 * 36e5)) return J({ error: "Pick a time between 5 minutes and 12 hours from now" }, 400);
+    // 7.21.0 — a day, not half of one: "tomorrow before the lab" is the most common run anyone announces
+    if (!(starts > now + 3e5 && starts < now + 24 * 36e5)) return J({ error: "Pick a time between 5 minutes and 24 hours from now" }, 400);
     await env.DB.prepare("UPDATE runs SET status='done' WHERE runner=? AND gid=? AND status='open'").bind(me.id, gid).run();
     const rid = rnd(6);
     await env.DB.prepare("INSERT INTO runs(id,gid,runner,starts,note,status,created) VALUES(?,?,?,?,?,'open',?)").bind(rid, gid, me.id, starts, note, now).run();

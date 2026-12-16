@@ -32,19 +32,19 @@ a{color:var(--accent)}
 .avbtn .av{width:56px;height:56px;font-size:22px}
 .avcam{position:absolute;right:-2px;bottom:-2px;width:20px;height:20px;border-radius:99px;background:var(--accent);color:var(--on);font-size:13px;font-weight:700;line-height:1;display:grid;place-items:center;box-shadow:0 0 0 2px var(--surface)}
 .big.danger{background:var(--urgent);border-color:var(--urgent);color:#fff}
-.big.ghost.danger{background:none;color:var(--urgent);border-color:color-mix(in srgb,var(--urgent) 45%,transparent)}
+/* 7.21.0 — a destructive action with no border reads as a line of red text floating in the sheet, not a button.
+   Same colour, a real edge: it should look pressable right up until it is pressed. */
+.big.ghost.danger{background:none;color:var(--urgent);border:1px solid color-mix(in srgb,var(--urgent) 45%,transparent)}
+.big.ghost.danger:hover{background:color-mix(in srgb,var(--urgent) 8%,transparent)}
 .ib{width:44px;height:44px;border-radius:99px;display:grid;place-items:center;color:var(--muted);flex:none;transition:background .15s}
-/* 7.12.0 — the refresh used to be a hard reload with a spinning glyph: the page vanished mid-rotation. Now the icon
-   turns with an eased curve, a hairline ring turns beside it, and the page fades for 130 ms before the reload, so
-   the swap reads as one motion rather than a cut. */
-.ib.spin{position:relative}
-.ib.spin svg{animation:plspin .58s cubic-bezier(.4,.02,.6,.98) infinite}
-.ib.spin::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:1px solid var(--line);
-  border-top-color:var(--accent);animation:plspin .95s linear infinite;pointer-events:none}
+/* 7.21.0 — quieter. It used to turn with an eased curve *and* a second hairline ring turning beside it, which read
+   as decoration on a control you press for half a second. One arc, one speed, and the same 130 ms fade before the
+   reload so the swap still lands on a fresh paint instead of cutting. */
+.ib.spin svg{animation:plspin .9s linear infinite}
 @keyframes plspin{to{transform:rotate(360deg)}}
 html.pl-refresh body{opacity:0;transition:opacity .13s cubic-bezier(.4,0,1,1)}
 @media(prefers-reduced-motion:reduce){
-  .ib.spin svg,.ib.spin::after{animation-duration:1.6s}
+  .ib.spin svg{animation-duration:1.6s}
   html.pl-refresh body{transition:none}
 }
 .ib:hover{background:var(--chip)}.ib:active{background:var(--line)}
@@ -832,3 +832,23 @@ a.big.green{color:color-mix(in srgb,var(--done) 66%,var(--ink))}
     var(--grain) 0 0/120px 120px repeat,
     linear-gradient(color-mix(in srgb,var(--done) 10%,transparent),color-mix(in srgb,var(--done) 7%,transparent));
   color:color-mix(in srgb,var(--done) 46%,var(--muted))}
+
+/* ---- 7.21.0: "Needed by" as a stepped slider ------------------------------------------------
+   Eight sticky stops — 1h, 2h, 3h, 6h, 12h, 1d, 2d, 3d — for a value the server takes in hours. The track is a
+   hairline, the thumb a filled circle, the ticks sit under the positions they belong to. No gradient, no glow. */
+.dueslider{margin:2px 0 6px}
+.dueread{display:flex;align-items:baseline;gap:7px;margin-bottom:10px}
+.dueread b{font-size:19px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.dueread span{font-size:12.5px;color:var(--muted)}
+.dueslider input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:28px;background:none;margin:0;cursor:pointer}
+.dueslider input[type=range]::-webkit-slider-runnable-track{height:2px;background:var(--line);border-radius:2px}
+.dueslider input[type=range]::-moz-range-track{height:2px;background:var(--line);border-radius:2px}
+.dueslider input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:-10px;
+  border-radius:50%;background:var(--accent);border:2px solid var(--surface,#fff);box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.dueslider input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--accent);
+  border:2px solid var(--surface,#fff)}
+.dueslider input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:8px}
+.duestops{display:flex;justify-content:space-between;margin-top:2px}
+.duestops span{font-size:10.5px;letter-spacing:.02em;color:var(--muted);font-variant-numeric:tabular-nums;
+  transition:color .12s ease}
+.duestops span.on{color:var(--ink);font-weight:600}

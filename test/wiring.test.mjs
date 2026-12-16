@@ -75,3 +75,20 @@ test("every self-applied column exists, and every caller can reach it", () => {
     }
   }
 });
+
+test("the due picker covers every hour the server accepts, and the run window is a day", () => {
+  // 7.21.0 — "Needed by" was three chips (1 hour / Today / Tomorrow) for a value the server takes in hours: a student
+  // with a 3 pm lab could not say 2 hours, and one with a Monday deadline could not say three days. And a run could
+  // only be announced 12 hours ahead, which ruled out "tomorrow before the lab". Both are pinned here because both
+  // are a number in one file and a number in another.
+  const app = read("pages/app.js"), jobs = read("src/routes/jobs.js");
+  const stops = /const DUE_STOPS = \[([^\]]+)\]/.exec(app);
+  assert.ok(stops, "the due slider lost its stops");
+  const hours = stops[1].split(",").map(n => +n.trim());
+  assert.deepEqual(hours, [1, 2, 3, 6, 12, 24, 48, 72], "the stops are not the progressive ones");
+  assert.ok(Math.max(...hours) <= 72, "a stop is past the server's 72-hour cap");
+  assert.match(app, /type: "range", id: "duerange"/, "the picker is not a slider");
+  // the server's ceiling, and the client's, must be the same number of hours
+  assert.match(jobs, /now \+ 24 \* 36e5/, "the server still refuses a run more than 12 hours out");
+  assert.match(app, /RUN_MAX = 24 \* 36e5/, "the client still caps the picker at 12 hours");
+});

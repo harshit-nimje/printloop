@@ -972,6 +972,17 @@ addEventListener("popstate", () => {
   const l = layers.pop();
   if (l) l.close();
 });
+/* 7.21.0 — a page inside Settings is a place, not a tab. Appearance and Ledger are reached from Profile, and the
+   phone's back gesture used to leave the whole app (pages were never in the history at all). They push one layer
+   like any overlay, so back closes them — onto Settings, which is where they came from. */
+const SUB_BACK = { appearance: "profile", ledger: "profile" };
+const subOpen = () => layers.some(l => l.id === "sub");
+const subDrop = () => {
+  const i = layers.findIndex(l => l.id === "sub");
+  if (i < 0) return;
+  layers.splice(i, 1);
+  backGuard++; try { history.back() } catch (_) { backGuard-- }   // consume the entry without navigating
+};
 
 /* ---------- sheet (native <dialog>: focus trap, Esc, inert page) ---------- */
 const stopScan = () => { scanCtl?.stop(); scanCtl = null }; // the camera light must go off with the sheet
@@ -1030,6 +1041,20 @@ function addSheet() {
   const d = draft;
   if (!d) return;
   const o = (k, v, l) => h("button", { class: "opt" + (d[k] === v ? " on" : ""), "data-act": "set", "data-k": k, "data-v": v }, l);
+  /* 7.21.0 — "Needed by" was three chips (1 hour / Today / Tomorrow) for a value the server takes in hours: a student
+     with a 3 pm lab could not say 2 hours, and one with a Monday deadline could not say three days. Eight sticky
+     stops on a range: the picker now covers the whole range the server accepts, and it reads in the unit the person
+     thinks in — hours while it is close, days once it is not. */
+  const DUE_STOPS = [1, 2, 3, 6, 12, 24, 48, 72];
+  const dueWord = h => h < 24 ? pl(h, "hour") : pl(Math.round(h / 24), "day");
+  const dueIdx = () => { const i = DUE_STOPS.indexOf(+d.due); return i < 0 ? DUE_STOPS.reduce((b, v, k) => Math.abs(v - d.due) < Math.abs(DUE_STOPS[b] - d.due) ? k : b, 0) : i };
+  const dueSlider = () => h("div", { class: "dueslider" },
+    h("div", { class: "dueread" }, h("b", { id: "dueout" }, dueWord(DUE_STOPS[dueIdx()])), h("span", null, "from now")),
+    h("input", { type: "range", id: "duerange", min: "0", max: String(DUE_STOPS.length - 1), step: "1",
+      value: String(dueIdx()), "aria-label": "Needed by, in hours from now",
+      "aria-valuetext": dueWord(DUE_STOPS[dueIdx()]) }),
+    h("div", { class: "duestops", "aria-hidden": "true" },
+      ...DUE_STOPS.map((h2, k) => h("span", { class: k === dueIdx() ? "on" : "" }, h2 < 24 ? h2 + "h" : h2 / 24 + "d"))));
   open([
     h("h2", null, d.editId ? "Edit print" : "Add print"),
     // three targets, no label semantics to argue with: the eye previews, the pencil renames, everything else
@@ -1047,7 +1072,7 @@ function addSheet() {
     h("input", { type: "file", id: "fi", accept: ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.rtf,.txt,.md,.csv,image/*", hidden: true }),
     // demo only: the walkthrough asks a first-timer to post something, and they have no file on the phone yet
     window.__demo && !d.file ? h("button", { class: "opt", "data-act": "sample", style: "margin-top:10px" }, "Use a practice file") : null,
-    h("div", { class: "lbl" }, "Needed by"), h("div", { class: "opts" }, o("due", 1, "1 hour"), o("due", 4, "Today"), o("due", 24, "Tomorrow")),
+    h("div", { class: "lbl" }, "Needed by"), dueSlider(d),
     h("div", { class: "lbl" }, "Print"), h("div", { class: "opts" }, o("colour", false, "B&W"), o("colour", true, "Colour"), o("two", true, "2-sided"), o("two", false, "1-sided")),
     // only a PDF can be counted here; anything else is priced on the pages its owner states
     d.file && !/pdf$/i.test(d.file) ? [h("div", { class: "lbl" }, "Pages"), stepperV(d.pages, "dp")] : null,
@@ -1068,9 +1093,9 @@ function addSheet() {
 const pad2 = n => String(n).padStart(2, "0");
 const dval = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 const tval = d => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-// the server takes a start between 5 minutes and 12 hours out (src/worker.js); the picker used to offer
-// the whole of tomorrow, so the first the student heard about the ceiling was a 400 after tapping Announce
-const RUN_MIN = 5 * 60000, RUN_MAX = 12 * 36e5;
+// 7.21.0 — the server takes a start between 5 minutes and 24 hours out. Twelve was the old ceiling, which ruled out
+// "tomorrow morning, before the lab" — the most common thing a runner actually wants to announce.
+const RUN_MIN = 5 * 60000, RUN_MAX = 24 * 36e5;
 function runNewSheet() {
   const at = new Date(Date.now() + 30 * 60000), today = dval(new Date()), last = dval(new Date(Date.now() + RUN_MAX));
   open([
@@ -1080,7 +1105,7 @@ function runNewSheet() {
     h("div", { class: "two" },
       h("input", { type: "date", class: "field", id: "rd", value: today, min: today, max: last, "aria-label": "Day you leave" }),
       h("input", { type: "time", class: "field", id: "rt", value: tval(at), step: "60", "aria-label": "Time you leave" })),
-    h("div", { class: "sub" }, "Between 5 minutes and 12 hours from now."),
+    h("div", { class: "sub" }, "Between 5 minutes and 24 hours from now."),
     h("div", { class: "err", id: "rerr", hidden: true }),
     h("div", { class: "lbl" }, "Note (optional)"),
     h("input", { type: "text", id: "rn", maxlength: "80", placeholder: "Main gate \u00b7 back by 5", "aria-label": "Note" }),
@@ -1941,6 +1966,9 @@ async function setPage(p) {
   // visit to Shop or Tools held the lens still for a whole module download and then flew it — that gap is the
   // lag and the bounce people saw when tapping quickly.
   markNav(p);
+  // 7.21.0 — entering Appearance or Ledger pushes one history entry (see SUB_BACK); arriving anywhere else drops it
+  if (SUB_BACK[p] && !subOpen()) pushLayer("sub", () => setPage(SUB_BACK[p]));
+  else if (!SUB_BACK[p] && subOpen()) subDrop();
   // leaving Share hangs up: an open socket and an open data channel to a stranger is not something to leave running
   // a tool left open would keep its history entry after the page changes, so back would close a tool nobody is
   // looking at. Close it the same way the gesture would.
@@ -2546,10 +2574,10 @@ document.addEventListener("click", async e => {
   if (a === "me") return setPage("profile");
   if (a === "appearance") return setPage("appearance");
   if (a === "ledger") return setPage("ledger");
-  if (a === "ledback") return setPage("profile");
+  if (a === "ledback") return void (popLayer("sub") || setPage("profile"));
   if (a === "ledtab") { led.tab = t.dataset.v; return renderLedger() }
   if (a === "ledopen") return ledPerson(t.dataset.id, t.dataset.on === "1");
-  if (a === "appback") return setPage("profile");
+  if (a === "appback") return void (popLayer("sub") || setPage("profile"));
   if (a === "pushon") {
     t.disabled = true;
     const ok = await askPush();
@@ -2642,7 +2670,7 @@ document.addEventListener("click", async e => {
     const starts = dv && tv ? +new Date(dv + "T" + tv + "+05:30") : 0;   // the picker shows IST, so it means IST
     // say it under the picker, in the picker's own words, before the server has to
     const bad = !(starts > Date.now() + RUN_MIN) ? "That is less than 5 minutes away."
-      : !(starts < Date.now() + RUN_MAX) ? "That is more than 12 hours away. A run leaves within 12 hours."
+      : !(starts < Date.now() + RUN_MAX) ? "That is more than 24 hours away. A run leaves within a day."
         : "";
     const err = $("#rerr");
     if (err) { err.textContent = bad; err.hidden = !bad }
@@ -2893,6 +2921,18 @@ document.addEventListener("keydown", e => {
   if (e.target.id === "kn" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); finishRun() }
   if (["board", "pick"].includes(e.target.dataset?.act) && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.target.click() }
 });
+/* 7.21.0 — the "Needed by" slider updates on `input`, not `change`: change only fires when the thumb is released,
+   so the number and the ticks would sit still through the whole drag. One delegated listener, one element. */
+document.addEventListener("input", e => {
+  if (e.target.id !== "duerange") return;
+  const DUE_STOPS = [1, 2, 3, 6, 12, 24, 48, 72], h2 = DUE_STOPS[+e.target.value] || 4;
+  draft.due = h2;
+  const out = $("#dueout"), stops = e.target.parentElement.querySelectorAll(".duestops span");
+  if (out) out.textContent = h2 < 24 ? pl(h2, "hour") : pl(Math.round(h2 / 24), "day");
+  e.target.setAttribute("aria-valuetext", out ? out.textContent : String(h2));
+  stops.forEach((n, k) => n.classList.toggle("on", k === +e.target.value));
+});
+
 document.addEventListener("change", async e => {
   if (e.target.id === "fi" && e.target.files[0]) {
     const f = e.target.files[0];
