@@ -1,0 +1,7 @@
+services:
+  printloop:
+    build: .
+    ports: ["${PORT:-7420}:${PORT:-7420}"]   # PORT from .env; the container listens on the same number
+    env_file: .env
+    volumes: ["./data:/data"]
+    restart: unless-stopped

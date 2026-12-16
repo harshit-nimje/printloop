@@ -12,6 +12,7 @@
             "Tip: your file is only visible to your class.",
             "Tip: carrying a print earns nothing now — you just pay the xerox."];
   setTimeout(function(){
+    if(window.plBootDone) return; // the app beat the first tip: nothing left to rotate
     t.textContent=tips[0]; i=1;
     id=setInterval(function(){ t.textContent=tips[i++%tips.length] },1900);
     window.plBootTipStop=function(){ clearInterval(id) };

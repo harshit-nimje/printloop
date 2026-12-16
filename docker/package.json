@@ -1,0 +1,9 @@
+{
+  "name": "printloop-selfhost",
+  "private": true,
+  "type": "module",
+  "description": "Runtime for the Docker image only: the same miniflare wrangler 4.171.0 pins in the root lockfile.",
+  "dependencies": {
+    "miniflare": "5.20261201.0-beta"
+  }
+}

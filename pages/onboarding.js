@@ -231,7 +231,7 @@ export function start(o = {}) {
     if (e.key === "ArrowRight" && i < last) { e.preventDefault(); show(i + 1, 1); return }
     if (e.key === "ArrowLeft" && i > 0) { e.preventDefault(); show(i - 1, -1); return }
     if (e.key !== "Tab") return;
-    const f = [...root.querySelectorAll(FOCUSABLE)].filter(n => n.offsetParent !== null);
+    const f = [...root.querySelectorAll(FOCUSABLE)].filter(n => n.offsetParent !== null && getComputedStyle(n).visibility !== "hidden");
     if (!f.length) return;
     const first = f[0], lastEl = f[f.length - 1];
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); lastEl.focus() }

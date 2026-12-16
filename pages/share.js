@@ -180,7 +180,7 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
   let scanOn = false, scanH = null, scanErr = ""; // the camera, while the receive screen has it open
   let pendingIce = [];                  // candidates that arrived before the connection existed
   let relayAt = 0, nudgeT = 0;          // when the relay took over, and the "still trying" nudge
-  let tick = 0, paintT = 0;
+  let tick = 0, paintT = 0, gen = 0;   // gen: bumped by stop(), so an await that outlived its session can tell
 
   const draw = () => { try { mountAll(root, view()) } catch (_) { } };
   const paint = (now = false) => { if (now) { clearTimeout(paintT); paintT = 0; return draw() } if (paintT) return; paintT = setTimeout(() => { paintT = 0; draw() }, 110) };
@@ -188,8 +188,10 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
   const enc = () => !!key;
 
   function stop() {
-    dead = true; aborted = true; clearInterval(tick); clearTimeout(paintT); clearTimeout(relayT); clearTimeout(retryT); clearTimeout(syncT);
-    paintT = relayT = retryT = syncT = 0;
+    dead = true; aborted = true; gen++; clearInterval(tick); clearTimeout(paintT); clearTimeout(relayT); clearTimeout(retryT); clearTimeout(syncT); clearTimeout(nudgeT);
+    paintT = relayT = retryT = syncT = nudgeT = 0;
+    // closing a channel fires its onclose later, after reset() has revived this session: that would report a drop that never happened
+    if (dc) dc.onclose = dc.onerror = dc.onmessage = null;
     try { dc?.close() } catch (_) { } try { pc?.close() } catch (_) { } try { ws?.close() } catch (_) { }
     try { scanH?.stop?.() } catch (_) { }
     dc = pc = ws = null; cur = null; scanH = null; scanOn = false;
@@ -268,7 +270,8 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
       if (cur.skip) say(`Skipped ${cur.name} \u00b7 over the ${s > MAXFILE ? size(MAXFILE) + " per file" : size(MAXALL) + " per session"} limit`, { tone: "warn" });
       paint(true);
     } else if (m.t === "end" && cur) {
-      if (!cur.skip) {
+      if (!cur.skip && cur.got !== cur.size) say(`${cur.name} did not arrive whole \u00b7 ask them to send it again`, { tone: "warn" });   // a dropped or bad chunk must not be saved as the file
+      else if (!cur.skip) {
         const blob = new Blob(cur.parts, { type: cur.type }), url = URL.createObjectURL(blob);
         got.push({ name: cur.name, size: blob.size, url, blob }); total += blob.size;
         try { push(JSON.stringify({ t: "ack", i: m.i })) } catch (_) { }
@@ -302,11 +305,14 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
   /* ---------- sender ---------- */
   async function roll() {
     mode = "send"; phase = "code"; err = ""; msg = ""; tone = ""; code = ""; out = []; got = []; relay = false; myRole = "s"; tries = 0;
+    const g = ++gen;
     key = hasCrypto() ? await newKey() : null; keySrc = key ? "link" : "none";
     keyText = key ? await keyOut(key) : "";
+    if (g !== gen) return;
     draw();
     try {
       const d = await api("/api/share", { method: "POST" });
+      if (g !== gen) return;   // Back or a second tap while the code was on its way: that session is gone
       if (!d?.code) throw new Error(d?.error || "No code");
       code = String(d.code); exp = d.exp; phase = "wait"; msg = "";
       draw(); room("s");
@@ -318,13 +324,14 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
           try { ws?.close() } catch (_) { } ws = null;
         } else draw();
       }, 1000);
-    } catch (e) { phase = "code"; err = e.message || "Couldn\u2019t get a code"; draw() }
+    } catch (e) { if (g !== gen) return; phase = "code"; err = e.message || "Couldn\u2019t get a code"; draw() }
   }
 
   async function room(role) {
     myRole = role;
+    const g = gen;
     let tk = "";
-    if (role === "s") { try { tk = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { } if (!tk) { say("Sign in again to share", { tone: "warn" }); return draw() } }
+    if (role === "s") { try { tk = (await api("/api/ws-ticket", { method: "POST" })).ticket || "" } catch (_) { } if (g !== gen) return; if (!tk) { say("Sign in again to share", { tone: "warn" }); return draw() } }
     const w = ws = new WebSocket(WSB + `/ws/s?code=${code}&role=${role}${tk ? "&t=" + encodeURIComponent(tk) : ""}`);
     w.binaryType = "arraybuffer";
     w.onopen = () => {
@@ -506,13 +513,17 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
     const clean = String(c || "").replace(/\D/g, "");
     if (clean.length !== 6) { err = "Enter the six digits"; return draw() }
     mode = "recv"; phase = "wait"; err = ""; tone = ""; msg = "Looking for the sender\u2026"; got = []; cur = null; total = 0; want = 0; relay = false; myRole = "r"; tries = 0;
+    const g = ++gen;
+    key = null; keySrc = "none";   // a key from an earlier code would fail every chunk of this one
     if (k) { key = await keyIn(k); keySrc = key ? "link" : "none" }
+    if (g !== gen) return;
     draw();
     try {
       const d = await api(`/api/share?code=${clean}`);
+      if (g !== gen) return;
       if (!d?.ok) { phase = "idle"; err = "That code is wrong or has expired"; msg = ""; return draw() }
       code = clean;
-    } catch (_) { phase = "idle"; err = "Couldn\u2019t reach the server"; msg = ""; return draw() }
+    } catch (_) { if (g !== gen) return; phase = "idle"; err = "Couldn\u2019t reach the server"; msg = ""; return draw() }
     phase = "wait"; msg = "Waiting for the sender to connect\u2026"; draw(); room("r");
   }
 
@@ -536,7 +547,7 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
 
   const saveOne = g => { const a = document.createElement("a"); a.href = g.url; a.download = g.name; document.body.appendChild(a); a.click(); a.remove() };
   const saveAll = () => { for (const g of got) saveOne(g) };
-  const canShare = () => typeof navigator.canShare === "function" && got.length > 0;
+  const canShare = () => { try { return typeof navigator.canShare === "function" && got.length > 0 && navigator.canShare({ files: got.map(g => new File([g.blob], g.name, { type: g.blob.type || "application/octet-stream" })) }) } catch (_) { return false } };
   const osShare = async () => { try { await navigator.share({ files: got.map(g => new File([g.blob], g.name, { type: g.blob.type || "application/octet-stream" })) }) } catch (_) { } };
   const copyCode = async () => { try { await navigator.clipboard.writeText(code); copied = true; draw(); setTimeout(() => { copied = false; draw() }, 1500) } catch (_) { toast("Code: " + code) } };
 
@@ -700,7 +711,7 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
     }
     if (act === "shsend") { stop(); dead = false; aborted = false; return roll() }
     if (act === "shrecv") { stop(); dead = false; mode = "recv"; typed = ""; code = ""; phase = "idle"; err = ""; msg = ""; tone = ""; return draw() }
-    if (act === "shjoin") return join(typed, prefillKey);
+    if (act === "shjoin") return join(typed, typed === prefill ? prefillKey : "");   // the link's key belongs to the link's code only
     if (act === "shscan") return openScan();
     if (act === "shscanx") return closeScan();
     if (act === "shcopy") return copyCode();
@@ -712,7 +723,7 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
   root.onchange = e => {
     const i = e.target; if (!i.dataset.pick) return;
     const list = [...i.files]; i.value = ""; if (!list.length) return;
-    if (phase === "live" || pumping) return toast("Let the current transfer finish first");
+    if ((phase === "live" && out.length) || pumping) return toast("Let the current transfer finish first");
     const big = list.find(f => f.size > MAXFILE);
     if (big) return toast(`${big.name} is over ${size(MAXFILE)}`);
     const all = list.reduce((a, f) => a + f.size, 0);

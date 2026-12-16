@@ -413,7 +413,8 @@ function remSheet() {
   const autoRow = h('div', { class: 'opt', hidden: true }, h('span', {}, 'Also post it to my class group', h('small', {}, 'Sent as a print job when the reminder fires')), sw(false, (v) => (auto = v)));
   const go = h('button', { class: 'btn', onclick: async () => {
     if (!title.value.trim() || !(due > 0)) return title.focus();
-    if (auto && fileId) try { await stage(fileOf(fileId), due); } catch (e) { return toast(e.message); }
+    if (go.disabled) return; go.disabled = true;   // a second tap while the copy is staging made two reminders
+    if (auto && fileId) try { await stage(fileOf(fileId), due); } catch (e) { go.disabled = false; return toast(e.message); }
     const r = mk('reminder', { title: title.value.trim(), due, meta: { fired: 0, fileId } }); S.items.unshift(r); put(r);
     if (auto && fileId) { const rule = ruleItem({ trigger: 'at', fileId, due, title: r.title }); S.items.unshift(rule); put(rule); }
     Notify.ask(); sh.close();
@@ -457,7 +458,7 @@ function tick() {
   for (const r of of('reminder')) if (!r.done && !r.meta.fired && r.due <= n) { r.meta.fired = 1; put(r); Notify.show(r.title, 'Reminder'); if (root.classList.contains('open')) toast('⏰ ' + r.title); }
   for (const r of of('rule')) if (!r.done && r.meta.on && r.due <= n && !tick.busy?.has(r.id)) {
     (tick.busy ||= new Set()).add(r.id);
-    BE.fire(r.id).then((o) => { r.done = 1; r.meta.state = o.state; r.meta.err = o.error || null; cache(); render(); if (o.state === 'sent') toast('Posted to your group'); }).catch((e) => { if (e.status !== 409) tick.busy.delete(r.id); });
+    BE.fire(r.id).then((o) => { const c = byId(r.id) || r; c.done = 1; c.meta.state = o.state; c.meta.err = o.error || null; cache(); render(); if (o.state === 'sent') toast('Posted to your group'); }).catch((e) => { if (e.status !== 409) tick.busy.delete(r.id); });
   }
 }
 
@@ -504,10 +505,10 @@ function postSheet(f) {
   // carrying it yourself is the same post with one more step: the file lands in the feed, then you claim it.
   // Nothing is owed on it — you hand the xerox the money at the counter.
   const send = (carry) => async (ev) => {
-    const btn = ev.currentTarget; btn.disabled = true;
+    go.disabled = true; goMe.disabled = true;   // either button: a tap on the other one posted the file twice
     o.note = note.value;
     const rule = ruleItem({ trigger: 'at', fileId: f.id, due: Date.now(), ...o, title: 'Post ' + f.name });
-    try { await stage(f, Date.now()); } catch (e) { btn.disabled = false; return toast(e.message); }
+    try { await stage(f, Date.now()); } catch (e) { go.disabled = false; goMe.disabled = false; return toast(e.message); }
     S.items.unshift(rule); await q;
     try {
       await BE.put(rule);
@@ -518,7 +519,7 @@ function postSheet(f) {
       if (!r.jobId) return toast('Posted. Open the feed to carry it.');
       await call2('POST', '/api/jobs/batch', { act: 'take', ids: [r.jobId] });
       toast('Posted \u00b7 in your run');
-    } catch (e) { fail(e); } finally { sh.close(); }
+    } catch (e) { if (!rule.done) { S.items = S.items.filter((x) => x !== rule); cache(); render(); } fail(e); } finally { sh.close(); }   // a rule the server never took would be fired by tick()
   };
   const go = h('button', { class: 'btn', onclick: send(false) }, 'Post to group');
   const goMe = h('button', { class: 'btn ghost', style: 'margin-top:8px', onclick: send(true) }, 'Post and carry it');
@@ -632,8 +633,8 @@ const toggleTaskSel = (v) => { S.tSelOn = v === undefined ? !S.tSelOn : v; S.tSe
 async function bulkTaskDone() {
   const ids = [...S.tSel]; if (!ids.length) return toast('Pick a task first');
   let n = 0;
-  for (const id of ids) { const t = byId(id); if (!t || t.done) continue; t.done = 1; t.updated = Date.now(); n++; try { await BE.put(t) } catch (_) { } }
-  cache(); toggleTaskSel(false); toast(`${n} done`);
+  for (const id of ids) { const t = byId(id); if (!t || t.done) continue; t.done = 1; n++; put(t); }   // put() queues, retries and rolls back a refusal
+  toggleTaskSel(false); toast(`${n} done`);
 }
 function bulkTaskDelete() {
   const ids = [...S.tSel]; if (!ids.length) return toast('Pick a task first');
@@ -697,9 +698,10 @@ async function bulkPost(carry) {
   if (!fs.length) return toast('Nothing in that selection can be posted');
   let ok = 0, bad = 0;
   for (const f of fs) {
+    let rule;
     try {
       await stage(f, Date.now());
-      const rule = ruleItem({ trigger: 'at', fileId: f.id, due: Date.now(), copies: 1, title: 'Post ' + f.name });
+      rule = ruleItem({ trigger: 'at', fileId: f.id, due: Date.now(), copies: 1, title: 'Post ' + f.name });
       S.items.unshift(rule); await q;
       await BE.put(rule);
       const r = await BE.fire(rule.id);
@@ -707,7 +709,7 @@ async function bulkPost(carry) {
       if (r.state !== 'sent') { bad++; continue }
       ok++;
       if (carry && r.jobId) { try { await call2('POST', '/api/jobs/batch', { act: 'take', ids: [r.jobId] }) } catch (_) { } }
-    } catch (e) { bad++ }
+    } catch (e) { bad++; if (rule && !rule.done) S.items = S.items.filter((x) => x !== rule) }   // else tick() would fire it later
   }
   cache(); toggleSel(false); render();
   toast(bad ? `${ok} posted · ${bad} failed` : `${ok} posted${carry ? ' · in your run' : ' to your group'}`);
@@ -859,6 +861,7 @@ export function mount(host) {
   if (booted) return;
   init(host);
 }
+let loadN = 0;
 export async function show(tab, who = '') {
   if (!booted) return;
   if (who !== UID) { // another account (or none): drop the last one's room before drawing anything
@@ -868,7 +871,12 @@ export async function show(tab, who = '') {
   }
   if (tab) S.tab = tab;
   render();
-  try { const d = await BE.load(); if (who !== UID) return; S.items = d.items; S.files = d.files; S.lim = d.lim || S.lim; S.group = d.group !== false; seed(S.items); resig(); cache(); }
+  const my = ++loadN, t0 = Date.now();
+  try {
+    await q;   // let taps already on their way land first, or the reply below wipes them from the screen
+    const d = await BE.load(); if (who !== UID || my !== loadN) return;
+    const mine = S.items.filter((x) => x.updated >= t0);   // made while the request was out: the reply cannot know them
+    d.items = [...mine, ...d.items.filter((x) => !mine.some((m) => m.id === x.id))]; S.items = d.items; S.files = d.files; S.lim = d.lim || S.lim; S.group = d.group !== false; seed(S.items); resig(); cache(); }
   catch (e) { if (!S.ready) toast(e.status === 401 ? 'Sign in to open your room' : 'Offline. Showing what\u2019s saved on this device'); }
   S.ready = true; render(); tick();
 }

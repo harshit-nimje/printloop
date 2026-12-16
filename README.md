@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.9.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.9.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -32,6 +32,8 @@ fronts more than Rs 200 per run.
 Also in the app: a **Shop** for header pages and sheets, **Tools** for PDFs that never leave the
 phone, **Share** for phone-to-phone files, and a **To-Do** list.
 
+Want to run your own copy? It runs in Docker on any machine: [Host it yourself](#host-it-yourself).
+
 <div align="center">
 <img src="docs/screens/shop-pc.png" width="560" alt="The shop PC showing a QR code and six digits">
 <br><sub>The shop PC. The runner's phone scans the QR or types the six digits.</sub>
@@ -39,6 +41,33 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.9.1
+
+**A front-end audit: double taps, late replies and leaks, fixed without changing the UI.**
+
+- **Checkout and the shop.** Back from the UPI app with the shop sheet still open, the "did it go through?"
+  question never came, so the order could not be sent. A double tap on "Yes, paid" sent twice and showed a failure.
+  Closing a xerox or shop sheet left a payment behind that blocked the fallback poll and the stale-shell reload.
+  Closing checkout before "I paid" came back threw.
+- **Feed.** Signing out during a refresh repainted the old account's feed. A late page count replaced whatever
+  sheet was open. Two quick taps on Shop opened nothing. Dead handlers and state are gone.
+- **To-Do.** A reload wiped a task typed while it was in flight. "Post" then "Post and carry" posted twice. A failed
+  post left a rule that fired 15 seconds later. Double tap on a reminder made two. Bulk done swallowed failures.
+- **Share.** A file with lost chunks was saved as if whole. A key from an old link broke a typed code. A double
+  tap or Back during the code request opened a second room. Files could not be added once the peer joined.
+  "Share..." showed on desktops that cannot share files.
+- **Tools.** A page range like `1-99999999999` froze the tab. Picking a new file kept the old file's pages in
+  Organize and Black out. Transparent PNGs came out black. A tab in the cover text failed the tool. pdf.js
+  documents and image bitmaps are freed.
+- **Smaller.** Coach marks and boot tips stopped leaking timers; the onboarding focus trap held on step 0; a
+  failed Word engine load no longer sticks until reload; keyed rows stopped replaying their animation; the QR
+  scanner stopped polling after a quick close; two demo prints shared an id.
+
+**Host it yourself.** One Docker container runs the same worker on Miniflare, with the pages on the same port
+(7420 unless `PORT` says otherwise) and the data in `./data`. See [Host it yourself](#host-it-yourself).
+
+**Version.** 7.9.1; the cache key moves to `pl-v213`.
 
 ## What's new in 7.9.0
 
@@ -1276,6 +1305,18 @@ Demo mode runs a fake class in the browser: no server, no sign-in. Add `&coach` 
 ```bash
 npm install && npm test
 ```
+
+## Host it yourself
+
+No Cloudflare account needed: one Docker container runs the same worker and the same pages, with the data kept in
+`./data` on your machine.
+
+```bash
+cp .env.example .env        # set PUBLIC_URL and DESK_PIN; PORT is 7420 unless you change it
+docker compose up -d --build   # open http://localhost:7420
+```
+
+HTTPS, sign-in (Google or emailed codes), the roster, backups and the limits: [docker/README.md](docker/README.md).
 
 ## Built with
 

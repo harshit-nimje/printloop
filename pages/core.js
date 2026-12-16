@@ -113,7 +113,7 @@ export const stale = (j, now = Date.now()) => j.status === "open" && now - j.due
 export const left = (j, now = Date.now()) => j.lease ? Math.max(0, Math.round((j.lease - now) / 60000)) : null;
 export const bucket = (j, now = Date.now()) => { const d = j.due - now; return d < 60 * M ? "Due soon" : d < 864e5 ? "Today" : "Later" };
 // "1-3,5" -> [0,1,2,4] (0-based, in order, no repeats, within n pages)
-export const parseRange = (s, n) => { const o = [], seen = new Set(); for (const part of String(s).split(",")) { const m = part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/); if (!m) continue; let a = +m[1], b = +(m[2] ?? m[1]); const step = a <= b ? 1 : -1; for (let i = a; step > 0 ? i <= b : i >= b; i += step) if (i >= 1 && i <= n && !seen.has(i)) { seen.add(i); o.push(i - 1) } } return o };
+export const parseRange = (s, n) => { const o = [], seen = new Set(); for (const part of String(s).split(",")) { const m = part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/); if (!m) continue; let a = +m[1], b = +(m[2] ?? m[1]); const step = a <= b ? 1 : -1; if (Math.max(a, b) < 1 || Math.min(a, b) > n) continue; a = clamp(a, 1, n); b = clamp(b, 1, n); /* "1-99999999999" used to walk every integer: a frozen tab */ for (let i = a; step > 0 ? i <= b : i >= b; i += step) if (i >= 1 && i <= n && !seen.has(i)) { seen.add(i); o.push(i - 1) } } return o };
 // STUN servers, one entry each so ICE gathers a reflexive candidate from every provider: a network that
 // blocks or breaks one does not block all five. The last two listen on 443/3478 for networks that allow
 // nothing else. No TURN here — that is the server's job, and only when it has a key.
