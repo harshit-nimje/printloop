@@ -85,7 +85,7 @@ function signOut(silent) {
   tk = ""; try { localStorage.removeItem(TK) } catch (_) { }
   clearInterval(timer); timer = 0; board = null; err = "";
   try { ws?.close() } catch (_) { } ws = null; clearTimeout(wsTimer);
-  render();
+  chooser({ focus: "pin" });
 }
 
 /* The live channel. 7.5.0 — the board used to poll every five seconds, which is 17,280 requests a day from a screen
@@ -103,27 +103,30 @@ function live() {
 }
 const wsRetry = () => { if (!tk) return; clearTimeout(wsTimer); wsTimer = setTimeout(live, Math.min(30000, 1000 * 2 ** Math.min(++wsTries, 5)) + Math.random() * 500) };
 
-// ---- sign in ----------------------------------------------------------------
-function gate() {
-  const inp = el("input", { type: "password", inputmode: "numeric", autocomplete: "off", placeholder: "\u2022\u2022\u2022\u2022", maxlength: 12, "aria-label": "Desk PIN" });
-  const go = el("button", { disabled: "" }, "Open the desk");
-  const msg = el("div", { class: "hint" }, "The PIN is set on the deployment as DESK_PIN. It stays valid for 12 hours.");
+// ---- the shop door's PIN, inline on the landing -------------------------------
+// 7.8.1 — this used to be its own screen: a centred field with nothing else on it, reached only after the board had
+// been told to render and found no key. The landing has the field where the door is now, so signing in is one screen
+// and one tap from the URL, and the "bland" half of the page is the shop's own way in.
+function wirePin() {
+  const inp = $("#pin"), go = $("#pingo"), msg = $("#pinmsg");
+  if (!inp || inp.dataset.wired) return;
+  inp.dataset.wired = "1";
+  inp.oninput = () => { go.disabled = !inp.value.trim() };
   const submit = async () => {
     const pin = inp.value.trim(); if (!pin) return;
     go.disabled = true; go.textContent = "Checking\u2026";
     try {
       const d = await call("/api/desk/login", { method: "POST", json: { pin } });
       tk = d.token; try { localStorage.setItem(TK, tk) } catch (_) { }
-      inp.value = ""; start();
-    } catch (e) { msg.textContent = e.message; go.disabled = false; go.textContent = "Open the desk" }
+      inp.value = ""; go.textContent = "Open \u2192"; if (msg) { msg.classList.remove("bad"); msg.textContent = "Set on the deployment as DESK_PIN." }
+      startDesk();
+    } catch (e) {
+      if (msg) { msg.textContent = e.message; msg.classList.add("bad") }
+      go.disabled = false; go.textContent = "Open \u2192";
+    }
   };
   go.onclick = submit;
   inp.onkeydown = e => { if (e.key === "Enter") submit() };
-  $("#app").replaceChildren(el("div", { class: "gate" },
-    el("h1", null, "Shop desk"),
-    el("p", null, "PrintLoop \u00b7 the counter screen"),
-    inp, go, msg));
-  setTimeout(() => inp.focus(), 60);
 }
 
 // ---- the board --------------------------------------------------------------
@@ -218,7 +221,7 @@ function paint() {
 const TABS = [["all", "Everything"], ["new", "Unpaid"], ["paid", "To print"], ["printed", "Counter"]];
 
 function render() {
-  if (!tk) return gate();
+  if (!tk) return;   // the landing owns the signed-out state now
   const st = board?.stats || { queued: 0, paid: 0, printed: 0, here: 0, money: 0, sheets: 0 };
   $("#app").replaceChildren(...[
     el("div", { class: "top" },
@@ -453,11 +456,13 @@ document.addEventListener("keydown", e => {
    goes straight in. The student half is that old screen in a frame — same document, same code, nothing re-done. */
 const MODE = (new URLSearchParams(location.search).get("as") || "").toLowerCase();
 
-function chooser() {
+function chooser(opts = {}) {
   $("#choose").hidden = false;
   $("#app").hidden = true;
   $("#student").hidden = true;
   $("#back").hidden = true;
+  wirePin();
+  if (opts.focus) setTimeout(() => $("#pin")?.focus(), 60);
 }
 
 function startStudent() {
@@ -472,12 +477,13 @@ function startStudent() {
 }
 
 function startDesk() {
+  // the shop door is the one with the lock: no key, no board, and the field to type one is right there
+  if (!tk) return chooser({ focus: "pin" });
   $("#choose").hidden = true;
   $("#student").hidden = true;
   $("#app").hidden = false;
   $("#back").hidden = false;
-  render();
-  if (tk) start(); else gate();
+  render(); start();
 }
 
 if (MODE === "student") startStudent();

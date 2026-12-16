@@ -5,33 +5,42 @@
 <meta name="theme-color" content="#0E1116">
 <meta name="robots" content="noindex">
 <link rel="icon" href="icon-192.png">
-<link rel="stylesheet" href="desk.css?v=pl-v210">
+<link rel="stylesheet" href="desk.css?v=pl-v211">
 </head><body>
 <!-- 7.8.0 — two ways in, because there are two things standing in front of this screen: a student who wants to
      print something themselves, and the shop, which wants the paid orders. The student half is the old #shop PC,
      framed rather than rewritten: it is the same document it always was, so nothing about the pairing code, the
      camera or the transfer had to be re-done to bring it back. -->
 <div id="choose" class="choose" hidden>
-  <div class="choose-in">
-    <h1>PrintLoop <span>counter</span></h1>
-    <p>Who is at this screen?</p>
-    <div class="cards">
-      <a class="card" href="?as=student">
-        <b>For students</b>
-        <span class="tag">Self service · no PIN</span>
-        <p>Show a code, take a file, print it here. The old #shop screen, exactly as it was.</p>
+  <div class="land">
+    <header class="land-top">
+      <span class="mark">PrintLoop</span>
+      <span class="mark-sub">Counter</span>
+    </header>
+    <h1>Two ways in.</h1>
+    <div class="doors">
+      <a class="door" href="?as=student">
+        <span class="no">01</span>
+        <h2>Student</h2>
+        <p>Self service, no PIN. A code on this screen, a file from your phone, printed here.</p>
+        <span class="go">Open self&#8209;service &rarr;</span>
       </a>
-      <a class="card" href="?as=shop">
-        <b>For the shop</b>
-        <span class="tag lock">Needs the counter PIN</span>
-        <p>Paid orders, batches by printer, pickup codes. The counter's own board.</p>
-      </a>
+      <div class="door">
+        <span class="no">02</span>
+        <h2>Shop</h2>
+        <p>Paid orders, batches by printer, pickup codes. Needs the counter PIN.</p>
+        <div class="pinrow">
+          <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="PIN" aria-label="Counter PIN">
+          <button id="pingo" class="go-btn" disabled>Open &rarr;</button>
+        </div>
+        <p class="pinmsg" id="pinmsg">Set on the deployment as <code>DESK_PIN</code>.</p>
+      </div>
     </div>
   </div>
 </div>
 <div id="student" hidden><iframe id="ss" title="Student self service" src="about:blank"></iframe></div>
 <div id="app" aria-live="polite" hidden></div>
 <a id="back" class="back" href="?" hidden>Change mode</a>
-<script src="config.js?v=pl-v210"></script>
-<script type="module" src="desk.js?v=pl-v210"></script>
+<script src="config.js?v=pl-v211"></script>
+<script type="module" src="desk.js?v=pl-v211"></script>
 </body></html>

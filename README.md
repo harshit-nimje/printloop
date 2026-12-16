@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.8.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.8.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,23 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.8.1
+
+**`?as=shop` looked like it did nothing.** It did: the board rendered underneath the landing page and stayed there.
+
+- **A display rule beat the `hidden` attribute.** `.choose{display:grid}` outranks the browser's `[hidden]{display:none}`,
+  so the landing covered the viewport in every mode — the student half hid it only because that panel is
+  `position:fixed`. `[hidden]{display:none !important}` in `desk.css`, and a test asserts it: a panel that was told to
+  go away must actually go away.
+- **The PIN lives on the landing now.** It used to be its own screen — a centred field with nothing else on it,
+  reached only after the board was told to render and found no key. The shop door has the field where the door is, so
+  signing in is one screen and one tap from a bookmark, and the separate `gate()` is gone.
+- **The landing is set like a title page**, not two cards floating in a void: a wordmark, one sentence, a rule, two
+  numbered doors (`01 Student`, `02 Shop`) sharing a hairline, the PIN as a single underlined field. No cards, no
+  shadows, no gradients.
+
+**Version.** 7.8.1; the cache key moves to `pl-v211`.
 
 ## What's new in 7.8.0
 

@@ -195,14 +195,19 @@ test("the counter screen offers both doors, and the frame that needs it is allow
   const html = read("pages/desk.html"), hdr = read("pages/_headers"), js = read("pages/desk.js");
   assert.match(html, /id="choose"/, "no chooser");
   assert.match(html, /href="\?as=student"/, "no student door");
-  assert.match(html, /href="\?as=shop"/, "no shop door");
+  // the shop door is not a link any more: it carries the PIN field itself (7.8.1)
+  assert.match(html, /<h2>Shop<\/h2>/, "no shop door");
   assert.match(html, /id="student"[\s\S]*?<iframe id="ss"/, "the student half is not a frame");
   assert.match(js, /index\.html#shoppc/, "the student frame does not open the old receiver");
   assert.match(js, /MODE === "student"/, "the mode is not read from the URL");
   assert.match(hdr, /X-Frame-Options: SAMEORIGIN/, "SAMEORIGIN is what lets the desk frame its own page");
   assert.match(hdr, /frame-src 'self'/, "the CSP would block the student frame");
-  // and the shop door is still the one with the PIN on it
-  assert.match(js, /if \(tk\) start\(\); else gate\(\)/, "the shop door lost its PIN gate");
+  // and the shop door is still the one with the lock on it, with the field on the same page as the two doors
+  assert.match(js, /if \(!tk\) return chooser\(\{ focus: "pin" \}\)/, "the shop door lost its PIN gate");
+  assert.match(html, /id="pin"/, "the PIN field is not on the landing");
+  assert.match(html, /id="pingo"/, "the PIN field has no submit");
+  // the bug 7.8.1 fixes: a display rule beat the hidden attribute, so the landing covered every mode
+  assert.match(read("pages/desk.css"), /\[hidden\]\{display:none !important\}/, "a panel told to go away stays on screen");
 });
 
 test("the card and the worker read one table: every shop state has a card, and no card invents one", () => {
