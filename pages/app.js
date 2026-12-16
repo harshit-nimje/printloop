@@ -471,7 +471,7 @@ function actionV(j) {
     const hrs = Math.max(1, Math.round((goneAt(j) - Date.now()) / 36e5));
     // the chip on the same card already says Overdue: this line is only the clock
     return [h("span", { class: "status" }, `${hrs < 48 ? hrs + "h" : Math.round(hrs / 24) + "d"} left`),
-      h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Remove"),
+      h("button", { class: "act ghost danger", "data-act": "wd", "data-id": id }, "Remove"),
       h("button", { class: "act", "data-act": "renew", "data-id": id }, "Renew")];
     // a stale print keeps its two actions: Carry it lives on a live print and in "+ Add jobs", which lists
     // every open print including this one
@@ -480,7 +480,7 @@ function actionV(j) {
     // you buy the whole cart or nothing: no +1 copies, no page stepper. A printed order falls through
     // to the shared printed block, because that is where the pay button lives.
     if (j.status === "open") return mine
-      ? [h("span", { class: "status" }, "Waiting for a classmate"), h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw")]
+      ? [h("span", { class: "status" }, "Waiting for a classmate"), h("button", { class: "act ghost danger", "data-act": "wd", "data-id": id }, "Withdraw")]
       : [h("span", { class: "status" }, "Rs " + cost(j) + " to buy · pick it up in your run")];
     if (j.status === "taken") return j.runner === me.id
       ? [h("span", { class: "status" }, "In your run"), h("button", { class: "act ghost", "data-act": "run" }, "Open run")]
@@ -488,7 +488,7 @@ function actionV(j) {
   }
   if (j.status === "open") {
     if (mine) return [h("span", { class: "status" }, "Copies"), stepperV(j.copies, "mc", id),
-      h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw"),
+      h("button", { class: "act ghost danger", "data-act": "wd", "data-id": id }, "Withdraw"),
       h("button", { class: "act ghost", "data-act": "toshop", "data-id": id, title: "Pay the xerox and collect it there \u2014 no runner needed" }, "Shop"),
       h("button", { class: "act", "data-act": "take1", "data-id": id, title: "Carry this to the xerox yourself" }, "Carry it")];
     const w = j.wants?.[me.id];

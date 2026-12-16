@@ -81,7 +81,10 @@ html.pl-refresh body{opacity:0;transition:opacity .13s cubic-bezier(.4,0,1,1)}
 .spec{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .chip{font-size:12px;padding:2px 8px;border-radius:99px;background:var(--chip);color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 .chip.due{color:var(--ink);font-weight:500}.chip.urgent{background:var(--ubg);color:var(--urgent);font-weight:500}.chip.done{background:var(--dbg);color:var(--done);font-weight:500}
-.note{font-size:14px;padding:8px 12px;border-radius:10px;background:var(--chip)}
+/* 7.24.0 — a note is a remark, not a field. Filled, it read as a disabled input and competed with the buttons under
+   it on a glass card. A left rule says "this is an aside" without asking to be interacted with. */
+.note{font-size:13.5px;line-height:1.45;padding:2px 0 2px 10px;border-left:2px solid var(--line);color:var(--ink)}
+.note:empty{display:none}
 .tl{display:flex;flex-direction:column;gap:6px}
 .tl .status{font-size:13px;color:var(--ink);font-weight:500;line-height:1.35}
 .tl .bars i{height:3px}
@@ -99,12 +102,20 @@ html.pl-refresh body{opacity:0;transition:opacity .13s cubic-bezier(.4,0,1,1)}
 .row .acts>.act{height:44px;box-sizing:border-box;flex:none}
 @media(max-width:420px){.row .acts{width:100%;margin-left:0}.row .acts>.act{flex:1 1 0;justify-content:center;min-width:0}}
 .status{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}.status b{color:var(--ink);font-weight:500}
-.step{display:inline-flex;align-items:center;background:var(--chip);border-radius:99px;padding:2px;flex:none}
-.step button{width:40px;height:40px;border-radius:99px;font-size:18px;line-height:1;transition:background .12s}
+/* the copies stepper is a control, not a label: it gets the same edge as the buttons beside it */
+.step{display:inline-flex;align-items:center;background:var(--chip);border:1px solid var(--line);border-radius:99px;
+  padding:2px;flex:none;height:44px;box-sizing:border-box}   /* 7.24.0 — 46px beside 44px buttons read as a mistake */
+.step button{width:38px;height:38px;border-radius:99px;font-size:18px;line-height:1;transition:background .12s}
 .step button:hover{background:var(--line)}.step button:active{background:var(--line);transform:scale(.94)}
 .step b{min-width:22px;text-align:center;font-weight:500;font-variant-numeric:tabular-nums}
 .act{padding:0 16px;height:44px;border-radius:99px;background:var(--accent);color:var(--on);font-weight:500;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-variant-numeric:tabular-nums}
-.act.ghost{background:var(--chip);color:var(--ink)}
+/* 7.24.0 — a ghost action was a chip with no edge, so on a glass card it read as a patch of the card rather than as
+   something to press. Same hairline the run pill uses: one line of --line, no shadow, no lift. */
+.act.ghost{background:var(--chip);color:var(--ink);border:1px solid var(--line)}
+.act.ghost:hover{background:color-mix(in srgb,var(--ink) 6%,var(--chip))}
+/* and the destructive one says so before it is pressed: the same hairline, in the urgent colour */
+.act.ghost.danger{color:var(--urgent);border-color:color-mix(in srgb,var(--urgent) 40%,transparent);background:none}
+.act.ghost.danger:hover{background:color-mix(in srgb,var(--urgent) 8%,transparent)}
 .dock{display:flex;gap:8px;padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);background:var(--bg);flex:none}
 .pill{flex:1;height:52px;border-radius:99px;font-weight:600;font-size:15px;display:flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--line);background:var(--surface)}
 .pill.main{flex:1.4;background:var(--accent);color:var(--on);border-color:var(--accent)}
@@ -263,7 +274,9 @@ a.big{color:var(--on)}
 #sheet h2{font-size:20px;font-weight:600;margin-bottom:12px}
 .lbl{font-size:12px;color:var(--muted);margin:14px 0 6px}
 .opts{display:flex;flex-wrap:wrap;gap:8px}
-.opt{height:44px;padding:0 16px;border-radius:99px;background:var(--chip);border:1px solid transparent;transition:background .15s,border-color .15s,color .15s}
+/* 7.24.0 — the same hairline as every other pressable thing: an unselected chip was a fill with no edge, which is
+   the exact "floating patch" the card buttons had. Selected is still the accent ring, so the difference still reads. */
+.opt{height:44px;padding:0 16px;border-radius:99px;background:var(--chip);border:1px solid var(--line);transition:background .15s,border-color .15s,color .15s}
 .opt.on{border-color:var(--accent);color:var(--accent);font-weight:600;background:var(--surface)}
 .drop{display:flex;align-items:center;gap:10px;border:1px dashed var(--line);border-radius:14px;padding:10px;min-height:56px;cursor:pointer}
 /* Paper size (6.0.1): a chip on the page-count line and a menu that opens over the sheet, so the add-print sheet

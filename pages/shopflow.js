@@ -28,7 +28,7 @@ export function createShop({ h, api, toast, open, close, refresh, pl, T, billed,
       const amt = "Rs " + billed(j);
       return mine
         ? [h("span", { class: "status" }, "At the shop \u00b7 " + amt),
-          h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw"),
+          h("button", { class: "act ghost danger", "data-act": "wd", "data-id": id }, "Withdraw"),
           h("button", { class: "act green", "data-act": "shoppay", "data-id": id }, "Pay " + amt)]
         : [h("span", { class: "status" }, "Sent to the shop \u00b7 " + amt)];
     },

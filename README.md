@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.23.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.24.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,26 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.24.0
+
+**Everything you can press has an edge, and the destructive one says so.**
+
+- **The ghost buttons and the copies stepper get the run pill's hairline** — one line of `--line`, no shadow, no lift.
+  A chip with no border on a glass card read as a patch of the card rather than as something to press, which is the
+  contrast problem in the screenshot, not the text colour.
+- **Withdraw is orange, before you press it.** `.act.ghost.danger` — the same hairline in `--urgent`, with a faint
+  urgent wash on hover. Every withdraw/remove button in the app carries the class now, including the shop card's.
+- **The stepper was 46px beside 44px buttons.** It is 44px with 38px keys: the difference was 2px and it read as a
+  mistake in every card that had both.
+- **A note is an aside, not a field.** The filled chip read as a disabled input and competed with the buttons under
+  it. It is a 2px left rule and text now.
+- **Unselected chips get the same hairline** (print, ink, batch, who-sees-it), so "selected" means the accent ring and
+  nothing else has to change to say it.
+
+All of it is CSS — no script, no new bytes worth measuring.
+
+**Version.** 7.24.0; the cache key moves to `pl-v230`.
 
 ## What's new in 7.23.0
 

@@ -122,3 +122,21 @@ test("the receiver is two panels on a desktop, and one column on a phone", () =>
   // #shoppc is a full-window overlay: inside #app's 520px column it could never be a two-panel page
   assert.match(css, /#shoppc\{position:fixed;inset:0/, "#shoppc is confined to the phone column again");
 });
+
+test("everything you can press has an edge, and the destructive one says so", () => {
+  // 7.24.0 — a ghost action and an unselected chip were fills with no border, so on a glass card they read as
+  // patches of the card rather than as things to press. The hairline is the run pill's own --line. And a withdraw is
+  // irreversible, so it carries the urgent colour before it is pressed, not after.
+  const css = read("pages/app.css"), app = read("pages/app.js"), flow = read("pages/shopflow.js");
+  assert.match(css, /\.act\.ghost\{[^}]*border:1px solid var\(--line\)/, "the ghost action lost its hairline");
+  assert.match(css, /\.step\{[^}]*border:1px solid var\(--line\)/, "the copies stepper lost its hairline");
+  assert.match(css, /\.opt\{[^}]*border:1px solid var\(--line\)/, "an unselected chip lost its hairline");
+  assert.match(css, /\.act\.ghost\.danger\{[^}]*var\(--urgent\)/, "the destructive action lost its colour");
+  // every withdraw/remove button carries the class, or the colour means nothing
+  const wd = [...app.matchAll(/class: "act ghost[^"]*", "data-act": "wd"/g)].map(m => m[0]);
+  assert.ok(wd.length >= 3, "the withdraw buttons are gone");
+  for (const w of wd) assert.match(w, /danger/, `a withdraw button is not marked destructive: ${w}`);
+  assert.match(flow, /class: "act ghost danger", "data-act": "wd"/, "the shop card's withdraw is not marked destructive");
+  // and the stepper is the same height as the buttons beside it
+  assert.match(css, /\.step\{[^}]*height:44px/, "the stepper is a different height again");
+});
