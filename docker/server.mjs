@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DATA = process.env.DATA_DIR || join(ROOT, ".selfhost");
-const PORT = +(process.env.PORT || 8080);
+const PORT = +(process.env.PORT || 7420);
 const URL_ = (process.env.PUBLIC_URL || `http://localhost:${PORT}`).replace(/\/$/, "");
 
 // The settings the worker reads (wrangler.toml [vars] and its secrets). Only what is set is passed on.
