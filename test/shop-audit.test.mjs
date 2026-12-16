@@ -102,6 +102,12 @@ test("the desk page wires its row Print button, pins pdf-lib, and never stays bu
   assert.equal((src.match(/addEventListener\("visibilitychange"/g) || []).length, 1);
   assert.ok(src.indexOf('addEventListener("visibilitychange"') > src.indexOf("\nfunction start()") + 200, "listener sits outside start()");
   assert.match(src, /inp\.oninput = \(\) => \{ go\.disabled/);   // the PIN button must be enable-able
+  // a batch prints what its button counted: the tab and the search filter both apply
+  assert.match(/async function printBatch[\s\S]*?\.filter\(([^\n]+)/.exec(src)[1], /inTab\(o\) && matches\(o\)/);
+  assert.match(src, /if \(my !== loadSeq\) return;/);              // an older reply never paints over a newer one
+  assert.match(src, /if \(typing\) \{ searchEl\.focus\(\)/);    // a repaint keeps the filter's focus
+  const html = (await import("node:fs")).readFileSync(new URL("../pages/desk.html", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /id="app" aria-live/, "the whole board must not be re-announced on every repaint");
 });
 
 test("a staged PDF is page-counted only up to 8 MB, like a normal upload, and priced unverified past it", async () => {

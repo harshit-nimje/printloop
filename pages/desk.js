@@ -37,7 +37,7 @@ const stateWord = s => s === "q" ? "Unpaid" : s === "paid" ? "Paid" : s === "col
 
 let tk = "";
 try { tk = localStorage.getItem(TK) || "" } catch (_) { }
-let board = null, tab = "all", busy = "", timer = 0, err = "", lastIds = "";
+let board = null, tab = "all", busy = "", timer = 0, err = "", lastIds = "", loadSeq = 0;
 let ws = null, wsTries = 0, wsTimer = 0, wsLive = false;
 const clock = () => new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
 
@@ -225,6 +225,8 @@ const TABS = [["all", "Everything"], ["new", "Unpaid"], ["paid", "To print"], ["
 
 function render() {
   if (!tk) return;   // the landing owns the signed-out state now
+  // the filter is moved, not rebuilt, and a moved input loses focus: a repaint mid-word took the keyboard away
+  const typing = document.activeElement === searchEl, [a, b] = [searchEl.selectionStart, searchEl.selectionEnd];
   const st = board?.stats || { queued: 0, paid: 0, printed: 0, here: 0, money: 0, sheets: 0 };
   $("#app").replaceChildren(...[
     el("div", { class: "top" },
@@ -240,27 +242,32 @@ function render() {
       el("div", { class: "tile p" }, el("span", null, "Paid \u00b7 to print"), el("b", null, st.paid)),
       el("div", { class: "tile r" }, el("span", null, "On the counter"), el("b", null, st.printed)),
       el("div", { class: "tile h" }, el("span", null, "At the window"), el("b", null, st.here || 0)),
-      el("div", { class: "tile" }, el("span", null, "Collected"), el("b", null, money(st.money)), el("i", null, plural(st.sheets, "sheet", "sheets")))),
+      el("div", { class: "tile" }, el("span", null, "Paid in"), el("b", null, money(st.money)), el("i", null, plural(st.sheets, "sheet", "sheets")))),
     el("div", { class: "toolbar" },
       el("div", { class: "seg", role: "group", "aria-label": "Filter" },
         ...TABS.map(([k, l]) => el("button", { "data-tab": k, "aria-pressed": tab === k ? "true" : "false" }, l))),
       el("label", { class: "field" }, searchEl, el("kbd", null, "/"))),
     el("div", { id: "list" }),
   ].filter(Boolean));
+  if (typing) { searchEl.focus(); searchEl.setSelectionRange(a, b) }
   paint();
 }
 
 async function load() {
+  const my = ++loadSeq;   // a poll, a socket hint and a refocus can overlap: only the newest reply paints
   try {
     const d = await call("/api/desk/board");
+    if (my !== loadSeq) return;
     const ids = d.groups.flatMap(g => g.orders.map(o => o.id)).sort().join(",");
-    if (board && ids !== lastIds && ids.length > lastIds.length) chime();
+    // any id not seen before, not a longer list: one order in and one out in the same poll is still news
+    const old = new Set(lastIds.split(","));
+    if (board && ids.split(",").some(id => id && !old.has(id))) chime();
     lastIds = ids;
     // the same board, again: repaint nothing. Most polls on a quiet morning are this.
     const same = board && d.stamp && d.stamp === board.stamp && !err;
     board = d; err = "";
     if (same) { const c = $("#clock"); if (c) c.textContent = clock(); return }
-  } catch (e) { err = e.message }
+  } catch (e) { if (my !== loadSeq) return; err = e.message }
   render();
 }
 
@@ -334,15 +341,6 @@ function closeSheet() {
   opener = null;
 }
 
-async function openFile(id) {
-  try {
-    const b = await fileOf(id), u = URL.createObjectURL(b);
-    const w = window.open(u, "_blank");
-    if (!w) { const a = el("a", { href: u, download: "" }); document.body.append(a); a.click(); a.remove() }
-    setTimeout(() => URL.revokeObjectURL(u), 180000);
-  } catch (e) { toast(e.message) }
-}
-
 /* Printing. 7.4.0 — this is the legacy shop PC's own trick, which the desk did not have: the merged PDF goes into a
    hidden iframe and that frame calls print(). A window.open() after an await is a blocked pop-up; an iframe that
    has already loaded is not, and the print dialog opens on its own. */
@@ -396,7 +394,8 @@ async function printBatch(gid, printer) {
   const g = (board?.groups || []).find(x => x.gid === gid);
   if (!g) return;
   const list = g.orders.map(o => ({ ...o, gname: g.name, gid: g.gid }))
-    .filter(o => o.state === "paid" && printerOf(o) === printer);
+    // the same filter the button counted: with a search on, "Print 1 file" used to print every paid file of the printer
+    .filter(o => o.state === "paid" && printerOf(o) === printer && inTab(o) && matches(o));
   if (!list.length) return toast("Nothing paid for " + printer + " yet");
   const key = gid + "|" + printer;
   busy = key; render();
@@ -427,7 +426,7 @@ function confirmPrinted(list, n, printer, code) {
 
 // ---- wiring -----------------------------------------------------------------
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-open],[data-print],[data-printone],[data-collect],[data-dispute],[data-close]");
+  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-print],[data-printone],[data-collect],[data-dispute],[data-close]");
   if (!t) return;
   if (t.dataset.close != null) return closeSheet();
   if (t.dataset.act === "out") return signOut();
@@ -437,7 +436,6 @@ document.addEventListener("click", async e => {
     return paint();
   }
   if (t.dataset.mark) return mark([t.dataset.id], t.dataset.mark);
-  if (t.dataset.open) return openFile(t.dataset.open);
   if (t.dataset.printone) {
     const o = allOrders().find(x => x.id === t.dataset.printone);
     return o ? printOne(o) : toast("That order moved");
