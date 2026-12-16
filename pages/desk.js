@@ -177,10 +177,15 @@ function menuItems(o) {
   return items;
 }
 
-let menuEl = null;
+let menuEl = null, menuRow = "";
 function openMenu(btn, o) {
   if (!menuEl) { menuEl = el("div", { id: "rowmenu", popover: "auto", role: "menu" }); document.body.append(menuEl) }
-  if (menuEl.matches(":popover-open")) { menuEl.hidePopover(); return }
+  const wasOpen = menuEl.matches(":popover-open");
+  // 7.15.2 — the second row's dots used to just close the first row's menu, so switching rows took two taps.
+  // Same row closes; a different row moves the menu and replays the open.
+  if (wasOpen && menuRow === o.id) { menuEl.hidePopover(); return }
+  menuRow = o.id;
+  if (wasOpen) menuEl.hidePopover();
   menuEl.replaceChildren(...menuItems(o).map(i => el("button", { class: "mi" + (i.danger ? " danger" : ""), role: "menuitem", "data-mi": i.act, "data-id": i.id }, i.t)));
   // place it under the button, right-aligned; flip above when the row is near the bottom of the window
   const r = btn.getBoundingClientRect(), w = 216;

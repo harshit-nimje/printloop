@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.15.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.15.2-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,19 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.15.2
+
+**Three things the audit found, fixed in the same pass.**
+
+- **`/api/desk/file` had no rate limit.** It streams up to 20 MB per call, behind a staff key that lives in
+  `localStorage` for twelve hours — a leaked key could pull the whole class's paperwork. 240 reads a minute now,
+  which is four times a sixty-file batch.
+- **The second row's `⋯` closed the first row's menu**, so moving between rows took two taps. Same row closes, a
+  different row moves the menu and replays the open.
+- **Dead CSS deleted**: `.gate` (the gate screen folded into the landing in 7.8.1), `.linkish`, `.num`.
+
+**Version.** 7.15.2; the cache key moves to `pl-v221`.
 
 ## What's new in 7.15.1
 

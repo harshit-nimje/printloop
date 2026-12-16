@@ -159,6 +159,10 @@ export async function deskRoutes(c) {
   // student's session, and never a peer-to-peer socket to somebody's phone.
   if (p === "/api/desk/file" && req.method === "GET") {
     if (!(await staff())) return J({ error: "Sign in at the desk" }, 401);
+    // 7.15.2 — this route streams up to 20 MB per call and had no limit at all, behind a staff key that lives in
+    // localStorage for twelve hours. A leaked key (a shared counter PC, a synced browser) could pull the whole
+    // class's paperwork. 240 a minute is four times a sixty-file batch.
+    if (await limit("df:" + ip, 240, 60000)) return J({ error: "Too many file reads. Wait a minute." }, 429);
     const id = new URL(req.url).searchParams.get("id") || "";
     if (!/^[\w-]{4,64}$/.test(id)) return J({ error: "Bad id" }, 400);
     const row = await env.DB.prepare("SELECT file FROM jobs WHERE id=? AND COALESCE(shop,'')<>''").bind(id).first();
