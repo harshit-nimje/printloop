@@ -9,7 +9,7 @@ COPY wrangler.toml schema.sql ./
 COPY src src
 COPY pages pages
 COPY docker/server.mjs docker/
-ENV DATA_DIR=/data PORT=8080
+ENV DATA_DIR=/data PORT=7420
 VOLUME /data
-EXPOSE 8080
+EXPOSE 7420
 CMD ["node", "docker/server.mjs"]
