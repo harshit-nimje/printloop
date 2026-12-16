@@ -446,5 +446,40 @@ document.addEventListener("keydown", e => {
   }
 });
 
-render();
-if (tk) start(); else gate();
+/* ---- which counter is this? ------------------------------------------------
+   7.8.0 — /desk.html used to be the shop's board and nothing else. The old #shop screen still exists and still works
+   (a QR, six digits, a peer-to-peer transfer, print), and a student who wants to print something themselves has no
+   reason to lose it. So the page asks first: two cards, one each, and the choice rides in the URL so a bookmark
+   goes straight in. The student half is that old screen in a frame — same document, same code, nothing re-done. */
+const MODE = (new URLSearchParams(location.search).get("as") || "").toLowerCase();
+
+function chooser() {
+  $("#choose").hidden = false;
+  $("#app").hidden = true;
+  $("#student").hidden = true;
+  $("#back").hidden = true;
+}
+
+function startStudent() {
+  $("#choose").hidden = true;
+  $("#app").hidden = true;
+  $("#back").hidden = false;
+  const st = $("#student"), fr = $("#ss");
+  st.hidden = false;
+  // the legacy receiver is its own page: it owns the camera, the pairing code and the transfer, and it keeps its
+  // own stylesheet. Framing it is what makes "exactly like before" true rather than an approximation.
+  if (fr.getAttribute("src") !== "index.html#shoppc") fr.setAttribute("src", "index.html#shoppc");
+}
+
+function startDesk() {
+  $("#choose").hidden = true;
+  $("#student").hidden = true;
+  $("#app").hidden = false;
+  $("#back").hidden = false;
+  render();
+  if (tk) start(); else gate();
+}
+
+if (MODE === "student") startStudent();
+else if (MODE === "shop") startDesk();
+else chooser();

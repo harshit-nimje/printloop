@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.7.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.8.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,25 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.8.0
+
+**Both counters, one screen.** The v6 shop PC never went away — it is still the fastest thing in the app for one
+person printing one file — and it has been sitting at `#shoppc` the whole time. `/desk.html` now asks who is standing
+there.
+
+- **Two doors.** *For students · self service, no PIN* and *For the shop · needs the counter PIN*. The choice rides in
+  the URL (`?as=student`, `?as=shop`), so a bookmark opens straight into the right half, and a **Change mode** link
+  sits in the corner of both.
+- **The student half is the old screen, framed, not rewritten.** A QR, six digits, a peer-to-peer transfer, print —
+  the same document at `index.html#shoppc`, in an iframe. Nothing about the pairing code, the camera or the transfer
+  had to be rebuilt, which is the whole reason to frame it rather than port it.
+- **That needed two policy changes, and they are the kind that fail silently:** `X-Frame-Options: DENY` →
+  `SAMEORIGIN`, and `'self'` added to `frame-src`. A blocked frame is a blank rectangle, not an error, so a test
+  asserts both.
+- **The shop half is untouched**: PIN gate, board, printer buckets, merged batch, pickup codes.
+
+**Version.** 7.8.0; the cache key moves to `pl-v210`.
 
 ## What's new in 7.7.0
 

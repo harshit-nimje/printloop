@@ -187,6 +187,24 @@ test("the student quotes a UPI reference and the desk sees it", { skip }, async 
   assert.equal(b.groups[0].orders[0].state, "paid", "a quoted reference changes no state");
 });
 
+test("the counter screen offers both doors, and the frame that needs it is allowed", () => {
+  // 7.8.0 — /desk.html asks who is standing there. The student half is the old #shop screen framed, which is only
+  // true if the CSP lets this origin frame itself and X-Frame-Options is not DENY — a failure that looks like a
+  // blank rectangle, not a policy error, so it is asserted here rather than remembered.
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const html = read("pages/desk.html"), hdr = read("pages/_headers"), js = read("pages/desk.js");
+  assert.match(html, /id="choose"/, "no chooser");
+  assert.match(html, /href="\?as=student"/, "no student door");
+  assert.match(html, /href="\?as=shop"/, "no shop door");
+  assert.match(html, /id="student"[\s\S]*?<iframe id="ss"/, "the student half is not a frame");
+  assert.match(js, /index\.html#shoppc/, "the student frame does not open the old receiver");
+  assert.match(js, /MODE === "student"/, "the mode is not read from the URL");
+  assert.match(hdr, /X-Frame-Options: SAMEORIGIN/, "SAMEORIGIN is what lets the desk frame its own page");
+  assert.match(hdr, /frame-src 'self'/, "the CSP would block the student frame");
+  // and the shop door is still the one with the PIN on it
+  assert.match(js, /if \(tk\) start\(\); else gate\(\)/, "the shop door lost its PIN gate");
+});
+
 test("the card and the worker read one table: every shop state has a card, and no card invents one", () => {
   // 7.7.0 — this is the drift that made v7 a mess: eighteen WHERE clauses and three if-branches, no single
   // declaration. The table is in pages/rules.js, the card is a dispatcher in pages/app.js, and this fails if they

@@ -10,14 +10,16 @@
 #   docs.google.com          the picker's iframe
 #   www.googleapis.com       the Drive upload calls from pages/todo.js
 #   blob:                    PDF and image previews are blob URLs
+#   7.8.0 — 'self' is in frame-src and X-Frame-Options is SAMEORIGIN, not DENY: /desk.html frames index.html#shoppc
+#   for the student half of the counter screen. Same origin only; no other site may frame either document.
 # If the site comes up blank after a change here, comment the Content-Security-Policy line out, load the site,
 # and read the console: a blocked origin is named there.
 /*
   X-Content-Type-Options: nosniff
-  X-Frame-Options: DENY
+  X-Frame-Options: SAMEORIGIN
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(self), microphone=(), geolocation=()
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https://*.googleusercontent.com https://printloop-api.harshitnimje08.workers.dev; connect-src 'self' https://printloop-api.harshitnimje08.workers.dev wss://printloop-api.harshitnimje08.workers.dev https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com; frame-src blob: https://accounts.google.com https://content.googleapis.com https://docs.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https://*.googleusercontent.com https://printloop-api.harshitnimje08.workers.dev; connect-src 'self' https://printloop-api.harshitnimje08.workers.dev wss://printloop-api.harshitnimje08.workers.dev https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com; frame-src 'self' blob: https://accounts.google.com https://content.googleapis.com https://docs.google.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'
 */
 
 # A share target lives in the manifest, and a manifest served as text/plain is not read at all. This is the one
