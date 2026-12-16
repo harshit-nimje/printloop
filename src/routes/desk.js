@@ -106,6 +106,13 @@ export async function deskRoutes(c) {
       });
     }
     const all = [...by.values()].flatMap(g => g.orders);
+    // payment is the student's word until a webhook exists, so show the desk what it can check by eye: the same UPI
+    // reference on more than one order (one payment cannot have bought two prints) is flagged on both rows
+    const refs = [...new Set(all.map(o => o.utr).filter(Boolean))];
+    if (refs.length) {
+      const n = new Map((await env.DB.prepare(`SELECT utr, COUNT(*) n FROM jobs WHERE COALESCE(shop,'')<>'' AND utr IN (${refs.map(() => "?").join(",")}) GROUP BY utr`).bind(...refs).all()).results.map(r => [r.utr, r.n]));
+      for (const o of all) o.dup = !!o.utr && n.get(o.utr) > 1;
+    }
     // 7.5.0 — a short stamp of "what is on the board": a poll that finds the same one repaints nothing, which is
     // most polls on a quiet morning
     const stamp = all.length + ":" + all.map(o => o.id + o.state + o.amount).join("|").length + ":" + all.map(o => o.state[0]).join("");

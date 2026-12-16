@@ -343,6 +343,9 @@ async function actOn(env, gid, me, id, act, b, pre) {
   // who may act, and on which status — pages/rules.js, the same table the client paints from
   const no = check(j, act, me.id);
   if (no) return no;
+  // a print at the shop is the shop's: its price was fixed when the student paid, and every runner-flow act (+copies,
+  // +1 from a classmate, release, printed, paid) would move the amount or the status under the counter's feet
+  if (j.shop) return { error: "That print is at the shop", code: 409 };
   const ev = { k: act, id, file: j.file, owner: j.owner, runner: j.runner, actor: me.id, ...aud(j, me.id) };
   let r;
   if (act === "take") {

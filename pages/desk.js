@@ -160,7 +160,7 @@ function row(o) {
       el("div", { class: "spec" }, spec(o), " \u00b7 ", plural(sheetsOf(o), "sheet", "sheets")),
       el("div", { class: "who" }, (o.owner.name || "Student") + (o.owner.batch ? " \u00b7 batch " + o.owner.batch : "") + " \u00b7 " + o.gname),
       o.note ? el("div", { class: "who" }, "\u201c" + o.note + "\u201d") : null,
-      o.utr ? el("div", { class: "ref" }, "UPI " + o.utr) : null),
+      o.utr ? el("div", { class: "ref" }, "UPI " + o.utr + (o.dup ? " \u00b7 also on another order" : "")) : (o.state === "paid" ? el("div", { class: "ref warn" }, "no UPI reference \u2014 check your phone") : null)),
     el("div", { class: "code", title: "Pickup code \u2014 ask for this at the counter" }, pickupCode(o.id)),
     el("div", { class: "amount" }, money(o.amount)),
     el("div", { class: "state" }, stateWord(o.state)),

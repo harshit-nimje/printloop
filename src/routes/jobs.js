@@ -71,9 +71,10 @@ export async function jobRoutes(c) {
     // 6.8.0 — the ownership check lived inside editJob, which runs after the old file has been read out of KV
     // and parsed for a page count. Any student could make the Worker do that for any job id they liked; the
     // same three answers, given before the work instead of after it.
-    const own = await env.DB.prepare("SELECT owner,status,created FROM jobs WHERE id=? AND gid=?").bind(ed[1], gid).first();
+    const own = await env.DB.prepare("SELECT owner,status,created,COALESCE(shop,'') shop FROM jobs WHERE id=? AND gid=?").bind(ed[1], gid).first();
     if (!own) return J({ error: "Not found" }, 404);
     if (own.owner !== me.id) return J({ error: "Only the owner can edit a print" }, 403);
+    if (own.shop) return J({ error: "That print is at the shop. Its price was fixed when you paid." }, 409);
     if (own.status !== "open") return J({ error: "Someone already took this print. Ask them to release it first." }, 409);
     if (now - (own.created || 0) > EDIT_WINDOW) return J({ error: "A print can only be edited in the first 10 minutes." }, 409);
     const multipart = /multipart\/form-data/i.test(req.headers.get("content-type") || "");
@@ -132,9 +133,9 @@ export async function jobRoutes(c) {
     return J({ ok: true, due, created: now });
   }
   if ((m = p.match(/^\/api\/jobs\/(\w+)$/)) && req.method === "DELETE") {
-    const was = await env.DB.prepare("SELECT owner,batch,vis FROM jobs WHERE id=? AND gid=?").bind(m[1], gid).first();
-    const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND gid=? AND owner=? AND status='open'").bind(m[1], gid, me.id).run();
-    if (!r.meta.changes) return J({ error: "Can't withdraw now" }, 409);
+    const was = await env.DB.prepare("SELECT owner,batch,vis,COALESCE(shop,'') shop FROM jobs WHERE id=? AND gid=?").bind(m[1], gid).first();
+    const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND gid=? AND owner=? AND status='open' AND COALESCE(shop,'') IN ('','q')").bind(m[1], gid, me.id).run();
+    if (!r.meta.changes) return J({ error: was && was.shop ? "That print is paid and at the shop. Ask the counter." : "Can't withdraw now" }, 409);
     await delFile(env, m[1]); ping(gid, { k: "gone", id: m[1], actor: me.id, ...aud(was || {}) }); return J({ ok: true });
   }
   // one call for a whole run: taking 6 jobs or finishing them is a single round trip, not six

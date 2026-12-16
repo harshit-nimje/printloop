@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.6.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.6.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,25 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.6.1
+
+**A paid order could still be changed by the people who did not pay for it.** Payment is the student's word until a
+gateway exists, so the one thing the counter can rely on is that a paid order stops moving.
+
+- **The owner could withdraw a paid order.** `DELETE /api/jobs/:id` only asked for `status='open'`, and a shop order
+  is open. The file went with it and the money stayed at the counter. Withdraw is now for unsent and unpaid (`''`, `q`)
+  prints; a paid one answers "ask the counter".
+- **A classmate's +copies (and the owner's own copies change) re-priced it.** The price is computed from the row, so
+  `+1` on a paid shop order raised the amount the desk showed. Every runner-flow act is refused on a row at the shop,
+  in `actOn`, which the batch route goes through as well.
+- **The ten-minute edit window did not know about the shop.** A paid print could be re-specified inside it. It is
+  refused now, with a sentence.
+- **The desk flags a UPI reference that is on two orders, and a paid order with none.** One payment did not buy two
+  prints, and a blank reference is the thing to check the phone for. Both are shown on the row; nothing is blocked.
+- test/shop-locked.test.mjs: four tests, three of which failed before the fix. 319 in all.
+
+**Version.** 7.6.1; the cache key moves to `pl-v208`.
 
 ## What's new in 7.6.0
 
