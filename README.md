@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.21.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.22.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,27 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.22.0
+
+**The slider has a body, and the action row has one height.**
+
+- **"Needed by" is a track, not a dot on a line.** A 4px rail, the part of it you have travelled filled in accent,
+  eight dividers placed at the exact travel positions, and a thumb that lifts and gains a halo while you drag. The
+  dividers grow as the thumb approaches and turn accent once it has passed, so the scale reads as progress with
+  milestones. Everything moves on one spring (`cubic-bezier(.34,1.42,.5,1)`), so it behaves as one object.
+- **The axis labels are gone.** The readout above already says "3 days from now" in the unit you think in; eight
+  little labels under eight little ticks were twenty pixels of repetition on the tallest sheet in the app. The slider
+  is ~20px shorter and reads faster.
+- **The primary button is no longer taller than its neighbours.** `.act.green` had `border:1.5px`, so "Carry it" was
+  3px taller than "Withdraw" and "Shop" beside it — the primary read as *bigger* instead of *brighter*. The ring is
+  an inset shadow now, the row pins every action to 44px, and below 420px the actions share the width equally.
+- **Contrast on the feed cards.** `--muted` was `#8A91A0` on dark, which failed on a glass card over a photo — the
+  spec line and the "Copies" label were the worst of it. It is `#9AA2B1` now, and the light theme moved a shade
+  darker too. The empty progress bars were drawn in `--line`, a hairline colour, so they read as a gap in the card;
+  they are `13%` of the ink now.
+
+**Version.** 7.22.0; the cache key moves to `pl-v228`.
 
 ## What's new in 7.21.0
 

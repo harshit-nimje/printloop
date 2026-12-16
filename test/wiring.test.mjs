@@ -92,3 +92,14 @@ test("the due picker covers every hour the server accepts, and the run window is
   assert.match(jobs, /now \+ 24 \* 36e5/, "the server still refuses a run more than 12 hours out");
   assert.match(app, /RUN_MAX = 24 \* 36e5/, "the client still caps the picker at 12 hours");
 });
+
+test("every action in a row is the same pill", () => {
+  // 7.22.0 — "Carry it" was a border taller than the two ghost buttons beside it, so the primary read as bigger
+  // instead of brighter. The ring is an inset shadow now, and the row pins the height so no variant can drift.
+  const css = read("pages/app.css");
+  assert.match(css, /\.row \.acts>\.act\{height:44px;box-sizing:border-box;flex:none\}/, "the action row lost its height rule");
+  assert.match(css, /\.row \.acts\{display:flex;align-items:center/, "the action row lost its alignment");
+  // comments out first: this rule's own comment says the word "border:" and would fail its own check
+  const green = (css.match(/\.act\.green,\.big\.green\{([\s\S]*?)\}/)?.[1] || "").replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.doesNotMatch(green, /(^|[\s;])border:/, "the green button has a border again: it changes the pill's height");
+});

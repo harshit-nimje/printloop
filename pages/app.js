@@ -1048,13 +1048,25 @@ function addSheet() {
   const DUE_STOPS = [1, 2, 3, 6, 12, 24, 48, 72];
   const dueWord = h => h < 24 ? pl(h, "hour") : pl(Math.round(h / 24), "day");
   const dueIdx = () => { const i = DUE_STOPS.indexOf(+d.due); return i < 0 ? DUE_STOPS.reduce((b, v, k) => Math.abs(v - d.due) < Math.abs(DUE_STOPS[b] - d.due) ? k : b, 0) : i };
-  const dueSlider = () => h("div", { class: "dueslider" },
-    h("div", { class: "dueread" }, h("b", { id: "dueout" }, dueWord(DUE_STOPS[dueIdx()])), h("span", null, "from now")),
-    h("input", { type: "range", id: "duerange", min: "0", max: String(DUE_STOPS.length - 1), step: "1",
-      value: String(dueIdx()), "aria-label": "Needed by, in hours from now",
-      "aria-valuetext": dueWord(DUE_STOPS[dueIdx()]) }),
-    h("div", { class: "duestops", "aria-hidden": "true" },
-      ...DUE_STOPS.map((h2, k) => h("span", { class: k === dueIdx() ? "on" : "" }, h2 < 24 ? h2 + "h" : h2 / 24 + "d"))));
+  /* 7.22.0 — a filled track, eight divider ticks that grow as the thumb reaches them, and no axis row underneath:
+     the readout above already says the number, so the labels were twenty pixels of repetition. */
+  const dueSlider = () => {
+    const i = dueIdx();
+    // --p is a 0..1 fraction of the travel, not a percentage: the track is inset by half a thumb at each end, so the
+    // fill is calc((100% - 20px) * var(--p)) and the thumb can reach both ends without being clipped.
+    return h("div", { class: "dueslider", style: `--p:${i / (DUE_STOPS.length - 1)}` },
+      h("div", { class: "dueread" }, h("b", { id: "dueout" }, dueWord(DUE_STOPS[i])), h("span", null, "from now")),
+      h("div", { class: "duetrack" },
+        h("div", { class: "duefill", "aria-hidden": "true" }),
+        h("div", { class: "dueticks", "aria-hidden": "true" },
+          ...DUE_STOPS.map((h2, k) => h("span", {
+            class: (k < i ? "past" : "") + (k === i ? " on" : ""),
+            style: `--t:${k / (DUE_STOPS.length - 1)};--d:${Math.abs(k - i)}`,
+          }))),
+        h("input", { type: "range", id: "duerange", min: "0", max: String(DUE_STOPS.length - 1), step: "1",
+          value: String(i), "aria-label": "Needed by, in hours from now",
+          "aria-valuetext": dueWord(DUE_STOPS[i]) })));
+  };
   open([
     h("h2", null, d.editId ? "Edit print" : "Add print"),
     // three targets, no label semantics to argue with: the eye previews, the pencil renames, everything else
@@ -2925,12 +2937,21 @@ document.addEventListener("keydown", e => {
    so the number and the ticks would sit still through the whole drag. One delegated listener, one element. */
 document.addEventListener("input", e => {
   if (e.target.id !== "duerange") return;
-  const DUE_STOPS = [1, 2, 3, 6, 12, 24, 48, 72], h2 = DUE_STOPS[+e.target.value] || 4;
+  const DUE_STOPS = [1, 2, 3, 6, 12, 24, 48, 72], i = +e.target.value, h2 = DUE_STOPS[i] || 4;
   draft.due = h2;
-  const out = $("#dueout"), stops = e.target.parentElement.querySelectorAll(".duestops span");
+  const box = e.target.closest(".dueslider"), out = $("#dueout");
+  box?.style.setProperty("--p", String(i / (DUE_STOPS.length - 1)));
   if (out) out.textContent = h2 < 24 ? pl(h2, "hour") : pl(Math.round(h2 / 24), "day");
   e.target.setAttribute("aria-valuetext", out ? out.textContent : String(h2));
-  stops.forEach((n, k) => n.classList.toggle("on", k === +e.target.value));
+  // each tick knows how far it is from the thumb: the ones near it are taller and darker, so the row reads as a
+  // scale rather than as eight identical dots
+  for (const [k, n] of [...box.querySelectorAll(".dueticks span")].entries()) {
+    n.style.setProperty("--d", Math.abs(k - i));
+    n.classList.toggle("past", k < i);
+    n.classList.toggle("on", k === i);
+  }
+  // the number lifts for a moment on every stop: the only motion in the sheet that is not the thumb
+  if (out) { out.style.transform = "scale(1.06)"; setTimeout(() => { out.style.transform = "" }, 120) }
 });
 
 document.addEventListener("change", async e => {

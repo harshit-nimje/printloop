@@ -1002,7 +1002,10 @@ test("the Received button is a deep green outline, not a slab", () => {
   assert.doesNotMatch(css, /\.big\.green\{background:var\(--done\);color:#fff\}/, "the solid green slab is back");
   const rule = css.match(/\.act\.green,\.big\.green\{([\s\S]*?)\}/)?.[1] || "";
   assert.match(rule, /var\(--grain\)/, "the fill has no grain");
-  assert.match(rule, /border:1\.5px solid color-mix\(in srgb,var\(--done\)/, "the outline is not a green hairline");
+  // 7.22.0 — the ring is an inset shadow, not a border: a border on a 44px pill made the primary action taller than
+  // the ghost buttons beside it. Same hairline, same colour, no geometry change.
+  assert.match(rule, /box-shadow:inset 0 0 0 1\.5px color-mix\(in srgb,var\(--done\)/, "the outline is not a green hairline");
+  assert.doesNotMatch(rule, /border:\s*1\.5px/, "a border came back on the green button: it changes the pill's height");
   assert.match(rule, /linear-gradient\(color-mix\(in srgb,var\(--done\) 34%,transparent\)/, "the fill is not a translucent wash");
   assert.match(css, /:root\{--grain:url\("data:image\/svg\+xml,/, "the grain tile is gone");
 });
