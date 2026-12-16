@@ -36,7 +36,7 @@ export function makeEnv({ devOtp = "1", google = false } = {}) {
     ALLOW_ORIGIN: "https://printloop.pages.dev",
     DEV_OTP: devOtp,
     DEV_OTP_HOST: "api.test",   // the one host the harness is allowed to read a login code on
-    DB: { prepare: stmt, batch: async list => Promise.all(list.map(x => x.run())) },
+    DB: { prepare: stmt, batch: async list => Promise.all(list.map(x => /^\s*(SELECT|WITH)/i.test(x._sql) ? x.all() : x.run())) },   // D1 answers a SELECT in a batch with its rows
     FILES: {
       async put(k, v, o = {}) { kv.set(k, { v, meta: o.metadata, exp: o.expirationTtl ? Date.now() + o.expirationTtl * 1000 : 0 }) },
       async get(k) { const e = kv.get(k); return e && (!e.exp || e.exp > Date.now()) ? e.v : null },

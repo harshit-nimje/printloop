@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.9.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.10.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,17 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.10.0
+
+**A faster, lighter start on a bad line, a refresh button, and a UPI chooser that asks.**
+
+- **Boot no longer waits on the network for code.** The service worker served every `.js` and `.css` network-first, so each open re-downloaded the shell and waited on it. The cache name is the release, so it is cache-first now; a deploy still lands because it brings a new worker and a new cache.
+- **`/api/state` is three round trips, not nine.** Group, members and feed go out as one D1 batch; avatars, seen-by and runs run side by side. `/api/config` is fetched beside the feed, not after it.
+- **Refresh button** left of the theme switch: checks for a new release (2.5 s cap), then reloads. No more force-closing.
+- **UPI on Android** uses an `intent://` link with no package named, so Chrome lists the installed UPI apps instead of opening the first one.
+
+**Version.** 7.10.0; the cache key moves to `pl-v214`.
 
 ## What's new in 7.9.1
 

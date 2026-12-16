@@ -439,7 +439,7 @@ test("checkout: the amount is prefilled but editable, and the UPI app is a choic
   assert.ok(!/post\(p\.id, "paid", \{[^}]*amt/.test(app), "the client sends an amount");
   // 5.31: one standard intent, and the phone's own chooser. No app grid, no remembered app, no once/always —
   // the system sheet lists the apps that are actually installed and asks the question itself.
-  assert.match(app, /const UPI_INTENT = "upi:\/\/pay"/, "the standard UPI intent is gone");
+  assert.match(app, /UPI_INTENT = .*"upi:\/\/pay"/, "the standard UPI intent is gone");
   assert.match(app, /href: upiUrl\(p, UPI_INTENT\)/, "the payment link no longer uses the standard intent");
   assert.ok(!/UPI_APPS/.test(app), "the hardcoded app grid is back");
   assert.ok(!/gpay:\/\/|phonepe:\/\/|paytmmp:\/\//.test(app), "a named app scheme is back");

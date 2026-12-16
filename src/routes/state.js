@@ -30,15 +30,35 @@ export async function stateRoutes(c) {
   if (p === "/api/state") {
     // claims that outlived their lease go back to the group before anyone reads the feed
     if (maySweep(env)) try { await sweep(env, now, ctx) } catch (e) { console.error("sweep", e && e.message) }
-    const g = await env.DB.prepare("SELECT * FROM groups WHERE id=?").bind(gid).first();
-    await ready(env, "vis");   // before any query that reads j.vis
-    const ms = await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all();
-    // 6.3.3 — who has a picture, and which version of it: the image itself is /api/pfp/:id, so the state
-    // stays a few hundred bytes instead of a megabyte of base64 avatars
-    let pfps = {};
-    try { for (const r of (await env.DB.prepare("SELECT id,pfp_at FROM users WHERE gid=? AND pfp_at>0").bind(gid).all()).results) pfps[r.id] = r.pfp_at } catch (_) { }
+    // 7.10.0 — the feed used to be nine D1 round trips one after another. The three reads that cannot fail on an
+    // older database go out as ONE batch; the optional-table reads run beside each other, not behind each other.
+    await Promise.all([ready(env, "vis"), ready(env, "seen").catch(() => { })]);   // vis: before any query that reads j.vis
+    const [gR, msR, jsR] = await env.DB.batch([
+      env.DB.prepare("SELECT * FROM groups WHERE id=?").bind(gid),
+      env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid),
+      env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND ((${LIVE}) OR j.status='printed' OR (j.status='paid' AND COALESCE(json_extract(j.pays,'$._done'),j.created)>?)) AND ${PARTY} AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, now - 864e5, me.id, me.id, me.id, ...seesParams(me)),
+    ]);
+    const g = gR.results[0] || null, ms = msR, js = jsR;
+    const [pfps, sn, runs] = await Promise.all([
+      // 6.3.3 — who has a picture, and which version of it: the image itself is /api/pfp/:id, so the state
+      // stays a few hundred bytes instead of a megabyte of base64 avatars
+      env.DB.prepare("SELECT id,pfp_at FROM users WHERE gid=? AND pfp_at>0").bind(gid).all()
+        .then(r => Object.fromEntries(r.results.map(x => [x.id, x.pfp_at]))).catch(() => ({})),
+      // your own prints carry who has seen them, oldest first; nobody else's do
+      env.DB.prepare("SELECT s.jid,s.uid FROM seen s JOIN jobs j ON j.id=s.jid WHERE j.gid=? AND j.owner=? AND j.created>? ORDER BY s.ts").bind(gid, me.id, now - 7 * 864e5).all()
+        .then(r => { const o = {}; for (const x of r.results) (o[x.jid] ||= []).push(x.uid); return o }).catch(e => { console.error("seen", e && e.message); return {} }),
+      // announced runs: anyone can attach a print until the runner taps Start
+      (async () => {
+        try {
+          const [rs, att] = (await env.DB.batch([
+            env.DB.prepare("SELECT * FROM runs WHERE gid=? AND status='open' AND starts>? ORDER BY starts LIMIT 20").bind(gid, now - 18e5),
+            env.DB.prepare("SELECT * FROM jobs WHERE gid=? AND run_id IS NOT NULL AND status='open'").bind(gid),
+          ])).map(x => x.results);
+          return rs.map(r => { const mine = att.filter(j => j.run_id === r.id); return { id: r.id, runner: r.runner, starts: r.starts, note: r.note || "", n: mine.length, sum: mine.reduce((t, j) => t + cost(j), 0) } });
+        } catch (e) { console.error("runs", e && e.message); return [] } // database older than v2.5
+      })(),
+    ]);
     const hidden = new Set((me.hide || "").split(",").filter(Boolean));
-    const js = await env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND ((${LIVE}) OR j.status='printed' OR (j.status='paid' AND COALESCE(json_extract(j.pays,'$._done'),j.created)>?)) AND ${PARTY} AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, now - 864e5, me.id, me.id, me.id, ...seesParams(me)).all();
     // 6.20.0 — what the feed actually costs, in the log Workers already keeps. `rows_read` is the number the free
     // tier counts, and this route is the one that spends it; a day of these lines is the whole billing story.
     if (js.meta && js.meta.rows_read) console.log("state rows", js.meta.rows_read, "jobs", js.results.length, "gid", gid);
@@ -46,19 +66,7 @@ export async function stateRoutes(c) {
     const truncated = js.results.length > 300;
     // a finished run is only worth showing for a day; the row stays for the leaderboard
     const live = js.results.slice(0, 300).map(r => pj(r, me.id)).filter(j => !hidden.has(j.id));   // 6.3.3 — "delete for me" is a filter on your own window, not a delete
-    // your own prints carry who has seen them, oldest first; nobody else's do
-    try {
-      await ready(env, "seen"); const sn = {};
-      for (const r of (await env.DB.prepare("SELECT s.jid,s.uid FROM seen s JOIN jobs j ON j.id=s.jid WHERE j.gid=? AND j.owner=? AND j.created>? ORDER BY s.ts").bind(gid, me.id, now - 7 * 864e5).all()).results) (sn[r.jid] ||= []).push(r.uid);
-      for (const j of live) if (j.owner === me.id) j.seen = sn[j.id] || [];
-    } catch (e) { console.error("seen", e && e.message) }
-    // announced runs: anyone can attach a print until the runner taps Start
-    let runs = [];
-    try {
-      const rs = (await env.DB.prepare("SELECT * FROM runs WHERE gid=? AND status='open' AND starts>? ORDER BY starts LIMIT 20").bind(gid, now - 18e5).all()).results;
-      const att = rs.length ? (await env.DB.prepare("SELECT * FROM jobs WHERE gid=? AND run_id IS NOT NULL AND status='open'").bind(gid).all()).results : [];
-      runs = rs.map(r => { const mine = att.filter(j => j.run_id === r.id); return { id: r.id, runner: r.runner, starts: r.starts, note: r.note || "", n: mine.length, sum: mine.reduce((t, j) => t + cost(j), 0) } });
-    } catch (e) { console.error("runs", e && e.message) } // database older than v2.5
+    for (const j of live) if (j.owner === me.id) j.seen = sn[j.id] || [];
     return J({ ver: VER, me: meOut(me), needsBatch: !me.batch, group: g, members: Object.fromEntries(ms.results.map(m => [m.id, m.name])), pfps, jobs: live, runs, truncated });
   }
   // one row per classmate, over the last 30 days. Aggregated here because /api/state deliberately

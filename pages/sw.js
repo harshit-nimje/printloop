@@ -74,9 +74,17 @@ self.addEventListener("fetch", e => {
     e.respondWith(Promise.race([net, slow]).then(x => x || net).catch(() => caches.match("index.html")));
     return;
   }
-  // code and styles go to the network first: a deploy must never be masked by an old cache
+  // code and styles: the cache name IS the release (C = V), and a deploy brings a new worker with a new cache, so a
+  // hit here can never be an old build. Cache first means a boot on a bad line costs zero bytes and zero waiting;
+  // it used to wait on the network for every module, every time. A ?v= that is not this release goes to the network.
   if (/\.(?:js|css)$/.test(u.pathname)) {
-    e.respondWith(fetch(r).then(x => { if (x.ok) { const y = x.clone(); caches.open(C).then(c => c.put(key(r), y)) } return x }).catch(() => hit(r)));
+    const v = u.searchParams.get("v");
+    e.respondWith((async () => {
+      const c = await caches.open(C);
+      const got = !v || v === V ? await c.match(key(r)) : null;
+      if (got) return got;
+      try { const x = await fetch(r); if (x.ok) c.put(key(r), x.clone()); return x } catch (err) { const old = await hit(r); if (old) return old; throw err }
+    })());
     return;
   }
   // everything else: answer from cache instantly, refresh in the background

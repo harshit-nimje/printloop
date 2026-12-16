@@ -270,6 +270,7 @@ async function boot() {
   // Both requests start together and the first one on screen wins: the saved copy from last time, or the
   // server's answer. Neither waits for the other, so a slow cache cannot delay a fast network.
   const netP = api("/api/state").then(d => ({ d }), e => ({ e }));
+  const cfgP = cfg ? null : api("/api/config").catch(() => null);   // beside the feed, not after it: one round trip less before the first paint
   const savedP = token ? within(stateCache.get(), 1500, null) : Promise.resolve(null);
   const first = await Promise.race([netP, savedP.then(s => ({ s }))]);
   let saved = null;
@@ -285,7 +286,7 @@ async function boot() {
     if (saved) { savedChip(true, saved.ts); toast("Offline \u00b7 showing the saved copy"); return true }
     throw r.e;
   }
-  cfg = cfg || await api("/api/config");
+  cfg = cfg || await cfgP || await api("/api/config");
   if (cfg) setLimits(cfg.limits);
   applyState(r.d); stateCache.put(r.d); savedChip(false); connect(); askPush(true);
   // a QR from another device: open Share with the code already typed, then drop it from the URL. The key rides
@@ -2211,14 +2212,16 @@ pvEl.addEventListener("close", () => { pvSeq++; popLayer("pv"); if (pvLocal) { U
 // belongs. PrintLoop used to draw its own four-button grid and its own once/always toggle, which is a worse
 // copy of a system dialog — and a list that goes stale the moment a student installs something else.
 // The amount rides on the intent; where the app will not let it be edited, the checkout field below does.
-const UPI_INTENT = "upi://pay";
+// 7.10.0 — Android: a bare upi:// link in an installed PWA goes straight to whichever app answered first, or the one
+// the phone was told to remember. An intent: URL with no package named is resolved by Chrome itself and lists every UPI app.
+const UPI_INTENT = /Android/i.test(navigator.userAgent) ? "intent://pay" : "upi://pay";
 // The amount is prefilled from the bill and stays editable: the bill is a suggestion when the runner quoted
 // something else. `amtx` is the raw field, so a half-typed "1" never becomes the amount sent to the app.
 const amtOf = p => { const n = parseFloat(p.amtx); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : p.b.total };
 // When the amount was edited, the note says so and repeats the bill, so the receiver's UPI app shows both
 // numbers before they accept. Nothing else about the payment changes.
 const noteOf = p => amtOf(p) === p.b.total ? p.tn : `${p.tn} \u00b7 Rs ${amtOf(p)} of Rs ${p.b.total}`;
-const upiUrl = (p, s) => `${s}?pa=${encodeURIComponent(p.upi)}&pn=${encodeURIComponent(p.who)}&am=${amtOf(p).toFixed(2)}&cu=INR&tn=${encodeURIComponent(noteOf(p))}`;
+const upiUrl = (p, s) => `${s}?pa=${encodeURIComponent(p.upi)}&pn=${encodeURIComponent(p.who)}&am=${amtOf(p).toFixed(2)}&cu=INR&tn=${encodeURIComponent(noteOf(p))}${s.startsWith("intent") ? "#Intent;scheme=upi;action=android.intent.action.VIEW;end" : ""}`;
 // The shop's own UPI id, fixed for the class. The runner fronts the whole run, so paying the xerox should be
 // one tap from the run page, not a QR code and a wait for everyone to settle first.
 const XEROX_UPI = "Q631060516@ybl";
@@ -2479,6 +2482,12 @@ document.addEventListener("click", async e => {
     const ext = (String(draft.file).match(/\.[a-z0-9]{1,6}$/i) || [""])[0];
     draft.file = !ext || /\.[a-z0-9]{1,6}$/i.test(v) ? v : (v + ext).slice(0, 60);
     close(); return addSheet();
+  }
+  if (a === "reload") {
+    // check for a new release first (the shell is cache-first now), but never let a dead line hold the tap
+    t.classList.add("spin");
+    const reg = navigator.serviceWorker?.getRegistration().then(r => r && r.update()).catch(() => { });
+    return void Promise.race([reg, new Promise(r => setTimeout(r, 2500))]).finally(() => location.reload());
   }
   if (a === "theme") {
     const r = document.documentElement;
