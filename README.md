@@ -32,6 +32,8 @@ fronts more than Rs 200 per run.
 Also in the app: a **Shop** for header pages and sheets, **Tools** for PDFs that never leave the
 phone, **Share** for phone-to-phone files, and a **To-Do** list.
 
+Want it for your own college or shop? It runs in Docker on any machine: [Host it yourself](#host-it-yourself).
+
 <div align="center">
 <img src="docs/screens/shop-pc.png" width="560" alt="The shop PC showing a QR code and six digits">
 <br><sub>The shop PC. The runner's phone scans the QR or types the six digits.</sub>
@@ -1276,6 +1278,18 @@ Demo mode runs a fake class in the browser: no server, no sign-in. Add `&coach` 
 ```bash
 npm install && npm test
 ```
+
+## Host it yourself
+
+No Cloudflare account needed: one Docker container runs the same worker and the same pages, with the data kept in
+`./data` on your machine.
+
+```bash
+cp .env.example .env        # set PUBLIC_URL and DESK_PIN; PORT is 7420 unless you change it
+docker compose up -d --build   # open http://localhost:7420
+```
+
+HTTPS, sign-in (Google or emailed codes), the roster, backups and the limits: [docker/README.md](docker/README.md).
 
 ## Built with
 
