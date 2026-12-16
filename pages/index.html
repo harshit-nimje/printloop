@@ -33,7 +33,7 @@
 /* var(--bg, …): the fallback paints before app.css; after it, the app's own palette (Android tint, AMOLED) wins */
 html,body{margin:0;background:var(--bg,#F5F6F8)}
 #boot{position:fixed;inset:0;z-index:99;display:grid;place-items:center;background:#F5F6F8;color:#14171C;
-  font:400 14px/1.4 "Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;transition:opacity .26s ease}
+  font:400 14px/1.4 "Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;transition:opacity .12s ease-out}
 #boot[data-done]{opacity:0;pointer-events:none}
 .boot-in{display:flex;flex-direction:column;align-items:center;gap:14px;width:min(260px,70vw)}
 .boot-mark{opacity:.8;animation:bbreathe 2.6s ease-in-out infinite}

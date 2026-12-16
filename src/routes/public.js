@@ -287,15 +287,21 @@ export async function publicRoutes(c) {
   }
   if (p === "/ws/d") {
     const code = url.searchParams.get("code") || "", role = url.searchParams.get("role");
-    // wrong guesses are counted against the code that was typed, not against the IP: a whole college
-    // shares one NAT, so an IP budget here locks every runner out over one mistyped digit
-    if (await recent("wsd:" + code, 300000) >= 12 || await recent("wsdi:" + ip, 300000) >= 60) return J({ error: "Too many tries. Wait 5 minutes." }, 429);
+    // 7.12.0 — the code row is read first and the two counters only when the guess is wrong. They exist to slow
+    // guessing down; reading them on every *successful* pairing put two D1 round trips in front of the socket the
+    // student is already waiting on, for a check that can only fail.
     const d = await env.DB.prepare("SELECT * FROM drops WHERE code=? AND exp>?").bind(code, now).first();
     // exactly two roles, and both are checked here: the runner's phone (signed in, owns the drop) and
     // the shop PC (no account). The PC's code is on a public screen, so it is not a secret: only the
     // first PC socket gets in, and a PC that reconnects reserves a fresh code (shop.js roll()).
     const bad = !d || (role !== "phone" && role !== "pc") || (role === "phone" && (!me || me.id !== d.uid)) || (role === "pc" && d.used >= 1);
-    if (bad) { await limit("wsd:" + code, 12, 300000); await limit("wsdi:" + ip, 60, 300000); return J({ error: d?.used >= 1 ? "Code already used" : "Invalid or expired code" }, 400) }
+    if (bad) {
+      // wrong guesses are counted against the code that was typed, not against the IP: a whole college shares one
+      // NAT, so an IP budget here would lock every runner out over one mistyped digit
+      if (await recent("wsd:" + code, 300000) >= 12 || await recent("wsdi:" + ip, 300000) >= 60) return J({ error: "Too many tries. Wait 5 minutes." }, 429);
+      await limit("wsd:" + code, 12, 300000); await limit("wsdi:" + ip, 60, 300000);
+      return J({ error: d?.used >= 1 ? "Code already used" : "Invalid or expired code" }, 400);
+    }
     if (role === "pc" && !(await env.DB.prepare("UPDATE drops SET used=1 WHERE code=? AND used<1").bind(code).run()).meta.changes) return J({ error: "Code already used" }, 400);
     return hub("d:" + code).fetch(new Request("https://h/ws?k=d", req));
   }

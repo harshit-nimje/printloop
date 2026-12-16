@@ -217,18 +217,19 @@ const stateCache = {
 // that lost the race is dropped here instead of in a second copy of these seven assignments.
 const applyState = (d, s) => {
   if (s != null) { if (s < applied) return false; applied = s }
+  clearTimeout(skelT);   // the state beat the skeleton: it never paints, so a fast open shows the app, not grey blocks
   me = d.me; group = d.group; members = d.members; pfps = d.pfps || {}; jobs = d.jobs; cut = !!d.truncated; runs = d.runs || [];
   authEl.classList.remove("on"); sync(); return true;
 };
 // The boot screen leaves only when there is something to look at AND the stylesheet has applied, so the app is
 // never revealed half-dressed. The timer is the floor: a stylesheet that never fires onload cannot trap anyone.
-let cssOk = false, painted = false, bootGone = false;
+let cssOk = false, painted = false, bootGone = false, skelT = 0;
 function reveal() {
   if (bootGone || !cssOk || !painted) return;
   bootGone = true; window.plBootDone = true;
   try { window.plBootTipStop && window.plBootTipStop() } catch (_) { }
   const b = $("#boot"); if (!b) return;
-  b.dataset.done = "1"; setTimeout(() => b.remove(), 320);
+  b.dataset.done = "1"; setTimeout(() => b.remove(), 150);   // 7.12.0 — the fade is 120ms now, not 260+320
 }
 // app.css is loaded with media="print" and flipped to all on load, so "has it applied yet" is a question this
 // module can answer itself: the inline onload may have fired before this module even ran.
@@ -2399,12 +2400,40 @@ function renderPay() {
   ]);
 }
 
+/* 7.12.0 — the transfer used to pay for its own plumbing after the code was typed: fetch the ICE config, allocate a
+   TURN relay, then connect. All of it is knowable minutes earlier, so it happens when the app opens and the student
+   waits for none of it. The throwaway connection is closed as soon as the relay answers; what it leaves behind is a
+   warm credential, a warm network path and a browser that already knows where the relay is. */
+let iceWarm = false;
+async function warmIce() {
+  if (iceWarm || !("RTCPeerConnection" in window)) return;
+  iceWarm = true;
+  try {
+    const servers = await ice();                       // also fills the 5-minute sessionStorage copy
+    const pc = new RTCPeerConnection({ iceServers: servers });
+    pc.createDataChannel("warm");
+    let done = false;
+    const stop = () => { if (done) return; done = true; try { pc.close() } catch (_) { } };
+    const t = setTimeout(stop, 4000);                  // a relay that has not gathered by now is not coming
+    pc.onicecandidate = ev => {
+      if (!ev.candidate) { clearTimeout(t); stop(); return }
+      if (/typ relay/.test(ev.candidate.candidate || "")) { clearTimeout(t); setTimeout(stop, 900) }
+    };
+    await pc.setLocalDescription(await pc.createOffer()).catch(() => stop());
+  } catch (_) { }
+}
+
 /* ---------- WebRTC: runner phone -> shop PC ---------- */
 async function startSender(files) {
   const [servers, tk] = await Promise.all([ice(), api("/api/ws-ticket", { method: "POST" }).then(d => d?.ticket || "", () => "")]); let pc, dc = null, once = false;
   const b = Math.random().toString(36).slice(2, 8), acked = new Set(), resent = new Set(), queue = [], me$ = drop;
   const w = new WebSocket(WSB + `/ws/d?code=${drop.code}&role=phone&t=${encodeURIComponent(tk)}`); drop.ws = w;
   const bye = () => { try { pc?.close() } catch (_) { } try { w.close() } catch (_) { } };
+  /* 7.12.0 — the peer connection and its offer are built BEFORE the socket is up, so ICE gathering and the TURN
+     allocation overlap the socket handshake instead of following it. Candidates that arrive while the socket is
+     still connecting are held and flushed on open; the offer is ready to send the instant the PC says hello. */
+  const early = [];
+  const send = m => { const s = JSON.stringify(m); if (w.readyState === 1) { try { w.send(s) } catch (_) { } } else early.push(s) };
   // one pump sends everything, so a resend can never interleave with a file that is mid-flight
   let pumping = false;
   async function pump() {
@@ -2420,26 +2449,32 @@ async function startSender(files) {
       if (dc?.readyState === "open") { dc.send(JSON.stringify({ t: "done" })); setSt(acked.size >= files.length ? "Sent \u2713 \u00b7 tap Job done after printing" : "Sent \u00b7 waiting for the PC to confirm\u2026") }
     } catch (_) { setSt("Sending stopped \u00b7 send again") } finally { pumping = false } // reset on every exit
   }
+  function wire() {
+    if (pc) try { pc.close() } catch (_) { }
+    pc = new RTCPeerConnection({ iceServers: servers }); dc = pc.createDataChannel("f"); dc.binaryType = "arraybuffer"; // bidirectional: acks and resends come back on it
+    pc.onicecandidate = ev => ev.candidate && send({ t: "ice", c: ev.candidate });
+    pc.onconnectionstatechange = () => { if (pc.connectionState === "failed" && drop === me$) { setSt("Connection blocked \u00b7 switch to mobile data, then Send to PC again") } };
+    dc.onopen = () => { files.forEach((_, i) => queue.push(i)); pump() };
+    dc.onmessage = x => {
+      let d; try { d = JSON.parse(x.data) } catch { return }
+      if (d.b && d.b !== b) return;
+      if (d.t === "ack" && d.ok) { acked.add(d.i); if (acked.size >= files.length) { setSt("Sent \u2713 \u00b7 tap Job done after printing"); setTimeout(bye, 1500) } } // the PC has it all: free the room
+      else if (d.t === "resend" && !resent.has(d.i) && files[d.i]) { resent.add(d.i); queue.push(d.i); setSt(`PC asked for file ${d.i + 1} again`); pump() } // once per file, never a loop
+    };
+  }
+  w.onerror = () => { if (!once) { once = true; setSt("Couldn\u2019t join the PC \u00b7 check the code on its screen") } };
+  w.onopen = () => { setSt("Waiting for the PC\u2026"); early.splice(0).forEach(s2 => { try { w.send(s2) } catch (_) { } }) };
+  // built and offered before the socket, flushed on open: the only thing left to wait for is the PC's answer
+  wire();
+  const offer = await pc.createOffer().catch(() => null);
+  if (offer) await pc.setLocalDescription(offer).catch(() => { });
   w.onmessage = async e => {
     const m = JSON.parse(e.data);
-    if (m.t === "peer") {
-      if (pc) pc.close(); setSt("PC found \u00b7 connecting\u2026");
-      pc = new RTCPeerConnection({ iceServers: servers }); dc = pc.createDataChannel("f"); dc.binaryType = "arraybuffer"; // bidirectional: acks and resends come back on it
-      pc.onicecandidate = ev => ev.candidate && w.send(JSON.stringify({ t: "ice", c: ev.candidate }));
-      pc.onconnectionstatechange = () => { if (pc.connectionState === "failed" && drop === me$) { setSt("Connection blocked \u00b7 switch to mobile data, then Send to PC again") } };
-      dc.onopen = () => { files.forEach((_, i) => queue.push(i)); pump() };
-      dc.onmessage = x => {
-        let d; try { d = JSON.parse(x.data) } catch { return }
-        if (d.b && d.b !== b) return;
-        if (d.t === "ack" && d.ok) { acked.add(d.i); if (acked.size >= files.length) { setSt("Sent \u2713 \u00b7 tap Job done after printing"); setTimeout(bye, 1500) } } // the PC has it all: free the room
-        else if (d.t === "resend" && !resent.has(d.i) && files[d.i]) { resent.add(d.i); queue.push(d.i); setSt(`PC asked for file ${d.i + 1} again`); pump() } // once per file, never a loop
-      };
-      await pc.setLocalDescription(await pc.createOffer()); w.send(JSON.stringify({ t: "sdp", d: pc.localDescription }));
-    } else if (m.t === "sdp" && pc) await pc.setRemoteDescription(m.d);
+    if (m.t === "peer") { setSt("PC found \u00b7 connecting\u2026"); if (pc.localDescription) send({ t: "sdp", d: pc.localDescription }) }
+    else if (m.t === "sdp" && pc) await pc.setRemoteDescription(m.d);
     else if (m.t === "ice" && pc) try { await pc.addIceCandidate(m.c) } catch (_) { }
     else if (m.t === "left" && acked.size < files.length) setSt("PC disconnected");
   };
-  w.onerror = () => { if (!once) { once = true; setSt("Couldn\u2019t join the PC \u00b7 check the code on its screen") } }; w.onopen = () => setSt("Waiting for the PC\u2026");
 }
 
 /* ---------- actions ---------- */
@@ -2485,10 +2520,18 @@ document.addEventListener("click", async e => {
     close(); return addSheet();
   }
   if (a === "reload") {
-    // check for a new release first (the shell is cache-first now), but never let a dead line hold the tap
+    if (t.dataset.busy) return;   // one tap, one reload: a second tap used to queue a second location.reload()
+    t.dataset.busy = "1";
     t.classList.add("spin");
+    // check for a new release first (the shell is cache-first now), but never let a dead line hold the tap
     const reg = navigator.serviceWorker?.getRegistration().then(r => r && r.update()).catch(() => { });
-    return void Promise.race([reg, new Promise(r => setTimeout(r, 2500))]).finally(() => location.reload());
+    const t0 = Date.now();
+    // 7.12.0 — one motion instead of a vanish. The ring turns, the check gets its 2.5 s, a 260 ms floor keeps a fast
+    // check from reading as a blink, then the page fades for 130 ms so the reload lands on a fresh paint rather
+    // than cutting mid-rotation.
+    return void Promise.race([reg, new Promise(r => setTimeout(r, 2500))])
+      .then(() => new Promise(r => setTimeout(r, Math.max(0, 260 - (Date.now() - t0)))))
+      .finally(() => { document.documentElement.classList.add("pl-refresh"); setTimeout(() => location.reload(), 130) });
   }
   if (a === "theme") {
     const r = document.documentElement;
@@ -2975,13 +3018,20 @@ try { navigator.serviceWorker?.addEventListener("message", e => { const d = e.da
   if (location.hash === "#shoppc") return toShop(true);
   // signed in: draw the shape of the feed before asking the server anything. The saved copy replaces it a
   // moment later and the real answer after that, so the boot screen never covers a round trip.
-  if (token) { skeletonFeed(); painted = true; reveal() }
+  if (token) {
+    painted = true; reveal();
+    // 7.12.0 — the skeleton used to paint on the same frame as the shell, so a fast open flashed five grey cards for
+    // one frame and then replaced them with the feed. It is a fallback now: 180 ms of grace, and if the state lands
+    // first it never exists. The shell is already on screen, so there is nothing to stare at in the meantime.
+    skelT = setTimeout(() => { if (!jobs.length) skeletonFeed() }, 180);
+  }
   const h = new URLSearchParams(location.hash.slice(1));
   if ((h.has("login") || h.has("autherr")) && await finishLogin(h)) return;
   // back from connecting Google Drive (todo.js sent this tab there): wipe the hash, say how it went, reopen To-Do
   const dr = h.get("drive");
   if (dr) history.replaceState(null, "", location.pathname + location.search);
   await start();
+  warmIce();        // a transfer later should not pay for the ICE config or a TURN allocation it could have had now
   maybeAskPaid();   // a UPI trip that killed the tab: the question is waiting on the other side
   if (glassOn()) glassSet(true);   // the look was on from the last visit: bring its engine up now the feed exists
   if (dr && me) {
