@@ -32,7 +32,7 @@ fronts more than Rs 200 per run.
 Also in the app: a **Shop** for header pages and sheets, **Tools** for PDFs that never leave the
 phone, **Share** for phone-to-phone files, and a **To-Do** list.
 
-Want it for your own college or shop? It runs in Docker on any machine: [Host it yourself](#host-it-yourself).
+Want to run your own copy? It runs in Docker on any machine: [Host it yourself](#host-it-yourself).
 
 <div align="center">
 <img src="docs/screens/shop-pc.png" width="560" alt="The shop PC showing a QR code and six digits">
