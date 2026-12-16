@@ -206,7 +206,9 @@ button.pbody:active{opacity:.7}
 .okmark{width:72px;height:72px;border-radius:99px;background:var(--dbg);color:var(--done);display:grid;place-items:center;font-size:36px;animation:pop .4s var(--ease)}
 @keyframes pop{from{transform:scale(.4);opacity:0}}
 a.big{display:flex;align-items:center;justify-content:center;text-decoration:none}
-#shoppc{position:absolute;inset:0;z-index:8;background:var(--bg);display:flex;flex-direction:column;overflow:hidden}#shoppc[hidden]{display:none}
+/* 7.23.0 — fixed, not absolute: #app is a 520px phone column, so an overlay inside it could never be a two-panel
+   desktop page. The receiver takes the whole window and gives it back on close. */
+#shoppc{position:fixed;inset:0;z-index:8;background:var(--bg);display:flex;flex-direction:column;overflow:hidden}#shoppc[hidden]{display:none}
 #auth{position:absolute;inset:0;z-index:8;padding:48px 16px 24px;gap:12px;overflow-y:auto;background:var(--bg);display:none;flex-direction:column}
 #auth.on{display:flex;animation:cardIn .2s var(--ease)}
 #auth>div{display:flex;flex-direction:column;gap:12px}
@@ -306,7 +308,30 @@ textarea{height:auto;padding:12px;resize:vertical}
 button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .act,.pill,.big,.opt{transition:transform .12s var(--ease),background .15s,border-color .15s,color .15s}
 .act:active,.pill:active,.big:active,.opt:active{transform:scale(.97)}
-#runbody{width:100%;max-width:640px;margin-inline:auto}
+/* 7.23.0 — the receiver is two panels on a desktop: the pair code on the left, the incoming files on the right.
+   Pure grid, no script and no image, because a shop counter PC is the slowest machine this app runs on. */
+#runbody{width:100%;max-width:1120px;margin-inline:auto}
+.pcgrid{display:grid;grid-template-columns:minmax(300px,360px) minmax(0,1fr);gap:16px;align-items:start}
+.pcleft{position:sticky;top:0}
+.pcpair{gap:10px;padding:16px}
+.pclbl{font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.pcpair .qrbox{margin:2px auto 0;width:min(240px,52vw)}
+.pcor{display:flex;align-items:center;gap:10px;font-size:11px;color:var(--muted);margin:2px 0 -4px}
+.pcor::before,.pcor::after{content:"";flex:1;height:1px;background:var(--line)}
+.pcpair .code{margin:2px 0 4px}
+.pcright{display:flex;flex-direction:column;gap:10px;min-width:0}
+.pchead{display:flex;align-items:baseline;justify-content:space-between;gap:10px;padding:2px 2px 0}
+.pchead h2{font-size:13px;font-weight:600;letter-spacing:.02em;text-transform:uppercase;color:var(--muted)}
+.pcsub{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.pcempty{display:flex;align-items:center;gap:14px;padding:22px 18px;border:1px dashed var(--line);border-radius:14px;color:var(--muted)}
+.pcempty[hidden]{display:none}
+.pcempty b{color:var(--ink);font-weight:600;font-size:14px}
+.pcemark{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--chip);color:var(--muted);font-size:16px;flex:none}
+@media(max-width:899px){
+  .pcgrid{grid-template-columns:1fr}
+  .pcleft{position:static}
+  #runbody{max-width:640px}
+}
 /* shop PC pairing + phone scanner */
 .qrbox{background:#fff;padding:10px;border-radius:16px;width:min(260px,70vw);aspect-ratio:1;margin:4px auto 0;display:grid;place-items:center}.qrbox svg{display:block;width:100%;height:auto}
 .qrbox:empty{background:var(--chip)}

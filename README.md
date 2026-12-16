@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.22.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.23.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,24 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.23.0
+
+**The receiver is a two-panel page now.**
+
+- **Left: the pair panel.** "Scan to pair", the QR, an *or type the code* rule, the six digits, the status and the
+  diagnostics — one card that sticks in place while the right side scrolls.
+- **Right: what is being received.** The files, the batch controls, and a plain empty state that says what to do
+  ("Run → Send to PC") instead of a blank column.
+- **Why it was broken:** the whole page was one `max-width:640px` column centred in the window, so a counter screen
+  showed a QR code in the middle with empty paper either side. It was also *inside* `#app`, a 520px phone column —
+  no layout could have filled a desktop while the overlay lived in that box. `#shoppc` is `position:fixed` now and
+  takes the window.
+- **It costs nothing.** One CSS grid, the same nodes, no new script and no image. Measured on the receiver:
+  **469 kB total, 808 ms, 223 DOM nodes** — the two-panel change itself is about 1.5 kB of CSS, because a shop
+  counter PC is the slowest machine this app runs on. The breakpoint is 899px; a phone still gets one column.
+
+**Version.** 7.23.0; the cache key moves to `pl-v229`.
 
 ## What's new in 7.22.0
 

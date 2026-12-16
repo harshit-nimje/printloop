@@ -103,3 +103,22 @@ test("every action in a row is the same pill", () => {
   const green = (css.match(/\.act\.green,\.big\.green\{([\s\S]*?)\}/)?.[1] || "").replace(/\/\*[\s\S]*?\*\//g, "");
   assert.doesNotMatch(green, /(^|[\s;])border:/, "the green button has a border again: it changes the pill's height");
 });
+
+test("the receiver is two panels on a desktop, and one column on a phone", () => {
+  // 7.23.0 — the pair code and the incoming files used to be one 640px column centred in the window: on a counter
+  // screen that is a QR code with empty paper either side. Two panels, one grid, no script — the shop PC is the
+  // slowest machine this app runs on, so the layout must not cost bytes.
+  const shop = read("pages/shop.js"), css = read("pages/app.css");
+  assert.match(shop, /class: "pcgrid"/, "the receiver lost its grid");
+  assert.match(shop, /class: "pcleft"/, "the pair panel is gone");
+  assert.match(shop, /class: "pcright"/, "the files panel is gone");
+  // the file list must live in the right panel, not beside the grid
+  const right = shop.slice(shop.indexOf('class: "pcright"'), shop.indexOf('class: "pchead"') + 400);
+  assert.match(right, /id: "fl"/, "the incoming list is outside the right panel");
+  assert.match(right, /id: "pempty"/, "the empty state is outside the right panel");
+  // and the layout must be grid on a desktop, one column below the breakpoint
+  assert.match(css, /\.pcgrid\{display:grid;grid-template-columns:minmax\(300px,360px\)/, "the two-column grid is gone");
+  assert.match(css, /@media\(max-width:899px\)\{\s*\.pcgrid\{grid-template-columns:1fr\}/, "the phone fallback is gone");
+  // #shoppc is a full-window overlay: inside #app's 520px column it could never be a two-panel page
+  assert.match(css, /#shoppc\{position:fixed;inset:0/, "#shoppc is confined to the phone column again");
+});

@@ -35,12 +35,28 @@ export function shopView({ preview, onFile } = {}) {
       h("div", null, h("h1", null, "Shop PC"), h("p", null, "On the runner\u2019s phone: Run \u2192 Send to PC")),
       h("button", { class: "act ghost", "data-pc": "feed" }, "Class feed")),
     h("div", { id: "runbody" },
-      h("div", { class: "job center" },
-        h("div", { id: "qr", class: "qrbox", "aria-label": "Pairing QR code" }),
-        h("div", { id: "pcode", class: "code", "aria-label": "Pairing code" }),
-        h("div", { id: "sres", class: "sub", role: "status", "aria-live": "polite" }, "Getting a code\u2026"),
-        h("div", { id: "sdiag", class: "sub", style: "opacity:.7" })),
-      h("div", { id: "fl", style: "display:flex;flex-direction:column;gap:12px" }),
+      /* 7.23.0 — two panels on a desktop, one column on a phone. The page used to be a single 640px column centred in
+         the window: on a 1920 counter screen that is a QR code in the middle with empty paper either side. The pair
+         panel is what you look at once, the files are what you work through, so they sit side by side — and the left
+         one sticks while the right one scrolls. No new script, no image: one grid and the same nodes. */
+      h("div", { class: "pcgrid" },
+        h("div", { class: "pcleft" },
+          h("div", { class: "job center pcpair" },
+            h("div", { class: "pclbl" }, "Scan to pair"),
+            h("div", { id: "qr", class: "qrbox", "aria-label": "Pairing QR code" }),
+            h("div", { class: "pcor" }, h("span", null, "or type the code")),
+            h("div", { id: "pcode", class: "code", "aria-label": "Pairing code" }),
+            h("div", { id: "sres", class: "sub", role: "status", "aria-live": "polite" }, "Getting a code\u2026"),
+            h("div", { id: "sdiag", class: "sub", style: "opacity:.7" }))),
+        h("div", { class: "pcright" },
+          h("div", { class: "pchead" },
+            h("h2", null, "Incoming"),
+            h("span", { class: "pcsub", id: "pccount" }, "")),
+          h("div", { id: "fl", style: "display:flex;flex-direction:column;gap:12px" }),
+          h("div", { id: "pempty", class: "pcempty" },
+            h("div", { class: "pcemark", "aria-hidden": "true" }, "\u2192"),
+            h("div", null, h("b", null, "Nothing here yet"),
+              h("div", { class: "sub" }, "Send from the runner\u2019s phone: Run \u2192 Send to PC. Files land here and print together."))),
       h("div", { id: "pbar", hidden: true },
         h("div", { class: "two" },
           h("button", { class: "big", "data-pc": "all" }, "Print all"),
@@ -52,7 +68,8 @@ export function shopView({ preview, onFile } = {}) {
           h("span", null, "Printing 2-sided",
             h("span", { class: "sub", style: "display:block;margin-top:2px" }, "A document with an odd number of pages gets a blank back, so two never share a sheet")),
           h("button", { class: "tgl", role: "switch", "data-pc": "duplex", "aria-checked": "true", "aria-label": "Printing 2-sided" }))),
-      h("div", { id: "pnote", class: "note", hidden: true }, "Copies and page range are already built into what you print, so leave the print dialog on 1 copy. Colour and 2-sided can\u2019t be set from a web page \u2014 set the switch above to match the dialog."))));
+      h("div", { id: "pnote", class: "note", hidden: true }, "Copies and page range are already built into what you print, so leave the print dialog on 1 copy. Colour and 2-sided can\u2019t be set from a web page \u2014 set the switch above to match the dialog."))),
+      )));
   const qr = $("#qr"), codeEl = $("#pcode"), res = $("#sres"), diag = $("#sdiag"), fl = $("#fl"), pbar = $("#pbar"), pnote = $("#pnote");
 
   let icep = null, code = "", exp = 0, peers = 0, rws = null, pc = null, dc = null, up = false, mode = "wait", joinedAt = 0, fails = 0, rolling = false, dead = false;
@@ -120,6 +137,10 @@ export function shopView({ preview, onFile } = {}) {
 
   /* ---------- receiving ---------- */
   const sync = () => {
+    // 7.23.0 — the right panel says how many are waiting, and says so plainly when there are none
+    const n = files.length, cnt = $("#pccount"), empty = $("#pempty");
+    if (cnt) cnt.textContent = n ? `${n} file${n === 1 ? "" : "s"} \u00b7 ${files.reduce((t, f) => t + (f.n || f.copies || 1), 0)} copies` : "";
+    if (empty) empty.hidden = n > 0;
     list(fl, files.map(f => ({
       k: f.key, v: h("div", { class: "job" },
         h("div", { class: "file" }, fileIco(f.name),
