@@ -6,3 +6,9 @@ node_modules/
 Thumbs.db
 *.patch
 client_secret_*.json
+
+# self-hosting
+.env
+data/
+.selfhost/
+docker/node_modules/
