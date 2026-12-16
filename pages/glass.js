@@ -399,6 +399,4 @@ export function disable() {
 }
 
 export function refresh() { if (on) soon() }
-export const isOn = () => on;
 export const config = cfg;
-export const SELECTORS = SEL;

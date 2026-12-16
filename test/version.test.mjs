@@ -5,6 +5,18 @@
 // the module it belongs to.
 import test from "node:test";
 import assert from "node:assert/strict";
+
+// every file under a directory, so a source-level rule cannot be dodged by a new folder
+const glob = (dir, sub) => {
+  const out = [];
+  for (const e of readdirSync(new URL(`../${dir}/${sub}`, import.meta.url), { withFileTypes: true })) {
+    if (e.name === "node_modules" || e.name.startsWith(".")) continue;
+    const next = sub ? `${sub}/${e.name}` : e.name;
+    if (e.isDirectory()) out.push(...glob(dir, next));
+    else out.push(`${dir}/${next}`);
+  }
+  return out;
+};
 import { readFileSync, readdirSync } from "node:fs";
 import { VER, V, vq } from "../pages/version.js";
 import { SHELL } from "../pages/assets.js";
@@ -54,6 +66,19 @@ test("the README badge and the newest changelog entry name the same release", ()
   assert.match(md, new RegExp(`badge/version-${VER.replace(/\./g, "\\.")}-`), "the version badge is stale");
   const newest = md.match(/## What's new in (\d+\.\d+\.\d+)/)?.[1];
   assert.equal(newest, VER, "the newest changelog entry is not this release");
+});
+
+test("no file hardcodes a cache key except the four that own it", () => {
+  // 7.17.0 — boot.js carried `glass.css?v=pl-v162`, a key from release 6.x, in a string no test could see. With the
+  // shell cache-first, a stale key is not a stale file, it is a file fetched from the network every time, for ever.
+  const OWN = ["pages/version.js", "pages/index.html", "pages/desk.html", "test/version.test.mjs", "scripts/bump.mjs"];
+  const files = [...glob("pages", ""), ...glob("src", ""), ...glob("scripts", ""), ...glob("test", "")]
+    .filter(f => /\.(?:js|mjs|html)$/.test(f) && !OWN.includes(f));
+  for (const f of files) {
+    const src = read(f);
+    const hit = /pl-v\d+/.exec(src);
+    assert.equal(hit, null, `${f} hardcodes ${hit && hit[0]}: it must come from version.js`);
+  }
 });
 
 test("the service worker caches under the cache key, and imports it rather than copying it", () => {
