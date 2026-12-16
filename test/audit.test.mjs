@@ -159,7 +159,8 @@ test("one definition per layout primitive, and the sheet actions share a row", (
   assert.match(css, /\.bar\{[^}]*gap:10px/, "the footer gap is not the rhythm");
   assert.match(css, /\.bar \.big\{height:48px/, "the footer buttons are not the sheet's size");
   // and no sheet stacks two full-width buttons under an input any more
-  assert.match(app, /h\("div", \{ class: "two" \},\s*upiPay\(xp/, "the xerox sheet stacks its actions again");
+  // 7.7.0 — the three payment objects are one, so the sheet reads `pay` whatever kind it is
+  assert.match(app, /h\("div", \{ class: "two" \},\s*upiPay\(pay/, "the xerox sheet stacks its actions again");
   assert.match(app, /h\("div", \{ class: "two" \},\s*p\.upi \? upiPay/, "checkout stacks UPI over cash again");
 });
 
@@ -420,7 +421,7 @@ test("checkout: the amount is prefilled but editable, and the UPI app is a choic
   assert.match(css, /\.amtrow input\{/, "the amount field has no layout");
   // 5.31: the amount is a field on the payment, always. It used to sit behind a "Fix wrong pricing?" link,
   // which is a hidden door to the one control that has to be visible when the bill is wrong.
-  assert.match(app, /^    amountRow\(xp\),$/m, "the xerox payment has no amount field on screen");
+  assert.match(app, /^    amountRow\(pay\),$/m, "the xerox payment has no amount field on screen");
   assert.match(app, /^      amountRow\(p\),$/m, "the checkout has no amount field on screen");
   assert.ok(!/fixprice/.test(app), "the Fix wrong pricing link is back");
   assert.ok(!/p\.fix \?/.test(app), "the amount is behind a toggle again");
@@ -431,7 +432,8 @@ test("checkout: the amount is prefilled but editable, and the UPI app is a choic
   assert.match(app, /function xeroxSheet\(\)/, "the xerox has no payment sheet");
   assert.match(app, /if \(!sum\) return toast\(/, "the xerox sheet will happily build an am=0.00 link");
   assert.match(app, /"data-act": "xpay"/, "Pay for Xerox still leaves the app");
-  assert.match(app, /upiPay\(xp, T\$, "xupi"\)/, "the xerox does not share the chooser");
+  // 7.7.0 — one payment slot, so the chooser is handed `pay` whatever kind it is
+  assert.match(app, /upiPay\(pay, T\$, "xupi"\)/, "the xerox does not share the chooser");
   // money stays the server's: the client posts the mode and nothing else
   assert.match(app, /post\(p\.id, "paid", \{ mode: p\.mode \}\)/, "the client now sends its own amount");
   assert.ok(!/post\(p\.id, "paid", \{[^}]*amt/.test(app), "the client sends an amount");
@@ -689,13 +691,15 @@ test("the print is in the chat before the server has the file", () => {
   // 6.16.2 — the XHR lives in pages/net.js now; app.js asks for an upload with progress.
   assert.match(net, /x\.upload\.onprogress/, "there is no upload progress to draw");
   assert.match(app, /net\.upload\("\/api\/jobs", body, onp, onwait\)/, "the send action no longer uploads with progress");
-  // 7.6.0 — retired three ways now: by id, by the file it was posted as, and by a clock, so a block whose row never
-  // arrived cannot sit in the feed for ever with no buttons on it
-  assert.match(app, /jobs\.some\(j => j\.id === u\.real\) \|\| jobs\.some\(mineNow\)/, "a settled block is never retired");
-  assert.match(app, /Date\.now\(\) - \(u\.doneAt \|\| u\.at \|\| 0\) > 10000/, "a block whose row never arrives is never dropped");
+  // 7.7.0 — retired by one comparison, because the reply now carries the row: the block becomes the card on the
+  // reply. The clock is the only fallback, for a worker that does not send the row.
+  assert.match(app, /jobs\.some\(j => j\.id === u\.real\) \|\| Date\.now\(\) - \(u\.doneAt \|\| 0\) > 10000/, "a settled block is never retired");
+  assert.match(app, /absorb\(d\.job\)/, "the row the reply carried is dropped on the floor");
   // it is not a print yet: nothing that acts on a print, and no state push, may see it
   assert.match(app, /const ups = new Map\(\)/, "the pending block has no home of its own");
-  assert.ok(!/(^|[^.\w])jobs\.push\(/m.test(app), "the pending block is pushed into jobs");
+  // a *pending* block is never a row; a row the server confirmed is (7.7.0 — absorb()), and that is the difference
+  const start = app.slice(app.indexOf("function upStart"), app.indexOf("function upStart") + 700);
+  assert.ok(!/jobs\.(push|unshift|splice)/.test(start), "the pending block is pushed into jobs");
   // and a refusal gives the sheet, and the file, back
   assert.match(send, /upFail\(u\)/, "a refusal leaves the block in the feed");
   assert.match(send, /if \(draft === null\) \{ draft = mine; mine\.busy = false; addSheet\(\) \}/, "a refusal loses the upload");

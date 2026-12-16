@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.6.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.7.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -39,6 +39,27 @@ phone, **Share** for phone-to-phone files, and a **To-Do** list.
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.7.0
+
+**The shop flow was a second state machine bolted onto the first.** This release deletes the duplication instead of
+tidying it. No behaviour changes; 321 tests, all green.
+
+- **One table declares the shop's lifecycle.** v7 shipped it as eighteen `WHERE shop=…` clauses across three server
+  files and three `if (j.shop === …)` branches in the card, with no file saying what the states were. `SHOP` in
+  `pages/rules.js` is that declaration now: the worker derives its `WHERE` from `shopFrom()`, the card is a
+  dispatcher with one entry per state, and `actOn`'s stapled `if (j.shop)` guard has a home. A test fails if the two
+  ever disagree — which is the only thing that keeps a second state machine from growing back.
+- **One payment slot, not three.** `pay` (classmate), `xp` (xerox run) and `sp` (shop) were near-copies of the same
+  `{who, upi, b, amtx, tn}` object dispatched by a ternary chain. They are one object with a `kind` and a `SHEETS`
+  map. The xerox sheet and the shop sheet now literally cannot drift apart, because they are the same editor.
+- **The post reply carries the row.** `POST /api/jobs` returns `job`, so the upload block becomes the card on the
+  reply instead of on the next `/api/state`. That deleted a three-way guess (match by id, match by file name, drop
+  after ten seconds), a 1.2-second re-refresh and an 11-second timer — four mechanisms for one question.
+- **`absorb()` is the one place a row may be added without a `/api/state`**: it is not a prediction, it is the
+  server's own answer. The pending block still never enters `jobs`, and the test now says so directly.
+
+**Version.** 7.7.0; the cache key moves to `pl-v209`.
 
 ## What's new in 7.6.1
 

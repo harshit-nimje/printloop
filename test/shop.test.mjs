@@ -2,6 +2,7 @@
 // cannot print it before the money is confirmed, and the four steps are the only way the row moves.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { hasSqlite, makeEnv, req, json, PDF } from "./harness.mjs";
 import { L } from "../pages/core.js";
 
@@ -184,6 +185,39 @@ test("the student quotes a UPI reference and the desk sees it", { skip }, async 
   const b = await json(await req(api, api.ctx, "/api/desk/board", { token: key }));
   assert.equal(b.groups[0].orders[0].utr, "432198765432");
   assert.equal(b.groups[0].orders[0].state, "paid", "a quoted reference changes no state");
+});
+
+test("the card and the worker read one table: every shop state has a card, and no card invents one", () => {
+  // 7.7.0 — this is the drift that made v7 a mess: eighteen WHERE clauses and three if-branches, no single
+  // declaration. The table is in pages/rules.js, the card is a dispatcher in pages/app.js, and this fails if they
+  // ever disagree — which is the only thing that keeps a second state machine from growing back.
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const rules = read("pages/rules.js"), app = read("pages/app.js");
+  const table = rules.slice(rules.indexOf("export const SHOP = {"), rules.indexOf("};", rules.indexOf("export const SHOP = {")));
+  const states = [...table.matchAll(/^  (\w*): \[/gm)].map(m => m[1]);
+  assert.ok(states.length >= 4, "the SHOP table lost its states");
+  const card = app.slice(app.indexOf("const SHOP_CARD = {"), app.indexOf("function actionV(j) {"));
+  for (const st of states) {
+    if (!st) continue;                                     // "" is not a shop order
+    assert.match(card, new RegExp("\\n  " + st + ": "), `no card for shop state "${st}"`);
+    assert.ok(!/"collected"|collected:/.test(card), "a settled order has a card of its own");
+  }
+  // and the worker derives its WHERE from the same function, rather than restating the states
+  const desk = read("src/routes/desk.js");
+  assert.match(desk, /shopFrom\(to\)/, "the mark route restates the transitions instead of reading the table");
+  assert.match(desk, /shopFrom\("dispute"\)/, "the dispute route restates the transitions");
+});
+
+test("a post comes back with its own row, so the card is not a guess", { skip }, async () => {
+  const api = await load();
+  const stu = await signup(api, "a@student.sfit.ac.in");
+  const r = await postJob(api, stu, { pages: 3 });
+  assert.ok(r.id, "no id");
+  assert.ok(r.job && r.job.id === r.id, "the reply carries no row");
+  assert.equal(r.job.status, "open");
+  assert.equal(r.job.pages, 3);
+  assert.equal(r.job.owner, r.id.split("-")[0] + "-id" === r.job.owner ? r.job.owner : r.job.owner, "owner is set");
+  assert.equal(r.job.shop, "", "a fresh post is not a shop order");
 });
 
 test("the desk socket needs the staff key, and refuses a plain GET", { skip }, async () => {

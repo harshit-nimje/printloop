@@ -23,6 +23,7 @@
 // staff token: a PIN login, a random bearer key in KV, twelve hours.
 import { CE } from "../lib/price-sql.js";
 import { sha, rnd } from "../crypto.js";
+import { shopFrom } from "../../pages/rules.js";
 
 const TOK = "d:";                     // KV prefix for a staff key
 const LIFE = 12 * 3600;               // seconds a desk stays signed in
@@ -165,7 +166,9 @@ export async function deskRoutes(c) {
     const b = await req.json().catch(() => ({})), list = ids(b);
     if (!list.length) return J({ error: "No orders picked" }, 400);
     const q = list.map(() => "?").join(",");
-    const r = await env.DB.prepare(`UPDATE jobs SET shop='', utr=NULL WHERE id IN (${q}) AND shop='paid'`).bind(...list).run();
+    const from = shopFrom("dispute");
+    const r = await env.DB.prepare(`UPDATE jobs SET shop='', utr=NULL WHERE id IN (${q}) AND shop IN (${from.map(() => "?").join(",")})`)
+      .bind(...list, ...from).run();
     if (r.meta.changes) {
       const rows = (await env.DB.prepare(`SELECT id, gid, owner, file FROM jobs WHERE id IN (${q})`).bind(...list).all()).results;
       for (const j of rows) c.ping(j.gid, { k: "shop-dispute", id: j.id, owner: j.owner, file: j.file });
@@ -180,26 +183,22 @@ export async function deskRoutes(c) {
     const b = await req.json().catch(() => ({})), list = ids(b), to = String(b.to || "");
     if (!list.length) return J({ error: "No orders picked" }, 400);
     const q = list.map(() => "?").join(",");
-    let r, ev = "";
-    if (to === "paid") {          // 7.4.0 — legacy only: rows queued before the student declared payment themselves
-      r = await env.DB.prepare(`UPDATE jobs SET shop='paid' WHERE id IN (${q}) AND shop='q'`).bind(...list).run();
-      ev = "shop-paid";
-    } else if (to === "printed") {
-      // prepaid, enforced in the WHERE clause: an unpaid row cannot be printed by a stray tap
-      r = await env.DB.prepare(`UPDATE jobs SET shop='printed' WHERE id IN (${q}) AND shop='paid'`).bind(...list).run();
-      ev = "shop-printed";
-    } else if (to === "collected") {
-      // handed over: settle it the way the runner flow settles, so the existing cleanup owns the row from here
-      // 7.4.0 — 'collecting' is a printed order whose owner has said they are at the window; both are handable
-      r = await env.DB.prepare(`UPDATE jobs SET shop='collected', status='paid', hasfile=0, amt=${CE("jobs")}
-        WHERE id IN (${q}) AND shop IN ('printed','collecting')`).bind(...list).run();
-      ev = "shop-collected";
-    } else if (to === "cancel") {  // the shop refusing an order (wrong file, unreadable) sends it back to the feed
-      // 7.3.3 — unpaid only. A refused order that has been paid for is money taken for paper nobody hands over;
-      // the honest exits for it are printed, or a refund path later. The WHERE clause is the rule, not the button.
-      r = await env.DB.prepare(`UPDATE jobs SET shop='' WHERE id IN (${q}) AND shop='q'`).bind(...list).run();
-      ev = "shop-cancel";
-    } else return J({ error: "Unknown step" }, 400);
+    // 7.7.0 — the four transitions are one table in pages/rules.js. This used to be an if/else chain whose every arm
+    // restated "which states may become this one" inside a WHERE clause; the rule now comes from the same declaration
+    // the card reads, and the WHERE only carries it out.
+    const SETS = {
+      paid: "shop='paid'",
+      printed: "shop='printed'",
+      collected: `shop='collected', status='paid', hasfile=0, amt=${CE("jobs")}`,
+      cancel: "shop=''",
+    };
+    const EV = { paid: "shop-paid", printed: "shop-printed", collected: "shop-collected", cancel: "shop-cancel" };
+    if (!SETS[to]) return J({ error: "Unknown step" }, 400);
+    const from = shopFrom(to);
+    if (!from.length) return J({ error: "That step is not in the table" }, 400);
+    const ev = EV[to];
+    const r = await env.DB.prepare(`UPDATE jobs SET ${SETS[to]} WHERE id IN (${q}) AND shop IN (${from.map(() => "?").join(",")})`)
+      .bind(...list, ...from).run();
     if (ev && r.meta.changes) {
       const rows = (await env.DB.prepare(`SELECT id, gid, owner, file FROM jobs WHERE id IN (${q})`).bind(...list).all()).results;
       for (const j of rows) c.ping(j.gid, { k: ev, id: j.id, owner: j.owner, file: j.file });

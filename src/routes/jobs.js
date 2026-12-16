@@ -3,7 +3,7 @@ import { SEES, aud, sees, seesParams, LIVE } from "../visibility.js";
 // A print's whole life: posted, edited, claimed, renewed, released, printed, paid, and the batch and run routes
 // that do those in bulk. The cap and the claim are decided in one place — `actOn`, above.
 export async function jobRoutes(c) {
-  let { env, req, p, now, J, cors, limit, ping, me, gid, CAP, EDIT_WINDOW, ITEMS, MAXFILE, actOn, attachRun, batchOf, cost, createJob, delFile, editJob, getFile, looks, pdfPages, postingBlock, preload, putFile, ready, ttl } = c;
+  let { env, req, p, now, J, cors, limit, ping, me, gid, CAP, EDIT_WINDOW, ITEMS, MAXFILE, actOn, attachRun, batchOf, cost, createJob, delFile, editJob, getFile, looks, pdfPages, pj, postingBlock, preload, putFile, ready, ttl } = c;
   let m;
   if (p === "/api/jobs" && req.method === "POST") {
     // 6.8.0 — formData() reads the whole body into memory first, so the size check below only ever saw a file
@@ -61,7 +61,10 @@ export async function jobRoutes(c) {
     });
     if (made.error) return J({ error: made.error }, made.status);
     if (!vis) await attachRun(env, gid, id, meta, now, batch);
-    return J({ id });
+    // 7.7.0 — the reply carries the row. The client used to wait for the next /api/state to learn that its own post
+    // had landed, which is five minutes and a whole class of "did it work" bugs; the row is one read, on a post.
+    const row = await env.DB.prepare("SELECT * FROM jobs WHERE id=?").bind(id).first();
+    return J({ id, job: row ? pj(row, me) : null });
   }
   // edit a print: metadata, or a new file, inside the first ten minutes and only while nobody has it
   const ed = p.match(/^\/api\/jobs\/(\w+)$/);

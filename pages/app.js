@@ -449,26 +449,35 @@ function tlV(j) {
     h("div", { class: "status" }, ...(Array.isArray(l) ? l : [l])),
     h("div", { class: "bars" + (i === 3 ? " paid" : "") }, ...[0, 1, 2, 3].map(n => h("i", { class: n <= i ? "on" : "" }))));
 }
+/* The shop's card, one entry per state in pages/rules.js SHOP. Nodes only: no state is invented here that the worker
+   would refuse. */
+const SHOP_CARD = {
+  // legacy rows: queued before the student paid up front
+  q: (j, mine, id) => {
+    const amt = "Rs " + billed(j);
+    return mine
+      ? [h("span", { class: "status" }, "At the shop \u00b7 " + amt),
+        h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw"),
+        h("button", { class: "act green", "data-act": "shoppay", "data-id": id }, "Pay " + amt)]
+      : [h("span", { class: "status" }, "Sent to the shop \u00b7 " + amt)];
+  },
+  paid: () => [h("span", { class: "status" }, "Accepted by the shop \u00b7 queued to print")],
+  // the pile on the counter is silent; this is what turns a printed order into somebody standing at the window
+  printed: (j, mine, id) => [h("span", { class: "status" }, "Printed \u00b7 "),
+    h("button", { class: "act green", "data-act": "shophere", "data-id": id }, "I\u2019m here")],
+  // at the window: the four digits the counter asks for, computed by the same function the desk uses
+  collecting: (j, mine, id) => [h("span", { class: "status" }, "At the counter \u00b7 show code "),
+    h("b", { class: "pcode" }, pickupCode(id))],
+};
+
 function actionV(j) {
   const mine = j.owner === me.id, id = j.id;
   /* 7.0.0 — a print handed to the shop instead of to a classmate (src/routes/desk.js). There is no runner and no
      run: the card is the receipt. Money goes straight to the shop's own UPI before the paper exists, and the card
      only ever says where the order stands — sent, paid, printed, collect. */
-  /* 7.4.0 — a shop order has no runner and no withdraw. It is paid, then accepted, then printed, then it is a queue
-     at a window: "I'm here" is what turns a printed order into somebody standing at the counter. */
-  if (j.shop && j.shop !== "collected") {
-    const amt = "Rs " + billed(j);
-    if (j.shop === "q") return mine   // legacy rows: queued before the student paid up front
-      ? [h("span", { class: "status" }, "At the shop \u00b7 " + amt),
-        h("button", { class: "act ghost", "data-act": "wd", "data-id": id }, "Withdraw"),
-        h("button", { class: "act green", "data-act": "shoppay", "data-id": id }, "Pay " + amt)]
-      : [h("span", { class: "status" }, "Sent to the shop \u00b7 " + amt)];
-    if (j.shop === "paid") return [h("span", { class: "status" }, "Accepted by the shop \u00b7 queued to print")];
-    if (j.shop === "printed") return [h("span", { class: "status" }, "Printed \u00b7 "),
-      h("button", { class: "act green", "data-act": "shophere", "data-id": id }, "I\u2019m here")];
-    // at the window: the four digits the counter asks for, computed by the same function the desk uses
-    return [h("span", { class: "status" }, "At the counter \u00b7 show code "), h("b", { class: "pcode" }, pickupCode(id))];
-  }
+  // 7.7.0 — a shop order's card is a dispatcher over the states pages/rules.js declares, not a chain of ifs here.
+  // A state with no entry ("collected") is a settled print and falls through to the normal card below.
+  if (SHOP_CARD[j.shop]) return SHOP_CARD[j.shop](j, mine, id);
   if (j.status === "open" && mine && stale(j)) {
     const hrs = Math.max(1, Math.round((goneAt(j) - Date.now()) / 36e5));
     // the chip on the same card already says Overdue: this line is only the clock
@@ -830,19 +839,25 @@ const upWait = (u, n, ms) => { u.try = n; u.wait = ms; u.pct = 0; upPaint(u) };
 // nothing could ever match it to a row. A post that cannot be named is a failure, and says so.
 function upDone(u, id) { if (!id) return upFail(u); u.pct = 1; u.done = true; u.real = id; u.doneAt = Date.now(); syncFeed() }
 function upFail(u) { ups.delete(u.id); syncFeed() }
-/* The row has arrived from the server: the block was its stand-in and it is the row now.
-   7.6.0 — it could also fail to arrive, and then the block sat in the feed for ever as a card with no buttons on it:
-   "Posted · the class can see it", and nothing to tap. So a finished block is matched three ways — by id, and by the
-   file it was posted as, in case the state carries it under another id — and, failing both, it is dropped after ten
-   seconds. A block is a receipt for an upload, not a row. */
+/* The block is a receipt for an upload, not a row.
+   7.7.0 — the reply now carries the row (POST /api/jobs returns `job`), so the block becomes the card on the reply
+   and this is one comparison instead of a three-way guess with two timers behind it. The clock stays as the only
+   fallback: a server that does not send the row must not leave a card in the feed that cannot be tapped. */
 function upSettle() {
   if (!ups.size) return;
   for (const [k, u] of ups) {
     if (!u.done) continue;
-    const mineNow = j => j.owner === me.id && j.file === u.j.file && (j.created || 0) >= (u.at || 0) - 2000;
-    if (jobs.some(j => j.id === u.real) || jobs.some(mineNow)) { ups.delete(k); continue }
-    if (Date.now() - (u.doneAt || u.at || 0) > 10000) ups.delete(k);
+    if (jobs.some(j => j.id === u.real) || Date.now() - (u.doneAt || 0) > 10000) ups.delete(k);
   }
+}
+
+// 7.7.0 — a row the server has confirmed. The one place a row may be added without a /api/state: it is not a
+// prediction, it is the server's own answer to the post.
+function absorb(j) {
+  if (!j || !j.id) return;
+  const i = jobs.findIndex(x => x.id === j.id);
+  if (i >= 0) jobs[i] = j; else jobs.push(j);
+  syncFeed();
 }
 const clock = ts => new Date(ts).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 function syncFeed() {
@@ -2202,14 +2217,15 @@ const upiUrl = (p, s) => `${s}?pa=${encodeURIComponent(p.upi)}&pn=${encodeURICom
 // The shop's own UPI id, fixed for the class. The runner fronts the whole run, so paying the xerox should be
 // one tap from the run page, not a QR code and a wait for everyone to settle first.
 const XEROX_UPI = "Q631060516@ybl";
-let xp = null;   // the xerox sheet's payment, shaped like `pay` so one chooser and one editor serve both
+/* 7.7.0 — one payment slot, not three. `pay` was the classmate flow, `xp` the xerox run and `sp` the shop, each a
+   near-copy of the same {who, upi, b, amtx, tn} shape dispatched by a ternary chain. They are one object with a
+   `kind`, one amount row, one UPI link, and one place that says which sheet redraws. */
 /* ---------- paying the shop, and surviving the trip to a UPI app ----------
    7.4.0 — the file is sent to the shop only after the student says the payment went through. That sentence is
    asked twice, because the first time is the least reliable moment in the whole flow: tapping Pay hands the phone
    to another app, and Android is free to kill this tab while it is away. So the pending payment is written to
    localStorage before the app opens, and the question is asked on the way back — from a cold start if it has to
    be. "Yes" sends the file; "Not yet" clears the record and leaves the print exactly as it was. */
-let sp = null;                       // the shop sheet's payment, shaped like `pay` and `xp`
 const PEND = "pl-shop-pend";
 const pendSave = o => { try { localStorage.setItem(PEND, JSON.stringify(o)) } catch (_) { } };
 const pendRead = () => { try { return JSON.parse(localStorage.getItem(PEND) || "null") } catch (_) { return null } };
@@ -2217,21 +2233,21 @@ const pendClear = () => { try { localStorage.removeItem(PEND) } catch (_) { } };
 const SHOP_PEND_MS = 45 * 60000;     // long enough for a UPI app, its OTP and a phone call; short enough to expire
 
 function shopSheet() {
-  const j = jobs.find(x => x.id === sp?.id);
-  if (!j) { sp = null; return close() }
-  const total = billed(j), T$ = "Rs " + amtOf(sp);
+  const j = jobs.find(x => x.id === pay?.id);
+  if (!j) { pay = null; return close() }
+  const total = billed(j), T$ = "Rs " + amtOf(pay);
   open([
     h("h2", null, "Send to the shop"),
-    h("div", { class: "sub" }, `${T$} to ${sp.upi} \u00b7 pay first, the counter prints it`),
+    h("div", { class: "sub" }, `${T$} to ${pay.upi} \u00b7 pay first, the counter prints it`),
     h("div", { class: "bill" },
       h("div", { class: "bl" },
         h("span", null, j.file, h("small", null, `${j.pages} pages \u00b7 ${pl(T(j), "copy")} \u00b7 ${j.two ? "2-sided" : "1-sided"} \u00b7 ${j.colour ? "colour" : "B&W"}`)),
         h("b", null, "Rs " + total)),
       h("div", { class: "bl tot" }, h("span", null, "To pay"), h("b", null, "Rs " + total))),
-    amountRow(sp),
-    amtOf(sp) === total ? null : h("div", { class: "sub" }, `Bill is Rs ${total} \u00b7 the UPI note tells the shop this is an edited amount.`),
+    amountRow(pay),
+    amtOf(pay) === total ? null : h("div", { class: "sub" }, `Bill is Rs ${total} \u00b7 the UPI note tells the shop this is an edited amount.`),
     h("div", { class: "two" },
-      upiPay(sp, T$, "shoppay"),
+      upiPay(pay, T$, "shoppay"),
       h("button", { class: "big ghost narrow", "data-act": "close" }, "Not yet")),
     h("div", { class: "sub", style: "margin-top:12px" }, "After paying, come back and confirm \u2014 nothing is sent until you do."),
   ]);
@@ -2241,7 +2257,7 @@ async function shopSend(id) {
   const j = jobs.find(x => x.id === id);
   try {
     await api("/api/shop/send", { method: "POST", json: { id } });
-    pendClear(); sp = null; close();
+    pendClear(); pay = null; close();
     await refresh();
     toast("Sent \u00b7 the shop has it" + (j ? " (" + j.file + ")" : ""));
   } catch (e) { toast(e.message || "Couldn\u2019t send it to the shop") }
@@ -2270,7 +2286,7 @@ function openPay(id) {
   // "Pay the xerox" sheet, where your own copies are on the bill at their full value
   if (j.runner === me.id) return toast(j.owner === me.id ? "Yours \u00b7 you pay the xerox from your run" : "You carried this one \u00b7 your copies are paid at the xerox");
   const b = bill(j, me.id);
-  pay = { id, step: "pick", mode: "", b, amtx: String(b.total), tn: "PrintLoop", file: j.file, pages: j.pages, who: nm(j.runner), upi: j.upi || "", left: false, busy: false, t: 0 };
+  pay = { kind: "classmate", id, step: "pick", mode: "", b, amtx: String(b.total), tn: "PrintLoop", file: j.file, pages: j.pages, who: nm(j.runner), upi: j.upi || "", left: false, busy: false, t: 0 };
   payEl.dataset.step = "pick";
   renderPay(); showPay();
   setTimeout(() => payEl.querySelector(".ib")?.focus(), 60);
@@ -2288,8 +2304,9 @@ function amountRow(p) {
     h("input", { id: "payamt", type: "text", inputmode: "decimal", autocomplete: "off", "aria-label": `Amount to pay ${p.who}`, value: p.amtx, oninput: e => { p.amtx = e.target.value; rerenderPay() } }),
     amtOf(p) === p.b.total ? null : h("button", { class: "act", "data-act": "amtreset" }, "Reset"));
 }
-const activePay = () => (sh.open && sp ? sp : sh.open && xp ? xp : pay);
-const rerenderPay = () => (sh.open && sp ? shopSheet() : sh.open && xp ? xeroxSheet() : renderPay());
+const activePay = () => pay;
+const SHEETS = { classmate: () => renderPay(), xerox: () => xeroxSheet(), shop: () => shopSheet() };
+const rerenderPay = () => (SHEETS[pay?.kind] || SHEETS.classmate)();
 // Paying the xerox is the same payment as any other: a bill, an app, and a way out when the bill is wrong.
 function xeroxSheet() {
   const J = myRun();
@@ -2299,8 +2316,9 @@ function xeroxSheet() {
   const sum = J.reduce((a, j) => a + billed(j), 0);
   // a zero bill has no payment in it: the button is disabled for this, and the sheet refuses it too
   if (!sum) return toast("Nothing to pay the xerox yet");
-  if (!xp || xp.b.total !== sum) xp = { who: "Xerox", upi: XEROX_UPI, b: { total: sum }, amtx: String(sum), tn: "PrintLoop xerox run" };
-  const T$ = "Rs " + amtOf(xp), bill$ = "Rs " + sum;
+  if (pay?.kind !== "xerox" || pay.b.total !== sum)
+    pay = { kind: "xerox", who: "Xerox", upi: XEROX_UPI, b: { total: sum }, amtx: String(sum), tn: "PrintLoop xerox run" };
+  const T$ = "Rs " + amtOf(pay), bill$ = "Rs " + sum;
   open([
     h("h2", null, "Pay the xerox"),
     h("div", { class: "sub" }, `${bill$} to ${XEROX_UPI} \u00b7 you front the whole run`),
@@ -2312,11 +2330,11 @@ function xeroxSheet() {
         h("span", null, j.file, h("small", null, isOrder(j) ? "shop order" : `${j.pages * T(j)} pages \u00b7 ${pl(T(j), "copy")}`)),
         h("b", null, "Rs " + billed(j)))),
       h("div", { class: "bl tot" }, h("span", null, "To pay"), h("b", null, bill$))) : null,
-    amountRow(xp),
-    amtOf(xp) === xp.b.total ? null : h("div", { class: "sub" }, `Bill is ${bill$} \u00b7 the UPI note tells the xerox this is an edited amount.`),
+    amountRow(pay),
+    amtOf(pay) === pay.b.total ? null : h("div", { class: "sub" }, `Bill is ${bill$} \u00b7 the UPI note tells the xerox this is an edited amount.`),
     // 6.3.5 — two full-width buttons stacked read as a wall. The action and the way out sit in one row.
     h("div", { class: "two" },
-      upiPay(xp, T$, "xupi"),
+      upiPay(pay, T$, "xupi"),
       h("button", { class: "big ghost narrow", "data-act": "xclose" }, "Done")),
   ]);
 }
@@ -2674,10 +2692,8 @@ document.addEventListener("click", async e => {
     try {
       const d = await sendFile(fd, p => upProgress(u, p), (n, ms) => upWait(u, n, ms));
       upDone(u, d.id);
-      await refresh();          // syncFeed settles the block into the card the state carries
-      // the state is written before the reply is sent, but a read replica can be a moment behind: look once more
-      if (ups.has(u.id)) setTimeout(() => { refresh().catch(() => { }) }, 1200);
-      if (ups.has(u.id)) setTimeout(() => { upSettle(); syncFeed() }, 11000);
+      absorb(d.job);            // the card is the row the reply carried, not a guess about the next state
+      await refresh();
       // the first thing they will want to hear about is this print being accepted: ask now, from a tap they made
       if (pushNow() === "ask") askPush();
     } catch (e) {
@@ -2726,13 +2742,13 @@ document.addEventListener("click", async e => {
     let info;
     try { info = await api("/api/shop/info") } catch (e) { return toast(e.message || "Couldn\u2019t reach the shop") }
     if (!info || !info.upi) return toast("No shop UPI is set up yet");
-    sp = { id, who: info.name || "Xerox", upi: info.upi, b: { total: billed(j) }, amtx: String(billed(j)), tn: "PrintLoop " + String(j.file || "").slice(0, 24) };
+    pay = { kind: "shop", id, who: info.name || "Xerox", upi: info.upi, b: { total: billed(j) }, amtx: String(billed(j)), tn: "PrintLoop " + String(j.file || "").slice(0, 24) };
     return shopSheet();
   }
   if (a === "shoppay") {
     // the phone is about to leave this page for a UPI app, and Android may kill the tab while it is away. The
     // record is what brings the question back — not a flag in memory, which is exactly what a kill takes.
-    if (sp) pendSave({ id: sp.id, amt: amtOf(sp), at: Date.now() });
+    if (pay?.kind === "shop") pendSave({ id: pay.id, amt: amtOf(pay), at: Date.now() });
     return;   // the anchor's own href opens the app
   }
   if (a === "shopyes") return shopSend(id);

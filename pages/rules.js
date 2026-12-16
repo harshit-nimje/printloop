@@ -24,6 +24,22 @@ export const OVER = `That would put the print over the Rs ${CAP} a runner can fr
 
 export const ACTS = ["take", "release", "printed", "paid", "copies", "wants"];
 
+/* The shop's lifecycle, beside the runner's.
+   ---------------------------------------------------------------------------------------------
+   7.7.0 — v7 shipped this as eighteen `WHERE shop=…` clauses across three server files and three `if (j.shop === …)`
+   branches in the card, and no single file declared the states at all. This is that declaration. The worker derives
+   its WHERE from it (`shopFrom`), the card derives its buttons from it, and a transition that is not written here
+   does not exist anywhere. Data only: the worker imports this file, so it may not touch the DOM. */
+export const SHOP = {
+  "": ["paid"],                     // handed to the shop, once the student has paid
+  q: ["paid", "cancel"],            // legacy: queued before the student paid up front
+  paid: ["printed", "dispute"],
+  printed: ["collecting", "collected"],
+  collecting: ["collected"],
+};
+// the states a transition may start from. "" is not a shop order, so it can never match a row.
+export const shopFrom = to => Object.keys(SHOP).filter(k => k && SHOP[k].includes(to));
+
 // Who an act belongs to. `party` is decided further down, in the worker, because it is a question about money.
 const BY = { take: "anyone", release: "runner", printed: "runner", paid: "party", copies: "owner", wants: "classmate" };
 
