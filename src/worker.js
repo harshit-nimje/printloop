@@ -16,6 +16,7 @@ import { stateRoutes } from "./routes/state.js";
 import { fileRoutes } from "./routes/files.js";
 import { jobRoutes } from "./routes/jobs.js";
 import { deskRoutes } from "./routes/desk.js";
+import { shopRoutes } from "./routes/shop.js";
 
 import { putFile, getFile, delFile, fileStore, sweepFiles } from "./files.js";
 import { VER } from "../pages/version.js";
@@ -246,6 +247,7 @@ export default {
       // staff key, so its routes answer before the class gate. /api/shop/* here are the student's two calls into
       // that flow (hand a print over, quote the UPI reference) and read `me` themselves.
       { const r = await deskRoutes(c); if (r) return r }
+      { const r = await shopRoutes(c); if (r) return r }
       if (!me) return J({ error: "Please sign in" }, 401);
       if (p === "/api/todo" || p.startsWith("/api/todo/")) {
         // todo.js builds its own responses: without CORS the browser drops every reply from another origin

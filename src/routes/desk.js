@@ -28,8 +28,8 @@ import { shopFrom } from "../../pages/rules.js";
 const TOK = "d:";                     // KV prefix for a staff key
 const LIFE = 12 * 3600;               // seconds a desk stays signed in
 const PIN = env => String(env.DESK_PIN || "");
-const shopName = env => String(env.SHOP_NAME || "Xerox counter");
-const shopUpi = env => String(env.SHOP_UPI || "");
+export const shopName = env => String(env.SHOP_NAME || "Xerox counter");
+export const shopUpi = env => String(env.SHOP_UPI || "");
 // the /64 an IPv6 address sits in, "::" expanded first (2001:db8::1 and 2001:db8::a:b:c:d are one network); IPv4 as is
 export const net64 = ip => {
   if (!ip.includes(":")) return ip;
@@ -48,8 +48,7 @@ const ROW = `jobs.id, jobs.gid, jobs.owner, jobs.file, jobs.pages, jobs.copies, 
 
 export async function deskRoutes(c) {
   const { env, req, p, now, J, limit, me, ip } = c;
-  const isDesk = p.startsWith("/api/desk/") || p === "/ws/desk", isShop = p.startsWith("/api/shop/");
-  if (!isDesk && !isShop) return null;
+  if (!(p.startsWith("/api/desk/") || p === "/ws/desk")) return null;
   // the column may not exist yet on a live database: the worker adds it before anything reads it
   await c.ready(env, "shop");
 
@@ -62,12 +61,6 @@ export async function deskRoutes(c) {
     if (!/^dk_[a-f0-9]{32,}$/.test(bearer)) return false;
     return !!(await env.FILES.get(TOK + bearer));
   };
-
-  // ---- public: what to pay, and to whom ---------------------------------------
-  // A student's phone needs the shop's UPI string to open the payment app. It is not a secret, it is printed on
-  // the counter, and it is cached for a minute so the feed does not ask for it on every card.
-  if (isShop && p === "/api/shop/info" && req.method === "GET")
-    return J({ name: shopName(env), upi: shopUpi(env) }, 200, { "cache-control": "public, max-age=60" });
 
   // ---- desk: sign in ----------------------------------------------------------
   if (p === "/api/desk/login" && req.method === "POST") {
@@ -182,6 +175,26 @@ export async function deskRoutes(c) {
     });
   }
 
+  // ---- desk: undo a hand-over ---------------------------------------------------
+  // 7.16.0 — "Handed over" is one tap and it settles the order: status='paid', the amount written, the file hidden.
+  // A tap on the wrong row used to be unrecoverable. This is the way back, and it is deliberately not a row in the
+  // SHOP table: that table is the forward lifecycle, and an undo is not a state the order passes through — it is a
+  // correction, with its own fields to put back.
+  if (p === "/api/desk/undo" && req.method === "POST") {
+    if (!(await staff())) return J({ error: "Sign in at the desk" }, 401);
+    const b = await req.json().catch(() => ({})), list = ids(b);
+    if (!list.length) return J({ error: "No orders picked" }, 400);
+    const q = list.map(() => "?").join(",");
+    const r = await env.DB.prepare(`UPDATE jobs SET shop='printed', status='open', amt=NULL, hasfile=1
+      WHERE id IN (${q}) AND shop='collected'`).bind(...list).run();
+    if (r.meta.changes) {
+      const rows = (await env.DB.prepare(`SELECT id, gid, owner, file FROM jobs WHERE id IN (${q})`).bind(...list).all()).results;
+      for (const j of rows) c.ping(j.gid, { k: "shop-undone", id: j.id, owner: j.owner, file: j.file });
+      tellDesk();
+    }
+    return J({ ok: true, changed: r.meta.changes });
+  }
+
   // ---- desk: the money did not arrive ------------------------------------------
   // 7.4.0 — the replacement for "Money in". The student says they paid; if the shop cannot see the credit, this
   // hands the file straight back to them (shop='' puts the card back in the feed with Shop on it again) and tells
@@ -212,6 +225,8 @@ export async function deskRoutes(c) {
     // restated "which states may become this one" inside a WHERE clause; the rule now comes from the same declaration
     // the card reads, and the WHERE only carries it out.
     const SETS = {
+      // 7.16.0 — back to the queue: paid, but not printed. From 'q' this is the legacy "money in"; from 'printed' it
+      // is the cancelled batch, and the amount is recomputed rather than kept, because nothing was settled.
       paid: "shop='paid'",
       printed: "shop='printed'",
       collected: `shop='collected', status='paid', hasfile=0, amt=${CE("jobs")}`,
@@ -232,66 +247,5 @@ export async function deskRoutes(c) {
     return J({ ok: true, changed: r.meta.changes, to });
   }
 
-  // ---- student: hand this print to the shop ------------------------------------
-  // 7.4.0 — the student pays first and this is the confirmation, so the order is born 'paid'. The desk used to be
-  // the one that said "money in"; that made the counter the bottleneck for its own queue, and it made the student
-  // wait at the counter to hand over a file the server already had. Now the desk's only power over a paid order is
-  // to dispute it (POST /api/desk/dispute), which puts it back in the student's hands.
-  if (p === "/api/shop/send" && req.method === "POST") {
-    if (!me) return J({ error: "Please sign in" }, 401);
-    if (!me.gid) return J({ error: "Finish your profile" }, 403);
-    if (!shopUpi(env)) return J({ error: "No shop is set up on this deployment (SHOP_UPI)." }, 503);
-    if (await limit("shop:" + me.id, 30, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
-    const b = await req.json().catch(() => ({})), id = String(b.id || "");
-    const j = await env.DB.prepare("SELECT id, owner, file, status, COALESCE(shop,'') shop, gid, pages, copies, created, due FROM jobs WHERE id=? AND gid=?").bind(id, me.gid).first();
-    if (!j) return J({ error: "No such print" }, 404);
-    if (j.owner !== me.id) return J({ error: "That print is not yours" }, 403);
-    if (j.status !== "open") return J({ error: "Only a live print can go to the shop" }, 409);
-    if (j.shop) return J({ error: "Already at the shop", shop: j.shop }, 409);
-    // the bytes are already stored; re-stamp the TTL so a print posted yesterday is still there at 9 a.m. tomorrow
-    const f = await c.getFile(env, id);
-    if (!f || !f.value) return J({ error: "The file is gone — post it again" }, 410);
-    // 7.5.0 — only a file close to expiry is re-stamped. The stored TTL runs to the due time plus KEEP, and
-    // rewriting the bytes costs a full copy against the 1,000-writes-a-day KV allowance. Measured from `due`, not
-    // `created`: a one-hour print sent the same day has three days left, which a shut weekend can still outlast.
-    if ((j.due || 0) + c.KEEP - now < 2 * 864e5) await c.putFile(env, id, f.value, 7 * 86400, f.type);
-    const r = await env.DB.prepare("UPDATE jobs SET shop='paid' WHERE id=? AND owner=? AND status='open' AND COALESCE(shop,'')=''").bind(id, me.id).run();
-    if (!r.meta.changes) return J({ error: "It moved. Pull to refresh." }, 409);
-    c.ping(me.gid, { k: "shop-send", id, owner: me.id, file: j.file });
-    tellDesk();
-    return J({ ok: true, shop: "paid", upi: shopUpi(env), name: shopName(env) });
-  }
 
-  // ---- student: I am at the counter -------------------------------------------------
-  // 7.4.0 — the pile on the counter is silent. This is the one thing that turns a printed order into a queue at the
-  // window: the desk sees "at counter" and knows somebody is standing there, and the code is what the two screens
-  // already agree on.
-  if (p === "/api/shop/collect" && req.method === "POST") {
-    if (!me) return J({ error: "Please sign in" }, 401);
-    const b = await req.json().catch(() => ({})), id = String(b.id || "");
-    const r = await env.DB.prepare("UPDATE jobs SET shop='collecting' WHERE id=? AND owner=? AND shop='printed'").bind(id, me.id).run();
-    if (!r.meta.changes) {
-      const j = await env.DB.prepare("SELECT shop FROM jobs WHERE id=? AND owner=?").bind(id, me.id).first();
-      if (j && j.shop === "collecting") return J({ ok: true, shop: "collecting" });
-      return J({ error: j ? "That print is not on the counter yet" : "No such print" }, 409);
-    }
-    if (me.gid) c.ping(me.gid, { k: "shop-here", id, owner: me.id });
-    tellDesk();
-    return J({ ok: true, shop: "collecting" });
-  }
-
-  // ---- student: "I paid" — the reference the desk checks its own phone against ----
-  if (p === "/api/shop/utr" && req.method === "POST") {
-    if (!me) return J({ error: "Please sign in" }, 401);
-    const b = await req.json().catch(() => ({})), id = String(b.id || ""), utr = String(b.utr || "").trim().slice(0, 32);
-    if (!/^[\w-]{4,32}$/.test(utr)) return J({ error: "That does not look like a UPI reference" }, 400);
-    // 7.4.0 — the reference is optional now (the student pays first and confirms), but it is still the thing a
-    // UPI webhook would match on later, so it is kept for any order the shop has not printed yet
-    const r = await env.DB.prepare("UPDATE jobs SET utr=? WHERE id=? AND owner=? AND shop IN ('q','paid')").bind(utr, id, me.id).run();
-    if (!r.meta.changes) return J({ error: "That order is not waiting for payment" }, 409);
-    if (me.gid) c.ping(me.gid, { k: "shop-utr", id, owner: me.id });
-    return J({ ok: true });
-  }
-
-  return J({ error: "Not found" }, 404);
 }

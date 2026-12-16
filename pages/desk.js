@@ -56,11 +56,19 @@ const fileOf = async id => {
   return r.blob();
 };
 
-function toast(t) {
+function toast(t, act) {
   let n = $("#toast");
   if (!n) { n = el("div", { id: "toast", role: "status", "aria-live": "polite" }); document.body.append(n) }
-  n.textContent = t; n.classList.add("on");
-  clearTimeout(toast.t); toast.t = setTimeout(() => n.classList.remove("on"), 2800);
+  n.replaceChildren(el("span", null, t));
+  // 7.16.0 — one optional action, for the things that settle an order. A hand-over is one tap and it used to be
+  // final; this is the six seconds in which it is not.
+  if (act) {
+    const b = el("button", { class: "tact" }, act.label);
+    b.onclick = () => { n.classList.remove("on"); clearTimeout(toast.t); act.fn() };
+    n.append(b);
+  }
+  n.classList.add("on");
+  clearTimeout(toast.t); toast.t = setTimeout(() => n.classList.remove("on"), act ? 6000 : 2800);
 }
 
 // a counter has a queue behind it and nobody watching the screen: one soft chime when something lands
@@ -171,7 +179,11 @@ const NEXT = {
 function menuItems(o) {
   const items = [];
   if (o.state === "paid") items.push({ t: "Payment didn't arrive \u00b7 send it back", act: "dispute", id: o.id, danger: true });
-  if (o.state === "printed" || o.state === "collecting") items.push({ t: "Print again", act: "printone", id: o.id });
+  if (o.state === "printed" || o.state === "collecting") {
+    items.push({ t: "Print again", act: "printone", id: o.id });
+    // 7.16.0 — a cancelled batch, or a jam: back to the queue instead of claiming paper that is not there
+    items.push({ t: "Not printed \u00b7 back to the queue", act: "requeue", id: o.id, danger: true });
+  }
   if (o.state === "q") items.push({ t: "Send back to the class", act: "cancel", id: o.id, danger: true });
   items.push({ t: "Open the file", act: "open", id: o.id });
   return items;
@@ -352,7 +364,17 @@ async function dispute(id, name) {
    counter does that: the student reads the number, the shopkeeper looks at the row, the paper changes hands. The
    code is on the row for exactly that reason; typing it back in was a second handshake for a check a human had
    already done by eye. One tap now. */
-async function handOver(o) { await mark([o.id], "collected", "Handed over \u00b7 " + (o.owner.name || "student")) }
+async function handOver(o) {
+  const d = await mark([o.id], "collected", "Handed over \u00b7 " + (o.owner.name || "student"));
+  if (!d || !d.changed) return;
+  toast("Handed over \u00b7 " + (o.owner.name || "student"), {
+    label: "Undo",
+    fn: async () => {
+      try { await call("/api/desk/undo", { method: "POST", json: { ids: [o.id] } }); await load(); toast("Back on the counter") }
+      catch (e) { toast(e.message) }
+    },
+  });
+}
 
 function showSheet(node) {
   let s = $("#sheet");
@@ -382,7 +404,9 @@ function printPdf(blob) {
   // the PDF viewer needs a beat after load, or the dialog opens on a blank page
   fr.onload = () => setTimeout(() => { try { fr.contentWindow.focus(); fr.contentWindow.print() } catch (_) { } }, 700);
   document.body.append(fr);
-  setTimeout(() => { fr.remove(); URL.revokeObjectURL(url) }, 120000);
+  // 7.16.0 — the frame and its blob used to live for two minutes. They are done when the dialog closes.
+  fr.contentWindow?.addEventListener?.("afterprint", () => setTimeout(() => { fr.remove(); URL.revokeObjectURL(url) }, 1500), { once: true });
+  setTimeout(() => { fr.remove(); URL.revokeObjectURL(url) }, 120000);   // and never longer than that
 }
 
 // ---- the batch: one document, one print ---------------------
@@ -486,6 +510,7 @@ document.addEventListener("click", async e => {
     if (act === "printone") { const o = allOrders().find(x => x.id === id); return o ? printOne(o) : toast("That order moved") }
     if (act === "dispute") { const o = allOrders().find(x => x.id === id); return dispute(id, o ? (o.owner.name || "the student") : "the student") }
     if (act === "cancel") return mark([id], "cancel");
+    if (act === "requeue") return mark([id], "paid");
   }
 });
 

@@ -1,0 +1,84 @@
+// shop.js — the student's side of the shop.
+//
+// 7.16.0 — these four routes lived in src/routes/desk.js, a module named for the counter and gated by a staff PIN,
+// next to the student calls that need a session instead. Two auth models in one scope is how a route ends up
+// guarded by the wrong one. They are here now: no staff key is read in this file, and `me` is the only identity.
+import { shopName, shopUpi } from "./desk.js";
+
+export async function shopRoutes(c) {
+  const { env, req, p, now, J, limit, me, ip } = c;
+  if (!p.startsWith("/api/shop/")) return null;
+  // the counter's own room, so its screen moves on this without waiting for its next poll
+  const tellDesk = () => c.ctx.waitUntil(c.hub("g:desk").fetch("https://h/ping", { method: "POST", body: JSON.stringify({ k: "desk" }) }).catch(() => 0));
+
+  // ---- what to pay, and to whom ------------------------------------------------
+  // A student's phone needs the shop's UPI string to open the payment app. It is not a secret, it is printed on
+  // the counter, and it is cached for a minute so the feed does not ask for it on every card.
+  if (p === "/api/shop/info" && req.method === "GET")
+    return J({ name: shopName(env), upi: shopUpi(env) }, 200, { "cache-control": "public, max-age=60" });
+
+  // ---- hand this print to the shop ---------------------------------------------
+  // 7.4.0 — the student pays first and this is the confirmation, not the claim: the file reaches the counter only
+  // after they say the payment went through.
+  // 7.4.0 — the student pays first and this is the confirmation, so the order is born 'paid'. The desk used to be
+  // the one that said "money in"; that made the counter the bottleneck for its own queue, and it made the student
+  // wait at the counter to hand over a file the server already had. Now the desk's only power over a paid order is
+  // to dispute it (POST /api/desk/dispute), which puts it back in the student's hands.
+  if (p === "/api/shop/send" && req.method === "POST") {
+    if (!me) return J({ error: "Please sign in" }, 401);
+    if (!me.gid) return J({ error: "Finish your profile" }, 403);
+    if (!shopUpi(env)) return J({ error: "No shop is set up on this deployment (SHOP_UPI)." }, 503);
+    if (await limit("shop:" + me.id, 30, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
+    const b = await req.json().catch(() => ({})), id = String(b.id || "");
+    const j = await env.DB.prepare("SELECT id, owner, file, status, COALESCE(shop,'') shop, gid, pages, copies, created, due FROM jobs WHERE id=? AND gid=?").bind(id, me.gid).first();
+    if (!j) return J({ error: "No such print" }, 404);
+    if (j.owner !== me.id) return J({ error: "That print is not yours" }, 403);
+    if (j.status !== "open") return J({ error: "Only a live print can go to the shop" }, 409);
+    if (j.shop) return J({ error: "Already at the shop", shop: j.shop }, 409);
+    // the bytes are already stored; re-stamp the TTL so a print posted yesterday is still there at 9 a.m. tomorrow
+    const f = await c.getFile(env, id);
+    if (!f || !f.value) return J({ error: "The file is gone — post it again" }, 410);
+    // 7.5.0 — only a file close to expiry is re-stamped. The stored TTL runs to the due time plus KEEP, and
+    // rewriting the bytes costs a full copy against the 1,000-writes-a-day KV allowance. Measured from `due`, not
+    // `created`: a one-hour print sent the same day has three days left, which a shut weekend can still outlast.
+    if ((j.due || 0) + c.KEEP - now < 2 * 864e5) await c.putFile(env, id, f.value, 7 * 86400, f.type);
+    const r = await env.DB.prepare("UPDATE jobs SET shop='paid' WHERE id=? AND owner=? AND status='open' AND COALESCE(shop,'')=''").bind(id, me.id).run();
+    if (!r.meta.changes) return J({ error: "It moved. Pull to refresh." }, 409);
+    c.ping(me.gid, { k: "shop-send", id, owner: me.id, file: j.file });
+    tellDesk();
+    return J({ ok: true, shop: "paid", upi: shopUpi(env), name: shopName(env) });
+  }
+
+  // ---- student: I am at the counter -------------------------------------------------
+  // 7.4.0 — the pile on the counter is silent. This is the one thing that turns a printed order into a queue at the
+  // window: the desk sees "at counter" and knows somebody is standing there, and the code is what the two screens
+  // already agree on.
+  if (p === "/api/shop/collect" && req.method === "POST") {
+    if (!me) return J({ error: "Please sign in" }, 401);
+    const b = await req.json().catch(() => ({})), id = String(b.id || "");
+    const r = await env.DB.prepare("UPDATE jobs SET shop='collecting' WHERE id=? AND owner=? AND shop='printed'").bind(id, me.id).run();
+    if (!r.meta.changes) {
+      const j = await env.DB.prepare("SELECT shop FROM jobs WHERE id=? AND owner=?").bind(id, me.id).first();
+      if (j && j.shop === "collecting") return J({ ok: true, shop: "collecting" });
+      return J({ error: j ? "That print is not on the counter yet" : "No such print" }, 409);
+    }
+    if (me.gid) c.ping(me.gid, { k: "shop-here", id, owner: me.id });
+    tellDesk();
+    return J({ ok: true, shop: "collecting" });
+  }
+
+  // ---- student: "I paid" — the reference the desk checks its own phone against ----
+  if (p === "/api/shop/utr" && req.method === "POST") {
+    if (!me) return J({ error: "Please sign in" }, 401);
+    const b = await req.json().catch(() => ({})), id = String(b.id || ""), utr = String(b.utr || "").trim().slice(0, 32);
+    if (!/^[\w-]{4,32}$/.test(utr)) return J({ error: "That does not look like a UPI reference" }, 400);
+    // 7.4.0 — the reference is optional now (the student pays first and confirms), but it is still the thing a
+    // UPI webhook would match on later, so it is kept for any order the shop has not printed yet
+    const r = await env.DB.prepare("UPDATE jobs SET utr=? WHERE id=? AND owner=? AND shop IN ('q','paid')").bind(utr, id, me.id).run();
+    if (!r.meta.changes) return J({ error: "That order is not waiting for payment" }, 409);
+    if (me.gid) c.ping(me.gid, { k: "shop-utr", id, owner: me.id });
+    return J({ ok: true });
+  }
+
+  return J({ error: "Not found" }, 404);
+}

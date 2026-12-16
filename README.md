@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.15.2-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.16.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,33 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.16.0
+
+**The audit's findings, fixed.** Ten of the fourteen; the rest are notes, and one is deliberately left for its own
+release.
+
+- **A cancelled print no longer claims paper.** The desk marks rows printed when it presses Print, because a browser
+  cannot know whether the dialog was confirmed. A jam or a Cancel used to leave the board saying "on the counter"
+  for a stack that does not exist. `printed → paid` is now an edge in the `SHOP` table and the dots offer
+  **Not printed · back to the queue**.
+- **A mis-tap can be undone.** `Hand over` settles the order in one tap, by design. It now raises a toast with
+  **Undo** for six seconds, and `POST /api/desk/undo` puts the row back on the counter. The undo is not a row in the
+  `SHOP` table on purpose: the table is the forward lifecycle, and a correction has its own fields to restore.
+- **The student's shop routes left the desk module.** `src/routes/shop.js` holds `/api/shop/info`, `/send`,
+  `/collect` and `/utr`. `src/routes/desk.js` no longer reads a student session at all, and `shop.js` no longer
+  reads a staff key — one auth model per file.
+- **The desk's untested half has a test.** `test/browser.test.mjs` now drives the real page against a stubbed API:
+  one action per row, the popover in the top layer, the menu surviving a second row's dots. That is where both of
+  last release's bugs lived.
+- **`printPdf` releases its blob on `afterprint`**, not two minutes later.
+- **Two audit findings were wrong** and are corrected rather than "fixed": the chime already compared sets (7.8.2),
+  and `console.log("push sent")` is deliberate observability with a test that fails if it goes.
+
+**Still owed:** `pages/shopflow.js` — the ~90 lines of student-side shop flow inside `app.js` (3,042 lines). It needs
+a context object passed in, and it touches the most-used path in the app; it wants its own release, not a ride here.
+
+**Version.** 7.16.0; the cache key moves to `pl-v222`.
 
 ## What's new in 7.15.2
 

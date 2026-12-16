@@ -34,7 +34,9 @@ export const SHOP = {
   "": ["paid"],                     // handed to the shop, once the student has paid
   q: ["paid", "cancel"],            // legacy: queued before the student paid up front
   paid: ["printed", "dispute"],
-  printed: ["collecting", "collected"],
+  // 7.16.0 — "paid" is reachable from printed: a batch that was cancelled at the printer, or jammed, goes back to
+  // the queue instead of claiming paper that does not exist. The desk's dots offer it; the card says "queued" again.
+  printed: ["collecting", "collected", "paid"],
   collecting: ["collected"],
 };
 // the states a transition may start from. "" is not a shop order, so it can never match a row.

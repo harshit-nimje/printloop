@@ -261,6 +261,39 @@ test("the card and the worker read one table: every shop state has a card, and n
   assert.match(desk, /shopFrom\("dispute"\)/, "the dispute route restates the transitions");
 });
 
+test("a cancelled print goes back to the queue, and a mis-tap can be undone", { skip }, async () => {
+  // 7.16.0 — the desk marks rows printed when it presses Print, because the browser cannot know whether the dialog
+  // was confirmed. Two ways back, both cheap: a printed row returns to "paid" (a cancelled batch, a jam), and a
+  // handed-over row returns to "printed" (a tap on the wrong row). Neither may leave the money wrong.
+  const api = await load();
+  const stu = await signup(api, "a@student.sfit.ac.in");
+  const { id } = await postJob(api, stu, { pages: 4, copies: 1, two: false });
+  await json(await req(api, api.ctx, "/api/shop/send", { method: "POST", token: stu, body: { id } }));
+  const key = await desk(api);
+
+  // printed -> paid: the money is not settled, the row is back in the queue and still priced
+  await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "printed" } }));
+  const back = await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "paid" } }));
+  assert.equal(back.changed, 1, "a printed row cannot go back to the queue");
+  let row = api.db.prepare("SELECT shop,status,amt FROM jobs WHERE id=?").get(id);
+  assert.equal(row.shop, "paid");
+  assert.equal(row.status, "open", "a requeued print is not open again");
+  assert.equal(row.amt, null, "a requeued print kept the settled amount");
+
+  // collected -> printed: the undo, which is not a lifecycle step but a correction with its own fields
+  await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "printed" } }));
+  await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "collected" } }));
+  assert.equal(api.db.prepare("SELECT shop FROM jobs WHERE id=?").get(id).shop, "collected");
+  const un = await json(await req(api, api.ctx, "/api/desk/undo", { method: "POST", token: key, body: { ids: [id] } }));
+  assert.equal(un.changed, 1, "a hand-over cannot be undone");
+  row = api.db.prepare("SELECT shop,status,amt,hasfile FROM jobs WHERE id=?").get(id);
+  assert.equal(row.shop, "printed", "the undo did not put it back on the counter");
+  assert.equal(row.status, "open");
+  assert.equal(row.hasfile, 1, "the undo left the file hidden");
+  // and only a collected row may be undone: the same call twice is a no-op, not a rewind of the queue
+  assert.equal((await json(await req(api, api.ctx, "/api/desk/undo", { method: "POST", token: key, body: { ids: [id] } }))).changed, 0);
+});
+
 test("a post comes back with its own row, so the card is not a guess", { skip }, async () => {
   const api = await load();
   const stu = await signup(api, "a@student.sfit.ac.in");
