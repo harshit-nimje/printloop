@@ -59,6 +59,40 @@ Still no gradients, no shadows, no decoration. The difference is legibility, not
 
 **Version.** 7.9.0; the cache key moves to `pl-v212`.
 
+## What's new in 7.8.2
+
+**The counter prints what was paid for, and a paid order outlives a shut weekend.**
+
+- **The hourly sweep deleted paid shop orders.** A shop order keeps `status='open'`, and `tidy()` deleted every
+  open print three days past its due time, file included. A one-hour print paid on Friday was gone by Monday. Both
+  sweeps now leave `shop` in `paid`, `printed` or `collecting` alone. `tidy()` also ended on a `return` of a
+  variable that only lived inside its loop, so every hourly run logged an error.
+- **A +1 copy was paid for and never printed.** The owner pays for the classmates' copies, but the board sent only
+  `copies` to the printer. The board now sends the total.
+- **A file could hold more pages than were paid for.** The server counts PDFs up to 8 MB; past that the price is
+  the student's own count. The desk now holds back a PDF with more pages than declared, and says so.
+- **Two-sided copies ran into each other.** Copy 2's page 1 was printed on the back of copy 1's last page. Each
+  copy now starts on a fresh sheet, which is also what the price counts.
+- **The desk's live socket never connected.** The page put the staff key in the URL; the server read only the
+  header. The socket now uses a one-use, two-minute ticket (`POST /api/desk/ticket`), so the key stays out of URLs.
+- **The row Print button did nothing.** The click handler did not list `data-printone`. A print that built nothing
+  also left the desk "busy", and a busy desk skipped every reload.
+- **The board's stamp missed swaps.** It compared lengths, so one order replaced by another of the same shape did
+  not repaint. It is a hash of every row now.
+- **Desk polish, same layout.** The sheet is a
+  real dialog (focus goes in, Tab stays in, focus returns); toasts and errors are announced; row buttons name their
+  file; a failed first load says so instead of "Loading"; the visibility listener is added once, not per sign-in.
+  A To-Do automation counts PDF pages only up to 8 MB, like a normal upload.
+- **Smaller:** the desk loads pdf-lib with the same SRI hash as Tools; the PIN limit counts an IPv6 /64 as one
+  address; a file sent to the shop is re-saved when it has under two days left, measured from its due time; and a
+  student gets a push when the shop prints their order or says the money did not arrive.
+- **Desk bugs:** with a search on, "Print 1 file" printed every paid file for that printer; a repaint took focus
+  out of the search box mid-word; one order in and one out in the same poll made no chime; an older board reply
+  could paint over a newer one; the "Collected" tile counted money for orders not yet handed over (now "Paid in");
+  the whole board was re-read to screen readers on every repaint; the unused open-file path is gone.
+
+**Version.** 7.8.2; the cache key moves to `pl-v212`.
+
 ## What's new in 7.8.1
 
 **`?as=shop` looked like it did nothing.** It did: the board rendered underneath the landing page and stayed there.
