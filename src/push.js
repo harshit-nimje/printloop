@@ -119,6 +119,9 @@ const TITLES = {
   expired: "Back in the queue",
   removed: "Print removed",
   paid: "Payment received",
+  // the shop flow: a student who paid and walked away has to hear these two with the app closed
+  "shop-printed": "Printed at the shop",
+  "shop-dispute": "The shop didn't get your payment",
 };
 
 export async function pushEvent(env, ev) {
@@ -146,6 +149,8 @@ export async function pushEvent(env, ev) {
       expired: `${file} is back in the queue · ${who} ran out of time`,
       removed: `${file} was removed · not renewed for 3 days`,
       paid: `${who} paid Rs ${ev.amt ?? ""}${ev.mode === "cash" ? " in cash" : ""} · ${file}`,
+      "shop-printed": `${file} is on the counter · collect it`,
+      "shop-dispute": `No payment arrived for ${file} · pay and send it again`,
     }[ev.k];
     return await pushTo(env, ids, { k: ev.k, id: ev.id, title: TITLES[ev.k], body: String(body).slice(0, 180), url: "./" });
   } catch (e) { console.error("pushEvent", e && e.message); return 0 }

@@ -1,0 +1,131 @@
+// 7.6.2 — the shop audit: a paid order survives the sweeps, the counter prints what was paid for (the +1 copies
+// included, never more pages than were declared), and the board's stamp notices one order swapped for another.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { hasSqlite, makeEnv, req, json, PDF } from "./harness.mjs";
+import { KEEP, padFor } from "../pages/core.js";
+import { net64 } from "../src/routes/desk.js";
+
+let lib = null;
+try { lib = await import("pdf-lib") } catch { lib = null }
+const skip = hasSqlite ? false : "run `npm i -D better-sqlite3` to test the backend";
+
+async function load() {
+  const { env, db, ctx } = makeEnv();
+  Object.assign(env, { DESK_PIN: "4242", SHOP_UPI: "xerox@sfit", SHOP_NAME: "SFIT Xerox" });
+  const w = await import("../src/worker.js");
+  return { default: w.default, env, ctx, db };
+}
+async function signup(api, email) {
+  api.db.prepare("INSERT OR IGNORE INTO users(id,email,created) VALUES(?,?,0)").run(email.split("@")[0] + "-id", email);
+  const o = await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email } }));
+  const v = await json(await req(api, api.ctx, "/api/verify", { method: "POST", body: { email, code: o.dev_code } }));
+  await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: v.token, body: { batch: 1, name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "TE", sec: "A" } }));
+  return v.token;
+}
+async function post(api, token, name = "notes.pdf") {
+  const fd = new FormData();
+  fd.append("meta", JSON.stringify({ file: name, pages: 1, dueH: 1, copies: 1 }));
+  fd.append("file", new Blob([PDF()], { type: "application/pdf" }), name);
+  return (await json(await req(api, api.ctx, "/api/jobs", { method: "POST", token, body: fd, raw: true }))).id;
+}
+const board = async (api) => {
+  const d = await json(await req(api, api.ctx, "/api/desk/login", { method: "POST", body: { pin: "4242" } }));
+  return json(await req(api, api.ctx, "/api/desk/board", { token: d.token }));
+};
+
+test("the hourly sweep keeps a paid shop order past its due time, and still clears an unpaid one", { skip }, async () => {
+  const api = await load(), t = await signup(api, "a@student.sfit.ac.in");
+  const paid = await post(api, t, "paid.pdf"), idle = await post(api, t, "idle.pdf");
+  assert.equal((await json(await req(api, api.ctx, "/api/shop/send", { method: "POST", token: t, body: { id: paid } }))).status, 200);
+  api.db.prepare("UPDATE jobs SET due=?").run(Date.now() - KEEP - 3600e3);
+  api.db.prepare("UPDATE jobs SET created=? WHERE id=?").run(Date.now() - 40 * 864e5, paid);   // past the 35-day sweep too
+  const waits = [];
+  await api.default.scheduled({ cron: "17 * * * *" }, api.env, { waitUntil: p => waits.push(p) });
+  await Promise.allSettled(waits);
+  assert.ok(api.db.prepare("SELECT 1 FROM jobs WHERE id=?").get(paid), "a paid order was deleted by the sweep");
+  assert.equal(api.db.prepare("SELECT 1 FROM jobs WHERE id=?").get(idle), undefined, "an expired open print should still go");
+});
+
+test("the board prints the classmates' +1 copies the owner paid for", { skip }, async () => {
+  const api = await load(), t = await signup(api, "b@student.sfit.ac.in");
+  const id = await post(api, t);
+  api.db.prepare("UPDATE jobs SET wants=? WHERE id=?").run(JSON.stringify({ "x-id": 2 }), id);
+  await json(await req(api, api.ctx, "/api/shop/send", { method: "POST", token: t, body: { id } }));
+  const o = (await board(api)).groups[0].orders[0];
+  assert.equal(o.copies, 3, "1 copy + 2 asked for by a classmate");
+});
+
+test("one order swapped for another of the same shape changes the board's stamp", { skip }, async () => {
+  const api = await load(), t = await signup(api, "c@student.sfit.ac.in");
+  const a = await post(api, t, "a.pdf"), b = await post(api, t, "b.pdf");
+  await json(await req(api, api.ctx, "/api/shop/send", { method: "POST", token: t, body: { id: a } }));
+  const before = (await board(api)).stamp;
+  api.db.prepare("UPDATE jobs SET shop='' WHERE id=?").run(a);
+  api.db.prepare("UPDATE jobs SET shop='paid' WHERE id=?").run(b);
+  assert.notEqual((await board(api)).stamp, before);
+});
+
+test("the desk PIN budget is per IPv6 /64, however the address is written", () => {
+  assert.equal(net64("1.2.3.4"), "1.2.3.4");
+  assert.equal(net64("2001:db8::1"), net64("2001:0db8:0:0:a:b:c:d"));
+  assert.equal(net64("2001:db8:1:2::5"), "2001:db8:1:2");
+});
+
+const pdf = async n => { const d = await lib.PDFDocument.create(); for (let i = 0; i < n; i++) d.addPage([595.28, 841.89]); return d.save() };
+const order = (pages, extra = {}) => ({ id: "o", file: "o.pdf", pages, copies: 1, two: false, amount: 3, state: "paid", owner: { name: "S" }, ...extra });
+
+test("a PDF holding more pages than were paid for is held back", { skip: lib ? false : "npm i -D pdf-lib" }, async () => {
+  const { mergeBatch } = await import("../pages/desk-pdf.js");
+  const r = await mergeBatch(lib, { name: "X", group: { name: "g" }, orders: [order(1)], getBytes: async () => pdf(40) });
+  assert.equal(r.merged, 0);
+  assert.match(r.failed[0].error, /40 pages, paid for 1/);
+});
+
+test("two-sided copies of an odd file each start on a fresh sheet", { skip: lib ? false : "npm i -D pdf-lib" }, async () => {
+  const { mergeBatch } = await import("../pages/desk-pdf.js");
+  const r = await mergeBatch(lib, { name: "X", group: { name: "g" }, orders: [order(3, { two: true, copies: 2 })], getBytes: async () => pdf(3) });
+  const out = await lib.PDFDocument.load(r.bytes);
+  assert.equal(out.getPageCount(), 2 * (3 + padFor(3, true)));
+});
+
+test("the desk page wires its row Print button, pins pdf-lib, and never stays busy", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../pages/desk.js", import.meta.url), "utf8");
+  const sel = /closest\("([^"]+)"\)/.exec(src)[1];
+  for (const a of [...src.matchAll(/t\.dataset\.(\w+)/g)].map(m => m[1]).filter(a => a !== "id")) {   // data-id is a payload, not a trigger
+    const attr = "data-" + a.replace(/[A-Z]/g, c => "-" + c.toLowerCase());
+    assert.ok(sel.includes("[" + attr + "]"), attr + " is handled but the click never reaches it");
+  }
+  assert.match(src, /s\.integrity = "sha384-/);
+  assert.equal((src.match(/finally \{ busy = ""; render\(\) \}/g) || []).length, 2);
+  // one visibilitychange listener for the page's life, not one more per sign-in
+  assert.equal((src.match(/addEventListener\("visibilitychange"/g) || []).length, 1);
+  assert.ok(src.indexOf('addEventListener("visibilitychange"') > src.indexOf("\nfunction start()") + 200, "listener sits outside start()");
+  assert.match(src, /inp\.oninput = \(\) => \{ go\.disabled/);   // the PIN button must be enable-able
+  // a batch prints what its button counted: the tab and the search filter both apply
+  assert.match(/async function printBatch[\s\S]*?\.filter\(([^\n]+)/.exec(src)[1], /inTab\(o\) && matches\(o\)/);
+  assert.match(src, /if \(my !== loadSeq\) return;/);              // an older reply never paints over a newer one
+  assert.match(src, /if \(typing\) \{ searchEl\.focus\(\)/);    // a repaint keeps the filter's focus
+  const html = (await import("node:fs")).readFileSync(new URL("../pages/desk.html", import.meta.url), "utf8");
+  assert.doesNotMatch(html, /id="app" aria-live/, "the whole board must not be re-announced on every repaint");
+});
+
+test("a staged PDF is page-counted only up to 8 MB, like a normal upload, and priced unverified past it", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../src/todo.js", import.meta.url), "utf8");
+  assert.match(src, /counted = type === 'application\/pdf' && bytes\.byteLength <= 8 << 20/);
+  assert.match(src, /unverified: !counted/);
+});
+
+test("the shop's printed and not-received events reach the owner's phone, not only an open tab", async () => {
+  const { pushEvent } = await import("../src/push.js");
+  const { vapidKeys } = await import("./pushdec.mjs");
+  const { env } = await vapidKeys();
+  const asked = [];
+  env.DB = { prepare: sql => ({ bind: (...a) => ({
+    first: async () => ({ owner: "u1", wants: "{}", runner: null }),
+    all: async () => { if (/push_sub/.test(sql)) asked.push(a); return { results: [] } },
+    run: async () => ({}),
+  }) }) };
+  for (const k of ["shop-printed", "shop-dispute"]) await pushEvent(env, { k, id: "j1", owner: "u1", file: "notes.pdf" });
+  assert.deepEqual(asked, [["u1"], ["u1"]]);
+});

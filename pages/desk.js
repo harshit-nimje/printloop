@@ -37,7 +37,7 @@ const stateWord = s => s === "q" ? "Unpaid" : s === "paid" ? "Paid" : s === "col
 
 let tk = "";
 try { tk = localStorage.getItem(TK) || "" } catch (_) { }
-let board = null, tab = "all", busy = "", timer = 0, err = "", lastIds = "";
+let board = null, tab = "all", busy = "", timer = 0, err = "", lastIds = "", loadSeq = 0;
 let ws = null, wsTries = 0, wsTimer = 0, wsLive = false;
 const clock = () => new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
 
@@ -61,7 +61,7 @@ const fileOf = async id => {
 
 function toast(t) {
   let n = $("#toast");
-  if (!n) { n = el("div", { id: "toast" }); document.body.append(n) }
+  if (!n) { n = el("div", { id: "toast", role: "status", "aria-live": "polite" }); document.body.append(n) }
   n.textContent = t; n.classList.add("on");
   clearTimeout(toast.t); toast.t = setTimeout(() => n.classList.remove("on"), 2800);
 }
@@ -91,9 +91,10 @@ function signOut(silent) {
 /* The live channel. 7.5.0 — the board used to poll every five seconds, which is 17,280 requests a day from a screen
    that is idle most of the time. The socket carries the change the moment it happens; the poll is now a 30-second
    reconciliation for the case where the socket is down (a proxy that eats WebSockets, a sleeping PC). */
-function live() {
+async function live() {
   if (!tk) return;
-  try { ws = new WebSocket(API.replace(/^http/, "ws") + "/ws/desk?t=" + encodeURIComponent(tk)) }
+  // the staff key stays in the header; the socket URL carries a one-use, two-minute ticket
+  try { const { ticket } = await call("/api/desk/ticket", { method: "POST" }); if (!tk) return; ws = new WebSocket(API.replace(/^http/, "ws") + "/ws/desk?t=" + ticket) }
   catch (_) { return wsRetry() }
   ws.onopen = () => { wsTries = 0; if (!wsLive) { wsLive = true; render() } };
   // an event is a hint, not a payload: one debounced reload for a burst of them
@@ -157,6 +158,8 @@ function row(o) {
   // 7.6.0 — print, not open. Opening a file on the counter PC is a step the operator then has to finish by hand;
   // this builds the PDF with the copies baked in and calls the printer, exactly as the batch does.
   act.push(el("button", { class: "b print", "data-printone": o.id, title: "Print this one file" }, "Print"));
+  // twenty rows of "Print" are indistinguishable to a screen reader: name the file
+  for (const b of act) b.setAttribute("aria-label", b.textContent + " \u2014 " + o.file);
   return el("div", { class: "row", "data-s": o.state },
     el("div", { class: "main" },
       el("div", { class: "file" }, o.file),
@@ -215,13 +218,15 @@ function paint() {
   const blocks = (board?.groups || []).map(classBlock).filter(Boolean);
   host.replaceChildren(...(blocks.length ? blocks : [el("div", { class: "empty" },
     board ? (query() || tab !== "all" ? "Nothing matches that." : "Nothing in the queue. Orders land here the moment a student sends a file.")
-      : "Loading\u2026")]));
+      : err ? "Can't reach the server. Trying again every 30 seconds." : "Loading\u2026")]));
 }
 
 const TABS = [["all", "Everything"], ["new", "Unpaid"], ["paid", "To print"], ["printed", "Counter"]];
 
 function render() {
   if (!tk) return;   // the landing owns the signed-out state now
+  // the filter is moved, not rebuilt, and a moved input loses focus: a repaint mid-word took the keyboard away
+  const typing = document.activeElement === searchEl, [a, b] = [searchEl.selectionStart, searchEl.selectionEnd];
   const st = board?.stats || { queued: 0, paid: 0, printed: 0, here: 0, money: 0, sheets: 0 };
   $("#app").replaceChildren(...[
     el("div", { class: "top" },
@@ -232,32 +237,37 @@ function render() {
       el("div", { class: "clock", id: "clock" }, clock()),
       el("div", { class: "sep" }),
       el("button", { class: "txt", "data-act": "out" }, "Sign out")),
-    err ? el("div", { class: "err" }, err) : null,
+    err ? el("div", { class: "err", role: "alert" }, err) : null,
     el("div", { class: "stats" },
       el("div", { class: "tile p" }, el("span", null, "Paid \u00b7 to print"), el("b", null, st.paid)),
       el("div", { class: "tile r" }, el("span", null, "On the counter"), el("b", null, st.printed)),
       el("div", { class: "tile h" }, el("span", null, "At the window"), el("b", null, st.here || 0)),
-      el("div", { class: "tile" }, el("span", null, "Collected"), el("b", null, money(st.money)), el("i", null, plural(st.sheets, "sheet", "sheets")))),
+      el("div", { class: "tile" }, el("span", null, "Paid in"), el("b", null, money(st.money)), el("i", null, plural(st.sheets, "sheet", "sheets")))),
     el("div", { class: "toolbar" },
       el("div", { class: "seg", role: "group", "aria-label": "Filter" },
         ...TABS.map(([k, l]) => el("button", { "data-tab": k, "aria-pressed": tab === k ? "true" : "false" }, l))),
       el("label", { class: "field" }, searchEl, el("kbd", null, "/"))),
     el("div", { id: "list" }),
   ].filter(Boolean));
+  if (typing) { searchEl.focus(); searchEl.setSelectionRange(a, b) }
   paint();
 }
 
 async function load() {
+  const my = ++loadSeq;   // a poll, a socket hint and a refocus can overlap: only the newest reply paints
   try {
     const d = await call("/api/desk/board");
+    if (my !== loadSeq) return;
     const ids = d.groups.flatMap(g => g.orders.map(o => o.id)).sort().join(",");
-    if (board && ids !== lastIds && ids.length > lastIds.length) chime();
+    // any id not seen before, not a longer list: one order in and one out in the same poll is still news
+    const old = new Set(lastIds.split(","));
+    if (board && ids.split(",").some(id => id && !old.has(id))) chime();
     lastIds = ids;
     // the same board, again: repaint nothing. Most polls on a quiet morning are this.
     const same = board && d.stamp && d.stamp === board.stamp && !err;
     board = d; err = "";
     if (same) { const c = $("#clock"); if (c) c.textContent = clock(); return }
-  } catch (e) { err = e.message }
+  } catch (e) { if (my !== loadSeq) return; err = e.message }
   render();
 }
 
@@ -267,8 +277,9 @@ function start() {
   // a counter screen is left open for hours: poll only while it is the tab in front, and say so when it fails
   live();
   timer = setInterval(() => { if (document.visibilityState === "visible" && !busy) load() }, 30000);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") load() });
 }
+// once, not per sign-in: start() runs on every login and each run used to stack another listener
+document.addEventListener("visibilitychange", () => { if (tk && document.visibilityState === "visible") load() });
 
 // ---- moving an order --------------------------------------------------------
 async function mark(list, to, note) {
@@ -311,20 +322,23 @@ function collectSheet(o) {
   setTimeout(() => inp.focus(), 60);
 }
 
+let opener = null;
 function showSheet(node) {
   let s = $("#sheet");
   if (!s) { s = el("div", { id: "sheet", class: "backdrop" }); document.body.append(s); s.onclick = e => { if (e.target === s) closeSheet() } }
+  if (!s.classList.contains("on")) opener = document.activeElement;
+  // a dialog for assistive tech, named by its heading; focus goes in so Tab and Enter act on it, not on the board behind
+  node.setAttribute("role", "dialog"); node.setAttribute("aria-modal", "true");
+  const h = node.querySelector("h2"); if (h) { h.id = "sheet-h"; node.setAttribute("aria-labelledby", "sheet-h") }
   s.replaceChildren(node); s.classList.add("on");
+  node.querySelector("input, button")?.focus();
 }
-function closeSheet() { const s = $("#sheet"); if (s) { s.classList.remove("on"); s.replaceChildren() } }
-
-async function openFile(id) {
-  try {
-    const b = await fileOf(id), u = URL.createObjectURL(b);
-    const w = window.open(u, "_blank");
-    if (!w) { const a = el("a", { href: u, download: "" }); document.body.append(a); a.click(); a.remove() }
-    setTimeout(() => URL.revokeObjectURL(u), 180000);
-  } catch (e) { toast(e.message) }
+function closeSheet() {
+  const s = $("#sheet");
+  if (s) { s.classList.remove("on"); s.replaceChildren() }
+  // back to the button that opened it (the board repaints, so it may be gone: then nothing, as before)
+  if (opener?.isConnected) opener.focus();
+  opener = null;
 }
 
 /* Printing. 7.4.0 — this is the legacy shop PC's own trick, which the desk did not have: the merged PDF goes into a
@@ -344,7 +358,8 @@ function printPdf(blob) {
 let LIB = null;
 const loadLib = () => LIB || (LIB = window.PDFLib ? Promise.resolve(window.PDFLib) : new Promise((res, rej) => {
   const s = document.createElement("script");
-  s.src = PDFLIB;
+  // the same pin and SRI hash as pages/tools.js: the desk holds a staff key that opens every shop order's file
+  s.src = PDFLIB; s.integrity = "sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI"; s.crossOrigin = "anonymous";
   s.onload = () => res(window.PDFLib);
   s.onerror = () => { LIB = null; rej(new Error("Couldn't load the PDF engine \u2014 check this PC's connection")) };
   document.head.appendChild(s);
@@ -362,7 +377,8 @@ async function printOne(o) {
     printPdf(new Blob([bytes], { type: "application/pdf" }));
     confirmPrinted([o], 1, printerOf(o), "");
   } catch (e) { toast(e.message) }
-  busy = ""; render();
+  // finally: an early return (nothing to print) used to leave `busy` set, and a busy desk skips every reload
+  finally { busy = ""; render() }
 }
 
 // a batch that could not read anything must say so instead of sending a cover sheet to the printer
@@ -378,7 +394,8 @@ async function printBatch(gid, printer) {
   const g = (board?.groups || []).find(x => x.gid === gid);
   if (!g) return;
   const list = g.orders.map(o => ({ ...o, gname: g.name, gid: g.gid }))
-    .filter(o => o.state === "paid" && printerOf(o) === printer);
+    // the same filter the button counted: with a search on, "Print 1 file" used to print every paid file of the printer
+    .filter(o => o.state === "paid" && printerOf(o) === printer && inTab(o) && matches(o));
   if (!list.length) return toast("Nothing paid for " + printer + " yet");
   const key = gid + "|" + printer;
   busy = key; render();
@@ -394,7 +411,7 @@ async function printBatch(gid, printer) {
     printPdf(new Blob([bytes], { type: "application/pdf" }));
     confirmPrinted(list.filter(o => !failed.some(f => f.id === o.id)), merged, printer, withCover ? code : "");
   } catch (e) { toast(e.message) }
-  busy = ""; render();
+  finally { busy = ""; render() }
 }
 
 function confirmPrinted(list, n, printer, code) {
@@ -409,7 +426,7 @@ function confirmPrinted(list, n, printer, code) {
 
 // ---- wiring -----------------------------------------------------------------
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-open],[data-print],[data-collect],[data-dispute],[data-close]");
+  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-print],[data-printone],[data-collect],[data-dispute],[data-close]");
   if (!t) return;
   if (t.dataset.close != null) return closeSheet();
   if (t.dataset.act === "out") return signOut();
@@ -419,7 +436,6 @@ document.addEventListener("click", async e => {
     return paint();
   }
   if (t.dataset.mark) return mark([t.dataset.id], t.dataset.mark);
-  if (t.dataset.open) return openFile(t.dataset.open);
   if (t.dataset.printone) {
     const o = allOrders().find(x => x.id === t.dataset.printone);
     return o ? printOne(o) : toast("That order moved");
@@ -439,6 +455,14 @@ searchEl.addEventListener("input", () => paint());
 
 // the counter has no hand free: / focuses the filter, Esc clears it or closes the sheet
 document.addEventListener("keydown", e => {
+  const sh = $("#sheet.on");
+  if (sh && e.key === "Tab") {   // keep Tab inside the open sheet
+    const f = [...sh.querySelectorAll("input, button:not(:disabled)")];
+    if (!f.length) return e.preventDefault();
+    const at = f.indexOf(document.activeElement);
+    if (e.shiftKey ? at <= 0 : at === f.length - 1) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus() }
+    return;
+  }
   if (e.key === "Escape") {
     if ($("#sheet") && $("#sheet").classList.contains("on")) return closeSheet();
     if (searchEl.value) { searchEl.value = ""; paint() }

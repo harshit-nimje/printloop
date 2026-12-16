@@ -286,7 +286,7 @@ export default {
       ["shares", "DELETE FROM shares WHERE exp<?", [now]],
       ["rl", "DELETE FROM rl WHERE ts<?", [now - 86400000]],
       ["handoff", "DELETE FROM handoff WHERE exp<?", [now]],
-      ["jobs", "DELETE FROM jobs WHERE created<? AND status!='printed'", [now - 35 * 864e5]],
+      ["jobs", "DELETE FROM jobs WHERE created<? AND status!='printed' AND COALESCE(shop,'') NOT IN ('paid','printed','collecting')", [now - 35 * 864e5]],
       ["runs", "UPDATE runs SET status='done' WHERE status='open' AND starts<?", [now - 18e5]],
       ["todo", "DELETE FROM todo_items WHERE (done=1 AND updated<?) OR (kind='reminder' AND due<?)", [now - 30 * 864e5, now - 30 * 864e5]],
     ];
@@ -442,10 +442,11 @@ async function tidy(env, now, ctx) {
   // 6.19.3 — five pages a run instead of one. A quiet week left 400 expired prints in their parties' feeds for four
   // hours, because the sweep cleared 100 an hour and nothing caught up.
   for (let page = 0; page < 5; page++) {
-  const rs = (await env.DB.prepare("SELECT id,gid,owner,file,hasfile,batch,vis FROM jobs WHERE status='open' AND due < ? LIMIT 100").bind(now - KEEP).all()).results;
+  // a shop order is status 'open' with money taken: it waits at the counter, not on its due time
+  const rs = (await env.DB.prepare("SELECT id,gid,owner,file,hasfile,batch,vis FROM jobs WHERE status='open' AND due < ? AND COALESCE(shop,'') IN ('','q') LIMIT 100").bind(now - KEEP).all()).results;
   if (!rs.length) break;
   for (const j of rs) {
-    const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND status='open' AND due < ?").bind(j.id, now - KEEP).run(); // not renewed in the meantime
+    const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND status='open' AND due < ? AND COALESCE(shop,'') IN ('','q')").bind(j.id, now - KEEP).run(); // not renewed or paid at the shop in the meantime
     if (!r.meta.changes) continue;
     if (j.hasfile) await delFile(env, j.id);
     const ev = { k: "removed", id: j.id, file: j.file, owner: j.owner, actor: "", ...aud(j) };
@@ -458,7 +459,6 @@ async function tidy(env, now, ctx) {
   // json_valid first: a single hand-edited row used to make json_extract raise for the whole statement, so no paid
   // job was ever deleted again and the table grew without bound. A malformed row is collected, not fatal.
   await env.DB.prepare("DELETE FROM jobs WHERE status='paid' AND (json_valid(pays)=0 OR COALESCE(json_extract(pays,'$._done'), created) < ?)").bind(now - DONE_KEEP).run();
-  return rs.length;
 }
 // one sweep per isolate every 20 seconds: /api/state is polled by the whole class, and a write per poll
 // would cost more than the feature is worth

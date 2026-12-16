@@ -30,12 +30,20 @@ const LIFE = 12 * 3600;               // seconds a desk stays signed in
 const PIN = env => String(env.DESK_PIN || "");
 const shopName = env => String(env.SHOP_NAME || "Xerox counter");
 const shopUpi = env => String(env.SHOP_UPI || "");
+// the /64 an IPv6 address sits in, "::" expanded first (2001:db8::1 and 2001:db8::a:b:c:d are one network); IPv4 as is
+export const net64 = ip => {
+  if (!ip.includes(":")) return ip;
+  const [h, t] = ip.split("::"), a = h ? h.split(":") : [], b = t ? t.split(":") : [];
+  const all = t === undefined ? a : [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill("0"), ...b];
+  return all.slice(0, 4).map(x => (parseInt(x, 16) || 0).toString(16)).join(":");
+};
 const ids = b => (Array.isArray(b && b.ids) ? b.ids : []).filter(x => typeof x === "string" && x).slice(0, 60);
 
 // one row shape for the board and for the student's own card: the job, its price, who sent it, where it is
 // CE() prices a row by its table name, so this one stays `jobs` — no alias, and every column carries it
 const ROW = `jobs.id, jobs.gid, jobs.owner, jobs.file, jobs.pages, jobs.copies, jobs.colour, jobs.two, jobs.size,
   jobs.note, jobs.created, jobs.shop, jobs.utr, ${CE("jobs")} AS amount,
+  jobs.copies + COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(jobs.wants)),0) AS total,
   u.name AS oname, u.batch AS obatch, u.sec AS osec, g.name AS gname`;
 
 export async function deskRoutes(c) {
@@ -64,7 +72,9 @@ export async function deskRoutes(c) {
   // ---- desk: sign in ----------------------------------------------------------
   if (p === "/api/desk/login" && req.method === "POST") {
     if (!PIN(env)) return J({ error: "The desk is not set up: no DESK_PIN on this deployment." }, 503);
-    if (await limit("desk:" + ip, 10, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
+    // an IPv6 client owns a whole /64, so the budget is per /64: one address each would be no budget at all
+    const who = net64(ip);
+    if (await limit("desk:" + who, 10, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
     const b = await req.json().catch(() => ({}));
     // constant-ish work either way: a wrong PIN costs the same as a right one
     const got = await sha(String(b.pin || "")), want = await sha(PIN(env));
@@ -83,8 +93,17 @@ export async function deskRoutes(c) {
   // 7.5.0 — the board used to be a 5-second poll: 17,280 requests a day from one idle counter screen, a sixth of the
   // Workers free tier spent on a screen nobody was looking at. The desk gets the same socket the class feed has, in
   // a room of its own ("desk" is not a group id), and polling drops to a 30-second reconciliation.
-  if (p === "/ws/desk") {
+  // a browser cannot put a header on a WebSocket, and the twelve-hour key must not ride in a URL (URLs land in
+  // logs): the socket carries a one-use ticket that lives two minutes, the same shape as the class feed's wt_
+  if (p === "/api/desk/ticket" && req.method === "POST") {
     if (!(await staff())) return J({ error: "Sign in at the desk" }, 401);
+    const t = "dw_" + rnd(16);
+    await c.handoffPut(env, "dw:" + t, "1", 120);
+    return J({ ticket: t });
+  }
+  if (p === "/ws/desk") {
+    const t = new URL(req.url).searchParams.get("t") || "";
+    if (!(/^dw_[a-f0-9]{32}$/.test(t) && await c.handoffTake(env, "dw:" + t))) return J({ error: "Sign in at the desk" }, 401);
     if (req.headers.get("Upgrade") !== "websocket") return J({ error: "ws only" }, 426);
     return c.hub("g:desk").fetch(new Request("https://h/ws?k=g&b=0&u=desk", req));
   }
@@ -101,7 +120,8 @@ export async function deskRoutes(c) {
       const k = o.gid || "?";
       if (!by.has(k)) by.set(k, { gid: k, name: o.gname || "Class", batch: o.obatch, orders: [] });
       by.get(k).orders.push({
-        id: o.id, file: o.file, pages: o.pages, copies: o.copies, colour: !!o.colour, two: !!o.two,
+        // the owner paid for the classmates' +1 copies too (CE prices them), so the counter prints them too
+        id: o.id, file: o.file, pages: o.pages, copies: o.total, colour: !!o.colour, two: !!o.two,
         size: o.size || "A4", amount: o.amount, state: o.shop, at: o.created, note: o.note || "",
         utr: o.utr || "", owner: { name: o.oname || "Student", batch: o.obatch, sec: o.osec },
       });
@@ -118,7 +138,8 @@ export async function deskRoutes(c) {
     // most polls on a quiet morning
     // the duplicate-reference flag is in the stamp too: it is the one thing on the board that can change without a
     // row changing, and the desk should not have to wait for the next order to see it
-    const stamp = all.length + ":" + all.map(o => o.id + o.state + o.amount).join("|").length + ":" + all.map(o => o.state[0] + (o.dup ? "!" : "")).join("");
+    // a hash of every row, not its length: one order swapped for another of the same size used to keep the stamp
+    const stamp = await sha(all.map(o => o.id + o.state + o.amount + o.copies + (o.dup ? "!" : "")).join("|"));
     return J({
       name: shopName(env), upi: shopUpi(env), now, stamp,
       stats: {
@@ -218,7 +239,7 @@ export async function deskRoutes(c) {
     if (!shopUpi(env)) return J({ error: "No shop is set up on this deployment (SHOP_UPI)." }, 503);
     if (await limit("shop:" + me.id, 30, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
     const b = await req.json().catch(() => ({})), id = String(b.id || "");
-    const j = await env.DB.prepare("SELECT id, owner, file, status, COALESCE(shop,'') shop, gid, pages, copies, created FROM jobs WHERE id=? AND gid=?").bind(id, me.gid).first();
+    const j = await env.DB.prepare("SELECT id, owner, file, status, COALESCE(shop,'') shop, gid, pages, copies, created, due FROM jobs WHERE id=? AND gid=?").bind(id, me.gid).first();
     if (!j) return J({ error: "No such print" }, 404);
     if (j.owner !== me.id) return J({ error: "That print is not yours" }, 403);
     if (j.status !== "open") return J({ error: "Only a live print can go to the shop" }, 409);
@@ -226,9 +247,10 @@ export async function deskRoutes(c) {
     // the bytes are already stored; re-stamp the TTL so a print posted yesterday is still there at 9 a.m. tomorrow
     const f = await c.getFile(env, id);
     if (!f || !f.value) return J({ error: "The file is gone — post it again" }, 410);
-    // 7.5.0 — only a file that is actually old is re-stamped. The stored TTL already runs to the due time plus
-    // KEEP, and rewriting the bytes costs a full copy against the 1,000-writes-a-day KV allowance.
-    if (now - (j.created || 0) > 48 * 3600e3) await c.putFile(env, id, f.value, 7 * 86400, f.type);
+    // 7.5.0 — only a file close to expiry is re-stamped. The stored TTL runs to the due time plus KEEP, and
+    // rewriting the bytes costs a full copy against the 1,000-writes-a-day KV allowance. Measured from `due`, not
+    // `created`: a one-hour print sent the same day has three days left, which a shut weekend can still outlast.
+    if ((j.due || 0) + c.KEEP - now < 2 * 864e5) await c.putFile(env, id, f.value, 7 * 86400, f.type);
     const r = await env.DB.prepare("UPDATE jobs SET shop='paid' WHERE id=? AND owner=? AND status='open' AND COALESCE(shop,'')=''").bind(id, me.id).run();
     if (!r.meta.changes) return J({ error: "It moved. Pull to refresh." }, 409);
     c.ping(me.gid, { k: "shop-send", id, owner: me.id, file: j.file });

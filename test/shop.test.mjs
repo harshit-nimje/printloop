@@ -251,9 +251,13 @@ test("the desk socket needs the staff key, and refuses a plain GET", { skip }, a
     const r = await json(await req(api, api.ctx, "/ws/desk", { token: t }));
     assert.equal(r.status, 401, "the desk socket answered " + t);
   }
-  // with the key, a request that is not an upgrade is a 426, not a socket
-  const up = await json(await req(api, api.ctx, "/ws/desk", { token: key }));
-  assert.equal(up.status, 426);
+  // a browser socket cannot send a header, so the key alone opens nothing: the socket takes a one-use ticket
+  assert.equal((await json(await req(api, api.ctx, "/ws/desk", { token: key }))).status, 401);
+  assert.equal((await json(await req(api, api.ctx, "/api/desk/ticket", { method: "POST" }))).status, 401);
+  const { ticket } = await json(await req(api, api.ctx, "/api/desk/ticket", { method: "POST", token: key }));
+  // with a ticket, a request that is not an upgrade is a 426, not a socket — and the ticket is spent
+  assert.equal((await json(await req(api, api.ctx, "/ws/desk?t=" + ticket))).status, 426);
+  assert.equal((await json(await req(api, api.ctx, "/ws/desk?t=" + ticket))).status, 401, "a ticket opened two sockets");
 });
 
 test("the shop info a phone needs is public, and says nothing else", { skip }, async () => {
