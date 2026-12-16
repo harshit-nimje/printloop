@@ -61,7 +61,7 @@ const fileOf = async id => {
 
 function toast(t) {
   let n = $("#toast");
-  if (!n) { n = el("div", { id: "toast" }); document.body.append(n) }
+  if (!n) { n = el("div", { id: "toast", role: "status", "aria-live": "polite" }); document.body.append(n) }
   n.textContent = t; n.classList.add("on");
   clearTimeout(toast.t); toast.t = setTimeout(() => n.classList.remove("on"), 2800);
 }
@@ -158,6 +158,8 @@ function row(o) {
   // 7.6.0 — print, not open. Opening a file on the counter PC is a step the operator then has to finish by hand;
   // this builds the PDF with the copies baked in and calls the printer, exactly as the batch does.
   act.push(el("button", { class: "b print", "data-printone": o.id, title: "Print this one file" }, "Print"));
+  // twenty rows of "Print" are indistinguishable to a screen reader: name the file
+  for (const b of act) b.setAttribute("aria-label", b.textContent + " \u2014 " + o.file);
   return el("div", { class: "row", "data-s": o.state },
     el("div", { class: "main" },
       el("div", { class: "file" }, o.file),
@@ -216,7 +218,7 @@ function paint() {
   const blocks = (board?.groups || []).map(classBlock).filter(Boolean);
   host.replaceChildren(...(blocks.length ? blocks : [el("div", { class: "empty" },
     board ? (query() || tab !== "all" ? "Nothing matches that." : "Nothing in the queue. Orders land here the moment a student sends a file.")
-      : "Loading\u2026")]));
+      : err ? "Can't reach the server. Trying again every 30 seconds." : "Loading\u2026")]));
 }
 
 const TABS = [["all", "Everything"], ["new", "Unpaid"], ["paid", "To print"], ["printed", "Counter"]];
@@ -233,7 +235,7 @@ function render() {
       el("div", { class: "clock", id: "clock" }, clock()),
       el("div", { class: "sep" }),
       el("button", { class: "txt", "data-act": "out" }, "Sign out")),
-    err ? el("div", { class: "err" }, err) : null,
+    err ? el("div", { class: "err", role: "alert" }, err) : null,
     el("div", { class: "stats" },
       el("div", { class: "tile p" }, el("span", null, "Paid \u00b7 to print"), el("b", null, st.paid)),
       el("div", { class: "tile r" }, el("span", null, "On the counter"), el("b", null, st.printed)),
@@ -268,8 +270,9 @@ function start() {
   // a counter screen is left open for hours: poll only while it is the tab in front, and say so when it fails
   live();
   timer = setInterval(() => { if (document.visibilityState === "visible" && !busy) load() }, 30000);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") load() });
 }
+// once, not per sign-in: start() runs on every login and each run used to stack another listener
+document.addEventListener("visibilitychange", () => { if (tk && document.visibilityState === "visible") load() });
 
 // ---- moving an order --------------------------------------------------------
 async function mark(list, to, note) {
@@ -312,12 +315,24 @@ function collectSheet(o) {
   setTimeout(() => inp.focus(), 60);
 }
 
+let opener = null;
 function showSheet(node) {
   let s = $("#sheet");
   if (!s) { s = el("div", { id: "sheet", class: "backdrop" }); document.body.append(s); s.onclick = e => { if (e.target === s) closeSheet() } }
+  if (!s.classList.contains("on")) opener = document.activeElement;
+  // a dialog for assistive tech, named by its heading; focus goes in so Tab and Enter act on it, not on the board behind
+  node.setAttribute("role", "dialog"); node.setAttribute("aria-modal", "true");
+  const h = node.querySelector("h2"); if (h) { h.id = "sheet-h"; node.setAttribute("aria-labelledby", "sheet-h") }
   s.replaceChildren(node); s.classList.add("on");
+  node.querySelector("input, button")?.focus();
 }
-function closeSheet() { const s = $("#sheet"); if (s) { s.classList.remove("on"); s.replaceChildren() } }
+function closeSheet() {
+  const s = $("#sheet");
+  if (s) { s.classList.remove("on"); s.replaceChildren() }
+  // back to the button that opened it (the board repaints, so it may be gone: then nothing, as before)
+  if (opener?.isConnected) opener.focus();
+  opener = null;
+}
 
 async function openFile(id) {
   try {
@@ -442,6 +457,14 @@ searchEl.addEventListener("input", () => paint());
 
 // the counter has no hand free: / focuses the filter, Esc clears it or closes the sheet
 document.addEventListener("keydown", e => {
+  const sh = $("#sheet.on");
+  if (sh && e.key === "Tab") {   // keep Tab inside the open sheet
+    const f = [...sh.querySelectorAll("input, button:not(:disabled)")];
+    if (!f.length) return e.preventDefault();
+    const at = f.indexOf(document.activeElement);
+    if (e.shiftKey ? at <= 0 : at === f.length - 1) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus() }
+    return;
+  }
   if (e.key === "Escape") {
     if ($("#sheet") && $("#sheet").classList.contains("on")) return closeSheet();
     if (searchEl.value) { searchEl.value = ""; paint() }

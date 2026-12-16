@@ -98,6 +98,16 @@ test("the desk page wires its row Print button, pins pdf-lib, and never stays bu
   }
   assert.match(src, /s\.integrity = "sha384-/);
   assert.equal((src.match(/finally \{ busy = ""; render\(\) \}/g) || []).length, 2);
+  // one visibilitychange listener for the page's life, not one more per sign-in
+  assert.equal((src.match(/addEventListener\("visibilitychange"/g) || []).length, 1);
+  assert.ok(src.indexOf('addEventListener("visibilitychange"') > src.indexOf("\nfunction start()") + 200, "listener sits outside start()");
+  assert.match(src, /inp\.oninput = \(\) => \{ go\.disabled/);   // the PIN button must be enable-able
+});
+
+test("a staged PDF is page-counted only up to 8 MB, like a normal upload, and priced unverified past it", async () => {
+  const src = (await import("node:fs")).readFileSync(new URL("../src/todo.js", import.meta.url), "utf8");
+  assert.match(src, /counted = type === 'application\/pdf' && bytes\.byteLength <= 8 << 20/);
+  assert.match(src, /unverified: !counted/);
 });
 
 test("the shop's printed and not-received events reach the owner's phone, not only an open tab", async () => {
