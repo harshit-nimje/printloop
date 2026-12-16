@@ -245,14 +245,14 @@ test("the card and the worker read one table: every shop state has a card, and n
   // declaration. The table is in pages/rules.js, the card is a dispatcher in pages/app.js, and this fails if they
   // ever disagree — which is the only thing that keeps a second state machine from growing back.
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const rules = read("pages/rules.js"), app = read("pages/app.js");
+  const rules = read("pages/rules.js"), app = read("pages/shopflow.js");   // 7.18.0 — the card moved out of app.js
   const table = rules.slice(rules.indexOf("export const SHOP = {"), rules.indexOf("};", rules.indexOf("export const SHOP = {")));
   const states = [...table.matchAll(/^  (\w*): \[/gm)].map(m => m[1]);
   assert.ok(states.length >= 4, "the SHOP table lost its states");
-  const card = app.slice(app.indexOf("const SHOP_CARD = {"), app.indexOf("function actionV(j) {"));
+  const card = app.slice(app.indexOf("const CARD = {"), app.indexOf("const card ="));
   for (const st of states) {
     if (!st) continue;                                     // "" is not a shop order
-    assert.match(card, new RegExp("\\n  " + st + ": "), `no card for shop state "${st}"`);
+    assert.match(card, new RegExp("\\n\\s{2,6}" + st + ": "), `no card for shop state "${st}"`);
     assert.ok(!/"collected"|collected:/.test(card), "a settled order has a card of its own");
   }
   // and the worker derives its WHERE from the same function, rather than restating the states

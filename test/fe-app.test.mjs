@@ -5,10 +5,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
+// 7.18.0 — the student's side of the counter moved to its own module. A rule about that code is pinned against the
+// file that holds it now, so the test keeps naming the line that fixed the failure.
+const shopf = readFileSync(new URL("../pages/shopflow.js", import.meta.url), "utf8");
 
 test("coming back from the UPI app asks 'did it go through' even though the shop sheet is still open", () => {
   // the shop sheet stays open across the trip; `if (sh.open) return` made the question unreachable in a live tab
-  assert.match(app, /if \(sh\.open && pay\?\.kind !== "shop"\) return;/);
+  assert.match(shopf, /if \(state\.sheetOpen\(\) && state\.pay\(\)\?\.kind !== "shop"\) return;/);
 });
 
 test("closing the xerox or shop sheet drops the payment, so polling and the stale-shell reload are not held for good", () => {

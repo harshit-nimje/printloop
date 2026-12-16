@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.17.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.18.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,28 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.18.0
+
+**`app.js` lost its last feature.** 3,042 → 2,967 lines, and the thing that was growing it is a file of its own.
+
+- **`pages/shopflow.js`** (118 lines) now holds the student's side of the counter: the sheet, the payment that
+  survives a trip to a UPI app, the four card states, and the buttons behind them. It is a factory, because it needs
+  the app's own machinery — the sheet, the API, the feed, the price list — and passing those in is cheaper to read
+  than importing them and hoping nothing cycles. It prices nothing itself: `billed`, `amtOf` and the amount row all
+  come from the app, which comes from `core.js`.
+- **`app.js` is a shell again**: boot, auth, the feed, the run, the tools, the preview, the dispatcher. Every future
+  shop change edits a 118-line file instead of the biggest one in the repo.
+- **`pickupCode` left the import list** with the card that used it — the only import the move orphaned.
+
+The honest accounting: total lines went **up** 43 (the new file has a header and a factory wrapper). What went down
+is the number of reasons to open `app.js`, which is the number that was compounding.
+
+**Next, not done here:** the payment sheets (`openPay`, `renderPay`, `payStep`, `xeroxSheet`, `amountRow`, `upiPay`)
+are the last subsystem inside `app.js`, ~120 lines woven into the click dispatcher and the `#pay` element. They want
+their own release with the browser test pointed at them first — that path is how every student pays.
+
+**Version.** 7.18.0; the cache key moves to `pl-v224`.
 
 ## What's new in 7.17.0
 
