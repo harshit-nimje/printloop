@@ -1889,11 +1889,6 @@ let curPage = "chat";
 function pageSlide(from, to) {
   const a = PORDER[from] ?? 0, b = PORDER[to] ?? 0;
   if (a === b) return;
-  /* 7.35.2 — THE SHARE PAGE DOES NOT SLIDE IN. Every other page is a tab beside the one you were on, so the 26 px
-     arrival says which way you moved. Share is not that: its module mounts asynchronously after the swap, so the
-     slide played on an empty page and the content then appeared on top of it — a move-in on every visit, on a page
-     that always opens in the same state. It arrives still, like a sheet. */
-  if (to === "share") return;
   const el = to === "chat" ? feedEl : to === "shop" ? $("#pgshop") : to === "tools" ? toolsEl : to === "share" ? $("#pgshare") : to === "todo" ? $("#pgtodo") : to === "profile" ? $("#pgprofile") : to === "appearance" ? $("#pgappearance") : to === "ledger" ? ledgerHost() : null;
   if (!el) return;
   el.classList.remove("in-r", "in-l"); void el.offsetWidth;
@@ -2203,7 +2198,7 @@ function shopPickSheet() {
     picked.length ? h("div", { style: "margin-top:12px;display:flex;flex-direction:column;gap:8px" },
       ...picked.map((f, i) => h("div", { class: "lrow", style: "display:flex;align-items:center;gap:10px" },
         h("span", { style: "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }, f.j.file),
-        h("span", { class: "sub", style: "flex:none" }, (f.buf.byteLength / 1024 / 1024).toFixed(1) + " MB")))) : null,
+        h("span", { class: "sub", style: "flex:none" }, [f.j.pages === 1 ? "1 page" : f.j.pages + " pages", (f.buf.byteLength / 1024 / 1024).toFixed(1) + " MB"].join(" \u00b7 "))))) : null,
     picked.length ? h("div", { class: "two", style: "margin-top:16px" },
       h("button", { class: "big", "data-act": "pairscan" }, "Scan the QR"),
       h("button", { class: "big ghost", "data-act": "pairtype" }, "Type the code")) : null,
@@ -2226,7 +2221,11 @@ async function shopPicked(files) {
   shopFiles = [];
   for (const f of list) {
     const buf = await f.arrayBuffer().catch(() => null);
-    if (buf) shopFiles.push({ j: { file: f.name, pages: 0, copies: 1, two: false, colour: false, owner: me?.id || "" }, buf });
+    /* 7.36.1 — THE PAGE COUNT WAS A LITERAL ZERO. The counter screen reads `pages` off the meta the sender puts in
+       front of the bytes (pages/shop.js), so every file that arrived from the Share page read "0 pages" there, and
+       the page-range field fell back to "all" because it had nothing to offer. The count is the one a print already
+       gets: the PDF's own pages through tools.js, and one for everything else. */
+    if (buf) shopFiles.push({ j: { file: f.name, pages: await countPages(f), copies: 1, two: false, colour: false, owner: me?.id || "" }, buf });
   }
   if (!shopFiles.length) { shopFiles = null; return toast("Couldn’t read those files") }
   shopPickSheet();

@@ -176,10 +176,12 @@ test("a page swap cannot leave a page invisible", () => {
   assert.match(app, /const clear = \(\) => el\.classList\.remove\("in-r", "in-l"\)/, "the clear helper is gone");
 });
 
-test("the Share page arrives still, and a transient 500 is retried instead of shown", () => {
-  // 7.35.2 — Share was the one page that slid in from the side, and it slid in on an empty box: its module mounts
-  // after the swap, so the 26 px arrival played alone and the content then appeared on top of it. It arrives still.
-  assert.match(app, /if \(to === "share"\) return;/, "the Share page slides in on every visit again");
+test("the Share page slides in like every other page, and a transient 500 is retried", () => {
+  // 7.35.2 made Share arrive still, which was too much: it is a tab like the other four, and the 26 px arrival says
+  // which way you moved. 7.36.1 pruned that special case — the motion that was actually wrong was inside the page
+  // (7.35.3 removed zenRise), not the page's own entrance.
+  assert.doesNotMatch(app, /if \(to === "share"\) return;/, "Share is special-cased out of the page slide again");
+  assert.match(app, /to === "share" \? \$\("#pgshare"\)/, "pageSlide no longer knows where the Share page is");
   // and the boot read answers a hiccup by asking again, never by putting the server's own sentence on screen
   assert.match(app, /if \(r\.e && r\.e\.status >= 500\) \{ await new Promise/, "a 500 on open is reported instead of retried");
   assert.match(app, /if \(r\.e\.status >= 500\) \{ authRetry\(/, "a 500 that survived the retry throws a raw message");
@@ -228,4 +230,19 @@ test("the Share page does not rise on the way in", () => {
   assert.match(share, /@keyframes zenPop/, "the tick no longer pops when a transfer completes");
   // and reduced motion still stops what is left
   assert.match(share, /@media \(prefers-reduced-motion:reduce\)\{\.share \*\{animation:none!important/, "reduced motion is ignored");
+});
+
+test("files sent to the shop PC carry their page count, and Share has no back chevron", () => {
+  // 7.36.1 — `pages: 0` was a literal. The counter screen reads the count off the meta the sender puts in front of
+  // the bytes (pages/shop.js), so every file that arrived from the Share page read "0 pages" and the page-range field
+  // had nothing to offer. It is the same count a print gets: the PDF's own pages, one for everything else.
+  assert.match(app, /pages: await countPages\(f\), copies: 1, two: false, colour: false, owner: me\?\.id \|\| ""/, "a shared file still arrives with 0 pages");
+  assert.match(app, /f\.j\.pages === 1 \? "1 page" : f\.j\.pages \+ " pages"/, "the pick sheet does not show what it is about to send");
+  // and the page is a dock page, not a sheet: its header is a title like Chat's, with no way back stacked on top
+  const share = readFileSync(new URL("../pages/share.js", import.meta.url), "utf8");
+  assert.doesNotMatch(share, /"data-act": "shback"/, "the Share header has a back chevron again");
+  assert.doesNotMatch(share, /act === "shback"/, "the back chevron still has a handler");
+  assert.doesNotMatch(share, /\bI\.back\b/, "the back icon is still shipped");
+  // the steps inside the flow keep their own way out: Receive had one, and Send's two screens get one each
+  assert.equal(share.split('"data-act": "shagain" }, "Back"').length - 1, 3, "a step has no way back to the picker");
 });
