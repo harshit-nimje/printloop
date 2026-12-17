@@ -24,8 +24,20 @@ function fakeR2() {
     async put(k, v, o = {}) { m.set(k, { v, meta: o.customMetadata || {} }) },
     async get(k) { const e = m.get(k); if (!e) return null; return { customMetadata: e.meta, arrayBuffer: async () => e.v } },
     async delete(k) { m.delete(k) },
-    // real R2 returns {} for customMetadata unless `include` asks for it — the fake must be no kinder
-    async list({ prefix = "", include = [] } = {}) { return { objects: [...m.entries()].filter(([k]) => k.startsWith(prefix)).map(([k, e]) => ({ key: k, customMetadata: include.includes("customMetadata") ? e.meta : {} })) } },
+    // real R2 returns {} for customMetadata unless `include` asks for it — the fake must be no kinder.
+    // 7.25.0 — it pages, too: `limit` caps the page and `cursor` is the last key returned, with `truncated`
+    // saying another page exists. The fake used to return everything and ignore both, which is why the sweep
+    // could read one page and look correct.
+    async list({ prefix = "", limit = 1000, cursor, include = [] } = {}) {
+      const all = [...m.keys()].filter(k => k.startsWith(prefix)).sort();
+      const from = cursor ? all.indexOf(cursor) + 1 : 0;
+      const keys = all.slice(from, from + limit);
+      return {
+        objects: keys.map(k => ({ key: k, customMetadata: include.includes("customMetadata") ? m.get(k).meta : {} })),
+        truncated: from + keys.length < all.length,
+        cursor: keys.length ? keys[keys.length - 1] : undefined,
+      };
+    },
   };
 }
 
@@ -62,4 +74,20 @@ test("a file posted before the seam existed is still readable", async () => {
   const got = await getFile(env, "legacy");
   assert.equal(got.value.byteLength, 32, "a pre-6.15.0 file is unreadable through the seam");
   assert.equal(got.type, "image/png", "a pre-6.15.0 file lost its type");
+});
+
+test("the R2 sweep walks every page, not just the first hundred", async () => {
+  // 7.25.0 — `cursor` was declared, passed as undefined and never taken from the reply, so one page an hour was
+  // all that was ever examined: an expired object behind a hundred live ones waited for the live ones to expire.
+  // The old fake ignored `limit` and `cursor`, so the test could not fail. This one fills two pages and puts the
+  // only expired object on the second.
+  const R2 = fakeR2(), env = { FILES: fakeKV(), R2 };
+  for (let i = 0; i < 120; i++) await putFile(env, "live" + String(i).padStart(3, "0"), bytes(8), 7200, "application/pdf");
+  await putFile(env, "zz-expired", bytes(8), 60, "application/pdf");   // sorts after all of them
+  R2.m.get("f:zz-expired").meta.until = String(Math.floor(Date.now() / 1000) - 10);
+  assert.equal(R2.m.size, 121, "121 objects, so the sweep needs a second page");
+  const gone = await sweepFiles(env);
+  assert.equal(gone, 1, "the expired object on the second page was never seen");
+  assert.equal(R2.m.has("f:zz-expired"), false, "an expired object survived because the sweep stopped at page one");
+  assert.equal(R2.m.size, 120, "the sweep dropped a live file");
 });

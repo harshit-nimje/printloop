@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.24.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.27.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,111 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.27.0
+
+**A private print stays private at the counter, and an edit stops undoing three things it should keep.**
+
+- **Shop news goes to the people the print belongs to.** Every event the shop flow sends (sent to the shop, the UPI
+  reference, printed, at the counter, handed over, disputed, undone) went to the whole class socket with the file
+  name in it. A `vis=self` print promises the class never learns it exists, and a batch print is its batch's. They
+  now carry the same audience (`aud()` in `src/visibility.js`) as every other event on the row.
+- **An edit keeps "count not verified".** The edit route never passed the flag, so `editJob` wrote 0: fixing a typo
+  in the note of a `.docx` told the runner its page count had been checked. A new file is judged afresh, and no new
+  file keeps the row's flag unless the stored file is a PDF the server just counted.
+- **An edit loses to a classmate who joined first.** "Others joined this print" was a read; the write did not
+  carry it, so a +1 that landed in between was repriced anyway. The UPDATE now compares `wants`, and the new bytes
+  go in only after the row is won, so a runner who took the print in that gap never gets a file swapped under them.
+- **A new file on an edit lives as long as the job.** With no new deadline in the body, the file's lifetime was
+  measured from a made-up four-hour due time, so it could expire while the print was still in the feed.
+- **`/api/drops`** no longer deletes expired codes on every send (the hourly cron owns that, and the adopt query
+  already ignores them), and a non-string id in the body is a string instead of a 500.
+
+**And the worker is split by job instead of by history.** `src/worker.js` was the entry point, the Durable Object,
+the email senders, the job state machine and both crons in one 496-line file. It is the entry now (190 lines: CORS,
+the session, the bag, the route order). Nothing changes on the wire; every test runs unchanged apart from where it
+looks for a line of source.
+
+- **`src/jobs.js`** has the whole job model: `createJob` and `editJob` were already there, and `actOn`, `preload`,
+  `attachRun`, `payLog`, `pj()` and the money helpers joined them.
+- **`src/cron.js`** is both crons and the two sweeps; **`src/hub.js`** is the Durable Object and `hubPing()`;
+  **`src/mail.js`** is the senders and one `mail()` loop (the code email and the watchdog each had their own).
+- **One rule each, where there were copies.** `countPages()` in `src/pdf.js` decides which uploads the server can
+  count (the post, the edit and a To-Do automation each spelled out "a PDF up to 8 MB"). One upload check for a
+  post and an edit. The To-Do automation rings the class through `hubPing()` instead of its own copy. The desk's
+  three "tell everyone" blocks and the two `tellDesk`s are one each, and Google's `id_token` is read in one place.
+- **Dead names out:** eleven destructured-but-unread names in the route files, an orphan `let m;` in two of them,
+  and `pdfPages` from the bag.
+
+**Version.** 7.27.0; the cache key moves to `pl-v234`.
+
+## What's new in 7.26.0
+
+**The card in the chat is its own file, and the deployment's hosts are named once.**
+
+- **`pages/feed.js` — the timeline, the action row, the chips and the card.** They were the middle of `app.js`
+  (3,062 lines): a pure function of (job, viewer) sitting in the biggest file in the repo, where every feed change
+  edited it. A card button carries `data-act` and `data-id` and app.js's one click listener does the rest, so the
+  whole block needed no callbacks — the same seam `shopflow.js` took in 7.18.0. `stepperV` went to `ui.js` beside
+  `fileIco` (the add-print sheet draws it too) and `isOrder` to `core.js` beside `isShop`. The run sheet stays
+  where it is: it is threaded through the pay flow and the click dispatcher, not a render block, and half an
+  extraction would be worse than none.
+- **A printed card says it once.** The timeline read "Printed · collect from <runner>" and the action row below it
+  read "Collect from <runner>" with the Received button — the same sentence twice, one line apart, with the name
+  as the only thing that varies.
+- **The two hosts this deployment answers on are named once.** `deploy.yml` had them inline in the verify step; they
+  are now `API_HOST`/`SITE_HOST` at the top of the job, and `pages/_headers` says in words that its CSP pins the
+  same two by hand. A worker rename or a custom domain is these places and nothing else — and getting it wrong
+  fails in the two quietest ways there are: a console-only CSP error, or a "version skew" about something that is
+  not a version.
+
+**Version.** 7.26.0; the cache key moves to `pl-v233`.
+
+## What's new in 7.25.0
+
+**Six things that were quietly wrong underneath, none of them visible on screen.**
+
+- **The R2 file sweep walks every page.** `cursor` was declared, passed as `undefined` and never taken from the
+  reply, so one page of a hundred objects an hour was all that was ever examined. The test that covered it used a
+  fake `list()` that ignored `limit` and `cursor`, so it could not fail. Both fixed: the sweep loops until
+  `truncated` is false, and the fake pages like the real thing.
+- **`pj()` takes the viewer's id, and now always gets one.** `src/routes/jobs.js` passed the whole user object,
+  which made `runner !== me` always true and `wantsOf(r)[me]` the key `"[object Object]"` — the `upi` field was
+  silently null instead of wrong. Harmless only because that reply is always a freshly posted, still-open row.
+- **The bag lost 26 keys no route reads.** `CE`, `PP`, `SH`, `bill`, `check`, `costOf`, `payersOf`, `payLog`,
+  `hubPing`, `pushEvent`, `pushTo`, `handleTodo`, `runDueReminders`, `runDueRules`, `sweepFiles`, `tidy`,
+  `watchdog`, `L`, `HOME`, `OVER`, `LEASE_TAKE`, `DONE_KEEP`, `SENDERS`, `qt`, `swept`, `origin` — this file calls
+  those itself. Each was a name a route could destructure into `undefined` without a word. The four groups left are
+  what a route may actually ask for, and a new test fails CI if the bag and the routes disagree in either
+  direction.
+- **A share code no longer scans `shares`.** Creating one ran `DELETE FROM shares WHERE exp<=?` on an unindexed
+  column — the same cleanup `/api/pair` had already had removed for exactly that reason. The hourly cron owns it.
+- **`pay_log` is trimmed at a year.** It is the one table the job sweeps must not touch, and "must not be swept"
+  had become "is never trimmed". A year outlives any argument over a ₹200 print.
+- **The profile record is bounded.** `GET /api/profile` read every row you had ever owned or carried. It now takes
+  the newest 2000 — bounded, not windowed, because the card says "Your record" and a window would quietly change
+  what that number means.
+
+**Version.** 7.25.0; the cache key moves to `pl-v232`.
+
+## What's new in 7.24.1
+
+**Three numbers that were wrong on the money path, found by an audit of 7.24.0.**
+
+- **The counter board keeps the newest orders, not the oldest.** It was `ORDER BY gid, created LIMIT 300`, so the
+  three hundred rows it kept were the three hundred *oldest*: once that many uncollected orders existed, a new paid
+  order was not in the reply at all — money in, order invisible. Newest first now, and the reply carries
+  `truncated` so the desk says which end it cut.
+- **An order the shop never collected stops eating a board slot after fourteen days.** `shop IN
+  ('paid','printed','collecting')` was excluded from *both* sweeps with no clock, so an abandoned order lived for
+  ever — one board slot, permanently. It now settles to `collected` at fourteen days, which is the state that
+  already means "the sweep owns it from here": gone at 35 days, `pay_log` keeps the claim.
+- **The ₹200 run cap stops charging a runner for their own +1 copies.** At the moment of the `take`, `j.runner` is
+  still null, so `cost(j)` billed the taker for paper they hand the xerox — the same copies the SQL half of the
+  comparison already subtracts (`CEW`). A runner carrying ₹150 was refused a ₹50 print because their own copy made
+  it read as ₹250 of fronting.
+
+**Version.** 7.24.1; the cache key moves to `pl-v231`.
 
 ## What's new in 7.24.0
 

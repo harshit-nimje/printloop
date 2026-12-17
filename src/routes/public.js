@@ -1,5 +1,4 @@
 import { b64u, enc, num, rnd, sha, unb64uText } from "../crypto.js";
-import { aud } from "../visibility.js";
 // Everything that answers before anyone is signed in: config, avatars, health, the two sign-in doors, the shop
 // PC's pair codes and the two device-to-device rooms. One file because "above the sign-in wall" is a decision,
 // and the decision is only readable when the routes that make it sit together.
@@ -9,8 +8,11 @@ import { aud } from "../visibility.js";
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const devCodeAllowed = (env, url) => env.DEV_OTP === "1" && (LOOPBACK.has(url.hostname) || (!!env.DEV_OTP_HOST && url.hostname === env.DEV_OTP_HOST));
 
+// the claims inside Google's id_token, or null. It came straight from Google over TLS, so no signature check (OIDC 3.1.3.7)
+const claimsOf = tj => { try { return JSON.parse(unb64uText(tj.id_token.split(".")[1])) } catch { return null } };
+
 export async function publicRoutes(c) {
-  let { env, req, url, p, ip, now, J, limit, recent, ping, hub, tk, wsTk, me, gid, BATCHES, BRANCHES, CAP, DIVS, DOMAIN, GOOGLE_AUTH, GOOGLE_ISS, GOOGLE_TOKEN, MAXFILE, RB, RB2, RC, RC2, SESSION, SHARE_JOINS, STUN, VER, YEARS, back, fileStore, grantDel, grantGet, grantPut, handoffPut, handoffTake, iceCache, meOut, pushReady, redirectUri, safeReturn, sendCode, share, ttl } = c;
+  let { env, req, url, p, ip, now, J, limit, recent, hub, tk, wsTk, me, BATCHES, BRANCHES, CAP, DIVS, DOMAIN, GOOGLE_AUTH, GOOGLE_ISS, GOOGLE_TOKEN, MAXFILE, RB, RB2, RC, RC2, SESSION, SHARE_JOINS, STUN, VER, YEARS, back, fileStore, grantDel, grantGet, grantPut, handoffPut, handoffTake, iceCache, meOut, pushReady, redirectUri, safeReturn, sendCode } = c;
   if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", google: env.GOOGLE_DRIVE_CLIENT_ID || env.GOOGLE_CLIENT_ID || null, branches: BRANCHES, years: YEARS, divs: DIVS, batches: BATCHES, push: pushReady(env) ? env.VAPID_PUBLIC : null, turn: !!(env.TURN_KEY_ID && env.TURN_KEY_TOKEN), limits: { RB, RB2, RC, RC2, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
   // 6.3.3 — before the auth gate on purpose: an <img> cannot send a token
   if (p.startsWith("/api/pfp/") && req.method === "GET") {
@@ -103,15 +105,15 @@ export async function publicRoutes(c) {
     if (drive) {
       // only the student's own Google account may be linked: a connect link made by one session and opened by a
       // classmate would otherwise file the classmate's Drive under the wrong PrintLoop account
-      let c = {}; try { c = JSON.parse(unb64uText(tj.id_token.split(".")[1])) } catch { }
+      const c = claimsOf(tj) || {};
       const owner = await env.DB.prepare("SELECT email FROM users WHERE id=?").bind(drive).first();
       if (!owner || !GOOGLE_ISS.includes(c.iss) || c.aud !== env.GOOGLE_CLIENT_ID || String(c.email || "").toLowerCase() !== String(owner.email || "").toLowerCase()) return back(env, ret, "", "", "wrongaccount");
       if (!tj.refresh_token) return back(env, ret, "", "", "failed");
       await grantPut(env, drive, tj.refresh_token);
       return back(env, ret, "", "", "ok");
     }
-    let claims;
-    try { claims = JSON.parse(unb64uText(tj.id_token.split(".")[1])) } catch { return back(env, ret, "token") }
+    const claims = claimsOf(tj);
+    if (!claims) return back(env, ret, "token");
     // the id_token came straight from Google over TLS, so the claims are the trust anchor (OIDC Core 3.1.3.7)
     const email = String(claims.email || "").toLowerCase();
     if (!GOOGLE_ISS.includes(claims.iss) || claims.aud !== env.GOOGLE_CLIENT_ID) return back(env, ret, "token");
@@ -314,7 +316,9 @@ export async function publicRoutes(c) {
   if (p === "/api/share" && req.method === "POST") {
     if (!me) return J({ error: "Please sign in" }, 401);
     if (await limit("sh:" + me.id, 30, 3600000)) return J({ error: "Too many codes. Try again later." }, 429);
-    await env.DB.prepare("DELETE FROM shares WHERE exp<=?").bind(now).run();
+    // 7.25.0 — the hourly cron owns this cleanup, exactly as the /api/pair comment above says it owns the drop
+    // codes'. Doing it here too was one unindexed scan of `shares` on every code, for rows the cron was already
+    // going to take.
     for (let i = 0; i < 8; i++) {
       const c = num(), exp = now + 900000; // 15 minutes: a share is a handshake, not a mailbox
       try {

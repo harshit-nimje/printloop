@@ -127,7 +127,8 @@ test("everything you can press has an edge, and the destructive one says so", ()
   // 7.24.0 — a ghost action and an unselected chip were fills with no border, so on a glass card they read as
   // patches of the card rather than as things to press. The hairline is the run pill's own --line. And a withdraw is
   // irreversible, so it carries the urgent colour before it is pressed, not after.
-  const css = read("pages/app.css"), app = read("pages/app.js"), flow = read("pages/shopflow.js");
+  // 7.26.0 — the card moved to pages/feed.js, so the withdraw buttons it draws are counted there too
+  const css = read("pages/app.css"), app = read("pages/app.js") + read("pages/feed.js"), flow = read("pages/shopflow.js");
   assert.match(css, /\.act\.ghost\{[^}]*border:1px solid var\(--line\)/, "the ghost action lost its hairline");
   assert.match(css, /\.step\{[^}]*border:1px solid var\(--line\)/, "the copies stepper lost its hairline");
   assert.match(css, /\.opt\{[^}]*border:1px solid var\(--line\)/, "an unselected chip lost its hairline");
@@ -139,4 +140,41 @@ test("everything you can press has an edge, and the destructive one says so", ()
   assert.match(flow, /class: "act ghost danger", "data-act": "wd"/, "the shop card's withdraw is not marked destructive");
   // and the stepper is the same height as the buttons beside it
   assert.match(css, /\.step\{[^}]*height:44px/, "the stepper is a different height again");
+});
+
+/* 7.25.0 — the bag, both ways round.
+   src/worker.js builds one object (`c`) holding the request scope and hands it to each route module, which
+   destructures the names it needs. Destructuring a name that is not there gives `undefined`, not an error, so a
+   typo or a rename used to surface three functions later as "cannot read property of undefined" — or worse, as a
+   silently missing field. The bag had also grown 26 keys no route ever read. Both directions are checkable from
+   the source, the way this file already checks every data-act against its handler. */
+test("the bag worker.js hands the routes holds exactly what the routes read", () => {
+  const src = read("src/worker.js");
+  const lit = src.match(/const c = \{([\s\S]*?)\n      \};/);
+  assert.ok(lit, "src/worker.js no longer builds the `c` bag — update this test, not the bag");
+  // comments out first: the literal carries prose, and prose is not a key
+  const listed = lit[1].replace(/\/\/[^\n]*/g, "").split(/[,\s]+/).filter(x => /^[A-Za-z_$][\w$]*$/.test(x));
+  // `gid` is added after the profile write (the route that gives you a class cannot require one), so assignments
+  // count as keys too — and only in worker.js, which is the only place that builds the bag.
+  const assigned = [...src.matchAll(/\bc\.([A-Za-z_$][\w$]*)\s*=/g)].map(m => m[1]);
+  const put = new Set([...listed, ...assigned]);
+  const destr = new Set(), prop = new Set();
+  for (const f of readdirSync(new URL("../src/routes/", import.meta.url)).filter(n => n.endsWith(".js"))) {
+    const t = readFileSync(new URL("../src/routes/" + f, import.meta.url), "utf8");
+    for (const m of t.matchAll(/(?:let|const)\s*\{([^{}]*)\}\s*=\s*c;/g))
+      for (const raw of m[1].split(",")) { const n = raw.trim().split(":")[0].trim(); if (n) destr.add(n) }
+    for (const m of t.matchAll(/\bc\.([A-Za-z_$][\w$]*)/g)) if (put.has(m[1])) prop.add(m[1]);
+  }
+  for (const n of destr) assert.ok(put.has(n), `src/routes destructures "${n}" from the bag, which src/worker.js does not put there`);
+  const dead = [...put].filter(k => !destr.has(k) && !prop.has(k));
+  assert.deepEqual(dead, [], "the bag carries keys no route reads: " + dead.join(", "));
+});
+
+test("pj() is always called with the viewer's id, never the user object", () => {
+  // 7.25.0 — `pj(row, me)` reads as correct and is not: with an object, `runner !== me` is always true and
+  // `wantsOf(r)[me]` is the key "[object Object]", so the one field that depends on the viewer (`upi`) is
+  // silently null. It was harmless only because the one call site that did it replies to a freshly posted row.
+  for (const p of ["src/worker.js", "src/routes/state.js", "src/routes/jobs.js"]) {
+    assert.ok(!/\bpj\([^,()]+,\s*me\s*\)/.test(read(p)), `${p} passes the user object to pj() — it takes the viewer's id`);
+  }
 });

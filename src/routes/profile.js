@@ -70,7 +70,10 @@ export async function profilePut(c) {
 export async function profileRest(c) {
   let { env, req, p, now, J, me, SELF_GAP, T, colMiss, meOut, paysOf, row } = c;
   if (p === "/api/profile" && req.method === "GET") {
-    const js = (await env.DB.prepare("SELECT owner,runner,pages,copies,wants,pays,status FROM jobs WHERE owner=? OR runner=?").bind(me.id, me.id).all()).results;
+    // 7.25.0 — this is "Your record", read as a lifetime number, so it must not become a window. It is bounded
+    // instead: every job row is now swept at 35 days, and 2000 rows inside that is ~57 prints a day for one person.
+    // Same bound /api/leaderboard already uses, and the newest rows are the ones a running total needs.
+    const js = (await env.DB.prepare("SELECT owner,runner,pages,copies,wants,pays,status FROM jobs WHERE owner=? OR runner=? ORDER BY created DESC LIMIT 2000").bind(me.id, me.id).all()).results;
     const st = { posted: 0, carried: 0, pagesCarried: 0, spent: 0, collected: 0 };
     for (const j of js) {
       const [ps] = paysOf(j);

@@ -1,7 +1,8 @@
 import { startScan } from "./scan.js";
 import { createShop } from "./shopflow.js";
-import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, ppOf, unit, sheets, rateOf, due, bucket, ice, kind, left, stale, goneAt, pushState, visible, pl } from "./core.js";
-import { h, mount, mountAll, list, fileIco, swipeDown } from "./ui.js";
+import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, ppOf, unit, sheets, rateOf, due, bucket, ice, kind, isOrder, left, stale, goneAt, pushState, visible, pl } from "./core.js";
+import { h, mount, mountAll, list, fileIco, stepperV, swipeDown } from "./ui.js";
+import { createFeed } from "./feed.js";
 import { createWrites } from "./opt.js";
 import { V, VER, vq } from "./version.js";
 import { createNet, ATTEMPTS } from "./net.js";
@@ -29,13 +30,12 @@ const col = id => { let x = 0; for (const c of String(id)) x = (x * 31 + c.charC
 const avV = (id, c = "") => h("span", { class: "av " + c, style: `--c:${col(id)}` }, nm(id)[0] || "?");
 const myRun = () => jobs.filter(j => j.runner === me.id && j.status === "taken");
 // a shop order rides the job table (no file, one price) — the server names it exactly this
-const isOrder = j => j.file === "Shop order";
 // a shared code is reusable only while it covers exactly the jobs in the run right now
 const codeCovers = J => !!drop && drop.exp > Date.now() && (drop.ids || []).join() === J.map(x => x.id).sort().join();
-const stepperV = (v, k, id = "") => h("span", { class: "step" },
-  h("button", { "data-act": k + "-", "data-id": id, "aria-label": "One less" }, "\u2212"),
-  h("b", null, String(v)),
-  h("button", { "data-act": k + "+", "data-id": id, "aria-label": "One more" }, "+"));
+// 7.26.0 — the card in the chat lives in pages/feed.js now. This is the binding: the app's own name, avatar and eye
+// icon, the three values this file reassigns (me, flash, runs), the selection Set, and the shop card dispatcher —
+// which is created far below this line, so it is read at paint time rather than captured.
+const feed = createFeed({ name: nm, av: avV, eye: EYE, state: { me: () => me, flash: () => flash, runs: () => runs, sel: () => sel }, shop: () => shop });
 const chipRowV = (k, arr, cur) => h("div", { class: "opts" }, ...arr.map(v => h("button", { class: "opt" + (cur === v ? " on" : ""), "data-act": "pf", "data-k": k, "data-v": v }, v)));
 
 // Every request in the app goes through one module now (pages/net.js). These two lines are the binding: the
@@ -451,87 +451,6 @@ const pushNow = () => pushState({
 });
 
 /* ---------- feed ---------- */
-function tlV(j) {
-  const i = { open: 0, taken: 1, printed: 2, paid: 3 }[j.status] ?? 0;
-  const l = ["Waiting for a runner", j.sent ? ["Printing \u00b7 ", h("b", null, nm(j.runner))] : ["Accepted by ", h("b", null, nm(j.runner))], ["Printed \u00b7 collect from ", h("b", null, nm(j.runner))], `Paid \u00b7 Rs ${cost(j)}`][i];
-  return h("div", { class: "tl" },
-    h("div", { class: "status" }, ...(Array.isArray(l) ? l : [l])),
-    h("div", { class: "bars" + (i === 3 ? " paid" : "") }, ...[0, 1, 2, 3].map(n => h("i", { class: n <= i ? "on" : "" }))));
-}
-function actionV(j) {
-  const mine = j.owner === me.id, id = j.id;
-  /* 7.0.0 — a print handed to the shop instead of to a classmate (src/routes/desk.js). There is no runner and no
-     run: the card is the receipt. Money goes straight to the shop's own UPI before the paper exists, and the card
-     only ever says where the order stands — sent, paid, printed, collect. */
-  // 7.7.0 — a shop order's card is a dispatcher over the states pages/rules.js declares, not a chain of ifs here.
-  // A state with no entry ("collected") is a settled print and falls through to the normal card below. 7.18.0 — the
-  // dispatcher itself lives in pages/shopflow.js with the rest of the student's side of the counter.
-  { const shopCard = shop.card(j, mine, id); if (shopCard) return shopCard }
-  if (j.status === "open" && mine && stale(j)) {
-    const hrs = Math.max(1, Math.round((goneAt(j) - Date.now()) / 36e5));
-    // the chip on the same card already says Overdue: this line is only the clock
-    return [h("span", { class: "status" }, `${hrs < 48 ? hrs + "h" : Math.round(hrs / 24) + "d"} left`),
-      h("button", { class: "act ghost danger", "data-act": "wd", "data-id": id }, "Remove"),
-      h("button", { class: "act", "data-act": "renew", "data-id": id }, "Renew")];
-    // a stale print keeps its two actions: Carry it lives on a live print and in "+ Add jobs", which lists
-    // every open print including this one
-  }
-  if (isOrder(j) && j.status !== "printed") {
-    // you buy the whole cart or nothing: no +1 copies, no page stepper. A printed order falls through
-    // to the shared printed block, because that is where the pay button lives.
-    if (j.status === "open") return mine
-      ? [h("span", { class: "status" }, "Waiting for a classmate"), h("button", { class: "act ghost danger", "data-act": "wd", "data-id": id }, "Withdraw")]
-      : [h("span", { class: "status" }, "Rs " + cost(j) + " to buy · pick it up in your run")];
-    if (j.status === "taken") return j.runner === me.id
-      ? [h("span", { class: "status" }, "In your run"), h("button", { class: "act ghost", "data-act": "run" }, "Open run")]
-      : [h("span", { class: "status" }, "Being brought by " + nm(j.runner))];
-  }
-  if (j.status === "open") {
-    if (mine) return [h("span", { class: "status" }, "Copies"), stepperV(j.copies, "mc", id),
-      h("button", { class: "act ghost danger", "data-act": "wd", "data-id": id }, "Withdraw"),
-      h("button", { class: "act ghost", "data-act": "toshop", "data-id": id, title: "Pay the xerox and collect it there \u2014 no runner needed" }, "Shop"),
-      h("button", { class: "act", "data-act": "take1", "data-id": id, title: "Carry this to the xerox yourself" }, "Carry it")];
-    const w = j.wants?.[me.id];
-    if (w) return [h("span", { class: "status" }, "Your copies \u00b7 ", h("b", null, "Rs " + bill(j, me.id).total)), stepperV(w, "wc", id)];
-    return [h("span", { class: "status" }, "Need a copy too?"), h("button", { class: "act", "data-act": "wc+", "data-id": id }, "+ 1 copy \u00b7 Rs " + ppOf(j))];
-  }
-  if (j.status === "taken") return j.runner === me.id
-    ? [h("span", { class: "status" }, "In your run"), h("button", { class: "act ghost", "data-act": "run" }, "Open run")]
-    : [h("span", { class: "status" }, `${pl(T(j), "copy")} \u00b7 ${j.pages * T(j)} pages`)];
-  if (j.status === "printed") {
-    // carrying covers your own print as well: a self-carried job settles itself on print, so this is only the
-    // case where classmates joined it and you are the one collecting from them
-    const p = j.pays?.[me.id], carrying = j.runner === me.id;
-    // carrying it means you already handed the xerox the money for your own copies: no bill, no "Received"
-    if (carrying) {
-      const got = Object.values(j.pays || {}).reduce((s, x) => s + ((x && x.a) || 0), 0);
-      // carrying your own print: nothing changes hands, but the xerox still wants its money, so say how much
-      if (!got && j.owner === me.id) return [h("span", { class: "status" }, `Billed Rs ${billed(j)} \u00b7 you pay the xerox`)];
-      return [h("span", { class: "status" }, got ? `Collected Rs ${got} of ${cost(j)}` : `You carried this \u00b7 Rs ${cost(j)} to collect`)];
-    }
-    if (mine || j.wants?.[me.id]) return p
-      ? [h("span", { class: "status" }, `You paid Rs ${p.a} \u00b7 ${p.m === "cash" ? "cash" : "UPI"} \u2713`)]
-      : [h("span", { class: "status" }, "Collect from ", h("b", null, nm(j.runner))), h("button", { class: "act green", "data-act": "pay", "data-id": id }, "\u2713 Received")];
-    return [h("span", { class: "status" }, "Waiting for " + nm(j.owner))];
-  }
-  return [h("span", { class: "status" }, isOrder(j) ? "Rs " + cost(j) : `${pl(j.pages * T(j), "page")}`)];
-}
-const plusV = j => { const e = Object.entries(j.wants || {}); return e.length ? h("div", { class: "sub" }, "+1 copies \u00b7 " + e.map(([u, n]) => `${u === me.id ? (j.runner === me.id ? "You (carrying, free)" : "You") : nm(u)} \u00d7${n}`).join(", ")) : null };
-const clearsIn = d => { const left = d + 864e5 - Date.now(); return "Removed in " + Math.max(1, Math.round(left / 36e5)) + "h" };
-// a claim has a clock, and showing it is what makes it real: "24m left" on the runner's own card
-const leaseChip = j => { const m = left(j); return m == null || j.status !== "taken" ? null : h("span", { class: "chip " + (m <= 5 ? "urgent" : "") }, m <= 0 ? "expiring" : m + "m left"); };
-function chipsV(j) {
-  const [dt, dc] = due(j);
-  const head = j.status === "paid" && j.done ? h("span", { class: "chip done" }, clearsIn(j.done)) : h("span", { class: "chip " + dc }, dt);
-  if (isOrder(j)) return h("div", { class: "chips" }, head, h("span", { class: "chip" }, "Shop \u00b7 Rs " + cost(j)), leaseChip(j));
-  // only state stays a pill: deadline, the runner's clock, how long until it clears. Specs are one muted line.
-  return h("div", { class: "chips" },
-    head,
-    leaseChip(j),
-    j.vis === "self" ? h("span", { class: "chip acc" }, "Only you") : j.batch ? h("span", { class: "chip acc" }, "Batch " + j.batch) : null,
-    j.run && runs.some(x => x.id === j.run) ? h("span", { class: "chip" }, "In " + nm((runs.find(x => x.id === j.run) || {}).runner) + "\u2019s run") : null,
-    h("span", { class: "spec" }, `${j.colour ? "Colour" : "B&W"} \u00b7 ${j.two ? "2-sided" : "1-sided"}${j.size === "A3" ? " \u00b7 A3" : ""} \u00b7 ${pl(T(j), "copy")}`));
-}
 // Who has had your print on screen. This used to be a line on every card; it is a row in the long-press menu
 // now, so a card stays one glance and the count still comes from /api/state.
 function seenLine(j) {
@@ -744,31 +663,6 @@ const seenObs = "IntersectionObserver" in window ? new IntersectionObserver(es =
   for (const e of es) { const id = e.target.dataset.jid; if (e.isIntersecting && id && !seenSent.has(id)) { seenSent.add(id); seenQ.add(id) } }
   if (seenQ.size && !seenT) seenT = setTimeout(() => { seenT = 0; const ids = [...seenQ]; seenQ.clear(); api("/api/seen", { method: "POST", json: { ids } }).catch(() => ids.forEach(i => seenSent.delete(i))) }, 1500);
 }, { threshold: .6 }) : null;
-function cardV(j) {
-  const mine = j.owner === me.id;
-  return h("div", { class: "line1" + (mine ? " me" : "") + (sel.has(j.id) ? " sel" : ""), "data-id": j.id, "data-jid": mine ? null : j.id },
-    mine ? null : avV(j.owner, "sm"),
-    h("div", { class: "col" },
-      mine ? null : h("div", { class: "who" }, nm(j.owner)),
-      h("div", { class: "card" + (flash === j.id ? " flash" : "") },
-        h("div", { class: "file" },
-          fileIco(isOrder(j) ? "Shop order" : j.file),
-          h("div", { class: "grow" }, h("div", { class: "fn one", title: j.file }, j.file, j.edited ? h("span", { class: "edt" }, " \u00b7 edited") : null), h("div", { class: "sub" }, isOrder(j) ? "Rs " + cost(j) + (j.status === "paid" ? " \u00b7 paid" : " \u00b7 to buy") : pl(j.pages, "page"))),
-          j.hasfile ? h("button", { class: "ib", "data-act": "pv", "data-id": j.id, "aria-label": "Preview " + j.file, title: "Preview" }, EYE) : null),
-        chipsV(j), plusV(j),
-        j.note ? h("div", { class: "note" }, j.note) : null,
-        tlV(j),
-        rowV(actionV(j)))));
-}
-/* 6.7.4 — the action row is two groups, not four items laid out by space-between. "Copies" and its stepper are one
-   control and travel together on the left; the buttons are one block and travel together on the right, or wrap as
-   a pair. Before this the label was pinned to the left edge, the stepper floated in the middle of the card and the
-   two buttons split across two lines with Carry it under the label — three different alignments in one row. */
-function rowV(a) {
-  const cut = a.findIndex(x => x && x.props && /(^|\s)act(\s|$)/.test(x.props.class || ""));
-  const lead = cut < 0 ? a : a.slice(0, cut), acts = cut < 0 ? [] : a.slice(cut);
-  return h("div", { class: "row" }, h("div", { class: "lead" }, ...lead), acts.length ? h("div", { class: "acts" }, ...acts) : null);
-}
 /* ---------- the block that is in the chat before the server has the file ----------
    Sending used to leave the sheet open on "Uploading…" and the print turned up only after the reply, so the one
    thing the person wanted to see — their print in the class feed — was the last thing to arrive. The block lands
@@ -870,17 +764,17 @@ function syncFeed() {
   const rows = live.map(j => ({ due: j.due, j })).concat([...ups.values()].map(u => ({ due: u.j.due, u })));
   for (const r of rows.sort((a, b) => a.due - b.due)) {
     const b = bucket(r.j || r.u.j); if (b !== last) { items.push({ k: "s:" + b, v: h("div", { class: "sep" }, b) }); last = b }
-    items.push(r.j ? { k: "j:" + r.j.id, v: cardV(r.j) } : { k: "u:" + r.u.id, v: upCardV(r.u) });
+    items.push(r.j ? { k: "j:" + r.j.id, v: feed.card(r.j) } : { k: "u:" + r.u.id, v: upCardV(r.u) });
   }
   // finished jobs fold away, newest first: they still matter, but not enough to push a live print down the screen
   if (done.length) items.push({ k: "s:done", v: h("details", { class: "cmp" },
     h("summary", null, h("span", null, "Completed"), h("em", null, String(done.length))),
-    h("div", { class: "cmpl" }, ...done.sort((a, b) => (b.done || 0) - (a.done || 0)).map(j => cardV(j)))) });
+    h("div", { class: "cmpl" }, ...done.sort((a, b) => (b.done || 0) - (a.done || 0)).map(j => feed.card(j)))) });
   // everything that is neither fresh nor finished: overdue, abandoned, a week old and still open. One fold,
   // oldest deadline first, so the print most likely to be dead is the one you see first when you open it.
   if (staleList.length) items.push({ k: "s:stale", v: h("details", { class: "cmp" },
     h("summary", null, h("span", null, "Stale"), h("em", null, String(staleList.length))),
-    h("div", { class: "cmpl" }, ...staleList.sort((a, b) => a.due - b.due).map(j => cardV(j)))) });
+    h("div", { class: "cmpl" }, ...staleList.sort((a, b) => a.due - b.due).map(j => feed.card(j)))) });
   if (cut) items.push({ k: "s:cut", v: h("div", { class: "sep" }, "Showing the first 300 prints") });
   if (!items.length) items.push({ k: "s:empty", v: h("div", { class: "empty" }, h("div", null, "No prints queued."), h("div", null, "Add one.")) });
   list(feedEl, items);
@@ -2068,7 +1962,7 @@ function runV() {
             // a shop order shows what the cart is worth, not what is collectable: carrying your own cart makes
             // cost() zero and the card said "Rs 0" for a Rs 20 order
             h("b", null, isOrder(j) ? "Rs " + billed(j) : `${j.pages * T(j)} pg`)),
-          chipsV(j),
+          feed.chips(j),
           payers(j).length
             ? h("div", { class: "sub" }, "Collect \u00b7 " + payers(j).map(u => `${u === me.id ? "You" : nm(u)} Rs ${bill(j, u).total}`).join(" \u00b7 "))
             : h("div", { class: "sub" }, j.owner === me.id ? `Yours \u00b7 Rs ${billed(j)} at the xerox, nothing to collect` : "Nothing to collect"),

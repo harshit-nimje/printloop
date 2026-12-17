@@ -209,6 +209,33 @@ test("a print carries the price it was posted at, and the cap prices off it", { 
   assert.match(taken.error, /Run cap/);
 });
 
+test("the cap prices the incoming job with the taker as its runner", { skip }, async () => {
+  // 7.24.1 — the two halves of one rule. `cost(j)` is what the taker would owe, and at the moment of the take
+  // `j.runner` is still null, so the old code billed them for their own +1 copies: paper they hand the xerox, which
+  // the SQL half of the same comparison takes out (CEW in src/lib/price-sql.js). The case that bites is a runner who
+  // already carries something, because the cap is what is left of Rs 200, not Rs 200.
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  // Riya is already carrying Rs 150 of paper: 50 pages, one side, B&W, 50 sheets x Rs 3
+  const first = await postJob(api, a, { pages: 50, copies: 1, two: false });
+  assert.equal(api.db.prepare("SELECT pp FROM jobs WHERE id=?").get(first.id).pp, 150);
+  assert.equal((await json(await req(api, api.ctx, `/api/jobs/${first.id}/take`, { method: "POST", token: b, body: {} }))).status, 200);
+  // a second print is Rs 50 a copy, and Riya asked for one copy of it before she carries it: the job is Rs 100, of
+  // which her own Rs 50 is paid at the machine. Rs 50 fits in what is left of the cap; Rs 100 does not.
+  const second = await postJob(api, a, { pages: 20, copies: 1, two: true });
+  assert.equal(api.db.prepare("SELECT pp FROM jobs WHERE id=?").get(second.id).pp, 50);
+  assert.equal((await req(api, api.ctx, `/api/jobs/${second.id}/wants`, { method: "POST", token: b, body: { n: 1 } })).status, 200);
+  const t = await json(await req(api, api.ctx, `/api/jobs/${second.id}/take`, { method: "POST", token: b, body: {} }));
+  assert.equal(t.status, 200, "Rs 150 + her own Rs 50 copy was read as Rs 250 of fronting: " + JSON.stringify(t));
+  // and the cap still refuses what really is over: Rs 150 + a fresh Rs 60 print is Rs 210
+  const third = await postJob(api, a, { pages: 20, copies: 1, two: false });
+  assert.equal(api.db.prepare("SELECT pp FROM jobs WHERE id=?").get(third.id).pp, 60);
+  const over = await json(await req(api, api.ctx, `/api/jobs/${third.id}/take`, { method: "POST", token: b, body: {} }));
+  assert.equal(over.status, 409, "Rs 210 of fronting should still be refused");
+  assert.match(over.error, /Run cap/);
+});
+
 test("a runner never pays themselves, and the job still completes", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
@@ -1339,4 +1366,33 @@ test("a printed print leaves the feed of everyone who is not part of it", { skip
     assert.ok((await ids(tok)).includes(id), `the printed print left the ${who}'s feed`);
   }
   assert.ok(!(await ids(d)).includes(id), "a printed print is still in a stranger's feed");
+});
+
+test("the hourly sweep trims pay_log at a year, and keeps a fresh claim", { skip }, async () => {
+  // 7.25.0 — pay_log is the one table the job sweeps must not touch, and "must not be swept" had become "is never
+  // trimmed". A year is longer than any argument over a Rs 200 print.
+  const api = await load(), a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id } = await postJob(api, a, { pages: 4 });
+  const ins = api.db.prepare("INSERT INTO pay_log(jid,uid,act,amt,mode,ts) VALUES(?,?,?,?,?,?)");
+  ins.run(id, "a-id", "paid", 10, "upi", Date.now() - 400 * 864e5);   // over a year
+  ins.run(id, "a-id", "paid", 10, "upi", Date.now() - 30 * 864e5);     // a month old
+  const waits = [];
+  await api.default.scheduled({ cron: "17 * * * *" }, api.env, { waitUntil: p => waits.push(p) });
+  await Promise.allSettled(waits);
+  const ts = api.db.prepare("SELECT ts FROM pay_log WHERE jid=? ORDER BY ts").all(id).map(r => r.ts);
+  assert.equal(ts.length, 1, "a year-old payment claim should be trimmed, and a month-old one kept");
+  assert.ok(Date.now() - ts[0] < 60 * 864e5, "the row that survived is the wrong one");
+});
+
+test("the profile record is bounded, and stays a lifetime number", { skip }, async () => {
+  // 7.25.0 — /api/profile read every row you had ever owned or carried, with no LIMIT. It is bounded now (2000,
+  // the same bound /api/leaderboard uses) rather than windowed: the card says "Your record", and a window would
+  // silently change what that number means.
+  const api = await load(), a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const ins = api.db.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created,batch) VALUES(?,?,?,'n.pdf',1,?,0,0,1,'','paid',0,?,1)");
+  const gid = api.db.prepare("SELECT gid FROM users WHERE email=?").get("a@student.sfit.ac.in").gid;
+  for (let i = 0; i < 2005; i++) ins.run("p" + i, gid, "a-id", Date.now(), Date.now() - i);
+  const p = await json(await req(api, api.ctx, "/api/profile", { token: a }));
+  assert.equal(p.status, 200);
+  assert.equal(p.stats.posted, 2000, "the read is bounded at 2000 rows");
 });

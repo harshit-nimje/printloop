@@ -2,6 +2,7 @@
 // included, never more pages than were declared), and the board's stamp notices one order swapped for another.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { hasSqlite, makeEnv, req, json, PDF } from "./harness.mjs";
 import { KEEP, padFor } from "../pages/core.js";
 import { net64 } from "../src/routes/desk.js";
@@ -34,17 +35,59 @@ const board = async (api) => {
   return json(await req(api, api.ctx, "/api/desk/board", { token: d.token }));
 };
 
-test("the hourly sweep keeps a paid shop order past its due time, and still clears an unpaid one", { skip }, async () => {
+test("the hourly sweep keeps a paid shop order past its due time, and settles one nobody ever collected", { skip }, async () => {
   const api = await load(), t = await signup(api, "a@student.sfit.ac.in");
   const paid = await post(api, t, "paid.pdf"), idle = await post(api, t, "idle.pdf");
   assert.equal((await json(await req(api, api.ctx, "/api/shop/send", { method: "POST", token: t, body: { id: paid } }))).status, 200);
   api.db.prepare("UPDATE jobs SET due=?").run(Date.now() - KEEP - 3600e3);
-  api.db.prepare("UPDATE jobs SET created=? WHERE id=?").run(Date.now() - 40 * 864e5, paid);   // past the 35-day sweep too
   const waits = [];
   await api.default.scheduled({ cron: "17 * * * *" }, api.env, { waitUntil: p => waits.push(p) });
   await Promise.allSettled(waits);
   assert.ok(api.db.prepare("SELECT 1 FROM jobs WHERE id=?").get(paid), "a paid order was deleted by the sweep");
   assert.equal(api.db.prepare("SELECT 1 FROM jobs WHERE id=?").get(idle), undefined, "an expired open print should still go");
+});
+
+test("an order the shop never collected stops eating a board slot after fourteen days", { skip }, async () => {
+  // 7.24.1 — a shop row was excluded from both sweeps with no clock, so an abandoned order lived for ever and
+  // permanently cost the counter one of its 300 board slots. It is now settled to `collected` at fourteen days,
+  // which is the state that already means "the sweep owns it from here": gone at 35 days, pay_log keeps the claim.
+  const api = await load(), t = await signup(api, "d@student.sfit.ac.in");
+  const stale = await post(api, t, "stale.pdf"), fresh = await post(api, t, "fresh.pdf");
+  for (const id of [stale, fresh]) await json(await req(api, api.ctx, "/api/shop/send", { method: "POST", token: t, body: { id } }));
+  api.db.prepare("UPDATE jobs SET created=? WHERE id=?").run(Date.now() - 15 * 864e5, stale);
+  api.db.prepare("UPDATE jobs SET created=? WHERE id=?").run(Date.now() - 2 * 864e5, fresh);
+  const waits = [];
+  await api.default.scheduled({ cron: "17 * * * *" }, api.env, { waitUntil: p => waits.push(p) });
+  await Promise.allSettled(waits);
+  const row = api.db.prepare("SELECT shop,status,hasfile FROM jobs WHERE id=?").get(stale);
+  assert.equal(row.shop, "collected", "a fifteen-day-old uncollected order is still holding a board slot");
+  assert.equal(row.status, "paid", "a settled shop row carries the status the 35-day sweep reads");
+  assert.equal(row.hasfile, 0, "and it stops promising a file it may no longer have");
+  assert.equal(api.db.prepare("SELECT shop FROM jobs WHERE id=?").get(fresh).shop, "paid", "a two-day-old order is untouched");
+  // the next hourly run after 35 days is what deletes it, exactly as it does for any other settled row
+  api.db.prepare("UPDATE jobs SET created=? WHERE id=?").run(Date.now() - 36 * 864e5, stale);
+  const more = [];
+  await api.default.scheduled({ cron: "17 * * * *" }, api.env, { waitUntil: p => more.push(p) });
+  await Promise.allSettled(more);
+  assert.equal(api.db.prepare("SELECT 1 FROM jobs WHERE id=?").get(stale), undefined, "a settled shop row is never swept");
+});
+
+test("the board shows the newest 300, and says so when it had to cut", { skip }, async () => {
+  // 7.24.1 — the board used to sort oldest first, so the three hundred rows it kept were the three hundred OLDEST:
+  // once that many uncollected orders existed, a new paid order was not in the reply at all.
+  const api = await load(), t = await signup(api, "e@student.sfit.ac.in");
+  const gid = api.db.prepare("SELECT gid FROM users WHERE email=?").get("e@student.sfit.ac.in").gid;
+  const ins = api.db.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,amt,hasfile,created,batch,shop) VALUES(?,?,?,'Shop order',1,?,0,0,1,'old','open',10,0,?,1,'printed')");
+  const base = Date.now() - 20 * 864e5;
+  for (let i = 0; i < 300; i++) ins.run("old" + i, gid, "zzz-other", base + i, base + i);
+  // a real, brand-new order: a print handed to the shop and paid for
+  const made = await post(api, t, "new.pdf");
+  assert.equal((await json(await req(api, api.ctx, "/api/shop/send", { method: "POST", token: t, body: { id: made } }))).status, 200);
+  const b = await board(api);
+  const ids = (b.groups || []).flatMap(g => g.orders).map(o => o.id);
+  assert.equal(ids.length, 300, "the cap is still 300 rows");
+  assert.ok(ids.includes(made), "the newest order was not on the board at all");
+  assert.equal(b.truncated, true, "the desk was not told the board was cut");
 });
 
 test("the board prints the classmates' +1 copies the owner paid for", { skip }, async () => {
@@ -112,7 +155,8 @@ test("the desk page wires its row Print button, pins pdf-lib, and never stays bu
 
 test("a staged PDF is page-counted only up to 8 MB, like a normal upload, and priced unverified past it", async () => {
   const src = (await import("node:fs")).readFileSync(new URL("../src/todo.js", import.meta.url), "utf8");
-  assert.match(src, /counted = type === 'application\/pdf' && bytes\.byteLength <= 8 << 20/);
+  assert.match(src, /countPages\(bytes, type\)/);
+  assert.match(readFileSync(new URL("../src/pdf.js", import.meta.url), "utf8"), /type === "application\/pdf" && buf\.byteLength <= 8 << 20/);
   assert.match(src, /unverified: !counted/);
 });
 

@@ -3,13 +3,17 @@
 // 7.16.0 — these four routes lived in src/routes/desk.js, a module named for the counter and gated by a staff PIN,
 // next to the student calls that need a session instead. Two auth models in one scope is how a route ends up
 // guarded by the wrong one. They are here now: no staff key is read in this file, and `me` is the only identity.
-import { shopName, shopUpi } from "./desk.js";
+import { shopName, shopUpi, tellDesk as tell } from "./desk.js";
+import { aud } from "../visibility.js";
 
 export async function shopRoutes(c) {
-  const { env, req, p, now, J, limit, me, ip } = c;
+  const { env, req, p, now, J, limit, me } = c;
   if (!p.startsWith("/api/shop/")) return null;
+  // a private print's news is its owner's alone, and a batch print's is its batch's: the same audience every other
+  // event on the row has (src/visibility.js), so the class socket never carries a file name it may not see
+  const audOf = async id => aud(await env.DB.prepare("SELECT owner,runner,batch,vis FROM jobs WHERE id=?").bind(id).first() || {});
   // the counter's own room, so its screen moves on this without waiting for its next poll
-  const tellDesk = () => c.ctx.waitUntil(c.hub("g:desk").fetch("https://h/ping", { method: "POST", body: JSON.stringify({ k: "desk" }) }).catch(() => 0));
+  const tellDesk = () => tell(c);
 
   // ---- what to pay, and to whom ------------------------------------------------
   // A student's phone needs the shop's UPI string to open the payment app. It is not a secret, it is printed on
@@ -30,7 +34,7 @@ export async function shopRoutes(c) {
     if (!shopUpi(env)) return J({ error: "No shop is set up on this deployment (SHOP_UPI)." }, 503);
     if (await limit("shop:" + me.id, 30, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
     const b = await req.json().catch(() => ({})), id = String(b.id || "");
-    const j = await env.DB.prepare("SELECT id, owner, file, status, COALESCE(shop,'') shop, gid, pages, copies, created, due FROM jobs WHERE id=? AND gid=?").bind(id, me.gid).first();
+    const j = await env.DB.prepare("SELECT id, owner, runner, file, status, COALESCE(shop,'') shop, gid, pages, copies, created, due, batch, vis FROM jobs WHERE id=? AND gid=?").bind(id, me.gid).first();
     if (!j) return J({ error: "No such print" }, 404);
     if (j.owner !== me.id) return J({ error: "That print is not yours" }, 403);
     if (j.status !== "open") return J({ error: "Only a live print can go to the shop" }, 409);
@@ -44,7 +48,7 @@ export async function shopRoutes(c) {
     if ((j.due || 0) + c.KEEP - now < 2 * 864e5) await c.putFile(env, id, f.value, 7 * 86400, f.type);
     const r = await env.DB.prepare("UPDATE jobs SET shop='paid' WHERE id=? AND owner=? AND status='open' AND COALESCE(shop,'')=''").bind(id, me.id).run();
     if (!r.meta.changes) return J({ error: "It moved. Pull to refresh." }, 409);
-    c.ping(me.gid, { k: "shop-send", id, owner: me.id, file: j.file });
+    c.ping(me.gid, { k: "shop-send", id, owner: me.id, file: j.file, ...aud(j) });
     tellDesk();
     return J({ ok: true, shop: "paid", upi: shopUpi(env), name: shopName(env) });
   }
@@ -62,7 +66,7 @@ export async function shopRoutes(c) {
       if (j && j.shop === "collecting") return J({ ok: true, shop: "collecting" });
       return J({ error: j ? "That print is not on the counter yet" : "No such print" }, 409);
     }
-    if (me.gid) c.ping(me.gid, { k: "shop-here", id, owner: me.id });
+    if (me.gid) c.ping(me.gid, { k: "shop-here", id, owner: me.id, ...(await audOf(id)) });
     tellDesk();
     return J({ ok: true, shop: "collecting" });
   }
@@ -76,7 +80,7 @@ export async function shopRoutes(c) {
     // UPI webhook would match on later, so it is kept for any order the shop has not printed yet
     const r = await env.DB.prepare("UPDATE jobs SET utr=? WHERE id=? AND owner=? AND shop IN ('q','paid')").bind(utr, id, me.id).run();
     if (!r.meta.changes) return J({ error: "That order is not waiting for payment" }, 409);
-    if (me.gid) c.ping(me.gid, { k: "shop-utr", id, owner: me.id });
+    if (me.gid) c.ping(me.gid, { k: "shop-utr", id, owner: me.id, ...(await audOf(id)) });
     return J({ ok: true });
   }
 

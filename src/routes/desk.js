@@ -24,6 +24,7 @@
 import { CE } from "../lib/price-sql.js";
 import { sha, rnd } from "../crypto.js";
 import { shopFrom } from "../../pages/rules.js";
+import { aud } from "../visibility.js";
 
 const TOK = "d:";                     // KV prefix for a staff key
 const LIFE = 12 * 3600;               // seconds a desk stays signed in
@@ -46,17 +47,24 @@ const ROW = `jobs.id, jobs.gid, jobs.owner, jobs.file, jobs.pages, jobs.copies, 
   jobs.copies + COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(jobs.wants)),0) AS total,
   u.name AS oname, u.batch AS obatch, u.sec AS osec, g.name AS gname`;
 
+// every desk tab sees every change; c.ping() would also fire a web push, and a push to a student about their own
+// order is what the group event is for — this one is only for the other screens behind the counter
+export const tellDesk = c => c.ctx.waitUntil(c.hub("g:desk").fetch("https://h/ping", { method: "POST", body: JSON.stringify({ k: "desk" }) }).catch(() => 0));
+
 export async function deskRoutes(c) {
-  const { env, req, p, now, J, limit, me, ip } = c;
+  const { env, req, p, now, J, limit, ip } = c;
   if (!(p.startsWith("/api/desk/") || p === "/ws/desk")) return null;
   // the column may not exist yet on a live database: the worker adds it before anything reads it
   await c.ready(env, "shop");
 
   // ---- who is at this keyboard -------------------------------------------------
   const bearer = (req.headers.get("authorization") || "").replace(/^Bearer /, "");
-  // every desk tab sees every change; c.ping() would also fire a web push, and a push to a student about their own
-  // order is what the group event is for — this one is only for the other screens behind the counter
-  const tellDesk = () => c.ctx.waitUntil(c.hub("g:desk").fetch("https://h/ping", { method: "POST", body: JSON.stringify({ k: "desk" }) }).catch(() => 0));
+  // after a desk step moved rows: tell each print's own audience (src/visibility.js), then the other desk screens
+  const announce = async (list, k) => {
+    const rows = (await env.DB.prepare(`SELECT id, gid, owner, runner, file, batch, vis FROM jobs WHERE id IN (${list.map(() => "?").join(",")})`).bind(...list).all()).results;
+    for (const j of rows) c.ping(j.gid, { k, id: j.id, owner: j.owner, file: j.file, ...aud(j) });
+    tellDesk(c);
+  };
   const staff = async () => {
     if (!/^dk_[a-f0-9]{32,}$/.test(bearer)) return false;
     return !!(await env.FILES.get(TOK + bearer));
@@ -106,7 +114,7 @@ export async function deskRoutes(c) {
     if (!(await staff())) return J({ error: "Sign in at the desk" }, 401);
     const rs = (await env.DB.prepare(
       `SELECT ${ROW} FROM jobs LEFT JOIN users u ON u.id=jobs.owner LEFT JOIN groups g ON g.id=jobs.gid
-        WHERE COALESCE(jobs.shop,'') NOT IN ('','collected') ORDER BY jobs.gid, jobs.created LIMIT 300`).all()).results;
+        WHERE COALESCE(jobs.shop,'') NOT IN ('','collected') ORDER BY jobs.created DESC LIMIT 300`).all()).results;
     // grouped the way the shop thinks: one class, one batch, one stack of paper
     const by = new Map();
     for (const o of rs) {
@@ -135,6 +143,9 @@ export async function deskRoutes(c) {
     const stamp = await sha(all.map(o => o.id + o.state + o.amount + o.copies + (o.dup ? "!" : "")).join("|"));
     return J({
       name: shopName(env), upi: shopUpi(env), now, stamp,
+      // 7.24.1 — the cap is a cut-off now, not a filter. Newest first means the row that falls off the end is the
+      // oldest order on the board, and the desk is told when that happened instead of quietly showing less.
+      truncated: rs.length >= 300,
       stats: {
         queued: all.filter(o => o.state === "q").length,
         paid: all.filter(o => o.state === "paid").length,
@@ -187,11 +198,7 @@ export async function deskRoutes(c) {
     const q = list.map(() => "?").join(",");
     const r = await env.DB.prepare(`UPDATE jobs SET shop='printed', status='open', amt=NULL, hasfile=1
       WHERE id IN (${q}) AND shop='collected'`).bind(...list).run();
-    if (r.meta.changes) {
-      const rows = (await env.DB.prepare(`SELECT id, gid, owner, file FROM jobs WHERE id IN (${q})`).bind(...list).all()).results;
-      for (const j of rows) c.ping(j.gid, { k: "shop-undone", id: j.id, owner: j.owner, file: j.file });
-      tellDesk();
-    }
+    if (r.meta.changes) await announce(list, "shop-undone");
     return J({ ok: true, changed: r.meta.changes });
   }
 
@@ -207,11 +214,7 @@ export async function deskRoutes(c) {
     const from = shopFrom("dispute");
     const r = await env.DB.prepare(`UPDATE jobs SET shop='', utr=NULL WHERE id IN (${q}) AND shop IN (${from.map(() => "?").join(",")})`)
       .bind(...list, ...from).run();
-    if (r.meta.changes) {
-      const rows = (await env.DB.prepare(`SELECT id, gid, owner, file FROM jobs WHERE id IN (${q})`).bind(...list).all()).results;
-      for (const j of rows) c.ping(j.gid, { k: "shop-dispute", id: j.id, owner: j.owner, file: j.file });
-      tellDesk();
-    }
+    if (r.meta.changes) await announce(list, "shop-dispute");
     return J({ ok: true, changed: r.meta.changes });
   }
 
@@ -239,11 +242,7 @@ export async function deskRoutes(c) {
     const ev = EV[to];
     const r = await env.DB.prepare(`UPDATE jobs SET ${SETS[to]} WHERE id IN (${q}) AND shop IN (${from.map(() => "?").join(",")})`)
       .bind(...list, ...from).run();
-    if (ev && r.meta.changes) {
-      const rows = (await env.DB.prepare(`SELECT id, gid, owner, file FROM jobs WHERE id IN (${q})`).bind(...list).all()).results;
-      for (const j of rows) c.ping(j.gid, { k: ev, id: j.id, owner: j.owner, file: j.file });
-      tellDesk();
-    }
+    if (ev && r.meta.changes) await announce(list, ev);
     return J({ ok: true, changed: r.meta.changes, to });
   }
 

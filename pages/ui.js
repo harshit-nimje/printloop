@@ -120,6 +120,13 @@ const TYPE = [[/^shop order$/i, "shop"], [/\.pdf$/i, "pdf"], [/\.(docx?|rtf|odt|
 // used by fileIco below, and by nothing outside this file: it lost its `export` in 7.17.0 because nothing imported it
 const fileType = n => (TYPE.find(([re]) => re.test(String(n))) || [0, "other"])[1];
 const HUE = { pdf: "#E5484D", doc: "#2447F5", xls: "#1B7F4B", ppt: "#E8590C", img: "#0C8599", zip: "#7048E8", txt: "#5B6270", audio: "#D9480F", video: "#D9480F", shop: "#2447F5", other: "#5B6270" };
+// 7.26.0 — the copies stepper. It lived in app.js next to the card that draws it, but the add-print sheet draws
+// the same control, and the card moved to pages/feed.js: a pure h() helper belongs with the other one (fileIco).
+export const stepperV = (v, k, id = "") => h("span", { class: "step" },
+  h("button", { "data-act": k + "-", "data-id": id, "aria-label": "One less" }, "\u2212"),
+  h("b", null, String(v)),
+  h("button", { "data-act": k + "+", "data-id": id, "aria-label": "One more" }, "+"));
+
 export const fileIco = n => {
   const t = fileType(n);
   return h("div", { class: "ico", style: `--c:${HUE[t]}` },

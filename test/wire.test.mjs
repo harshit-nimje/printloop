@@ -1,4 +1,4 @@
-// The contract between the worker's pj() and the page.
+// The contract between pj() (src/jobs.js) and the page.
 //
 // Nothing else in this repo checks it: pj() builds a 27-field object by hand and pages/app.js reads those fields by
 // name in forty places, so a field that stops being sent is invisible — the client reads undefined and draws a
@@ -9,8 +9,11 @@ import { readFileSync } from "node:fs";
 import { JOB_WIRE } from "../pages/core.js";
 
 const read = (p) => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-const worker = read("src/worker.js");
-const pjLine = worker.match(/const pj = \(r, me\) =>[\s\S]*?\n/)[0];
+const worker = read("src/jobs.js");   // pj() lives with the rest of the job model
+// 7.25.0 — the parameter is `meId`, not `me`: it is the viewer's USER ID. It used to be named `me`, and one call
+// site passed the whole user object because of it. The name is the contract now, so this test holds it.
+const pjLine = worker.match(/export const pj = \(r, meId\) =>[\s\S]*?\n/)?.[0];
+assert.ok(pjLine, "pj() no longer takes (row, meId) — the field contract this file checks cannot be read");
 
 test("JOB_WIRE has no duplicates, and pj() sends exactly it", () => {
   assert.equal(new Set(JOB_WIRE).size, JOB_WIRE.length, "JOB_WIRE names a field twice");

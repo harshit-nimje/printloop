@@ -9,7 +9,7 @@ import { SHELL, CORE, REST } from "../pages/assets.js";
 
 // 6.20.1 — the routes live in src/routes/*.js now, so a test that asserts on the shape of a route reads the
 // whole server, not one file: where a route sits is a refactor, what it does is the contract.
-const srv = () => ["worker", "routes/public", "routes/profile", "routes/state", "routes/files", "routes/jobs"]
+const srv = () => ["worker", "jobs", "cron", "mail", "hub", "routes/public", "routes/profile", "routes/state", "routes/files", "routes/jobs"]
   .map(f => readFileSync(new URL("../src/" + f + ".js", import.meta.url), "utf8")).join("\n");
 
 const skip = hasSqlite ? false : "run `npm i -D better-sqlite3` to test the backend";
@@ -631,12 +631,14 @@ test("paper size is a chip on the page count, and A3 is priced by the server", (
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const app = read("pages/app.js"), core = read("pages/core.js"), jobs = read("src/jobs.js"),
     worker = read("src/worker.js"), css = read("pages/app.css");
+  // 7.26.0 — the card moved to pages/feed.js. A rule about the card is pinned against the file that holds it now.
+  const feed = read("pages/feed.js");
   // the control hangs off the page count instead of taking a row: the add sheet is the tallest thing in the app
   assert.match(app, /function paperV\(d\)/, "there is no paper dropdown");
   assert.match(app, /d\.file \? paperV\(d\) : null/, "the chip is not on the page-count line");
   assert.match(app, /"data-act": "paperset", "data-v": v/, "the menu has no options");
   assert.match(css, /\.papermenu\{position:absolute/, "the menu would push the sheet down instead of opening over it");
-  assert.match(app, /\$\{j\.size === "A3" \? " \\u00b7 A3" : ""\}/, "the card never says a print is A3");
+  assert.match(feed, /\$\{j\.size === "A3" \? " \\u00b7 A3" : ""\}/, "the card never says a print is A3");
   // A3 is a price, not a label: the rule lives in core.js, which the worker imports, and the cap SQL repeats it
   assert.match(core, /return j\.size === "A3" \? r \* 2 : r;/, "A3 is not priced");
   assert.match(jobs, /size = o\.size === "A3" \? "A3" : null/, "the job writer drops the size");
@@ -1079,16 +1081,18 @@ test("a chained 2-sided print never puts two documents on one sheet", () => {
 
 test("the feed card counts in words, and its action row is two groups", () => {
   const app = readFileSync(new URL("../pages/app.js", import.meta.url), "utf8");
+  // 7.26.0 — the card, its chips and its action row moved to pages/feed.js; the rules are pinned where the code is.
+  const feed = readFileSync(new URL("../pages/feed.js", import.meta.url), "utf8");
   const css = readFileSync(new URL("../pages/app.css", import.meta.url), "utf8");
   // 6.16.5 — pl() moved to core.js, because the ledger needed it too and two copies of a pluraliser is one too many
   const core = readFileSync(new URL("../pages/core.js", import.meta.url), "utf8");
   assert.match(core, /export const pl = \(n, w\) =>/, "the pluraliser is gone");
   assert.match(app, /from "\.\/core\.js";/, "the app no longer imports core.js");
-  assert.match(app, /pl\(j\.pages, "page"\)/, "the card does not use the pluraliser");
+  assert.match(feed, /pl\(j\.pages, "page"\)/, "the card does not use the pluraliser");
   assert.match(app, /pl\(j\.pages \* T\(j\), "page"\)/, "the run list does not use the pluraliser");
   assert.match(app, /pl\(p\.pages, "page"\)/, "the picker does not use the pluraliser");
-  assert.match(app, /function rowV\(a\) \{/, "the action row is a flat space-between of four items again");
-  assert.match(app, /rowV\(actionV\(j\)\)/, "the card does not use the grouped row");
+  assert.match(feed, /function row\(a\) \{/, "the action row is a flat space-between of four items again");
+  assert.match(feed, /row\(action\(j\)\)/, "the card does not use the grouped row");
   // "Copies" and its stepper are one control; Withdraw and Carry it are one block
   assert.match(css, /\.row \.lead\{display:flex;align-items:center;gap:10px/, "the label and the stepper are not grouped");
   assert.match(css, /\.row \.acts\{display:flex;align-items:center;gap:8px;margin-left:auto/, "the buttons are not grouped");
@@ -1278,11 +1282,11 @@ test("a print whose page count the server could not read is marked, and a PDF is
 // regressed silently before: a dead escape hatch, a wrong number, a dead tap, and a time in the wrong zone.
 test("the client fixes that have no other guard", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const app = read("pages/app.js"), shop = read("pages/shop.js");
+  const app = read("pages/app.js"), shop = read("pages/shop.js"), feed = read("pages/feed.js");
   assert.match(app, /\+ "T" \+ tv \+ "\+05:30"/, "a run's start time is parsed in the device's zone again");
   assert.match(app, /timeZone: "Asia\/Kolkata"/, "the clock renders in each viewer's own zone");
   assert.match(app, /addEventListener\("message"/, "a tapped notification does nothing while the app is open");
-  assert.match(app, /ppOf\(j\)/, "the +1 quote prices at live rates while the bill charges the frozen one");
+  assert.match(feed, /ppOf\(j\)/, "the +1 quote prices at live rates while the bill charges the frozen one");
   assert.match(app, /d\.fileObj === f/, "a stale page count can land on the newly picked file");
   assert.match(app, /toolsSeed = t && t\.seed/, "the Tools seed is taken off the module namespace again");
   assert.match(shop, /addEventListener\("pageshow", wake\)/, "a shop PC restored from bfcache stays dead");
