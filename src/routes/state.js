@@ -2,7 +2,6 @@ import { LIVE, PARTY, SEES, seesParams } from "../visibility.js";
 // The feed, the leaderboard, and "delete for me" — the three reads that decide what a phone sees.
 export async function stateRoutes(c) {
   let { env, req, p, now, J, me, ctx, gid, T, VER, colMiss, cost, maySweep, meOut, paysOf, pj, ready, row, share, sweep, wantsOf } = c;
-  let m;
   if (p === "/api/hide" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
     const id = String(b.id || ""); if (!id) return J({ error: "Which print?" }, 400);

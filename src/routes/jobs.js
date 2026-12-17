@@ -1,10 +1,19 @@
 import { rnd } from "../crypto.js";
-import { SEES, aud, sees, seesParams, LIVE } from "../visibility.js";
+import { countPages } from "../pdf.js";
+import { SEES, aud, sees, seesParams } from "../visibility.js";
 // A print's whole life: posted, edited, claimed, renewed, released, printed, paid, and the batch and run routes
 // that do those in bulk. The cap and the claim are decided in one place — `actOn`, above.
 export async function jobRoutes(c) {
-  let { env, req, p, now, J, cors, limit, ping, me, gid, CAP, EDIT_WINDOW, ITEMS, MAXFILE, actOn, attachRun, batchOf, cost, createJob, delFile, editJob, getFile, looks, pdfPages, pj, postingBlock, preload, putFile, ready, ttl } = c;
+  let { env, req, p, now, J, cors, limit, ping, me, gid, CAP, EDIT_WINDOW, ITEMS, MAXFILE, actOn, attachRun, batchOf, createJob, delFile, editJob, getFile, looks, pj, postingBlock, preload, putFile, ready, ttl } = c;
   let m;
+  // a file from a form, checked the same way for a post and an edit: { buf, type, name } or { error, status }
+  const readUpload = async (file, meta) => {
+    if (file.size > MAXFILE) return { error: "Pick a file under 20 MB", status: 400 };
+    if (!file.size) return { error: "That file is empty", status: 400 };
+    const buf = await file.arrayBuffer(), name = String(meta.file || file.name).slice(0, 120), type = looks(buf, name);
+    if (!type) return { error: "That file type isn't supported. Use a PDF, Office file, text file or image.", status: 415 };
+    return { buf, type, name };
+  };
   if (p === "/api/jobs" && req.method === "POST") {
     // 6.8.0 — formData() reads the whole body into memory first, so the size check below only ever saw a file
     // the Worker had already loaded. A 100 MB post was a 1102 before it was a 400.
@@ -36,15 +45,12 @@ export async function jobRoutes(c) {
       return J({ id, amt });
     }
     if (!file || typeof file === "string") return J({ error: "Pick a file" }, 400);
-    if (file.size > MAXFILE) return J({ error: "Pick a file under 20 MB" }, 400);
-    if (!file.size) return J({ error: "That file is empty" }, 400);
-    const buf = await file.arrayBuffer(), name = String(meta.file || file.name).slice(0, 120), type = looks(buf, name);
-    if (!type) return J({ error: "That file type isn't supported. Use a PDF, Office file, text file or image." }, 415);
-    // never price below what the file holds. shortcut: only PDFs up to 8 MB (free plan has 10 ms CPU), and pages
-    // inside compressed object streams aren't seen; above that we keep the app's count. Upgrade: count in the app and sign it.
-    const counted = type === "application/pdf" && buf.byteLength <= 8 << 20;
-    const real = counted ? pdfPages(new Uint8Array(buf)) : 0;
-    const pages = Math.min(500, Math.max(1, meta.pages | 0, real)), copies = Math.min(50, Math.max(1, meta.copies | 0));
+    const up = await readUpload(file, meta);
+    if (up.error) return J({ error: up.error }, up.status);
+    const { buf, name, type } = up;
+    // never price below what the file holds (src/pdf.js says which files the server can count)
+    const real = countPages(buf, type), counted = real != null;
+    const pages = Math.min(500, Math.max(1, meta.pages | 0, real || 0)), copies = Math.min(50, Math.max(1, meta.copies | 0));
     // every cap a print has — the Rs 200 one, the hourly one, ten active — lives in createJob, so the
     // To-Do automations get exactly the same rules instead of none
     // only me: the print is real, it is priced, and nobody else ever sees it — not the feed, not a
@@ -87,24 +93,21 @@ export async function jobRoutes(c) {
     const file = f ? f.get("file") : null;
     let buf = null, type = null, name = String(meta.file || "").slice(0, 120);
     if (file && typeof file !== "string") {
-      if (file.size > MAXFILE) return J({ error: "Pick a file under 20 MB" }, 400);
-      if (!file.size) return J({ error: "That file is empty" }, 400);
-      buf = await file.arrayBuffer(); name = String(meta.file || file.name).slice(0, 120);
-      type = looks(buf, name);
-      if (!type) return J({ error: "That file type isn't supported. Use a PDF, Office file, text file or image." }, 415);
+      const up = await readUpload(file, meta);
+      if (up.error) return J({ error: up.error }, up.status);
+      ({ buf, type, name } = up);
     }
     // the same floor the post route has: an edit must not price a PDF below the pages it holds, the new file's
     // or, when only the numbers change, the one already stored
     const src = buf ? { value: buf, type } : await getFile(env, ed[1]);
-    const counted = !!src.value && src.type === "application/pdf" && src.value.byteLength <= 8 << 20;
-    const real = counted ? pdfPages(new Uint8Array(src.value)) : 0;
+    const real = countPages(src.value, src.type), counted = real != null;
     // 6.19.3 — only a deadline the body actually names moves. A full form sends `dueH` every time, and rebasing
     // it on `now` pushed a one-hour print out to a full hour from the edit, nine minutes at a time.
     const due = meta.dueH == null ? null : now + Math.min(72, Math.max(1, +meta.dueH || 4)) * 36e5;
     // both rules at once: the size column must exist for an A3 edit, and an edit may not price a PDF below
     // the pages it actually holds (a 40-page file edited down to 1 used to undercharge the runner)
     await ready(env, "edited"); await ready(env, "size");
-    const r = await editJob(env, me, { id: ed[1], gid, pages: meta.pages == null ? null : Math.max(1, meta.pages | 0, real), copies: meta.copies, colour: meta.colour, two: meta.two, size: meta.size === "A3" ? "A3" : null, note: meta.note, name, due, buf, type, ttl: ttl(due ?? own.due, now), now, ping,
+    const r = await editJob(env, me, { id: ed[1], gid, pages: meta.pages == null ? null : Math.max(1, meta.pages | 0, real || 0), copies: meta.copies, colour: meta.colour, two: meta.two, size: meta.size === "A3" ? "A3" : null, note: meta.note, name, due, buf, type, ttl: ttl(due ?? own.due, now), now, ping,
       // 7.27.0 — a new file is judged afresh; no new file keeps the row's flag unless the stored one was just counted.
       // Every edit used to write 0 here, so fixing a typo in the note cleared "count not verified" off a .docx.
       unverified: buf ? !counted : (counted ? false : null) });

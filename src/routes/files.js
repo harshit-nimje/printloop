@@ -33,7 +33,5 @@ export async function fileRoutes(c) {
     }
     return J({ code, exp });
   }
-  // file bytes: owner, runner, or any classmate (so the file can be previewed before it is accepted)
-  let m;
   return null;
 }

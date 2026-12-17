@@ -61,6 +61,22 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 - **`/api/drops`** no longer deletes expired codes on every send (the hourly cron owns that, and the adopt query
   already ignores them), and a non-string id in the body is a string instead of a 500.
 
+**And the worker is split by job instead of by history.** `src/worker.js` was the entry point, the Durable Object,
+the email senders, the job state machine and both crons in one 496-line file. It is the entry now (190 lines: CORS,
+the session, the bag, the route order). Nothing changes on the wire; every test runs unchanged apart from where it
+looks for a line of source.
+
+- **`src/jobs.js`** has the whole job model: `createJob` and `editJob` were already there, and `actOn`, `preload`,
+  `attachRun`, `payLog`, `pj()` and the money helpers joined them.
+- **`src/cron.js`** is both crons and the two sweeps; **`src/hub.js`** is the Durable Object and `hubPing()`;
+  **`src/mail.js`** is the senders and one `mail()` loop (the code email and the watchdog each had their own).
+- **One rule each, where there were copies.** `countPages()` in `src/pdf.js` decides which uploads the server can
+  count (the post, the edit and a To-Do automation each spelled out "a PDF up to 8 MB"). One upload check for a
+  post and an edit. The To-Do automation rings the class through `hubPing()` instead of its own copy. The desk's
+  three "tell everyone" blocks and the two `tellDesk`s are one each, and Google's `id_token` is read in one place.
+- **Dead names out:** eleven destructured-but-unread names in the route files, an orphan `let m;` in two of them,
+  and `pdfPages` from the bag.
+
 **Version.** 7.27.0; the cache key moves to `pl-v234`.
 
 ## What's new in 7.26.0

@@ -16,3 +16,9 @@ export const pdfPages = b => {
   }
   return c;
 };
+
+// The page count the server vouches for, or null when the poster's number has to stand (the job is then marked
+// unverified). One rule for a post, an edit and a To-Do automation.
+// shortcut: only PDFs up to 8 MB are counted (the free plan has 10 ms CPU), and pages inside compressed object
+// streams aren't seen. Upgrade: count in the app and sign it.
+export const countPages = (buf, type) => buf && type === "application/pdf" && buf.byteLength <= 8 << 20 ? pdfPages(new Uint8Array(buf)) : null;

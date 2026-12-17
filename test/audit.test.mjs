@@ -9,7 +9,7 @@ import { SHELL, CORE, REST } from "../pages/assets.js";
 
 // 6.20.1 — the routes live in src/routes/*.js now, so a test that asserts on the shape of a route reads the
 // whole server, not one file: where a route sits is a refactor, what it does is the contract.
-const srv = () => ["worker", "routes/public", "routes/profile", "routes/state", "routes/files", "routes/jobs"]
+const srv = () => ["worker", "jobs", "cron", "mail", "hub", "routes/public", "routes/profile", "routes/state", "routes/files", "routes/jobs"]
   .map(f => readFileSync(new URL("../src/" + f + ".js", import.meta.url), "utf8")).join("\n");
 
 const skip = hasSqlite ? false : "run `npm i -D better-sqlite3` to test the backend";

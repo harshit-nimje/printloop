@@ -2,6 +2,7 @@
 // included, never more pages than were declared), and the board's stamp notices one order swapped for another.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { hasSqlite, makeEnv, req, json, PDF } from "./harness.mjs";
 import { KEEP, padFor } from "../pages/core.js";
 import { net64 } from "../src/routes/desk.js";
@@ -154,7 +155,8 @@ test("the desk page wires its row Print button, pins pdf-lib, and never stays bu
 
 test("a staged PDF is page-counted only up to 8 MB, like a normal upload, and priced unverified past it", async () => {
   const src = (await import("node:fs")).readFileSync(new URL("../src/todo.js", import.meta.url), "utf8");
-  assert.match(src, /counted = type === 'application\/pdf' && bytes\.byteLength <= 8 << 20/);
+  assert.match(src, /countPages\(bytes, type\)/);
+  assert.match(readFileSync(new URL("../src/pdf.js", import.meta.url), "utf8"), /type === "application\/pdf" && buf\.byteLength <= 8 << 20/);
   assert.match(src, /unverified: !counted/);
 });
 

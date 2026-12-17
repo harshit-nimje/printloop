@@ -4,8 +4,9 @@
 import { looks } from './sniff.js';
 import { createJob } from './jobs.js';
 import { pushEvent, pushReady, pushTo } from './push.js';
-import { pdfPages } from './pdf.js';
+import { countPages } from './pdf.js';
 import { overLimit } from './limit.js';
+import { hubPing } from './hub.js';
 
 // ── HOST: the only names that depend on how worker.js is set up. The seam exists so this file can be tested
 //    without a Worker; anything added here is a dependency on the host, so keep it this small. ──
@@ -192,9 +193,9 @@ async function postToGroup(env, user, m) {
   if (!bytes) throw new Error(f.src === 'gdrive' ? 'not-staged' : 'file-missing');
   const type = looks(bytes, f.name); // same check as a normal post, so the runner only gets printable files
   if (!type) throw new Error('type-not-printable');
-  // same guard as jobs.js: counting is CPU, and the free plan has 10 ms. Past 8 MB the price is unverified.
-  const counted = type === 'application/pdf' && bytes.byteLength <= 8 << 20;
-  const pages = counted ? Math.max(1, pdfPages(new Uint8Array(bytes))) : 1;
+  // the same count a normal post gets (src/pdf.js): past what the server can read, the price is unverified
+  const real = countPages(bytes, type), counted = real != null;
+  const pages = Math.max(1, real || 0);
   // the same creator the feed uses, so an automation inherits every cap: Rs 200, forty an hour, ten active
   const made = await createJob(env, user, {
     gid: user.gid, name: f.name, pages, copies: m.copies || 1, colour: !!m.colour, two: !!m.two,
@@ -203,7 +204,7 @@ async function postToGroup(env, user, m) {
     // broadcast to the group *and* push, which is what worker.js's ping() does for a normal post
     // awaited: a request or cron run that ends first cancels whatever it left running
     ping: (gid, ev) => Promise.all([
-      env.HUB.get(env.HUB.idFromName('g:' + gid)).fetch('https://h/ping', { method: 'POST', body: JSON.stringify(ev) }).catch(() => 0),
+      hubPing(env, gid, ev).catch(() => 0),
       pushEvent(env, ev).catch(() => 0),
     ]),
   });

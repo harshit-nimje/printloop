@@ -3,17 +3,17 @@
 // 7.16.0 — these four routes lived in src/routes/desk.js, a module named for the counter and gated by a staff PIN,
 // next to the student calls that need a session instead. Two auth models in one scope is how a route ends up
 // guarded by the wrong one. They are here now: no staff key is read in this file, and `me` is the only identity.
-import { shopName, shopUpi } from "./desk.js";
+import { shopName, shopUpi, tellDesk as tell } from "./desk.js";
 import { aud } from "../visibility.js";
 
 export async function shopRoutes(c) {
-  const { env, req, p, now, J, limit, me, ip } = c;
+  const { env, req, p, now, J, limit, me } = c;
   if (!p.startsWith("/api/shop/")) return null;
   // a private print's news is its owner's alone, and a batch print's is its batch's: the same audience every other
   // event on the row has (src/visibility.js), so the class socket never carries a file name it may not see
   const audOf = async id => aud(await env.DB.prepare("SELECT owner,runner,batch,vis FROM jobs WHERE id=?").bind(id).first() || {});
   // the counter's own room, so its screen moves on this without waiting for its next poll
-  const tellDesk = () => c.ctx.waitUntil(c.hub("g:desk").fetch("https://h/ping", { method: "POST", body: JSON.stringify({ k: "desk" }) }).catch(() => 0));
+  const tellDesk = () => tell(c);
 
   // ---- what to pay, and to whom ------------------------------------------------
   // A student's phone needs the shop's UPI string to open the payment app. It is not a secret, it is printed on

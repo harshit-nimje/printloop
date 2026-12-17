@@ -47,7 +47,7 @@ How it works, how to run it and how to deploy it. The short version is on the [R
 
 ## Money rules
 
-One source: `bill()` in `pages/core.js`, imported by `src/worker.js`, so the screen and the recorded
+One source: `bill()` in `pages/core.js`, imported by `src/jobs.js`, so the screen and the recorded
 amount cannot drift.
 
 | | |
@@ -111,7 +111,13 @@ also read on the server, so a 100-page file can't be posted as `pages: 1`.
 ## Architecture
 
 ```
-src/worker.js        the whole API: auth, groups, jobs, files, realtime, TURN
+src/worker.js        the entry: CORS, who is signing in, the `c` bag, the route order, sign-in helpers
+src/routes/*.js      the routes, by who may call them (public, desk, shop, profile, state, files, jobs)
+src/jobs.js          the job model: create, edit, take/release/printed/paid (actOn), pj(), the money helpers
+src/cron.js          both crons: To-Do rules and reminders every minute; sweeps, files, watchdog hourly
+src/hub.js           the Durable Object that holds the sockets, and hubPing()
+src/mail.js          the free email senders, tried in turn
+src/todo.js          the To-Do room (its own router, mounted at /api/todo)
 schema.sql           tables (idempotent) — run on a fresh database
 migrate-v2.2/3/4/5.sql one-off upgrades for an existing database
 pages/index.html     shell + CSS
