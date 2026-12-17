@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.36.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.36.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,26 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.36.1
+
+**Share is an ordinary page again.**
+
+- **7.35.2 over-fixed it.** Share stopped sliding in at all, while every other tab still arrives from the side its
+  dock button sits on. It is a tab like the other four and the motion was never the problem — the content moving
+  inside it was, and 7.35.3 removed that. The `if (to === "share") return;` special case is pruned; no new motion was
+  written.
+- **Nothing inside re-animates.** `pageSlide()` runs after the module has mounted, so the slide carries the real
+  content instead of playing on an empty box, and the rise that used to replay on every entry stays gone.
+- **The header lost its chevron.** A back arrow made the page read as a sheet stacked on Chat; every other dock page
+  has a header that is a title and nothing else, and the way out is the tab bar you came in on. The steps inside the
+  flow keep their own way back — Receive had one, and Send's two screens have one each now.
+- **A file sent to the shop PC says how many pages it has.** `pages: 0` was a literal, and the counter screen reads
+  the count off the meta the sender puts in front of the bytes, so everything that arrived from this page read "0
+  pages" and the page-range field had nothing to offer. It is the count a print already gets: the PDF's own pages,
+  one for everything else. The pick sheet shows it too, before you send.
+
+**Version.** 7.36.1; the cache key moves to `pl-v250`.
 
 ## What's new in 7.36.0
 
