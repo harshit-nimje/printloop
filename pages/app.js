@@ -1196,9 +1196,13 @@ const HZ = [60, 90, 120, 144];
 const hzStore = () => { try { return +localStorage.getItem("pl-hz") || 0 } catch (_) { return 0 } };
 const keepHz = hz => { if (hz < 90) return; try { if (hz > hzStore()) localStorage.setItem("pl-hz", String(hz)) } catch (_) { } };
 const bestHz = () => Math.max(panelHz, hzStore());
+// 7.35.2 — one sample at a time. The Appearance page now measures every time it is entered, and setHr/setLite/theme
+// each re-render it: without this guard a single tap could start three rAF loops and read the busiest frames of all.
+let hzBusy = null;
 function measureHz(again) {
   if (panelHz && !again) return Promise.resolve(panelHz);
-  return new Promise(res => {
+  if (hzBusy) return hzBusy;
+  const prom = new Promise(res => {
     const t = []; let n = 0;
     const tick = ts => {
       t.push(ts);
@@ -1214,36 +1218,47 @@ function measureHz(again) {
       // and a switch the app now hides must not be lost to one busy second
       panelHz = again ? Math.max(panelHz || 0, hz) : hz;
       keepHz(panelHz);
+      hzBusy = null;
       res(panelHz);
     };
+    // a page that is not painting never finishes the sample: a background tab, or a browser that throttles rAF to
+    // nothing. Give the slot back after 1.5 s so the next visit measures instead of waiting on a loop that never runs.
+    setTimeout(() => { if (hzBusy === prom) { hzBusy = null; res(panelHz) } }, 1500);
     requestAnimationFrame(tick);
   });
+  hzBusy = prom;
+  return prom;
 }
 /* Browsers do not expose the battery-saver switch, so the closest honest signals are used: Data Saver, and a
-   battery at 15% or less while unplugged. Either one turns the mode off and says which one did it. */
+   battery at 15% or less while unplugged. Either one pauses the mode and says which one did it. */
+/* 7.35.2 — THE PAUSE NO LONGER THROWS THE CHOICE AWAY. 7.31.0 answered those two signals with setHr(false, true),
+   and setHr writes the preference: `pl-hr` was deleted, so a phone that touched 14% once on a bus came back to the
+   mode switched off for good, and the only trace was a switch sitting at off with a sentence saying why. The saved
+   preference belongs to the owner; this gate decides only whether the mode is *running*, and it runs again when the
+   condition clears — the battery goes up, the charger goes in, Data Saver goes off. */
 let hrWhy = "";
+let hrBatt = null;
+const hrWant = () => { try { return localStorage.getItem("pl-hr") === "1" } catch (_) { return false } };
 function setHr(v, auto) {
-  try { v ? localStorage.setItem("pl-hr", "1") : localStorage.removeItem("pl-hr") } catch (_) { }
+  if (!auto) { try { v ? localStorage.setItem("pl-hr", "1") : localStorage.removeItem("pl-hr") } catch (_) { } hrWhy = "" }
   document.documentElement.classList.toggle("hr", !!v);
-  if (!auto) hrWhy = "";
   const b = document.querySelector("#hrcard .tgl"); if (b) b.setAttribute("aria-checked", String(!!v));
   renderAppearance();
 }
-(() => {
-  const off = why => { if (!hrOn()) return; hrWhy = why; setHr(false, true) };
-  const c = navigator.connection;
-  if (c && c.saveData) off("Data Saver is on");
-  try { if (c && c.addEventListener) c.addEventListener("change", () => { if (c.saveData) off("Data Saver is on") }) } catch (_) { }
-  if (navigator.getBattery) navigator.getBattery().then(b => {
-    const chk = () => { if (!b.charging && b.level <= .15) off("the battery is under 15%") };
-    chk(); b.addEventListener("levelchange", chk); b.addEventListener("chargingchange", chk);
-  }).catch(() => { });
-})();
+// the two conditions that pause it, re-read on every signal rather than latched the moment they are first seen
+function hrGate() {
+  const c = navigator.connection, b = hrBatt;
+  hrWhy = c && c.saveData ? "Data Saver is on" : b && !b.charging && b.level <= .15 ? "the battery is under 15%" : "";
+  const on = hrWant() && !hrWhy;
+  document.documentElement.classList.toggle("hr", on);
+  const sw = document.querySelector("#hrcard .tgl"); if (sw) sw.setAttribute("aria-checked", String(on));
+  const n = document.querySelector("#hrhz"); if (n) n.textContent = hrNote();
+}
 /* 7.35.0 — the card is always drawn now, so the sentence has to carry what the measurement says, including "it could
    not tell": an adaptive panel idles at 60 Hz, so a quiet sample is not a verdict on the hardware. */
 const hrNote = () => {
   const hz = bestHz();
-  const off = hrWhy ? `It turned itself off because ${hrWhy}.` : "Turns itself off on Data Saver and under 15% battery.";
+  const off = hrWhy ? `It is paused because ${hrWhy}, and it comes back when that is over.` : "It pauses on Data Saver and under 15% battery, and comes back by itself.";
   const honest = "It never asks for a rate and never caps one \u2014 the screen's own rate is what you get, this only makes each frame cheaper to reach it. ";
   if (!hz) return "Measuring this screen. Whichever rate your phone runs at, the mode only makes each frame cheaper to draw. " + off;
   if (hz < 90) return `This screen redraws about ${hz} times a second, so there are no extra frames to reach \u2014 but a cheaper frame is a frame that arrives on time, and that is all this does. ` + off;
@@ -1251,6 +1266,17 @@ const hrNote = () => {
 };
 // 6.7.2 — the only screen that gets the switch is one that can actually use it
 const hrReady = () => bestHz() >= 90;
+// the gate runs here, after hrNote exists: it is called from the battery and Data Saver listeners above, and the first
+// call must not land in the temporal dead zone of a const it is about to read
+(() => {
+  const c = navigator.connection;
+  try { if (c && c.addEventListener) c.addEventListener("change", hrGate) } catch (_) { }
+  if (navigator.getBattery) navigator.getBattery().then(b => {
+    hrBatt = b; hrGate();
+    b.addEventListener("levelchange", hrGate); b.addEventListener("chargingchange", hrGate);
+  }).catch(() => { });
+  hrGate();
+})();
 
 function glassSet(v) {
   if (v && liteOn()) setLite(false);   // one switch at a time: glass and lite conflict, so lite stands down
@@ -1469,15 +1495,12 @@ function appearanceV() {
 function renderAppearance() {
   const el = $("#pgappearance"); if (!el) return;
   mountAll(el, appearanceV());
-  // the rate is measured once, on the page that shows it: an rAF sample is free, but it is not free on every
-  // boot for a setting most people never open
-  if (panelHz) return;
-  // 7.33.1 — the boot sample usually landed already. When it did not (a cold open straight onto this page, or a
-  // background tab where rAF had not started), take one here and re-render; a low reading is no longer the end of
-  // the feature, because bestHz() remembers a better one.
-  // 7.35.0 — one more sample than the boot one: the page has just been swapped, which wakes an adaptive panel, and
-  // this is the best chance a first session gets to read its ceiling. Nothing is refused on the answer now.
-  measureHz(true).then(() => renderAppearance());
+  /* 7.35.2 — THE PAGE MEASURES EVERY TIME IT IS ENTERED. 7.35.0 measured once (`if (panelHz) return`) and the card
+     then quoted that first reading for the rest of the session, whatever the screen was doing later. The cost is 45
+     frames on a page nobody opens twice in a minute, and measureHz() keeps the best reading and refuses to overlap
+     samples, so a second entry only ever corrects the number upward. The note is rewritten in place: re-rendering
+     the whole page from inside its own measurement is the loop this used to be one early return away from. */
+  measureHz(true).then(() => { const n = $("#hrhz"); if (n) n.textContent = hrNote() });
 }
 
 /* 6.3.2 — the opacity slider's own gestures. Pointer capture, so a drag that leaves the element still moves
