@@ -296,15 +296,26 @@ async function boot() {
     saved = first.s; applyState(saved.d); savedChip(true, saved.ts);
   }
   painted = true; reveal();
-  const r = await netP;
+  let r = await netP;
+  /* 7.35.2 — A TRANSIENT 500 IS NOT NEWS. A cold open fires /api/state, /api/config and a socket ticket at once, and
+     one of them now and then lands on a D1 hiccup and comes back 500 carrying the worker's own two words: "Server
+     error". That sentence reached the person as a toast over a working app, and the honest answer to a hiccup is to
+     ask again, not to report it. One quiet retry, and only then the saved copy or a plain screen in words. */
+  if (r.e && r.e.status >= 500) { await new Promise(x => setTimeout(x, 700)); r = await api("/api/state").then(d => ({ d }), e => ({ e })) }
   if (r.e) {
     if (/profile/i.test(r.e.message)) { pf = {}; authProfile(); return true }
     // the network is gone, but this phone still has the last feed it saw: keep it, label it, and say so
     if (!saved) { const s = await savedP; if (s && s.d && s.d.me && Date.now() - s.ts < 864e5) { saved = s; applyState(s.d) } }
     if (saved) { savedChip(true, saved.ts); toast("Offline \u00b7 showing the saved copy"); return true }
+    // a 500 that survived the retry is a server that is busy, not a phone that is broken: say that, and never toast
+    // the server's own wording (run(boot) would have put "Server error" on screen)
+    if (r.e.status >= 500) { authRetry("The server is having a moment. Nothing is lost \u2014 try again."); return true }
     throw r.e;
   }
-  cfg = cfg || await cfgP || await api("/api/config");
+  // 7.35.2 — the config read is the last nicety of a boot that has already worked: the state is applied and the
+  // socket is next. It used to throw out of boot() when it failed, which put the error on screen over a usable app.
+  // Without it the limits fall back to core.js's own and push is simply not offered.
+  try { cfg = cfg || await cfgP || await api("/api/config") } catch (_) { }
   if (cfg) setLimits(cfg.limits);
   applyState(r.d); stateCache.put(r.d); savedChip(false); connect(); askPush(true);
   // a QR from another device: open Share with the code already typed, then drop it from the URL. The key rides
@@ -1185,9 +1196,13 @@ const HZ = [60, 90, 120, 144];
 const hzStore = () => { try { return +localStorage.getItem("pl-hz") || 0 } catch (_) { return 0 } };
 const keepHz = hz => { if (hz < 90) return; try { if (hz > hzStore()) localStorage.setItem("pl-hz", String(hz)) } catch (_) { } };
 const bestHz = () => Math.max(panelHz, hzStore());
+// 7.35.2 — one sample at a time. The Appearance page now measures every time it is entered, and setHr/setLite/theme
+// each re-render it: without this guard a single tap could start three rAF loops and read the busiest frames of all.
+let hzBusy = null;
 function measureHz(again) {
   if (panelHz && !again) return Promise.resolve(panelHz);
-  return new Promise(res => {
+  if (hzBusy) return hzBusy;
+  const prom = new Promise(res => {
     const t = []; let n = 0;
     const tick = ts => {
       t.push(ts);
@@ -1203,36 +1218,47 @@ function measureHz(again) {
       // and a switch the app now hides must not be lost to one busy second
       panelHz = again ? Math.max(panelHz || 0, hz) : hz;
       keepHz(panelHz);
+      hzBusy = null;
       res(panelHz);
     };
+    // a page that is not painting never finishes the sample: a background tab, or a browser that throttles rAF to
+    // nothing. Give the slot back after 1.5 s so the next visit measures instead of waiting on a loop that never runs.
+    setTimeout(() => { if (hzBusy === prom) { hzBusy = null; res(panelHz) } }, 1500);
     requestAnimationFrame(tick);
   });
+  hzBusy = prom;
+  return prom;
 }
 /* Browsers do not expose the battery-saver switch, so the closest honest signals are used: Data Saver, and a
-   battery at 15% or less while unplugged. Either one turns the mode off and says which one did it. */
+   battery at 15% or less while unplugged. Either one pauses the mode and says which one did it. */
+/* 7.35.2 — THE PAUSE NO LONGER THROWS THE CHOICE AWAY. 7.31.0 answered those two signals with setHr(false, true),
+   and setHr writes the preference: `pl-hr` was deleted, so a phone that touched 14% once on a bus came back to the
+   mode switched off for good, and the only trace was a switch sitting at off with a sentence saying why. The saved
+   preference belongs to the owner; this gate decides only whether the mode is *running*, and it runs again when the
+   condition clears — the battery goes up, the charger goes in, Data Saver goes off. */
 let hrWhy = "";
+let hrBatt = null;
+const hrWant = () => { try { return localStorage.getItem("pl-hr") === "1" } catch (_) { return false } };
 function setHr(v, auto) {
-  try { v ? localStorage.setItem("pl-hr", "1") : localStorage.removeItem("pl-hr") } catch (_) { }
+  if (!auto) { try { v ? localStorage.setItem("pl-hr", "1") : localStorage.removeItem("pl-hr") } catch (_) { } hrWhy = "" }
   document.documentElement.classList.toggle("hr", !!v);
-  if (!auto) hrWhy = "";
   const b = document.querySelector("#hrcard .tgl"); if (b) b.setAttribute("aria-checked", String(!!v));
   renderAppearance();
 }
-(() => {
-  const off = why => { if (!hrOn()) return; hrWhy = why; setHr(false, true) };
-  const c = navigator.connection;
-  if (c && c.saveData) off("Data Saver is on");
-  try { if (c && c.addEventListener) c.addEventListener("change", () => { if (c.saveData) off("Data Saver is on") }) } catch (_) { }
-  if (navigator.getBattery) navigator.getBattery().then(b => {
-    const chk = () => { if (!b.charging && b.level <= .15) off("the battery is under 15%") };
-    chk(); b.addEventListener("levelchange", chk); b.addEventListener("chargingchange", chk);
-  }).catch(() => { });
-})();
+// the two conditions that pause it, re-read on every signal rather than latched the moment they are first seen
+function hrGate() {
+  const c = navigator.connection, b = hrBatt;
+  hrWhy = c && c.saveData ? "Data Saver is on" : b && !b.charging && b.level <= .15 ? "the battery is under 15%" : "";
+  const on = hrWant() && !hrWhy;
+  document.documentElement.classList.toggle("hr", on);
+  const sw = document.querySelector("#hrcard .tgl"); if (sw) sw.setAttribute("aria-checked", String(on));
+  const n = document.querySelector("#hrhz"); if (n) n.textContent = hrNote();
+}
 /* 7.35.0 — the card is always drawn now, so the sentence has to carry what the measurement says, including "it could
    not tell": an adaptive panel idles at 60 Hz, so a quiet sample is not a verdict on the hardware. */
 const hrNote = () => {
   const hz = bestHz();
-  const off = hrWhy ? `It turned itself off because ${hrWhy}.` : "Turns itself off on Data Saver and under 15% battery.";
+  const off = hrWhy ? `It is paused because ${hrWhy}, and it comes back when that is over.` : "It pauses on Data Saver and under 15% battery, and comes back by itself.";
   const honest = "It never asks for a rate and never caps one \u2014 the screen's own rate is what you get, this only makes each frame cheaper to reach it. ";
   if (!hz) return "Measuring this screen. Whichever rate your phone runs at, the mode only makes each frame cheaper to draw. " + off;
   if (hz < 90) return `This screen redraws about ${hz} times a second, so there are no extra frames to reach \u2014 but a cheaper frame is a frame that arrives on time, and that is all this does. ` + off;
@@ -1240,6 +1266,17 @@ const hrNote = () => {
 };
 // 6.7.2 — the only screen that gets the switch is one that can actually use it
 const hrReady = () => bestHz() >= 90;
+// the gate runs here, after hrNote exists: it is called from the battery and Data Saver listeners above, and the first
+// call must not land in the temporal dead zone of a const it is about to read
+(() => {
+  const c = navigator.connection;
+  try { if (c && c.addEventListener) c.addEventListener("change", hrGate) } catch (_) { }
+  if (navigator.getBattery) navigator.getBattery().then(b => {
+    hrBatt = b; hrGate();
+    b.addEventListener("levelchange", hrGate); b.addEventListener("chargingchange", hrGate);
+  }).catch(() => { });
+  hrGate();
+})();
 
 function glassSet(v) {
   if (v && liteOn()) setLite(false);   // one switch at a time: glass and lite conflict, so lite stands down
@@ -1458,15 +1495,12 @@ function appearanceV() {
 function renderAppearance() {
   const el = $("#pgappearance"); if (!el) return;
   mountAll(el, appearanceV());
-  // the rate is measured once, on the page that shows it: an rAF sample is free, but it is not free on every
-  // boot for a setting most people never open
-  if (panelHz) return;
-  // 7.33.1 — the boot sample usually landed already. When it did not (a cold open straight onto this page, or a
-  // background tab where rAF had not started), take one here and re-render; a low reading is no longer the end of
-  // the feature, because bestHz() remembers a better one.
-  // 7.35.0 — one more sample than the boot one: the page has just been swapped, which wakes an adaptive panel, and
-  // this is the best chance a first session gets to read its ceiling. Nothing is refused on the answer now.
-  measureHz(true).then(() => renderAppearance());
+  /* 7.35.2 — THE PAGE MEASURES EVERY TIME IT IS ENTERED. 7.35.0 measured once (`if (panelHz) return`) and the card
+     then quoted that first reading for the rest of the session, whatever the screen was doing later. The cost is 45
+     frames on a page nobody opens twice in a minute, and measureHz() keeps the best reading and refuses to overlap
+     samples, so a second entry only ever corrects the number upward. The note is rewritten in place: re-rendering
+     the whole page from inside its own measurement is the loop this used to be one early return away from. */
+  measureHz(true).then(() => { const n = $("#hrhz"); if (n) n.textContent = hrNote() });
 }
 
 /* 6.3.2 — the opacity slider's own gestures. Pointer capture, so a drag that leaves the element still moves
@@ -1827,6 +1861,11 @@ let curPage = "chat";
 function pageSlide(from, to) {
   const a = PORDER[from] ?? 0, b = PORDER[to] ?? 0;
   if (a === b) return;
+  /* 7.35.2 — THE SHARE PAGE DOES NOT SLIDE IN. Every other page is a tab beside the one you were on, so the 26 px
+     arrival says which way you moved. Share is not that: its module mounts asynchronously after the swap, so the
+     slide played on an empty page and the content then appeared on top of it — a move-in on every visit, on a page
+     that always opens in the same state. It arrives still, like a sheet. */
+  if (to === "share") return;
   const el = to === "chat" ? feedEl : to === "shop" ? $("#pgshop") : to === "tools" ? toolsEl : to === "share" ? $("#pgshare") : to === "todo" ? $("#pgtodo") : to === "profile" ? $("#pgprofile") : to === "appearance" ? $("#pgappearance") : to === "ledger" ? ledgerHost() : null;
   if (!el) return;
   el.classList.remove("in-r", "in-l"); void el.offsetWidth;

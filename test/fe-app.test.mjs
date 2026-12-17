@@ -175,3 +175,42 @@ test("a page swap cannot leave a page invisible", () => {
   assert.match(app, /setTimeout\(clear, 400\);/, "nothing clears the class if no animation event ever fires");
   assert.match(app, /const clear = \(\) => el\.classList\.remove\("in-r", "in-l"\)/, "the clear helper is gone");
 });
+
+test("the Share page arrives still, and a transient 500 is retried instead of shown", () => {
+  // 7.35.2 — Share was the one page that slid in from the side, and it slid in on an empty box: its module mounts
+  // after the swap, so the 26 px arrival played alone and the content then appeared on top of it. It arrives still.
+  assert.match(app, /if \(to === "share"\) return;/, "the Share page slides in on every visit again");
+  // and the boot read answers a hiccup by asking again, never by putting the server's own sentence on screen
+  assert.match(app, /if \(r\.e && r\.e\.status >= 500\) \{ await new Promise/, "a 500 on open is reported instead of retried");
+  assert.match(app, /if \(r\.e\.status >= 500\) \{ authRetry\(/, "a 500 that survived the retry throws a raw message");
+  // the config read is the last nicety of a boot that already worked: a failure there cannot take the app down
+  assert.match(app, /try \{ cfg = cfg \|\| await cfgP \|\| await api\("\/api\/config"\) \} catch \(_\) \{ \}/,
+    "a failed config read still throws out of boot()");
+});
+
+test("the shell can never be taller than the box it sits in", () => {
+  // 7.35.2 — #app was sized off `100dvh` inside a body sized off the initial containing block. Those disagree once
+  // the browser chrome moves, and body's overflow:hidden then cut the bottom off the app: the dock sat under the tab
+  // bar and the tab bar sat off the screen, which is the screenshot that started this. Both boxes follow dvh now.
+  const css = readFileSync(new URL("../pages/app.css", import.meta.url), "utf8");
+  assert.match(css, /@supports \(height:100dvh\)\{html,body\{height:100dvh\}\}/, "the parent box does not follow the viewport");
+  assert.match(css, /#app\{[^}]*height:calc\(100% - env\(safe-area-inset-top,0px\)\)/, "the app still measures a viewport the body does not");
+  assert.doesNotMatch(css, /#app\{[^}]*height:calc\(100dvh/, "the app is sized off dvh while its parent is not");
+});
+
+test("the smoothness setting survives the reason it was paused for", () => {
+  // 7.35.2 — Data Saver and a flat battery used to answer with setHr(false, true), and setHr writes the preference:
+  // `pl-hr` was deleted, so one flat afternoon switched the mode off for good. The gate pauses it and comes back.
+  assert.match(app, /const hrWant = \(\) => \{ try \{ return localStorage\.getItem\("pl-hr"\) === "1" \}/, "the saved choice is not read back");
+  assert.match(app, /function hrGate\(\) \{/, "nothing re-reads the conditions that pause the mode");
+  assert.match(app, /const on = hrWant\(\) && !hrWhy;/, "the mode runs regardless of the owner's choice");
+  assert.match(app, /b\.addEventListener\("chargingchange", hrGate\)/, "plugging in does not bring the mode back");
+  assert.doesNotMatch(app, /off\("Data Saver is on"\)/, "Data Saver still switches the preference off");
+  // the write happens in one place only: the switch the owner pressed
+  assert.equal(app.split('localStorage.removeItem("pl-hr")').length - 1, 1, "an automatic path still deletes the preference");
+  // and the Appearance page measures every time it is entered, not once per session
+  assert.doesNotMatch(app, /if \(panelHz\) return;/, "the page still refuses to measure a second time");
+  assert.match(app, /measureHz\(true\)\.then\(\(\) => \{ const n = \$\("#hrhz"\); if \(n\) n\.textContent = hrNote\(\) \}\)/,
+    "the page re-renders itself from inside its own measurement");
+  assert.match(app, /let hzBusy = null;/, "two samples can run at once");
+});
