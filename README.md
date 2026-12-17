@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.35.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.35.2-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,33 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.35.2
+
+**Four things that moved when they should have stayed still.**
+
+- **The bottom of the app no longer falls off.** `#app` was sized `calc(100dvh - env(safe-area-inset-top))` inside a
+  body that was `height:100%` — the initial containing block. Those are not the same number once the browser's own
+  chrome moves, and a reload lands with the URL bar hidden, so `dvh` grew past the body, `body{overflow:hidden}` cut
+  the bottom off the shell, and the dock ended up under the tab bar with the tab bar off the screen. `html` and `body`
+  follow `dvh` now, and `#app` is `calc(100% - env(safe-area-inset-top))` of that: it cannot be taller than its parent.
+- **"Server error" is no longer a thing you are shown.** A cold open fires `/api/state`, `/api/config` and a socket
+  ticket at once, and one of them now and then lands on a hiccup and comes back 500 with the worker's own two words
+  in it. The state read retries once quietly, a 500 that survives that shows the "can't reach PrintLoop" screen in
+  words instead of toasting the server's sentence, and the config read — the last nicety of a boot that already
+  worked — can no longer throw out of `boot()` and put an error over a working app.
+- **Share arrives still.** It was the one page that slid in 26 px from the side, and it slid in on an empty box: the
+  module mounts after the swap, so the move played alone and the content then appeared on top of it. Every other page
+  is a tab beside the one you were on, which is what that motion was for. Share is not.
+- **Smooth motion stays on, and the page measures when you look at it.** Data Saver and a battery under 15% used to
+  answer with `setHr(false, true)`, and `setHr` writes the preference — so one flat afternoon on a bus deleted
+  `pl-hr` and switched the mode off for good, with only a switch sitting at off to show for it. The saved choice is
+  the owner's; a gate pauses the mode while the condition holds and brings it back when the charger goes in or Data
+  Saver goes off. The Appearance page also re-measures on every entry now instead of quoting the first reading for
+  the rest of the session, and rewrites the sentence under the switch in place rather than re-rendering the page from
+  inside its own measurement.
+
+**Version.** 7.35.2; the cache key moves to `pl-v247`.
 
 ## What's new in 7.35.1
 
