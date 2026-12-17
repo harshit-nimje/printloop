@@ -296,15 +296,26 @@ async function boot() {
     saved = first.s; applyState(saved.d); savedChip(true, saved.ts);
   }
   painted = true; reveal();
-  const r = await netP;
+  let r = await netP;
+  /* 7.35.2 — A TRANSIENT 500 IS NOT NEWS. A cold open fires /api/state, /api/config and a socket ticket at once, and
+     one of them now and then lands on a D1 hiccup and comes back 500 carrying the worker's own two words: "Server
+     error". That sentence reached the person as a toast over a working app, and the honest answer to a hiccup is to
+     ask again, not to report it. One quiet retry, and only then the saved copy or a plain screen in words. */
+  if (r.e && r.e.status >= 500) { await new Promise(x => setTimeout(x, 700)); r = await api("/api/state").then(d => ({ d }), e => ({ e })) }
   if (r.e) {
     if (/profile/i.test(r.e.message)) { pf = {}; authProfile(); return true }
     // the network is gone, but this phone still has the last feed it saw: keep it, label it, and say so
     if (!saved) { const s = await savedP; if (s && s.d && s.d.me && Date.now() - s.ts < 864e5) { saved = s; applyState(s.d) } }
     if (saved) { savedChip(true, saved.ts); toast("Offline \u00b7 showing the saved copy"); return true }
+    // a 500 that survived the retry is a server that is busy, not a phone that is broken: say that, and never toast
+    // the server's own wording (run(boot) would have put "Server error" on screen)
+    if (r.e.status >= 500) { authRetry("The server is having a moment. Nothing is lost \u2014 try again."); return true }
     throw r.e;
   }
-  cfg = cfg || await cfgP || await api("/api/config");
+  // 7.35.2 — the config read is the last nicety of a boot that has already worked: the state is applied and the
+  // socket is next. It used to throw out of boot() when it failed, which put the error on screen over a usable app.
+  // Without it the limits fall back to core.js's own and push is simply not offered.
+  try { cfg = cfg || await cfgP || await api("/api/config") } catch (_) { }
   if (cfg) setLimits(cfg.limits);
   applyState(r.d); stateCache.put(r.d); savedChip(false); connect(); askPush(true);
   // a QR from another device: open Share with the code already typed, then drop it from the URL. The key rides
