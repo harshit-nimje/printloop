@@ -171,6 +171,13 @@ const avEl = (id, name, cls = "") => {
   return h("div", { class: "av " + cls, style: "--c:" + col(id) },
     at ? h("img", { class: "avimg", src: API + "/api/pfp/" + id + "?v=" + at, alt: "", loading: "lazy", decoding: "async" }) : (name || "?")[0]);
 };
+/* 7.36.0 — the demo, on the front door. A deployment is gated on one college's domain, so a student from anywhere
+   else can never sign in, and the whole product is invisible to them. `?demo` runs a full fake class in the browser
+   with no server and no account, and `&coach` walks through it — that link is the only surface this app has that is
+   not one class wide. It sits under the sign-in rather than beside it, because signing in is what a real student
+   came for, and a second big button would compete with the one that works. */
+const demoLink = () => h("a", { class: "sub demolink", href: "?demo&coach" },
+  "Not from SFIT? Open the demo \u2014 a whole class, no sign-in");
 const authStart = (err = "") => authShow([
   h("div", { class: "av", style: "--c:var(--accent);width:56px;height:56px;font-size:24px" }, "P"),
   h("h2", { style: "font-size:28px;font-weight:600" }, "PrintLoop"),
@@ -178,6 +185,7 @@ const authStart = (err = "") => authShow([
   h("a", { class: "big", href: googleHref(), style: "margin-top:8px" }, "Continue with college Google"),
   h("button", { class: "big ghost", "data-act": "reemail" }, "Use an email code instead"),
   h("div", { class: "sub" }, "Only @student.sfit.ac.in accounts. No passwords."),
+  demoLink(),
   err ? h("div", { class: "warn" }, err) : null,
 ]);
 const authEmail = (err = "") => authShow([
@@ -188,6 +196,7 @@ const authEmail = (err = "") => authShow([
   h("button", { class: "big", "data-act": "otp" }, "Send code"),
   h("div", { class: "sub" }, "We\u2019ll email you a 6-digit code. No passwords."),
   cfg?.auth === "google" ? h("a", { class: "big ghost", href: googleHref() }, "Continue with college Google") : null,
+  demoLink(),
   err ? h("div", { class: "warn" }, err) : null,
 ]);
 const authCode = email => authShow([

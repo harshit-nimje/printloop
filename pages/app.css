@@ -922,3 +922,5 @@ a.big.green{color:color-mix(in srgb,var(--done) 66%,var(--ink))}
 @media(prefers-reduced-motion:reduce){
   .dueread b,.duesld .sld-line,.duesld .sld-fill,.duesld .sld-ticks,.duesld .sld-puck{transition:none}
 }
+/* 7.36.0 — the way into the demo from the sign-in wall: a line, not a button. */
+.demolink{display:block;margin-top:16px;text-decoration:underline;text-underline-offset:3px}
