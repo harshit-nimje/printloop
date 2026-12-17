@@ -97,8 +97,27 @@ test("one buzz, in one place, and it fires where a tap should be felt", () => {
   }
   // the copy steppers: every one of them goes through bump()
   assert.match(app, /function bump\(j, k, d\) \{\n  buzz\(6\);/, "the copy steppers are silent");
+  // 7.31.0 — the places a thumb actually is: the due-time slider (one tick per stop), Add a print, Run, and the shop
+  assert.match(app, /if \(i !== dueWas\) \{ dueWas = i; buzz\(6\) \}/, "the due slider drags silently");
+  assert.match(app, /if \(a === "add"\) \{ buzz\(8\)/, "Add a print is silent");
+  assert.match(app, /if \(a === "run" \|\| a === "more"\) \{\n    buzz\(6\);/, "the Run pill is silent");
+  const store = readFileSync(new URL("../pages/store.js", import.meta.url), "utf8");
+  assert.match(store, /if \(v\) \{ buzz\(6\);/, "picking a shop variant is silent");
+  assert.match(store, /if \(b && !b\.disabled\) \{ buzz\(6\);/, "the cart's qty stepper is silent");
   // the welcome film: a tick when a panel lands, and never on the first paint
   const ob = readFileSync(new URL("../pages/onboarding.js", import.meta.url), "utf8");
   assert.match(ob, /if \(i >= 0\) buzz\(6\)/, "the film's swipe has no tick, or it ticks when it opens");
   assert.match(ob, /const leave = fn => \{ buzz\(10\);/, "Continue and Skip are silent");
+});
+
+test("the high-refresh mode follows this screen, and never asks for a rate", () => {
+  // 7.31.0 — a flag saved on a 120 Hz phone used to keep painting a 60 Hz one in a mode its owner never chose there,
+  // and only the Appearance page ever checked. It is checked once per cold open now, with the same two samples the
+  // card uses, so one busy second cannot take the setting away.
+  assert.match(app, /function verifyHr\(\) \{/, "nothing checks the saved mode against this screen");
+  assert.match(app, /verifyHr\(\)\.catch\(\(\) => \{ \}\);/, "boot never runs the check");
+  assert.match(app, /return measureHz\(\)\.then\(hz => hz >= 90 \? true : measureHz\(true\)/, "the check takes one sample, so a busy cold open turns the mode off");
+  // and the copy says what it actually is: a page cannot request or cap a refresh rate
+  assert.match(app, /never asks for a rate and never caps one/, "the card promises a refresh rate the app cannot set");
+  assert.ok(!/force[sd]? (the )?(peak|high) refresh/i.test(app), "the card claims to force a refresh rate");
 });

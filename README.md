@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.30.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.31.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,24 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.31.0
+
+**Haptics where your thumb actually is, and a refresh-rate mode that leaves the decision to the phone.**
+
+- **The due-time slider ticks once per stop.** Eight sticky stops are eight detents, and the finger is on the track
+  for the whole drag — the one gesture a phone is built to answer with a buzz. It was silent.
+- **Add a print and Run tick.** So does every shop variant tap and every qty step in the cart, next to the copy
+  steppers that started ticking in 7.30.0. Android only: iOS Safari has no vibrate API, and nothing waits on it.
+- **The high-refresh mode now follows the screen it is running on.** A flag saved on a 120 Hz phone used to keep
+  painting a 60 Hz one in a mode its owner never chose there, and only the Appearance page ever checked. It is
+  checked once per cold open now, with the same two samples the card uses so one busy second cannot take the
+  setting away.
+- **And the card says what it is.** Nothing here asks for a refresh rate, caps one, or holds the panel above what
+  the OS chose — a page cannot. With the mode off the app touches nothing and your phone decides exactly as it
+  would anywhere else; with it on, each frame costs less to draw, so more of the screen's own frames arrive.
+
+**Version.** 7.31.0; the cache key moves to `pl-v239`.
 
 ## What's new in 7.30.0
 
