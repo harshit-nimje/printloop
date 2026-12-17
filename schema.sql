@@ -27,8 +27,10 @@ CREATE INDEX IF NOT EXISTS runs_g ON runs(gid, status, starts);
 CREATE TABLE IF NOT EXISTS drops(code TEXT PRIMARY KEY, uid TEXT, gid TEXT, exp INTEGER, used INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS rl(k TEXT, ts INTEGER);
 CREATE INDEX IF NOT EXISTS rl_k ON rl(k, ts);
-CREATE TABLE IF NOT EXISTS changes(id TEXT PRIMARY KEY, uid TEXT, gid_from TEXT, batch_from INTEGER, gid_to TEXT, batch_to INTEGER, note TEXT, status TEXT, created INTEGER, decided INTEGER, by TEXT);
-CREATE INDEX IF NOT EXISTS changes_u ON changes(uid, created);
+-- 7.28.0 — the `changes` table is gone: it was the admin-approval flow for a class or batch move, removed in
+-- 6.3.3, and nothing has read or written it since. migrate-v2.6.sql keeps the history for any database that ran it;
+-- a fresh database simply no longer creates a table for a feature that does not exist. (Not dropped on live ones:
+-- those rows are the only record of what was approved before 6.3.3.)
 -- To-Do room tables. Idempotent: safe to re-run.
 -- Named migrate-todo.sql because migrate-v2.4.sql (roster) and migrate-v2.5.sql (runs) are taken.
 CREATE TABLE IF NOT EXISTS todo_items(id TEXT PRIMARY KEY, uid TEXT NOT NULL, kind TEXT NOT NULL, title TEXT, body TEXT, due INTEGER, done INTEGER DEFAULT 0, meta TEXT DEFAULT '{}', created INTEGER, updated INTEGER);
