@@ -58,3 +58,7 @@ CREATE INDEX IF NOT EXISTS jobs_status_lease ON jobs(status, lease);
 CREATE INDEX IF NOT EXISTS jobs_status_due ON jobs(status, due);
 CREATE INDEX IF NOT EXISTS seen_ts ON seen(ts);
 CREATE INDEX IF NOT EXISTS sessions_exp ON sessions(exp);
+-- 7.36.0 — the record, kept after the print is swept. One row per person per month, written by the hourly sweep at
+-- the moment it deletes the job rows it has counted (src/tally.js). `jobs` goes at 35 days, so without this a
+-- student's "Your record" fell back towards zero every term while the page still called it a lifetime number.
+CREATE TABLE IF NOT EXISTS tally(uid TEXT NOT NULL, ym TEXT NOT NULL, posted INTEGER DEFAULT 0, carried INTEGER DEFAULT 0, pages INTEGER DEFAULT 0, spent INTEGER DEFAULT 0, collected INTEGER DEFAULT 0, PRIMARY KEY(uid, ym));

@@ -80,6 +80,9 @@ export async function profileRest(c) {
     // 7.25.0 — this is "Your record", read as a lifetime number, so it must not become a window. It is bounded
     // instead: every job row is now swept at 35 days, and 2000 rows inside that is ~57 prints a day for one person.
     // Same bound /api/leaderboard already uses, and the newest rows are the ones a running total needs.
+    // 7.36.0 — and that 35-day sweep is why the live rows alone were never the whole record: they were the last 35
+    // days of it, under a heading that said lifetime. The half that has already been swept is in `tally`, written on
+    // the way out by src/cron.js, and the two add up exactly — a job is in one or the other, never both.
     const js = (await env.DB.prepare("SELECT owner,runner,pages,copies,wants,pays,status FROM jobs WHERE owner=? OR runner=? ORDER BY created DESC LIMIT 2000").bind(me.id, me.id).all()).results;
     const st = { posted: 0, carried: 0, pagesCarried: 0, spent: 0, collected: 0 };
     for (const j of js) {
@@ -87,6 +90,12 @@ export async function profileRest(c) {
       if (j.owner === me.id) st.posted++;
       if (j.runner === me.id) { st.carried++; st.pagesCarried += j.pages * T(row(j)); for (const v of Object.values(ps)) st.collected += (v && v.a) || 0 }
       if (ps[me.id]) st.spent += ps[me.id].a || 0;
+    }
+    // a database that has not run the 7.36.0 migration has no tally table: that is the old behaviour, not a 500
+    const kept = await env.DB.prepare("SELECT posted,carried,pages,spent,collected FROM tally WHERE uid=?").bind(me.id).all().catch(() => ({ results: [] }));
+    for (const t of kept.results || []) {
+      st.posted += t.posted || 0; st.carried += t.carried || 0; st.pagesCarried += t.pages || 0;
+      st.spent += t.spent || 0; st.collected += t.collected || 0;
     }
     return J({ me: meOut(me), since: me.created, stats: st, nameAt: (me.name_at || 0) + SELF_GAP, batchAt: (me.batch_at || 0) + SELF_GAP, hide: (me.hide || "").split(",").filter(Boolean) });
   }
