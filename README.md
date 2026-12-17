@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.35.3-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.36.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,30 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.36.0
+
+**The counter can see what is coming, the record survives the sweep, and a print you have already made is one tap.**
+
+- **The shop had no idea what was walking in.** The desk's board only ever read rows with a `shop` state, so a
+  classmate carrying six prints was invisible until they were at the window with a phone. Every one of those rows has
+  carried pages, copies, sides, colour, size and a due time since it was posted, and the counter's screen already
+  polls: a strip above the list now says how much paper is coming today, on which machine, and how much of it is
+  already late — so the twenty-eight-page job can go on the printer before the runner arrives. It is a forecast, not
+  an order: no file names, no bytes, and nothing on it is paid to the shop yet.
+- **"Your record" reset itself every term.** The profile page summed it live from `jobs`, which the hourly sweep
+  deletes at 35 days, under a heading that said lifetime. The sweep now writes what a row meant into a `tally` table
+  on the way out — one row per person per month — and the page reads both halves. A job is in exactly one of them,
+  because it is only ever tallied at the moment it is deleted.
+- **The print you already made is the one you make most.** The Shop sells header sheets in tens because the same
+  document goes again and again, and the only way to print it twice was to find the file and fill in five fields. The
+  last four prints now stay on the phone (IndexedDB, cleared from the sheet) with the settings they went out with, and
+  a row under the file picker fills the sheet back in.
+- **The demo is on the front door.** A deployment is gated on one college's domain, so nobody else can ever sign in
+  and the product was invisible to them. The sign-in wall now carries one line into `?demo&coach` — a whole fake
+  class, no server, no account.
+
+**Version.** 7.36.0; the cache key moves to `pl-v249`.
 
 ## What's new in 7.35.3
 
