@@ -489,7 +489,7 @@ const lpStart = el => {
   if (!el) return;
   lpId = el.dataset.id;
   clearTimeout(lp);
-  lp = setTimeout(() => { const id = lpId; lpCancel(); if (id) { buzz(8); menuSheet(id) } }, 500);
+  lp = setTimeout(() => { const id = lpId; lpCancel(); if (id) { buzz(25); menuSheet(id) } }, 500);
 };
 feedEl.addEventListener("pointerdown", e => {
   if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -831,7 +831,7 @@ function sync() {
 }
 // optimistic +/-: UI moves at once, one request goes out 400ms after the last tap
 function bump(j, k, d) {
-  buzz(6);   // 7.30.0 — every copy stepper in the app comes through here, so this is the whole of the clickyness
+  buzz(15);   // 7.30.0 — every copy stepper in the app comes through here, so this is the whole of the clickyness
   const was = k === "mc" ? j.copies : (j.wants || {})[me.id] || 0;
   if (k === "mc") j.copies = clamp(j.copies + d, 1, L.maxCopies);
   else { const w = j.wants || (j.wants = {}), v = clamp((w[me.id] || 0) + d, 0, L.maxWants); v ? w[me.id] = v : delete w[me.id] }
@@ -1113,6 +1113,7 @@ const glassRefresh = () => { if (glassEngine && glassEngine.refresh) { try { gla
    is ever on: turning either on turns the other off. */
 const liteOn = () => document.documentElement.classList.contains("lite");
 const hrOn = () => document.documentElement.classList.contains("hr");
+const hvReady = () => { try { return typeof navigator.vibrate === "function" } catch (_) { return false } };
 /* 7.31.0 — the mode is a set of cheaper frames, nothing else: no page can ask for a refresh rate, cap one, or hold
    the panel above what the OS chose, and this one does not try. So the only question a cold open has to answer is
    whether the screen can use it at all, and a flag saved on a 120 Hz phone must not keep painting a 60 Hz one in a
@@ -1346,6 +1347,14 @@ function appearanceV() {
           h("button", { class: "tgl", role: "switch", "aria-checked": String(glassOn()), "data-act": "glass", "aria-label": "Liquid Glass" })),
         h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
           "The tab bar, the dock and sheets float as glass over the page. Turn it off for the flat design.")),
+      // 7.31.1 — the phone is the only place this can be answered: an API that exists, a motor that spins, and a
+      // pulse long enough to feel. One button, one unmistakable two-beat pattern, so "is it me or the app" takes
+      // five seconds instead of a laptop and a remote-debug session.
+      h("div", { class: "pcard", id: "hvcard" }, h("h3", null, "Haptics"),
+        h("div", { class: "sub", style: "margin-bottom:10px;line-height:1.5" }, hvReady()
+          ? "A tick on the copy steppers, the due slider, Add a print and the shop. If those are silent, feel this:"
+          : "This browser has no vibration API, so nothing here can buzz. iPhone has none at all; Android Chrome does."),
+        hvReady() ? h("button", { class: "big ghost", "data-act": "hvtest" }, "Feel it") : null),
       // 6.7.0 — the two answers to "this phone is struggling", and the fact that they cannot both be on
       h("div", { class: "pcard", id: "litecard" }, h("h3", null, "Lite mode"),
         h("div", { class: "prow" }, h("span", null, "Drop the motion and the effects"),
@@ -1546,7 +1555,7 @@ function profileV(d) {
    like it does either. The wallpapers stay free, and the sheet says so in as many words. */
 const proOn = () => ls("pl-pro") === "1";
 function openPro() {
-  buzz(8);
+  buzz(25);
   open([
     h("h2", null, "PrintLoop Pro"),
     h("div", { class: "sub" }, "Rs 99 a month \u00b7 cancel anytime, there is nothing to cancel"),
@@ -2548,9 +2557,10 @@ document.addEventListener("click", async e => {
     try { await startDraft(f) } catch (_) { toast("Couldn\u2019t open the practice file") }
     return;
   }
-  if (a === "add") { buzz(8); dueWas = -1; draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "", batch: null, vis: null }; return addSheet() }
+  if (a === "hvtest") return buzz([20, 60, 40]);   // two beats: unmistakable even on a slow motor
+  if (a === "add") { buzz(25); dueWas = -1; draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "", batch: null, vis: null }; return addSheet() }
   if (a === "run" || a === "more") {
-    buzz(6);
+    buzz(15);
     if (a === "run" && myRun().length) return showRun()
     picks.clear(); return pickSheet();
   }
@@ -2643,7 +2653,7 @@ document.addEventListener("click", async e => {
   if (a === "paper") { draft.note = $("#nt").value; draft.paperOpen = !draft.paperOpen; return addSheet() }
   if (a === "paperset") { draft.note = $("#nt").value; draft.size = t.dataset.v === "A3" ? "A3" : null; draft.paperOpen = false; return addSheet() }
   if (a === "set") { draft.note = $("#nt").value; const v = t.dataset.v; draft[t.dataset.k] = t.dataset.k === "due" ? +v : v === "true"; return addSheet() }
-  if (/^d[cp][+-]$/.test(a)) { buzz(6); draft.note = $("#nt").value; const k = a[1] === "c" ? "copies" : "pages"; draft[k] = clamp(draft[k] + (a[2] === "+" ? 1 : -1), 1, k === "copies" ? L.maxCopies : L.maxPages); return addSheet() }
+  if (/^d[cp][+-]$/.test(a)) { buzz(15); draft.note = $("#nt").value; const k = a[1] === "c" ? "copies" : "pages"; draft[k] = clamp(draft[k] + (a[2] === "+" ? 1 : -1), 1, k === "copies" ? L.maxCopies : L.maxPages); return addSheet() }
   if (a === "send") {
     const ed = draft.editId, mine = draft;
     mine.note = $("#nt").value.trim();
@@ -2829,7 +2839,7 @@ document.addEventListener("pointermove", e => {
   const p = clamp((sd.d + 52) / Math.max(1, sd.w), 0, 1);
   // the bar lands before the finger lifts: a 6 ms tick is the whole of the feedback, and it fires once
   const hit = sd.d >= sd.max * .9;
-  if (hit !== sd.hit) { sd.hit = hit; if (hit) buzz(6) }
+  if (hit !== sd.hit) { sd.hit = hit; if (hit) buzz(15) }
   if (!slideRaf) slideRaf = requestAnimationFrame(() => {
     slideRaf = 0; if (!sd) return;
     sd.k.style.transform = `translateX(${sd.d}px)`;
@@ -2864,7 +2874,7 @@ document.addEventListener("input", e => {
   const DUE_STOPS = [1, 2, 3, 6, 12, 24, 48, 72], i = +e.target.value, h2 = DUE_STOPS[i] || 4;
   // 7.31.0 — one tick per stop the thumb reaches, not one at the end: eight sticky stops are eight detents, and the
   // finger is on the track for the whole drag, which is the one gesture a phone is built to answer with a buzz.
-  if (i !== dueWas) { dueWas = i; buzz(6) }
+  if (i !== dueWas) { dueWas = i; buzz(15) }
   draft.due = h2;
   const box = e.target.closest(".dueslider"), out = $("#dueout");
   box?.style.setProperty("--p", String(i / (DUE_STOPS.length - 1)));

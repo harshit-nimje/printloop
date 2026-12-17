@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.31.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.31.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,21 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.31.1
+
+**The haptics were the right API at a duration no motor can reach.**
+
+- **A tick is 15 ms now, a press 25.** 7.30.0 and 7.31.0 shipped 6–8 ms pulses. A rotating motor — what every
+  budget and mid-range Android has — takes 20–50 ms to reach perceptible amplitude, and the system rounds a short
+  pulse down to nothing. The one call anybody reported feeling was the To-Do long-press at 12 ms, which is the
+  dose-response that says the API worked and the number did not.
+- **Appearance has a "Feel it" row.** One button, one two-beat pattern (`20, 60, 40`), so "is it me or the app"
+  takes five seconds instead of a laptop and a remote-debug session. On a browser with no vibration API — every
+  iPhone — the row says so instead of offering a button that cannot work.
+- **The test refuses anything under 12 ms**, so the durations cannot quietly go back to being unfelt.
+
+**Version.** 7.31.1; the cache key moves to `pl-v240`.
 
 ## What's new in 7.31.0
 
