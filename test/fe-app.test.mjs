@@ -176,10 +176,12 @@ test("a page swap cannot leave a page invisible", () => {
   assert.match(app, /const clear = \(\) => el\.classList\.remove\("in-r", "in-l"\)/, "the clear helper is gone");
 });
 
-test("the Share page arrives still, and a transient 500 is retried instead of shown", () => {
-  // 7.35.2 — Share was the one page that slid in from the side, and it slid in on an empty box: its module mounts
-  // after the swap, so the 26 px arrival played alone and the content then appeared on top of it. It arrives still.
-  assert.match(app, /if \(to === "share"\) return;/, "the Share page slides in on every visit again");
+test("the Share page slides in like every other page, and a transient 500 is retried", () => {
+  // 7.35.2 made Share arrive still, which was too much: it is a tab like the other four, and the 26 px arrival says
+  // which way you moved. 7.36.1 pruned that special case — the motion that was actually wrong was inside the page
+  // (7.35.3 removed zenRise), not the page's own entrance.
+  assert.doesNotMatch(app, /if \(to === "share"\) return;/, "Share is special-cased out of the page slide again");
+  assert.match(app, /to === "share" \? \$\("#pgshare"\)/, "pageSlide no longer knows where the Share page is");
   // and the boot read answers a hiccup by asking again, never by putting the server's own sentence on screen
   assert.match(app, /if \(r\.e && r\.e\.status >= 500\) \{ await new Promise/, "a 500 on open is reported instead of retried");
   assert.match(app, /if \(r\.e\.status >= 500\) \{ authRetry\(/, "a 500 that survived the retry throws a raw message");
