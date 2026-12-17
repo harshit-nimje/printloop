@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.35.2-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.35.3-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,21 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.35.3
+
+**The Share page stops announcing itself.**
+
+- **Nothing rises on the way in.** The 10 px rise was written as "content that just arrived", but Share is torn down
+  on every exit (`setPage` empties `#pgshare`) and rebuilt on every entry, so the first paint of a visit was
+  indistinguishable from new content: the drop zone and every row slid up, staggered by 50 ms, each time the tab was
+  tapped. 7.35.2 stopped the page itself sliding in; this is the motion inside it. `zenRise` and its five rules are
+  gone.
+- **What marks a real event stays.** The six code digits still land one after another (`zenDigit`), and the tick still
+  pops when a transfer completes (`zenPop`). Those happen once, on a change of state, which is what the rise was
+  trying to say.
+
+**Version.** 7.35.3; the cache key moves to `pl-v248`.
 
 ## What's new in 7.35.2
 
