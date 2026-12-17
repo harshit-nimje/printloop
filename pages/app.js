@@ -246,6 +246,11 @@ window.plCssReady = () => { cssOk = true; reveal() };
 cssOk = cssApplied();
 try { document.querySelector('link[rel="stylesheet"][href*="app.css"]')?.addEventListener("load", () => { cssOk = true; reveal() }) } catch (_) { }
 setTimeout(() => { cssOk = true; reveal() }, 1600);
+/* 7.34.0 — and the floor for the other half of the wait. The stylesheet has had one since 6.5.2; the data did not, so
+   a request that never answers (a connection that dies mid-load, a module that 404s against a shell cached from an
+   older deploy) left the boot screen at 88% for ever. Six seconds is past every honest path; the skeleton is already
+   on screen by then, so revealing it is a slow app, not an empty one. */
+setTimeout(() => { painted = true; reveal() }, 6000);
 // The saved-copy strip: only while a cached feed is on screen and the network has not answered.
 function savedChip(on, ts) {
   const el = $("#saved"), t = $("#savedtxt");

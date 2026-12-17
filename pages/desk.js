@@ -435,7 +435,7 @@ async function printOne(o) {
     // 7.15.0 — no confirm sheet. The shopkeeper pressed Print; the row moves. A jam is a reprint from the dots.
     // 7.28.0 — the dots are not where anyone looks with a jammed printer and a student waiting, so the toast carries
     // the way back for the six seconds it is on screen. `printed \u2192 paid` is a step pages/rules.js already allows.
-    await mark([o.id], "printed", "Sent to the printer", { label: "Nothing came out", fn: () => mark([o.id], "paid") });
+    await mark([o.id], "printed", "Sent to the printer", { label: "Nothing came out", fn: () => mark([o.id], "paid", "Back in the queue \u00b7 not printed") });
   } catch (e) { toast(e.message) }
   // finally: an early return (nothing to print) used to leave `busy` set, and a busy desk skips every reload
   finally { busy = ""; render() }
@@ -476,7 +476,7 @@ async function printBatch(gid, printer) {
     const sent = list.filter(o => !failed.some(f => f.id === o.id)).map(o => o.id);
     await mark(sent, "printed",
       pl(merged, "file") + " sent to the printer \u00b7 batch " + code,
-      { label: "Nothing came out", fn: () => mark(sent, "paid") });
+      { label: "Nothing came out", fn: () => mark(sent, "paid", "Back in the queue \u00b7 not printed") });
   } catch (e) { toast(e.message) }
   finally { busy = ""; render() }
 }
@@ -516,7 +516,7 @@ document.addEventListener("click", async e => {
     if (act === "printone") { const o = allOrders().find(x => x.id === id); return o ? printOne(o) : toast("That order moved") }
     if (act === "dispute") { const o = allOrders().find(x => x.id === id); return dispute(id, o ? (o.owner.name || "the student") : "the student") }
     if (act === "cancel") return mark([id], "cancel");
-    if (act === "requeue") return mark([id], "paid");
+    if (act === "requeue") return mark([id], "paid", "Back in the queue \u00b7 not printed");
   }
 });
 
