@@ -19,8 +19,11 @@ const cut = (t, n) => { t = String(t || ""); return t.length > n ? t.slice(0, n 
 
 /* What the operator has to set on the machine before pressing anything. 7.4.0 — this is the line that makes the
    batch honest: a colour file and a black-and-white one cannot come out of the same run, so the desk never puts
-   them in one document, and the cover says which setting this document is for. */
-export const printerOf = o => (o.colour ? "Colour" : "Black & white") + " \u00b7 " + (o.size || "A4");
+   them in one document, and the cover says which setting this document is for.
+   7.36.0 — the rule moved to pages/rules.js: the desk's board counts what is coming in by this label, and that
+   count happens in the worker, which imports rules.js and not this file. Re-exported so the batch builder's own
+   importers stay as they were. */
+export { printerOf } from "./rules.js";
 
 /* The cover. Drawn rather than rendered from HTML because it has to live inside the same document as the pages it
    describes: one file, one print, nothing to pair up afterwards. Paginates at 34 rows. */

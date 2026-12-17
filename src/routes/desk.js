@@ -23,7 +23,8 @@
 // staff token: a PIN login, a random bearer key in KV, twelve hours.
 import { CE } from "../lib/price-sql.js";
 import { sha, rnd } from "../crypto.js";
-import { shopFrom } from "../../pages/rules.js";
+import { sheets } from "../../pages/core.js";
+import { shopFrom, printerOf } from "../../pages/rules.js";
 import { aud } from "../visibility.js";
 
 const TOK = "d:";                     // KV prefix for a staff key
@@ -135,17 +136,43 @@ export async function deskRoutes(c) {
       const n = new Map((await env.DB.prepare(`SELECT utr, COUNT(*) n FROM jobs WHERE COALESCE(shop,'')<>'' AND utr IN (${refs.map(() => "?").join(",")}) GROUP BY utr`).bind(...refs).all()).results.map(r => [r.utr, r.n]));
       for (const o of all) o.dup = !!o.utr && n.get(o.utr) > 1;
     }
+    // 7.36.0 — what is walking in with a runner. The board only ever showed shop orders, so the counter could not
+    // see the class's prints at all until a student was already at the window with a phone in their hand. Every one
+    // of those rows has carried pages, copies, sides, colour, size and a due time since the second it was posted,
+    // and this screen already polls: counting them costs one query. No file names and no bytes go back — only how
+    // much paper, on which machine, and by when, so the long jobs can start before the runner arrives.
+    const soon = now + 24 * 36e5, back = now - 24 * 36e5;
+    const inc = (await env.DB.prepare(`SELECT pages, copies, two, colour, size, due FROM jobs
+        WHERE COALESCE(shop,'')='' AND status IN ('open','taken') AND hasfile=1 AND due BETWEEN ? AND ?
+        ORDER BY due LIMIT 200`).bind(back, soon).all()).results;
+    const ip = new Map();
+    for (const r of inc) {
+      const k = printerOf(r), s = sheets(r) * (r.copies || 1);
+      const e = ip.get(k) || { printer: k, files: 0, sheets: 0 };
+      e.files++; e.sheets += s; ip.set(k, e);
+    }
+    const incoming = inc.length ? {
+      n: inc.length,
+      sheets: [...ip.values()].reduce((s, p) => s + p.sheets, 0),
+      late: inc.filter(r => r.due < now).length,
+      next: inc[0].due,
+      printers: [...ip.values()].sort((a, b) => b.sheets - a.sheets || a.printer.localeCompare(b.printer)),
+    } : null;
     // 7.5.0 — a short stamp of "what is on the board": a poll that finds the same one repaints nothing, which is
     // most polls on a quiet morning
     // the duplicate-reference flag is in the stamp too: it is the one thing on the board that can change without a
     // row changing, and the desk should not have to wait for the next order to see it
     // a hash of every row, not its length: one order swapped for another of the same size used to keep the stamp
-    const stamp = await sha(all.map(o => o.id + o.state + o.amount + o.copies + (o.dup ? "!" : "")).join("|"));
+    // 7.36.0 — and the incoming counts, or a print posted to the class would never reach the strip
+    const stamp = await sha(all.map(o => o.id + o.state + o.amount + o.copies + (o.dup ? "!" : "")).join("|")
+      + "|" + (incoming ? incoming.n + ":" + incoming.sheets + ":" + incoming.late + ":" + incoming.next + ":" +
+        incoming.printers.map(p => p.printer + p.files + p.sheets).join(",") : ""));
     return J({
       name: shopName(env), upi: shopUpi(env), now, stamp,
       // 7.24.1 — the cap is a cut-off now, not a filter. Newest first means the row that falls off the end is the
       // oldest order on the board, and the desk is told when that happened instead of quietly showing less.
       truncated: rs.length >= 300,
+      incoming,
       stats: {
         queued: all.filter(o => o.state === "q").length,
         paid: all.filter(o => o.state === "paid").length,

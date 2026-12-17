@@ -113,6 +113,20 @@ a.door:hover .btn-student{background:#8f74ff}
    already a rule and a word below. Four coloured numbers read as four alerts. */
 .tile.p b{color:var(--violet)}
 
+/* ---- 7.36.0 — coming in: the class's prints, in paper, before they are orders ---- */
+/* Deliberately quieter than the four tiles above it. Nothing on this strip is the shop's yet — it is a forecast,
+   and a forecast that shouts reads as work already booked. */
+.incoming{margin:-4px 0 18px;padding:11px 14px;border:1px dashed var(--line2);border-radius:var(--r);
+  background:transparent}
+.inc-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.inc-head>b{font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
+.inc-n{font-size:12.5px;color:var(--ink);font-variant-numeric:tabular-nums}
+.inc-when{margin-left:auto;font-size:11.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+.inc-chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}
+.inc-chip{display:flex;align-items:baseline;gap:7px;padding:4px 9px;border:1px solid var(--line);
+  border-radius:4px;background:var(--panel);font-size:11.5px;color:var(--faint);font-variant-numeric:tabular-nums}
+.inc-chip b{font-weight:600;color:var(--dim)}
+
 /* ---- toolbar: a segmented control and a field ---- */
 .toolbar{display:flex;align-items:center;gap:12px;margin-bottom:22px;flex-wrap:wrap}
 .seg{display:flex;border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--panel)}

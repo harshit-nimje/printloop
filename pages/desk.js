@@ -37,6 +37,8 @@ try { tk = localStorage.getItem(TK) || "" } catch (_) { }
 let board = null, tab = "all", busy = "", timer = 0, err = "", lastIds = "", loadSeq = 0;
 let ws = null, wsTries = 0, wsTimer = 0, wsLive = false;
 const clock = () => new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+// 7.36.0 — a due time on the incoming strip. Same shape as the clock, so the two read as one screen.
+const at = ts => new Date(ts).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
 
 // ---- talking to the worker ---------------------------------------------------
 async function call(path, o = {}) {
@@ -303,6 +305,18 @@ function render() {
       el("div", { class: "tile r" }, el("span", null, "On the counter"), el("b", null, st.printed)),
       el("div", { class: "tile h" }, el("span", null, "At the window"), el("b", null, st.here || 0)),
       el("div", { class: "tile" }, el("span", null, "Paid in"), el("b", null, money(st.money)), el("i", null, pl(st.sheets, "sheet")))),
+    // 7.36.0 — the class's prints on their way here in someone's bag. None of it is paid to the shop, so it is not
+    // an order and never joins the list below: it is the counter's day in paper, and the point of it is that the
+    // twenty-eight-page job can go on the machine before the runner walks in.
+    board?.incoming ? el("div", { class: "incoming", role: "status" },
+      el("div", { class: "inc-head" },
+        el("b", null, "Coming in"),
+        el("span", { class: "inc-n" }, pl(board.incoming.n, "print") + " \u00b7 " + pl(board.incoming.sheets, "sheet")),
+        el("span", { class: "inc-when" }, board.incoming.late
+          ? pl(board.incoming.late, "print") + " already late"
+          : "next " + at(board.incoming.next))),
+      el("div", { class: "inc-chips" }, ...board.incoming.printers.map(p =>
+        el("span", { class: "inc-chip" }, el("b", null, p.printer), pl(p.files, "file") + " \u00b7 " + pl(p.sheets, "sheet"))))) : null,
     el("div", { class: "toolbar" },
       el("div", { class: "seg", role: "group", "aria-label": "Filter" },
         ...TABS.map(([k, l]) => el("button", { "data-tab": k, "aria-pressed": tab === k ? "true" : "false" }, l))),
