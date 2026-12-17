@@ -314,7 +314,9 @@ export async function publicRoutes(c) {
   if (p === "/api/share" && req.method === "POST") {
     if (!me) return J({ error: "Please sign in" }, 401);
     if (await limit("sh:" + me.id, 30, 3600000)) return J({ error: "Too many codes. Try again later." }, 429);
-    await env.DB.prepare("DELETE FROM shares WHERE exp<=?").bind(now).run();
+    // 7.25.0 — the hourly cron owns this cleanup, exactly as the /api/pair comment above says it owns the drop
+    // codes'. Doing it here too was one unindexed scan of `shares` on every code, for rows the cron was already
+    // going to take.
     for (let i = 0; i < 8; i++) {
       const c = num(), exp = now + 900000; // 15 minutes: a share is a handshake, not a mailbox
       try {

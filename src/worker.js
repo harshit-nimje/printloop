@@ -89,7 +89,10 @@ const cost = j => costOf(row(j));
 const paysOf = r => { try { const p = JSON.parse(r.pays || "{}"), d = +p._done || null; delete p._done; return [p, d] } catch { return [{}, null] } };
 // jobs.pp arrived in 5.23. The worker deploys on merge, the SQL is run by hand, and a missing column would fail
 // every insert and every take in between — so the worker adds it itself, once per isolate, and remembers.
-const pj = (r, me) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, size: r.size || null, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), pp: r.pp ?? null, amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, edited: r.edited || null, vis: r.vis || null, shop: r.shop || "", unverified: !!r.unverified, upi: r.status === "printed" && r.runner !== me && (r.owner === me || wantsOf(r)[me]) ? r.rupi : null }) };
+// `pj(row, meId)` — the second argument is the VIEWER'S USER ID, never the user object. Every call site passes an
+// id; passing the object made `runner !== me` always true and `wantsOf(r)[me]` the key "[object Object]", so the
+// one field that depends on the viewer (`upi`) was silently null instead of wrong. 7.25.0.
+const pj = (r, meId) => { const [pays, done] = paysOf(r); return ({ id: r.id, batch: r.batch || null, owner: r.owner, file: r.file, pages: r.pages, due: r.due, colour: !!r.colour, two: !!r.two, size: r.size || null, copies: r.copies, note: r.note, status: r.status, runner: r.runner, sent: !!r.sent, wants: wantsOf(r), pp: r.pp ?? null, amt: r.amt, hasfile: !!r.hasfile, pays, done, lease: r.lease || null, run: r.run_id || null, created: r.created, edited: r.edited || null, vis: r.vis || null, shop: r.shop || "", unverified: !!r.unverified, upi: r.status === "printed" && r.runner !== meId && (r.owner === meId || wantsOf(r)[meId]) ? r.rupi : null }) };
 /* ---- code email: try each free sender in turn, so one provider's daily cap (Brevo 300, Gmail ~500, Mailjet 200) isn't the app's.
    A sender without its secrets is skipped. ---- */
 const SENDERS = [
@@ -228,19 +231,26 @@ export default {
       // there is no cycle to reason about. It is a long list on purpose: moving ninety helpers into their own
       // modules would be a bigger change than the split it enables, and every name in here is already in scope
       // at this point in the request.
+      //
+      // 7.25.0 — the list had grown 26 keys that no route reads (CE, PP, SH, bill, check, costOf, payersOf, payLog,
+      // hubPing, pushEvent, pushTo, handleTodo, runDueReminders, runDueRules, sweepFiles, tidy, watchdog, L, HOME,
+      // OVER, LEASE_TAKE, DONE_KEEP, SENDERS, qt, swept, origin): this file calls those itself, and every one of
+      // them was a name a route could destructure into `undefined` without a word. They are gone, the four groups
+      // below are what a route may actually ask for, and test/wiring.test.mjs now fails CI if the bag and the
+      // routes disagree in either direction — a key nobody reads, or a route reading a key that is not here.
       const c = {
-        env, req, url, p, ip, now, J, cors, limit, recent, ping, hub, tk, wsTk, qt, me, ctx, origin,
-        BATCHES, BRANCHES, CAP, CE, DIVS, DOMAIN, DONE_KEEP, EDIT_WINDOW,
-        GOOGLE_AUTH, GOOGLE_ISS, GOOGLE_TOKEN, HOME, ITEMS, KEEP, L, LEASE_SEND,
-        LEASE_TAKE, MAXFILE, OVER, PP, RB, RB2,
-        RC, RC2, SELF_GAP, SENDERS, SESSION, SH, SHARE_JOINS,
-        STUN, T, UPI, VER, YEARS, actOn, attachRun, back, batchOf, bill, check, colMiss, cost, costOf,
-        createJob, delFile, editJob, fileStore, getFile, grantDel, grantGet,
-        grantPut, handleTodo, handoffPut, handoffTake, hoDB, hoTbl, hubPing, iceCache,
-        looks, maySweep, meOut, payLog, payersOf, paysOf, pdfPages,
-        pj, postingBlock, preload, pushEvent, pushReady, pushTo, putFile, ready,
-        redirectUri, row, runDueReminders, runDueRules, safeReturn, sendCode, share, sweep, sweepFiles, swept, tidy, ttl,
-        wantsOf, watchdog,
+        // the request, and the four ways to answer it
+        env, req, url, p, ip, now, me, ctx, J, cors, limit, recent, ping, hub, tk, wsTk,
+        // the rules: what a print costs, who may act on it, who sees it
+        BATCHES, BRANCHES, CAP, DIVS, DOMAIN, EDIT_WINDOW, ITEMS, KEEP, LEASE_SEND, MAXFILE,
+        RB, RB2, RC, RC2, SELF_GAP, SESSION, SHARE_JOINS, STUN, T, UPI, VER, YEARS,
+        actOn, attachRun, batchOf, colMiss, cost, createJob, editJob, looks, pdfPages,
+        paysOf, pj, postingBlock, preload, row, share, wantsOf,
+        // bytes, and the two clocks a page runs on
+        delFile, fileStore, getFile, iceCache, maySweep, putFile, ready, sweep, ttl,
+        // sign-in: the Google doors, the handoffs and the Drive grant
+        GOOGLE_AUTH, GOOGLE_ISS, GOOGLE_TOKEN, back, grantDel, grantGet, grantPut,
+        handoffPut, handoffTake, meOut, pushReady, redirectUri, safeReturn, sendCode,
       };
       { const r = await publicRoutes(c); if (r) return r }   // before the gate: /ws/* must answer before we ask who you are
       // 7.0.0 — the shop desk is not a student and has no session: it signs in with its own PIN and carries a
@@ -305,6 +315,11 @@ export default {
     ctx.waitUntil(watchdog(env, now).catch(log("watchdog")));
     ctx.waitUntil(ensureIndexes(env).catch(log("indexes")));
     ctx.waitUntil(ready(env, "seen").then(() => env.DB.prepare("DELETE FROM seen WHERE ts<?").bind(now - 35 * 864e5).run()).catch(log("seen"))); // jobs go at 35 days too
+    // 7.25.0 — pay_log is the one table the job sweeps must not touch (a dispute outlives the print it is about),
+    // and "must not be swept" had turned into "is never trimmed". A year is longer than any argument over a Rs 200
+    // print, and the hourly run is where every other clock lives. Its own waitUntil, like `seen` above, so a failure
+    // here cannot take the rest of the sweep with it.
+    ctx.waitUntil(Promise.resolve().then(() => env.DB.prepare("DELETE FROM pay_log WHERE ts<?").bind(now - 365 * 864e5).run()).catch(log("paylog")));
     ctx.waitUntil(tidy(env, now, ctx).catch(log("tidy")));
     // Promise.resolve().then(...) so a prepare() that throws synchronously is caught too: a missing table throws
     // from prepare, not from run, and that used to escape the whole waitUntil

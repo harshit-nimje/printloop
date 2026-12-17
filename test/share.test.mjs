@@ -99,3 +99,14 @@ test("share codes and shop codes never share a room", { skip }, async () => {
   assert.equal((await req(api, api.ctx, `/ws/s?code=${code}&role=r`)).status, 200, "share room answers");
   assert.equal(api.db.prepare("SELECT used FROM drops WHERE code=?").get(code).used, 0, "the shop drop is untouched");
 });
+
+test("creating a share code does not scan `shares` for expired rows — the hourly cron owns that", { skip }, async () => {
+  // 7.25.0 — POST /api/share ran `DELETE FROM shares WHERE exp<=?` on every call, on a column with no index. The
+  // same cleanup was taken out of /api/pair for exactly this reason (its own comment says so); this one stayed.
+  const api = await load();
+  const t = await signup(api, "a@student.sfit.ac.in");
+  api.db.prepare("INSERT INTO shares(code,uid,exp,used,created) VALUES('999999',?,?,0,?)").run("x-id", Date.now() - 1000, Date.now() - 900000);
+  const r = await json(await req(api, api.ctx, "/api/share", { method: "POST", token: t, body: {} }));
+  assert.equal(r.status, 200, JSON.stringify(r));
+  assert.ok(api.db.prepare("SELECT 1 FROM shares WHERE code='999999'").get(), "an expired code was swept by the create route; the cron is what removes it");
+});

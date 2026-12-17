@@ -1367,3 +1367,32 @@ test("a printed print leaves the feed of everyone who is not part of it", { skip
   }
   assert.ok(!(await ids(d)).includes(id), "a printed print is still in a stranger's feed");
 });
+
+test("the hourly sweep trims pay_log at a year, and keeps a fresh claim", { skip }, async () => {
+  // 7.25.0 — pay_log is the one table the job sweeps must not touch, and "must not be swept" had become "is never
+  // trimmed". A year is longer than any argument over a Rs 200 print.
+  const api = await load(), a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const { id } = await postJob(api, a, { pages: 4 });
+  const ins = api.db.prepare("INSERT INTO pay_log(jid,uid,act,amt,mode,ts) VALUES(?,?,?,?,?,?)");
+  ins.run(id, "a-id", "paid", 10, "upi", Date.now() - 400 * 864e5);   // over a year
+  ins.run(id, "a-id", "paid", 10, "upi", Date.now() - 30 * 864e5);     // a month old
+  const waits = [];
+  await api.default.scheduled({ cron: "17 * * * *" }, api.env, { waitUntil: p => waits.push(p) });
+  await Promise.allSettled(waits);
+  const ts = api.db.prepare("SELECT ts FROM pay_log WHERE jid=? ORDER BY ts").all(id).map(r => r.ts);
+  assert.equal(ts.length, 1, "a year-old payment claim should be trimmed, and a month-old one kept");
+  assert.ok(Date.now() - ts[0] < 60 * 864e5, "the row that survived is the wrong one");
+});
+
+test("the profile record is bounded, and stays a lifetime number", { skip }, async () => {
+  // 7.25.0 — /api/profile read every row you had ever owned or carried, with no LIMIT. It is bounded now (2000,
+  // the same bound /api/leaderboard uses) rather than windowed: the card says "Your record", and a window would
+  // silently change what that number means.
+  const api = await load(), a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const ins = api.db.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created,batch) VALUES(?,?,?,'n.pdf',1,?,0,0,1,'','paid',0,?,1)");
+  const gid = api.db.prepare("SELECT gid FROM users WHERE email=?").get("a@student.sfit.ac.in").gid;
+  for (let i = 0; i < 2005; i++) ins.run("p" + i, gid, "a-id", Date.now(), Date.now() - i);
+  const p = await json(await req(api, api.ctx, "/api/profile", { token: a }));
+  assert.equal(p.status, 200);
+  assert.equal(p.stats.posted, 2000, "the read is bounded at 2000 rows");
+});

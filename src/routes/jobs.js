@@ -64,7 +64,7 @@ export async function jobRoutes(c) {
     // 7.7.0 — the reply carries the row. The client used to wait for the next /api/state to learn that its own post
     // had landed, which is five minutes and a whole class of "did it work" bugs; the row is one read, on a post.
     const row = await env.DB.prepare("SELECT * FROM jobs WHERE id=?").bind(id).first();
-    return J({ id, job: row ? pj(row, me) : null });
+    return J({ id, job: row ? pj(row, me.id) : null });   // pj takes the viewer's id, never the user object
   }
   // edit a print: metadata, or a new file, inside the first ten minutes and only while nobody has it
   const ed = p.match(/^\/api\/jobs\/(\w+)$/);

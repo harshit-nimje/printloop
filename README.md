@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.24.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.25.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,33 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.25.0
+
+**Six things that were quietly wrong underneath, none of them visible on screen.**
+
+- **The R2 file sweep walks every page.** `cursor` was declared, passed as `undefined` and never taken from the
+  reply, so one page of a hundred objects an hour was all that was ever examined. The test that covered it used a
+  fake `list()` that ignored `limit` and `cursor`, so it could not fail. Both fixed: the sweep loops until
+  `truncated` is false, and the fake pages like the real thing.
+- **`pj()` takes the viewer's id, and now always gets one.** `src/routes/jobs.js` passed the whole user object,
+  which made `runner !== me` always true and `wantsOf(r)[me]` the key `"[object Object]"` — the `upi` field was
+  silently null instead of wrong. Harmless only because that reply is always a freshly posted, still-open row.
+- **The bag lost 26 keys no route reads.** `CE`, `PP`, `SH`, `bill`, `check`, `costOf`, `payersOf`, `payLog`,
+  `hubPing`, `pushEvent`, `pushTo`, `handleTodo`, `runDueReminders`, `runDueRules`, `sweepFiles`, `tidy`,
+  `watchdog`, `L`, `HOME`, `OVER`, `LEASE_TAKE`, `DONE_KEEP`, `SENDERS`, `qt`, `swept`, `origin` — this file calls
+  those itself. Each was a name a route could destructure into `undefined` without a word. The four groups left are
+  what a route may actually ask for, and a new test fails CI if the bag and the routes disagree in either
+  direction.
+- **A share code no longer scans `shares`.** Creating one ran `DELETE FROM shares WHERE exp<=?` on an unindexed
+  column — the same cleanup `/api/pair` had already had removed for exactly that reason. The hourly cron owns it.
+- **`pay_log` is trimmed at a year.** It is the one table the job sweeps must not touch, and "must not be swept"
+  had become "is never trimmed". A year outlives any argument over a ₹200 print.
+- **The profile record is bounded.** `GET /api/profile` read every row you had ever owned or carried. It now takes
+  the newest 2000 — bounded, not windowed, because the card says "Your record" and a window would quietly change
+  what that number means.
+
+**Version.** 7.25.0; the cache key moves to `pl-v232`.
 
 ## What's new in 7.24.1
 
