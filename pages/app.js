@@ -1831,7 +1831,14 @@ function pageSlide(from, to) {
   if (!el) return;
   el.classList.remove("in-r", "in-l"); void el.offsetWidth;
   el.classList.add(b > a ? "in-r" : "in-l");
-  el.addEventListener("animationend", () => el.classList.remove("in-r", "in-l"), { once: true });
+  /* 7.35.1 — the class must not outlive the animation. It was removed only on `animationend`, and when the animation
+     never runs (an interrupted page swap fires `animationcancel`, not `animationend`; a browser that skips animations
+     entirely fires neither) the page kept the animation's first frame — opacity 0 — and read as blank. A timer and
+     the cancel event both clear it; the animation is 260 ms. */
+  const clear = () => el.classList.remove("in-r", "in-l");
+  el.addEventListener("animationend", clear, { once: true });
+  el.addEventListener("animationcancel", clear, { once: true });
+  setTimeout(clear, 400);
 }
 // an old cached index.html has no #pgtodo, and an empty page is worse than no page: make one
 const todoHost = () => {
@@ -2118,7 +2125,9 @@ const syncRun = () => {
 const SHARE_MAX = 10, SHARE_BYTES = 20 * 1024 * 1024;
 function shopPickSheet() {
   const picked = shopFiles || [];
-  const input = h("input", { type: "file", id: "shopf", multiple: "", accept: "application/pdf,image/*,.doc,.docx,.txt", hidden: true });
+  // 7.35.1 — `multiple: ""` reads as true but ui.js sets boolean attributes with `el[k] = !!v`, and `!!""` is false:
+  // the picker was single-file. A boolean attribute here has to be `true`.
+  const input = h("input", { type: "file", id: "shopf", multiple: true, accept: "application/pdf,image/*,.doc,.docx,.txt", hidden: true });
   open([
     h("h2", null, "Send to the shop"),
     h("div", { class: "sub" }, picked.length

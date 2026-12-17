@@ -64,9 +64,13 @@ const CSS = `
 .zen-hero h1{font-size:26px;line-height:1.18;font-weight:600;letter-spacing:-.022em;max-width:19ch}
 .zen-hero p{font-size:13.5px;line-height:1.5;color:var(--muted);max-width:34ch}
 .zen-tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.zen-tile.zen-wide{grid-column:1/-1;flex-direction:row;align-items:center;gap:12px;text-align:left}
-.zen-tile.zen-wide .zi{margin:0}
-.zen-tile.zen-wide b{flex:1}
+/* 7.35.1 — the label wrapped one word per line: flex:1 on the title and a subtitle beside it split a 473px row
+   three ways. Two columns and two rows instead, so the icon sits beside a stack and the title gets the width.
+   (No backticks in this file: the whole stylesheet is a template literal.) */
+.zen-tile.zen-wide{grid-column:1/-1;display:grid;grid-template-columns:auto 1fr;column-gap:12px;row-gap:2px;align-items:center;text-align:left}
+.zen-tile.zen-wide .zi{grid-row:1/3;margin:0}
+.zen-tile.zen-wide b{grid-column:2;white-space:normal}
+.zen-tile.zen-wide small{grid-column:2}
 .zen-tile{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:18px;border-radius:20px;background:var(--surface);border:1px solid var(--line);text-align:left;transition:transform .5s var(--zen),border-color .3s var(--zen),background .3s var(--zen)}
 .zen-tile:active{transform:scale(.982);border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
 .zen-tile .zi{width:34px;height:34px;border-radius:12px;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 9%,transparent);color:var(--accent);transition:background .3s var(--zen)}
@@ -95,7 +99,7 @@ const CSS = `
 .st.warn .dot{background:var(--urgent);animation:none}
 @keyframes zenPulse{0%,100%{opacity:.28;transform:scale(.9)}50%{opacity:1;transform:scale(1)}}
 .zen-files{display:flex;flex-direction:column}
-.zen-file{display:grid;grid-template-columns:32px 1fr auto;align-items:center;gap:12px;padding:13px 2px;border-top:1px solid var(--line);animation:zenRise .5s var(--zen) both}
+.zen-file{display:grid;grid-template-columns:32px 1fr auto;align-items:center;gap:12px;padding:13px 2px;border-top:1px solid var(--line);animation:zenRise .5s var(--zen)}
 .zen-file:first-child{border-top:0}
 .zen-file .fi{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;background:color-mix(in srgb,var(--c,var(--accent)) 10%,transparent);color:var(--c,var(--accent))}
 .zen-file .fn{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -105,7 +109,7 @@ const CSS = `
 .zen-file.done .line i{background:var(--done)}
 .zen-file.sent .line i{background:color-mix(in srgb,var(--accent) 55%,transparent)}
 .zen-file a,.zen-file .sv{font-size:12px;font-weight:600;color:var(--accent);padding:6px 4px;border-radius:8px;white-space:nowrap}
-.zen-drop{display:flex;flex-direction:column;align-items:center;gap:6px;padding:24px 16px;border-radius:20px;border:1px dashed var(--line);background:var(--surface);text-align:center;animation:zenRise .5s var(--zen) both}
+.zen-drop{display:flex;flex-direction:column;align-items:center;gap:6px;padding:24px 16px;border-radius:20px;border:1px dashed var(--line);background:var(--surface);text-align:center;animation:zenRise .5s var(--zen)}
 .zen-drop b{font-size:13.5px;font-weight:600}
 .zen-drop small{font-size:11.5px;color:var(--muted);line-height:1.45}
 .zen-input{display:flex;gap:8px;align-items:center;width:100%;max-width:340px}
@@ -116,10 +120,10 @@ const CSS = `
 .zen-acts .big{flex:1}
 .zen-bar{width:100%;height:2px;border-radius:99px;background:var(--line);overflow:hidden}
 .zen-bar i{display:block;height:100%;border-radius:99px;background:var(--accent);transition:width .18s linear}
-.zen-tick{width:46px;height:46px;border-radius:99px;display:grid;place-items:center;background:color-mix(in srgb,var(--done) 12%,transparent);color:var(--done);margin:2px auto 0;animation:zenPop .55s var(--zen) both}
+.zen-tick{width:46px;height:46px;border-radius:99px;display:grid;place-items:center;background:color-mix(in srgb,var(--done) 12%,transparent);color:var(--done);margin:2px auto 0;animation:zenPop .55s var(--zen)}
 @keyframes zenPop{0%{opacity:0;transform:scale(.8)}60%{transform:scale(1.04)}100%{opacity:1;transform:none}}
 @keyframes zenRise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
-.zen-stack>*{animation:zenRise .52s var(--zen) both}
+.zen-stack>*{animation:zenRise .52s var(--zen)}
 .zen-stack>*:nth-child(2){animation-delay:.05s}
 .zen-stack>*:nth-child(3){animation-delay:.1s}
 .zen-stack>*:nth-child(4){animation-delay:.15s}
