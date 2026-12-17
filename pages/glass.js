@@ -80,10 +80,12 @@ const lite = (() => {
 })();
 if (lite) cfg.dispersion = 0;
 
-/* The tab lens is the one pane a finger drags across the screen, so it gets its own optics: a wider lip, a
-   harder bend and a louder fringe. It is also the smallest pane in the app (~70x50), which is what makes a
-   three-pass filter affordable on it when the same filter on a sheet is not. */
-const LENS = { thickness: 30, bevel: 12, dispersion: lite ? 0 : 0.34 };
+/* The tab lens is the one pane a finger drags across the screen, so it gets its own optics: a wider, softer lip
+   (bevel 18 against the base 18 but on a pane a fifth the size, so it reads as a lip rather than an edge), a
+   slightly thinner slab than the base 20, and a quieter fringe. It is also the smallest pane in the app (~70x50),
+   which is what makes a three-pass filter affordable on it when the same filter on a sheet is not. Its CSS lives
+   with the puck now (glass.css, `.navpill .ind`), not in a `.pl-glass.pl-lens` rule. */
+const LENS = { thickness: 28, bevel: 18, dispersion: lite ? 0 : 0.3 };
 const optics = v => v === "lens" ? { ...cfg, ...LENS } : cfg;
 
 let on = false, guard = null, svg = null, defs = null, ro = null, mo = null, panes = [];

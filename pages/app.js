@@ -1812,7 +1812,9 @@ const lens = (() => {
   let pos = 0, vel = 0, target = 0, raf = 0, last = 0;
   const still = () => liteOn() || matchMedia("(prefers-reduced-motion: reduce)").matches;
   const write = () => bar.style.setProperty("--x", pos.toFixed(2) + "px");
-  const stop = () => { if (raf) { cancelAnimationFrame(raf); raf = 0 } };
+  // .moving lifts the lens over the icons and labels, so its backdrop-filter can bend them (glass.css)
+  const moving = on => bar.classList.toggle("moving", on);
+  const stop = () => { if (raf) { cancelAnimationFrame(raf); raf = 0 } moving(false) };
   const step = t => {
     const dt = Math.min(0.032, (t - last) / 1000) || 0.016;
     last = t;
@@ -1825,10 +1827,10 @@ const lens = (() => {
       if (pos < 0) { pos = 0; if (vel < 0) vel = 0 }
       else if (pos > hi) { pos = hi; if (vel > 0) vel = 0 }
     }
-    if (Math.abs(target - pos) < 0.4 && Math.abs(vel) < 4) { pos = target; vel = 0; write(); raf = 0; return }
+    if (Math.abs(target - pos) < 0.4 && Math.abs(vel) < 4) { pos = target; vel = 0; write(); raf = 0; moving(false); return }
     write(); raf = requestAnimationFrame(step);
   };
-  const run = () => { if (!raf) { last = performance.now(); raf = requestAnimationFrame(step) } };
+  const run = () => { moving(true); if (!raf) { last = performance.now(); raf = requestAnimationFrame(step) } };
   return {
     slot: i => i * ind.offsetWidth,
     width: () => ind.offsetWidth,

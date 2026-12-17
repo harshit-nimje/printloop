@@ -85,17 +85,17 @@ html.lg-svg .dock .pill.main.pl-glass,html.lg-svg .cartbar.pl-glass{
   background-color:color-mix(in srgb,var(--accent) 84%,transparent);color:var(--on);
   box-shadow:inset 0 0 0 1px rgba(255,255,255,.2),0 12px 26px -12px color-mix(in srgb,var(--accent) 66%,transparent);
 }
-/* the tab bar's selection puck: glass sitting in glass (it refracts the pill's own lens) */
-html.lg-svg .navpill .ind.pl-glass{
-  background-color:color-mix(in srgb,var(--accent) 14%,transparent);
-  box-shadow:inset 0 0 0 1px var(--g-rim),0 4px 12px -6px rgba(0,0,0,.35);
-}
-/* finger down: the lens is clear glass, thicker rim, the engine's refraction plus more saturation */
-html.lg-svg .navpill.drag .ind.pl-glass.pl-glass{
-  background-color:rgba(255,255,255,.08);
-  -webkit-backdrop-filter:blur(.6px) var(--pl-f) saturate(2) brightness(1.12);
-  backdrop-filter:blur(.6px) var(--pl-f) saturate(2) brightness(1.12);
-  box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.55),0 12px 28px -6px rgba(0,0,0,.45)}
+/* the tab bar's selection puck: same material as the Run pill, with the lens optics (LENS in glass.js).
+   7.32.0 — the puck is the only pane glass.js marks `pl-lens` (it is the one a finger drags across the screen), so
+   its optics live here now instead of in a separate .pl-glass.pl-lens rule. The doubled class is deliberate: it is
+   what lets this beat the generic pane rule above without an !important. */
+html.lg-svg .navpill .ind.pl-glass.pl-glass{
+  background-color:rgba(255,255,255,.04);
+  -webkit-backdrop-filter:blur(.8px) var(--pl-f) saturate(1.8) brightness(1.08);
+  backdrop-filter:blur(.8px) var(--pl-f) saturate(1.8) brightness(1.08)}
+/* in flight or under a finger it rides OVER the tabs: backdrop-filter only bends what is painted beneath it.
+   At rest it drops back under, so the active icon and label stay crisp. */
+html.lg-svg .navpill.drag .ind.pl-glass,html.lg-svg .navpill.moving .ind.pl-glass{z-index:2;pointer-events:none}
 /* the engine could not start (old Chromium, blocked filter): one 6px blur on the same panes, nothing else */
 html.lg-fb .navpill,html.lg-fb .dock .runpair,html.lg-fb .dock .pill.main,html.lg-fb .cartbar,html.lg-fb #app>.top .ib{
   -webkit-backdrop-filter:blur(6px) saturate(1.4);
@@ -268,11 +268,6 @@ html.lg-svg .navpill.pl-glass.pl-glass,html.lg-svg .dock .runpair.pl-glass.pl-gl
   background-color:rgba(255,255,255,.04);
   -webkit-backdrop-filter:blur(.8px) var(--pl-f) saturate(1.8) brightness(1.08);
   backdrop-filter:blur(.8px) var(--pl-f) saturate(1.8) brightness(1.08)}
-/* the tab lens: a wider lip, a harder bend, a louder fringe — glass.js builds its own map for it */
-html.lg-svg .pl-glass.pl-lens{
-  background-color:rgba(255,255,255,.1);
-  -webkit-backdrop-filter:blur(.5px) var(--pl-f) saturate(1.95) brightness(1.1);
-  backdrop-filter:blur(.5px) var(--pl-f) saturate(1.95) brightness(1.1)}
 /* no engine (Safari, Firefox): a real frosted blur instead of a flat tint */
 html.lg:not(.lg-svg) .navpill,html.lg:not(.lg-svg) .dock .runpair{
   -webkit-backdrop-filter:blur(16px) saturate(1.8);backdrop-filter:blur(16px) saturate(1.8)}
@@ -296,7 +291,10 @@ html.lg .navpill.drag .ind,html.lg-svg .navpill.drag .ind.pl-glass.pl-glass{
 html.lg-lite{--g-shadow:0 6px 18px -10px rgba(20,23,28,.22),0 1px 3px rgba(20,23,28,.05)}
 html.lg-lite.lg-svg .pl-glass.pl-glass{
   box-shadow:inset 0 0 0 1px var(--g-rim),0 0 0 .5px var(--g-hair),var(--g-shadow)}
-html.lg-lite.lg-svg .pl-glass.pl-lens{
+/* 7.32.0 — the puck's own rule carries a doubled class, so it outranked this tier the moment the lens got its optics
+   folded into it: a lite phone went back to paying for a blur it was promised it would not. Six classes here, five
+   there, and the tier wins again — a lite lens keeps the saturation and drops the blur, which is what it always did. */
+html.lg-lite.lg-svg .navpill .ind.pl-glass.pl-glass{
   -webkit-backdrop-filter:saturate(1.6) brightness(1.06);backdrop-filter:saturate(1.6) brightness(1.06)}
 
 /* ---------- 6.14.1 shop, on glass ----------

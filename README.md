@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.31.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.32.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,24 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.32.0
+
+**The tab puck is the Run pill's material, and it lifts over the icons while it travels.**
+
+- **One material instead of three.** The selection puck had its own resting glass, its own clear-glass look under a
+  finger, and a separate `.pl-glass.pl-lens` rule on top. The puck is the only pane the engine marks `pl-lens`, so
+  its optics live with it now, and it wears the Run pill's fill (`rgba(255,255,255,.04)`).
+- **In flight, or under a finger, it rides over the tabs** (`z-index:2`, `pointer-events:none`) — a
+  `backdrop-filter` can only bend what is painted beneath it, so at rest the puck sits under the icons and the
+  active label stays crisp, and while it moves the icons bend as it passes. Taps still go to the tabs.
+- **The lens optics were retuned:** a wider, softer lip (bevel 12 → 18) and a quieter fringe (dispersion .34 → .30)
+  on a slightly thinner slab (30 → 28).
+- **A lite phone keeps its tier.** The puck's rule carries a doubled class so it can beat the generic pane rule
+  without `!important` — which also meant it silently beat the lite override, putting the blur back on phones that
+  were promised saturation only. The override names the puck now and wins again.
+
+**Version.** 7.32.0; the cache key moves to `pl-v241`.
 
 ## What's new in 7.31.1
 
