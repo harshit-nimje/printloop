@@ -613,7 +613,7 @@ function holdToSelect(el, start) {
   el.addEventListener('pointerdown', (e) => {
     if (e.button || e.target.closest('.x,.ibtn,.tick')) return;
     el._held = 0; x = e.clientX; y = e.clientY; stop();   // iOS sends no click after a hold: clear it here, not only in click
-    t = setTimeout(() => { el._held = 1; buzz(12); start(); }, 450);
+    t = setTimeout(() => { el._held = 1; buzz(20); start(); }, 450);
   });
   el.addEventListener('pointermove', (e) => { if (Math.abs(e.clientX - x) + Math.abs(e.clientY - y) > 10) stop(); });
   for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(ev, stop);

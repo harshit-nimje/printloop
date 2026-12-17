@@ -82,32 +82,43 @@ test("the batch is set once, and the card stops offering to move it", () => {
   assert.ok(!/is saved\. Pick another one to change it/.test(app), "the card still promises a batch move it cannot make");
 });
 
+const sAll = ["pages/app.js", "pages/todo.js", "pages/onboarding.js", "pages/store.js"]
+  .map(f => readFileSync(new URL("../" + f, import.meta.url), "utf8")).join("\n");
+
 test("one buzz, in one place, and it fires where a tap should be felt", () => {
   // 7.30.0 — the app had four hand-rolled `navigator.vibrate` calls with four different durations and no rule, and
   // the two places a thumb actually wants a tick (the copy steppers and the welcome film's swipe) had none.
   const ui = readFileSync(new URL("../pages/ui.js", import.meta.url), "utf8");
-  assert.match(ui, /export const buzz = \(ms = 8\) => \{ try \{ navigator\.vibrate\?\.\(ms\) \} catch \(_\) \{ \} \}/,
+  assert.match(ui, /export const buzz = \(ms = 15\) => \{ try \{ navigator\.vibrate\?\.\(ms\) \} catch \(_\) \{ \} \}/,
     "the one haptics helper is gone or has grown a body");
+  // 7.31.1 — 6-8 ms is below what a rotating motor can reach, which is why 7.30.0 felt like nothing on a phone that
+  // could buzz (the one call anybody felt was the 12 ms To-Do hold). A tick is 15 ms, a press 25; nothing under 12.
+  const durations = [...sAll.matchAll(/buzz\((\d+)\)/g)].map(m => +m[1]);
+  assert.ok(durations.length >= 8, `only ${durations.length} buzz() calls found — did the haptics go?`);
+  for (const d of durations) assert.ok(d >= 12, `buzz(${d}) is too short to feel: a motor needs ~15 ms to reach amplitude`);
   // iOS Safari has no vibrate API: the optional call is what makes this a no-op there instead of a TypeError
   assert.match(ui, /navigator\.vibrate\?\./, "the vibrate call is not optional, so it throws on iOS");
   // nothing outside ui.js may call the API directly, or the durations drift apart again
   for (const f of ["pages/app.js", "pages/todo.js", "pages/onboarding.js", "pages/feed.js", "pages/shop.js", "pages/share.js"]) {
     const src = readFileSync(new URL("../" + f, import.meta.url), "utf8");
-    assert.ok(!/navigator\.vibrate/.test(src), `${f} calls navigator.vibrate directly — use buzz()`);
+    assert.ok(!/navigator\.vibrate\s*[?.(]/.test(src), `${f} calls navigator.vibrate directly — use buzz()`);
   }
   // the copy steppers: every one of them goes through bump()
-  assert.match(app, /function bump\(j, k, d\) \{\n  buzz\(6\);/, "the copy steppers are silent");
+  assert.match(app, /function bump\(j, k, d\) \{\n  buzz\(15\);/, "the copy steppers are silent");
   // 7.31.0 — the places a thumb actually is: the due-time slider (one tick per stop), Add a print, Run, and the shop
-  assert.match(app, /if \(i !== dueWas\) \{ dueWas = i; buzz\(6\) \}/, "the due slider drags silently");
-  assert.match(app, /if \(a === "add"\) \{ buzz\(8\)/, "Add a print is silent");
-  assert.match(app, /if \(a === "run" \|\| a === "more"\) \{\n    buzz\(6\);/, "the Run pill is silent");
+  assert.match(app, /if \(i !== dueWas\) \{ dueWas = i; buzz\(15\) \}/, "the due slider drags silently");
+  assert.match(app, /if \(a === "add"\) \{ buzz\(25\)/, "Add a print is silent");
+  assert.match(app, /if \(a === "run" \|\| a === "more"\) \{\n    buzz\(15\);/, "the Run pill is silent");
   const store = readFileSync(new URL("../pages/store.js", import.meta.url), "utf8");
-  assert.match(store, /if \(v\) \{ buzz\(6\);/, "picking a shop variant is silent");
-  assert.match(store, /if \(b && !b\.disabled\) \{ buzz\(6\);/, "the cart's qty stepper is silent");
+  assert.match(store, /if \(v\) \{ buzz\(15\);/, "picking a shop variant is silent");
+  assert.match(store, /if \(b && !b\.disabled\) \{ buzz\(15\);/, "the cart's qty stepper is silent");
+  // 7.31.1 — and the phone can be asked directly, so "is it me or the app" is a five-second question
+  assert.match(app, /if \(a === "hvtest"\) return buzz\(\[20, 60, 40\]\)/, "Appearance has no way to test the motor");
+  assert.match(app, /hvReady\(\) \? h\("button", \{ class: "big ghost", "data-act": "hvtest" \}/, "the test button shows even where there is no vibrate API");
   // the welcome film: a tick when a panel lands, and never on the first paint
   const ob = readFileSync(new URL("../pages/onboarding.js", import.meta.url), "utf8");
-  assert.match(ob, /if \(i >= 0\) buzz\(6\)/, "the film's swipe has no tick, or it ticks when it opens");
-  assert.match(ob, /const leave = fn => \{ buzz\(10\);/, "Continue and Skip are silent");
+  assert.match(ob, /if \(i >= 0\) buzz\(15\)/, "the film's swipe has no tick, or it ticks when it opens");
+  assert.match(ob, /const leave = fn => \{ buzz\(25\);/, "Continue and Skip are silent");
 });
 
 test("the high-refresh mode follows this screen, and never asks for a rate", () => {

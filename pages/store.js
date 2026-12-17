@@ -102,7 +102,7 @@ export function mount(host) {
   host.querySelectorAll(".scard").forEach(paint);
   host.onclick = e => {
     const v = e.target.closest("[data-v]");
-    if (v) { buzz(6); const g = groupOf(v.dataset.v); if (g) { shown.set(g.key, v.dataset.v); drawCard(g) } return }
+    if (v) { buzz(15); const g = groupOf(v.dataset.v); if (g) { shown.set(g.key, v.dataset.v); drawCard(g) } return }
     const b = e.target.closest("[data-d]"); if (!b || b.disabled) return;
     const id = b.closest(".scard").dataset.id;
     setQty(id, (cart.get(id) || 0) + +b.dataset.d);
@@ -155,7 +155,7 @@ export function mountCart(host, { onBack }) {
   host.onclick = e => {
     const c = e.target.closest("[data-c]"), b = e.target.closest("[data-d]");
     if (c) return c.dataset.c === "back" ? onBack() : clear();
-    if (b && !b.disabled) { buzz(6); setQty(b.dataset.id, (cart.get(b.dataset.id) || 0) + +b.dataset.d) }
+    if (b && !b.disabled) { buzz(15); setQty(b.dataset.id, (cart.get(b.dataset.id) || 0) + +b.dataset.d) }
   };
   render();
   return { stop: () => off() }

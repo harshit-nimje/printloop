@@ -130,9 +130,14 @@ export const stepperV = (v, k, id = "") => h("span", { class: "step" },
 // 7.30.0 — the whole app's haptics, in one line. A tick is the cheapest confirmation a tap can give: the screen
 // already moves, and on a phone in a pocket-adjacent hand the buzz is what makes a stepper feel like a stepper.
 // `navigator.vibrate` is Android Chrome only — iOS Safari has no vibrate API at all, so this is a silent no-op
-// there rather than a broken call, and nothing in the UI waits on it. Durations are deliberately 6–12 ms: a tick,
-// never a buzz.
-export const buzz = (ms = 8) => { try { navigator.vibrate?.(ms) } catch (_) { } };
+// there rather than a broken call, and nothing in the UI waits on it.
+//
+// 7.31.1 — THE DURATION WAS THE BUG. 7.30.0 shipped 6–8 ms ticks, and almost nobody can feel 6 ms: a rotating
+// motor (what every budget and mid-range Android has) takes 20–50 ms to reach perceptible amplitude, and the
+// system rounds a short pulse down to nothing. The one call anybody reported feeling was the To-Do long-press at
+// 12 ms, which is exactly the dose-response that says the API worked and the number did not. A tick is 15 ms and a
+// press is 25; below 12 is a no-op in practice, and test/fe-app.test.mjs now refuses it.
+export const buzz = (ms = 15) => { try { navigator.vibrate?.(ms) } catch (_) { } };
 
 export const fileIco = n => {
   const t = fileType(n);

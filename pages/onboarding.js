@@ -137,7 +137,7 @@ export function start(o = {}) {
     document.body.style.overflow = overflow;
     setTimeout(() => { root.remove(); style.remove() }, 360);
   }
-  const leave = fn => { buzz(10); done(); close(); fn?.() };
+  const leave = fn => { buzz(25); done(); close(); fn?.() };
   // a real anchor for Google, so app.js's login-started guard sees the tap
   main.onclick = () => o.google && o.googleHref ? (done(), close()) : leave(o.onDone);
   demo.onclick = () => { set("pl_ob_at", null); location.href = location.pathname + "?demo&coach" };
@@ -160,7 +160,7 @@ export function start(o = {}) {
     });
     if (n === i) return;
     // a panel landing under the finger is the one moment a swipe wants a tick; the first paint is not
-    if (i >= 0) buzz(6);
+    if (i >= 0) buzz(15);
     i = n;
     [...dots.children].forEach((d, k) => d.classList.toggle("on", k === n));
     panels.forEach((s, k) => s.toggleAttribute("inert", k !== n));
