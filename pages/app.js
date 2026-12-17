@@ -915,6 +915,7 @@ function closeSheet() {
   closeT = setTimeout(() => { sh.classList.remove("closing"); sh.close() }, 160);
 }
 function close() {
+  shopFiles = null;   // 7.35.0 — a closed sheet forgets the Share page's files, so the next Send to PC is a run again
   if (!popLayer("sheet")) closeSheet(); // closed by something else: just make sure it is shut
 }
 sh.addEventListener("close", () => { stopScan(); clearInterval(timer); sh.classList.remove("closing"); sh.style.transform = sh.style.transition = sh.style.animation = ""; popLayer("sheet"); if (pay && pay.kind !== "classmate") pay = null }); // covers Esc and a backdrop tap; a closed xerox/shop sheet leaves no payment behind
@@ -1149,15 +1150,11 @@ const hvReady = () => { try { return typeof navigator.vibrate === "function" } c
    mode its owner never chose there. Two samples, like the Appearance card: the first frames of a cold open are the
    busiest this page ever is, and one busy second must not take the setting away. */
 function verifyHr() {
-  // 7.33.1 — one sample at boot is enough now that the best reading is remembered: if this phone has ever been
-  // 120 Hz, bestHz() knows, and a low sample on a quiet screen cannot take the setting away.
-  return measureHz().then(() => {
-    if (!hrOn()) return hrReady();
-    if (hrReady()) return true;
-    document.documentElement.classList.remove("hr");
-    try { localStorage.removeItem("pl-hr") } catch (_) { }
-    return false;
-  });
+  /* 7.35.0 — this used to switch the mode off when the screen measured under 90 Hz ("nothing should say it is running
+     where it cannot run"). That was wrong twice over: the reading is the unreliable part (an adaptive panel idles at
+     60), and the mode is worth having on a 60 Hz screen because it makes each frame cheaper. So the boot sample now
+     only fills in the sentence under the switch, and the switch is the owner's. */
+  return measureHz().then(() => bestHz());
 }
 function setLite(v) {
   if (v && glassOn()) glassSet(false);   // the expensive one loses the tie
@@ -1231,13 +1228,16 @@ function setHr(v, auto) {
     chk(); b.addEventListener("levelchange", chk); b.addEventListener("chargingchange", chk);
   }).catch(() => { });
 })();
-const hrNote = () => bestHz() >= 90
-  ? `This screen redraws about ${bestHz()} times a second. On, each frame costs less to draw, so more of them arrive: the blur behind the bars shrinks, the cards stop blurring the photo behind them, and a row that changes stops repainting the page around it. `
-    // 7.31.0 — the honest shape of it, because "high refresh rate" reads like the app asks for one: it cannot, and
-    // does not. Off, nothing here touches the rate and your phone decides exactly as it would anywhere else.
-    + "It never asks for a rate and never caps one \u2014 the screen's own rate is what you get, this only makes each frame cheaper to reach it. "
-    + (hrWhy ? `It turned itself off because ${hrWhy}.` : "Turns itself off on Data Saver and under 15% battery.")
-  : "";
+/* 7.35.0 — the card is always drawn now, so the sentence has to carry what the measurement says, including "it could
+   not tell": an adaptive panel idles at 60 Hz, so a quiet sample is not a verdict on the hardware. */
+const hrNote = () => {
+  const hz = bestHz();
+  const off = hrWhy ? `It turned itself off because ${hrWhy}.` : "Turns itself off on Data Saver and under 15% battery.";
+  const honest = "It never asks for a rate and never caps one \u2014 the screen's own rate is what you get, this only makes each frame cheaper to reach it. ";
+  if (!hz) return "Measuring this screen. Whichever rate your phone runs at, the mode only makes each frame cheaper to draw. " + off;
+  if (hz < 90) return `This screen redraws about ${hz} times a second, so there are no extra frames to reach \u2014 but a cheaper frame is a frame that arrives on time, and that is all this does. ` + off;
+  return `This screen redraws about ${hz} times a second. On, each frame costs less to draw, so more of them arrive: the blur behind the bars shrinks, the cards stop blurring the photo behind them, and a row that changes stops repainting the page around it. ` + honest + off;
+};
 // 6.7.2 — the only screen that gets the switch is one that can actually use it
 const hrReady = () => bestHz() >= 90;
 
@@ -1407,13 +1407,16 @@ function appearanceV() {
           h("button", { class: "tgl", role: "switch", "aria-checked": String(liteOn()), "data-act": "lite", "aria-label": "Lite mode" })),
         h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
           "The same app without the animation, the blur, the shadows and the physics: for phones lagging currently. Turning it on turns Liquid Glass off, and the other way round.")),
-      // 6.7.2 — a switch that cannot be turned on is not a setting, it is a dead control. A 60 Hz panel has no
-      // extra frames to give, so the card is not drawn there at all rather than drawn disabled with an apology
-      // under it. The rate is measured the first time this page opens; until it is known, nothing is drawn.
-      hrReady() ? h("div", { class: "pcard", id: "hrcard" }, h("h3", null, "High refresh rate"),
+      /* 7.35.0 — THE CARD IS ALWAYS DRAWN. 6.7.2 hid it on a screen that measured under 90 Hz, and 7.33.1 made that
+         reading stickier, but the reading itself is the unreliable part: an adaptive panel idles at 60 Hz, so the
+         same phone measured 120 one morning and 60 the next and the setting disappeared. Hiding a setting because a
+         measurement is unsure is the worst of the three options — the mode only makes each frame cheaper, which is
+         worth something on a 60 Hz screen too. So: always offered, and the sentence under it says what was measured
+         and what that means. */
+      h("div", { class: "pcard", id: "hrcard" }, h("h3", null, "High refresh rate"),
         h("div", { class: "prow" }, h("span", null, "Smooth scrolling"),
           h("button", { class: "tgl", role: "switch", "aria-checked": String(hrOn()), "data-act": "hr", "aria-label": "High refresh rate" })),
-        h("div", { class: "sub", id: "hrhz", style: "margin-top:8px;line-height:1.5" }, hrNote())) : null,
+        h("div", { class: "sub", id: "hrhz", style: "margin-top:8px;line-height:1.5" }, hrNote())),
       h("div", { class: "pcard" }, h("h3", null, "Theme"),
         h("div", { class: "opts" }, ...[["light", "Light"], ["dark", "Dark"]].map(([v, n]) =>
           h("button", { class: "opt" + ((dark ? "dark" : "light") === v ? " on" : ""), "data-act": "themev", "data-v": v }, n))),
@@ -1461,16 +1464,9 @@ function renderAppearance() {
   // 7.33.1 — the boot sample usually landed already. When it did not (a cold open straight onto this page, or a
   // background tab where rAF had not started), take one here and re-render; a low reading is no longer the end of
   // the feature, because bestHz() remembers a better one.
-  measureHz().then(() => {
-    if (hrReady()) return renderAppearance();
-    // 7.33.1 — one more sample before refusing, and only when refusing: the page has just been swapped, which wakes
-    // an adaptive panel, and this is the one chance a first session gets to catch its ceiling. A re-sample can only
-    // raise the reading (panelHz is a max), so a busy second cannot take the feature away.
-    measureHz(true).then(() => {
-      if (!hrReady()) { document.documentElement.classList.remove("hr"); try { localStorage.removeItem("pl-hr") } catch (_) { } }
-      renderAppearance();
-    });
-  });
+  // 7.35.0 — one more sample than the boot one: the page has just been swapped, which wakes an adaptive panel, and
+  // this is the best chance a first session gets to read its ceiling. Nothing is refused on the answer now.
+  measureHz(true).then(() => renderAppearance());
 }
 
 /* 6.3.2 — the opacity slider's own gestures. Pointer capture, so a drag that leaves the element still moves
@@ -1821,6 +1817,9 @@ const hideRun = () => { slideClear(); if (!popLayer("run")) runEl.classList.remo
 let toolsReady = false, toolsMod = null, toolsSeed = null, shopMod = null, shopLoading = null, cartReady = false, cartMod = null;
 let toolSeed = null;   // { tool, file }: a handoff from the print sheet into a tool, taken once by mount() or seed()
 let shareMod = null, shareReady = false, sharePrefill = "", sharePrefillKey = ""; // a scanned QR arrives as #share=123456&k=…
+/* 7.35.0 — the Share page's own files, on their way to the shop PC. When this is set the pair sheets send THESE
+   instead of the runner's run, which is the whole difference between "send my run" and "send these files". */
+let shopFiles = null;
 let todoReady = false, todoMod = null;
 const PORDER = { chat: 0, shop: 1, tools: 2, share: 3, todo: 4, profile: 5, appearance: 6, ledger: 7 };
 let curPage = "chat";
@@ -1969,7 +1968,7 @@ async function setPage(p) {
   if (curPage === "share" && p !== "share") { try { shareMod?.stop?.() } catch (_) { } shareMod = null; shareReady = false; const g = $("#pgshare"); if (g) g.innerHTML = "" }
   if (p === "share" && !shareReady) {
     const m = await run(() => import(vq("./share.js")), "Couldn\u2019t load Share"); if (my !== pageSeq) return; if (!m) return;
-    shareMod = m.mount($("#pgshare"), { api, toast, prefill: sharePrefill, prefillKey: sharePrefillKey }); sharePrefill = ""; sharePrefillKey = ""; shareReady = true;
+    shareMod = m.mount($("#pgshare"), { api, toast, prefill: sharePrefill, prefillKey: sharePrefillKey, onShop: () => { shopFiles = null; shopPickSheet() } }); sharePrefill = ""; sharePrefillKey = ""; shareReady = true;
   }
   if (p === "tools" && !toolsReady) {
     const m = await run(() => import(vq("./tools.js")), "Couldn\u2019t load tools"); if (my !== pageSeq) return; if (!m) return;
@@ -2114,6 +2113,64 @@ const syncRun = () => {
 };
 
 /* ---------- Send to PC: the PC shows the code, this phone scans or types it. The phone never shows one. ---------- */
+/* 7.35.0 — the same handshake, entered from the Share page with files of the phone's own instead of a run: pick one or
+   several, then the two doors every runner already knows (scan the QR, or type the six digits). */
+const SHARE_MAX = 10, SHARE_BYTES = 20 * 1024 * 1024;
+function shopPickSheet() {
+  const picked = shopFiles || [];
+  const input = h("input", { type: "file", id: "shopf", multiple: "", accept: "application/pdf,image/*,.doc,.docx,.txt", hidden: true });
+  open([
+    h("h2", null, "Send to the shop"),
+    h("div", { class: "sub" }, picked.length
+      ? "These go to the shop PC. Nothing is stored on the server; the bytes go straight across."
+      : "Pick the files the counter should print. PDFs and pictures print as they are; a Word file prints its pages as the PC sees them."),
+    picked.length ? h("div", { style: "margin-top:12px;display:flex;flex-direction:column;gap:8px" },
+      ...picked.map((f, i) => h("div", { class: "lrow", style: "display:flex;align-items:center;gap:10px" },
+        h("span", { style: "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }, f.j.file),
+        h("span", { class: "sub", style: "flex:none" }, (f.buf.byteLength / 1024 / 1024).toFixed(1) + " MB")))) : null,
+    picked.length ? h("div", { class: "two", style: "margin-top:16px" },
+      h("button", { class: "big", "data-act": "pairscan" }, "Scan the QR"),
+      h("button", { class: "big ghost", "data-act": "pairtype" }, "Type the code")) : null,
+    h("div", { class: "two", style: "margin-top:12px" },
+      h("button", { class: picked.length ? "big ghost" : "big", "data-act": "shoppick" }, picked.length ? "Pick different files" : "Pick files"),
+      picked.length ? h("button", { class: "big ghost", "data-act": "close" }, "Cancel") : null),
+    input,
+  ]);
+}
+async function shopPick() {
+  const inp = $("#shopf"); if (!inp) return;
+  inp.value = ""; inp.click();
+}
+async function shopPicked(files) {
+  const list = [...files];
+  if (!list.length) return;
+  if (list.length > SHARE_MAX) return toast(`Up to ${SHARE_MAX} files at a time`);
+  const big = list.find(f => f.size > SHARE_BYTES);
+  if (big) return toast(`${big.name} is over ${SHARE_BYTES / 1024 / 1024} MB`);
+  shopFiles = [];
+  for (const f of list) {
+    const buf = await f.arrayBuffer().catch(() => null);
+    if (buf) shopFiles.push({ j: { file: f.name, pages: 0, copies: 1, two: false, colour: false, owner: me?.id || "" }, buf });
+  }
+  if (!shopFiles.length) { shopFiles = null; return toast("Couldn’t read those files") }
+  shopPickSheet();
+}
+// the code is known: adopt the PC's room with no jobs in it, then stream these files down the same pipe a run uses
+async function sendShared(code) {
+  if (sending) return;
+  sending = true;
+  try {
+    open([h("div", { class: "center" }, h("h2", null, "Preparing files…"), h("div", { class: "sub", id: "st" }, "Linking to the PC"))]);
+    let d;
+    try { d = await api("/api/drops", { method: "POST", json: { files: true, pair: code } }) }
+    catch (e) { pairC = null; return typeSheet(e.message || "Couldn’t reach the PC") }
+    if (drop?.ws) { drop.ws.close(); await new Promise(r => setTimeout(r, 300)) }
+    pairC = { code: d.code, exp: d.exp };
+    drop = { code: d.code, exp: d.exp, ids: [], status: "Joining the PC…" };
+    startSender(shopFiles); sendSheet();
+  } finally { sending = false }
+}
+
 const pairSheet = err => open([
   h("h2", null, "Send to PC"),
   h("div", { class: "sub" }, "Open the site on the shop PC with ", h("b", null, "#shoppc"), " added to the link. It shows a QR and six digits. (The counter's own screen is ", h("b", null, "/desk.html"), ".)"),
@@ -2153,6 +2210,7 @@ function sendSheet() {
 }
 // everything after the code is known: fetch the files, claim the PC's code, start the transfer. One try at a time.
 async function sendTo(code) {
+  if (shopFiles) return sendShared(code);   // 7.35.0 — the Share page's files, not a run
   if (sending) return;
   sending = true; // cleared in finally, so a failed first try never leaves the second one dead
   try {
@@ -2536,7 +2594,7 @@ document.addEventListener("click", async e => {
   if (a === "pronot") return close();
   if (a === "glass") return glassSet(t.getAttribute("aria-checked") !== "true");
   if (a === "lite") return setLite(t.getAttribute("aria-checked") !== "true");
-  if (a === "hr") return hrReady() ? setHr(t.getAttribute("aria-checked") !== "true") : null;
+  if (a === "hr") return setHr(t.getAttribute("aria-checked") !== "true");   // 7.35.0 — the card is always offered, so the switch always acts
   if (a === "tour") return tour(true, true);   // forced: this device has already seen it, and asked again
   if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); renderAppearance(); return }
   if (a === "seed") { document.documentElement.style.setProperty("--seed", t.dataset.v); try { localStorage.setItem("pl-seed", t.dataset.v) } catch (_) { } tint(); renderProfile(); renderAppearance(); return }
@@ -2804,6 +2862,7 @@ document.addEventListener("click", async e => {
     return pairSheet();
   }
   if (a === "pairscan") return scanSheet();
+  if (a === "shoppick") return shopPick();
   if (a === "pairtype") return typeSheet();
   if (a === "pairgo") { const c = ($("#pcc")?.value || "").replace(/\D/g, ""); return /^\d{6}$/.test(c) ? sendTo(c) : typeSheet("Enter the 6 digits shown on the PC") }
   if (a === "cancelask") return open([
@@ -2980,6 +3039,7 @@ function setDue(i) {
 })();
 
 document.addEventListener("change", async e => {
+  if (e.target.id === "shopf") return shopPicked(e.target.files);   // 7.35.0 — the Share page's picker
   if (e.target.id === "fi" && e.target.files[0]) {
     const f = e.target.files[0];
     if (tooBig(f)) return;

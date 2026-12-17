@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.34.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.35.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,21 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.35.0
+
+**Smooth motion is always offered, and the Share page can send files to the shop PC.**
+
+- **The switch stopped disappearing.** It was drawn only when the screen had *measured* 90 Hz or more, and the
+  measurement is the unreliable part: an adaptive panel idles at 60 Hz, so the same phone read 120 one morning and 60
+  the next and the setting vanished. Hiding a setting because a measurement is unsure was the wrong call — the mode
+  only makes each frame cheaper, which is worth having on a 60 Hz screen too. The card is always drawn now, the
+  sentence under it says what was measured and what that means, and nothing switches the mode off behind your back.
+- **Share → Send to the shop.** Pick one or several files, and the sheet shows them with the two doors every runner
+  already knows: scan the QR on the counter screen, or type its six digits. Same handshake, same pipe, no run behind
+  it — `/api/drops` now takes `files: true` and adopts the PC's code without touching a job.
+
+**Version.** 7.35.0; the cache key moves to `pl-v245`.
 
 ## What's new in 7.34.0
 

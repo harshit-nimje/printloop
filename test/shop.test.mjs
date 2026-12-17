@@ -367,3 +367,23 @@ test("an unknown path under /api/shop/ gets the API's own 404, not one from insi
   const anon = await json(await req(api, api.ctx, "/api/shop/nope"));
   assert.equal(anon.status, 401, JSON.stringify(anon));
 });
+
+test("the Share page can adopt a PC code with no jobs behind it", { skip }, async () => {
+  // 7.35.0 — /api/drops was the runner's handshake: it refused an empty id list because a run always has jobs. The
+  // Share page sends files of its own, so `files: true` adopts the code and touches no job. Without the flag the old
+  // refusal still stands.
+  const api = await load();
+  const stu = await signup(api, "a@student.sfit.ac.in");
+  const pc = await json(await req(api, api.ctx, "/api/pair", { method: "POST" }));       // the shop PC's code
+  assert.match(pc.code, /^\d{6}$/);
+  const before = api.db.prepare("SELECT COUNT(*) n FROM jobs").get().n;
+  const plain = await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: stu, body: { files: true, pair: pc.code } }));
+  assert.equal(plain.status, 200, JSON.stringify(plain));
+  assert.equal(plain.code, pc.code, "the phone made its own code instead of adopting the PC's");
+  assert.equal(api.db.prepare("SELECT COUNT(*) n FROM jobs").get().n, before, "a share touched the job table");
+  assert.equal(api.db.prepare("SELECT uid FROM drops WHERE code=?").get(pc.code).uid, "a-id", "the code was not adopted");
+  // and the runner flow's own refusal is intact
+  const empty = await json(await req(api, api.ctx, "/api/drops", { method: "POST", token: stu, body: { ids: [], pair: pc.code } }));
+  assert.equal(empty.status, 400, JSON.stringify(empty));
+  assert.match(empty.error, /No jobs in your run/);
+});

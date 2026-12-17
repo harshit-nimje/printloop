@@ -6,9 +6,12 @@ export async function fileRoutes(c) {
   if (p === "/api/drops" && req.method === "POST") {
     if (await limit("drops:" + me.id, 30, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
     const body = await req.json().catch(() => ({})), pair = body.pair ?? null, ids = (Array.isArray(body.ids) ? body.ids : []).slice(0, 25).map(String);
-    if (!ids.length) return J({ error: "No jobs in your run" }, 400);
-    const rs = (await env.DB.prepare(`SELECT id,owner,runner,file,batch,vis FROM jobs WHERE gid=? AND runner=? AND status='taken' AND id IN (${ids.map(() => "?").join(",")})`).bind(gid, me.id, ...ids).all()).results;
-    if (!rs.length) return J({ error: "No jobs in your run" }, 400);
+    // 7.35.0 — `files: true` is the Share page sending its own files to the shop PC: same room, same handshake, no
+    // jobs behind it. Without the flag an empty list is still the runner-flow error it always was.
+    const plain = body.files === true;
+    if (!ids.length && !plain) return J({ error: "No jobs in your run" }, 400);
+    const rs = ids.length ? (await env.DB.prepare(`SELECT id,owner,runner,file,batch,vis FROM jobs WHERE gid=? AND runner=? AND status='taken' AND id IN (${ids.map(() => "?").join(",")})`).bind(gid, me.id, ...ids).all()).results : [];
+    if (!rs.length && !plain) return J({ error: "No jobs in your run" }, 400);
     // the phone only ever adopts the code the shop PC shows; it never makes one of its own
     if (pair == null) return J({ error: "Scan the QR on the shop PC first" }, 400);
     let code = null, exp = now + 300000;
