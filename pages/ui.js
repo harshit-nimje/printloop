@@ -127,6 +127,13 @@ export const stepperV = (v, k, id = "") => h("span", { class: "step" },
   h("b", null, String(v)),
   h("button", { "data-act": k + "+", "data-id": id, "aria-label": "One more" }, "+"));
 
+// 7.30.0 — the whole app's haptics, in one line. A tick is the cheapest confirmation a tap can give: the screen
+// already moves, and on a phone in a pocket-adjacent hand the buzz is what makes a stepper feel like a stepper.
+// `navigator.vibrate` is Android Chrome only — iOS Safari has no vibrate API at all, so this is a silent no-op
+// there rather than a broken call, and nothing in the UI waits on it. Durations are deliberately 6–12 ms: a tick,
+// never a buzz.
+export const buzz = (ms = 8) => { try { navigator.vibrate?.(ms) } catch (_) { } };
+
 export const fileIco = n => {
   const t = fileType(n);
   return h("div", { class: "ico", style: `--c:${HUE[t]}` },

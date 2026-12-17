@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.29.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.30.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,22 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.30.0
+
+**A tap you can feel, in one place instead of five.**
+
+- **One `buzz()` in `pages/ui.js`, and nothing calls `navigator.vibrate` directly.** The app had four hand-rolled
+  calls with four different durations and no rule between them, and the two places a thumb actually wants a tick had
+  none at all.
+- **The copy steppers tick now** — `+` and `−` on a card, and the pages/copies stepper in the add sheet. Every one of
+  them goes through `bump()`, so it is one line for the whole app.
+- **The welcome film ticks when a panel lands** under the swipe, and once more on Continue or Skip. Not on the first
+  paint — a buzz when the film opens reads as a notification.
+- **Android only, on purpose.** iOS Safari has no vibrate API; the call is optional, so it is a silent no-op there
+  rather than a broken one, and nothing in the UI waits on it. Durations are 6–12 ms: a tick, never a buzz.
+
+**Version.** 7.30.0; the cache key moves to `pl-v238`.
 
 ## What's new in 7.29.0
 

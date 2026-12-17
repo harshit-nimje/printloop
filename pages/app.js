@@ -1,7 +1,7 @@
 import { startScan } from "./scan.js";
 import { createShop } from "./shopflow.js";
 import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, ppOf, unit, sheets, rateOf, due, bucket, ice, kind, isOrder, left, stale, goneAt, pushState, visible, pl } from "./core.js";
-import { h, mount, mountAll, list, fileIco, stepperV, swipeDown } from "./ui.js";
+import { h, mount, mountAll, list, fileIco, stepperV, swipeDown, buzz } from "./ui.js";
 import { createFeed } from "./feed.js";
 import { createWrites } from "./opt.js";
 import { V, VER, vq } from "./version.js";
@@ -488,7 +488,7 @@ const lpStart = el => {
   if (!el) return;
   lpId = el.dataset.id;
   clearTimeout(lp);
-  lp = setTimeout(() => { const id = lpId; lpCancel(); if (id) { try { navigator.vibrate?.(8) } catch (_) { } menuSheet(id) } }, 500);
+  lp = setTimeout(() => { const id = lpId; lpCancel(); if (id) { buzz(8); menuSheet(id) } }, 500);
 };
 feedEl.addEventListener("pointerdown", e => {
   if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -830,6 +830,7 @@ function sync() {
 }
 // optimistic +/-: UI moves at once, one request goes out 400ms after the last tap
 function bump(j, k, d) {
+  buzz(6);   // 7.30.0 — every copy stepper in the app comes through here, so this is the whole of the clickyness
   const was = k === "mc" ? j.copies : (j.wants || {})[me.id] || 0;
   if (k === "mc") j.copies = clamp(j.copies + d, 1, L.maxCopies);
   else { const w = j.wants || (j.wants = {}), v = clamp((w[me.id] || 0) + d, 0, L.maxWants); v ? w[me.id] = v : delete w[me.id] }
@@ -1526,7 +1527,7 @@ function profileV(d) {
    like it does either. The wallpapers stay free, and the sheet says so in as many words. */
 const proOn = () => ls("pl-pro") === "1";
 function openPro() {
-  try { navigator.vibrate?.(8) } catch (_) { }
+  buzz(8);
   open([
     h("h2", null, "PrintLoop Pro"),
     h("div", { class: "sub" }, "Rs 99 a month \u00b7 cancel anytime, there is nothing to cancel"),
@@ -2622,7 +2623,7 @@ document.addEventListener("click", async e => {
   if (a === "paper") { draft.note = $("#nt").value; draft.paperOpen = !draft.paperOpen; return addSheet() }
   if (a === "paperset") { draft.note = $("#nt").value; draft.size = t.dataset.v === "A3" ? "A3" : null; draft.paperOpen = false; return addSheet() }
   if (a === "set") { draft.note = $("#nt").value; const v = t.dataset.v; draft[t.dataset.k] = t.dataset.k === "due" ? +v : v === "true"; return addSheet() }
-  if (/^d[cp][+-]$/.test(a)) { draft.note = $("#nt").value; const k = a[1] === "c" ? "copies" : "pages"; draft[k] = clamp(draft[k] + (a[2] === "+" ? 1 : -1), 1, k === "copies" ? L.maxCopies : L.maxPages); return addSheet() }
+  if (/^d[cp][+-]$/.test(a)) { buzz(6); draft.note = $("#nt").value; const k = a[1] === "c" ? "copies" : "pages"; draft[k] = clamp(draft[k] + (a[2] === "+" ? 1 : -1), 1, k === "copies" ? L.maxCopies : L.maxPages); return addSheet() }
   if (a === "send") {
     const ed = draft.editId, mine = draft;
     mine.note = $("#nt").value.trim();
@@ -2808,7 +2809,7 @@ document.addEventListener("pointermove", e => {
   const p = clamp((sd.d + 52) / Math.max(1, sd.w), 0, 1);
   // the bar lands before the finger lifts: a 6 ms tick is the whole of the feedback, and it fires once
   const hit = sd.d >= sd.max * .9;
-  if (hit !== sd.hit) { sd.hit = hit; if (hit) try { navigator.vibrate?.(6) } catch (_) { } }
+  if (hit !== sd.hit) { sd.hit = hit; if (hit) buzz(6) }
   if (!slideRaf) slideRaf = requestAnimationFrame(() => {
     slideRaf = 0; if (!sd) return;
     sd.k.style.transform = `translateX(${sd.d}px)`;

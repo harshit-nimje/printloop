@@ -81,3 +81,24 @@ test("the batch is set once, and the card stops offering to move it", () => {
   assert.match(app, /bLock \? null : chipCf\("batch", \[1, 2, 3\], cf\.batch\)/, "the batch chips are still tappable after the batch is set");
   assert.ok(!/is saved\. Pick another one to change it/.test(app), "the card still promises a batch move it cannot make");
 });
+
+test("one buzz, in one place, and it fires where a tap should be felt", () => {
+  // 7.30.0 — the app had four hand-rolled `navigator.vibrate` calls with four different durations and no rule, and
+  // the two places a thumb actually wants a tick (the copy steppers and the welcome film's swipe) had none.
+  const ui = readFileSync(new URL("../pages/ui.js", import.meta.url), "utf8");
+  assert.match(ui, /export const buzz = \(ms = 8\) => \{ try \{ navigator\.vibrate\?\.\(ms\) \} catch \(_\) \{ \} \}/,
+    "the one haptics helper is gone or has grown a body");
+  // iOS Safari has no vibrate API: the optional call is what makes this a no-op there instead of a TypeError
+  assert.match(ui, /navigator\.vibrate\?\./, "the vibrate call is not optional, so it throws on iOS");
+  // nothing outside ui.js may call the API directly, or the durations drift apart again
+  for (const f of ["pages/app.js", "pages/todo.js", "pages/onboarding.js", "pages/feed.js", "pages/shop.js", "pages/share.js"]) {
+    const src = readFileSync(new URL("../" + f, import.meta.url), "utf8");
+    assert.ok(!/navigator\.vibrate/.test(src), `${f} calls navigator.vibrate directly — use buzz()`);
+  }
+  // the copy steppers: every one of them goes through bump()
+  assert.match(app, /function bump\(j, k, d\) \{\n  buzz\(6\);/, "the copy steppers are silent");
+  // the welcome film: a tick when a panel lands, and never on the first paint
+  const ob = readFileSync(new URL("../pages/onboarding.js", import.meta.url), "utf8");
+  assert.match(ob, /if \(i >= 0\) buzz\(6\)/, "the film's swipe has no tick, or it ticks when it opens");
+  assert.match(ob, /const leave = fn => \{ buzz\(10\);/, "Continue and Skip are silent");
+});
