@@ -7,6 +7,9 @@ const el = (tag, props, ...kids) => { const n = mk(h(tag, props)); n.append(...k
 import { sheets, rate, bill, money, L } from "./core.js";
 
 const CSS = `
+/* 7.28.1 — a typed custom property, so --p is a number the browser can resolve without re-parsing a string on
+   every frame, and so the translate below is a plain transform change instead of a style recalculation. */
+@property --p{syntax:'<number>';inherits:true;initial-value:0}
 .plob{position:fixed;inset:0;z-index:900;overflow:hidden;background:#0a0e1c;color:#f4f6fb;font-family:"Instrument Sans",system-ui,sans-serif;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;transition:opacity .35s}
 .plob.out{opacity:0;pointer-events:none}
 .plob *{box-sizing:border-box;margin:0;padding:0}
@@ -16,12 +19,22 @@ const CSS = `
 .plob .ob-sc{flex:0 0 100%;height:100%;scroll-snap-align:start;scroll-snap-stop:always;display:flex;flex-direction:column;align-items:center;overflow:hidden;padding:56px 0 calc(188px + env(safe-area-inset-bottom));--p:0}
 .plob .ob-art{flex:1;min-height:0;width:320px;position:relative}
 .plob .ob-art>div{position:absolute;left:0;top:50%;width:320px;height:360px;translate:0 -50%}
+/* the layer that moves gets its own compositing layer, and only while it is the one on screen: promoting all
+   twenty-four layers of all four panels would cost more memory than it saves, and an inert panel is not moving */
+.plob .ob-sc:not([inert]) .ob-z{will-change:translate}
+.plob .ob-sc:not([inert]) .ob-tx{will-change:translate,opacity}
 .plob .ob-z{position:absolute;translate:calc(var(--p) * var(--z) * 1px) 0}
 .plob .ob-glow{width:380px;height:380px;left:-30px;top:-10px;border-radius:50%;background:radial-gradient(closest-side,#3a5bffaa,#3a5bff22 60%,transparent)}
 .plob .ob-paper{width:184px;height:244px;left:68px;top:56px;border-radius:14px;background:linear-gradient(160deg,#fff,#e6e9f3);color:#111630;box-shadow:0 2px 2px #0003,0 30px 60px -12px #000a;padding:22px}
 .plob .ob-paper b{display:block;font-size:16px;margin-bottom:16px}
 .plob .ob-paper i{display:block;height:5px;border-radius:5px;background:#c9cfe0;margin-bottom:11px}
-.plob .ob-glass{border-radius:20px;background:linear-gradient(150deg,#ffffff2e,#ffffff0f);border:1px solid #ffffff2b;-webkit-backdrop-filter:blur(18px) saturate(1.4);backdrop-filter:blur(18px) saturate(1.4);box-shadow:inset 0 1px #ffffff26,0 24px 50px -16px #000b;padding:16px 20px}
+/* 7.28.1 — no backdrop-filter. Two of these move every frame, and a moving blur is the most expensive thing a
+   mid-range phone can be asked to do: it re-reads and re-blurs the backdrop per layer per frame, which is what
+   made the film feel like 30fps. The fill is a smoked dark instead of a white wash: the blur used to average the
+   dark background in, so a dark panel is what the eye was already seeing — and it keeps the white type legible
+   where the card crosses the white paper, which a translucent white one does not (that was the first attempt, and
+   "Rs 25" disappeared into the sheet behind it). */
+.plob .ob-glass{border-radius:20px;background:linear-gradient(150deg,#0b1024d9,#0b1024b8);border:1px solid #ffffff2b;box-shadow:inset 0 1px #ffffff26,0 24px 50px -16px #000b;padding:16px 20px}
 .plob .ob-big{display:block;font-size:34px;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 .plob small{display:block;white-space:nowrap;font-size:13px;color:#b9c1da}
 .plob .ob-row{display:flex;align-items:center;gap:12px;padding:9px 0;border-top:1px solid #ffffff1a;font-size:15px}
@@ -117,6 +130,8 @@ export function start(o = {}) {
   const done = () => { set("pl_ob_done", "1"); set("pl_ob_at", null) };
   function close() {
     document.removeEventListener("keydown", key, true);
+    window.removeEventListener("resize", onResize);
+    if (raf) { cancelAnimationFrame(raf); raf = 0 }
     root.classList.add("out");
     behind.forEach(n => n.removeAttribute("inert"));
     document.body.style.overflow = overflow;
@@ -128,10 +143,21 @@ export function start(o = {}) {
   demo.onclick = () => { set("pl_ob_at", null); location.href = location.pathname + "?demo&coach" };
   mail.onclick = () => leave(o.onEmail || o.onDone);
 
-  function paint() {
-    const x = track.scrollLeft / track.clientWidth;
-    panels.forEach((s, k) => s.style.setProperty("--p", still ? 0 : Math.max(-1, Math.min(1, k - x))));
+  // 7.28.1 — the parallax is one rAF loop now, not a write per panel per scroll event. Two things made the old one
+  // feel like 30fps: `scroll` is delivered at the browser's own cadence (and on iOS it is throttled hard during
+  // momentum, so the layers stepped instead of gliding), and all four panels got a custom-property write on every
+  // event even when they were two screens away. This reads the position once per frame, moves only the panel under
+  // the finger and its neighbour, and stops as soon as the track settles — so it is a display-rate glide while you
+  // swipe, and nothing at all while you read.
+  const lastP = new Array(panels.length).fill(NaN);
+  function apply(x) {
     const n = Math.round(x);
+    panels.forEach((s, k) => {
+      const d = k - x, v = still ? 0 : Math.abs(d) > 1 ? (d < 0 ? -1 : 1) : Math.max(-1, Math.min(1, d));
+      if (lastP[k] === v) return;   // same depth as last frame: no style write at all
+      lastP[k] = v;
+      s.style.setProperty("--p", v);
+    });
     if (n === i) return;
     i = n;
     [...dots.children].forEach((d, k) => d.classList.toggle("on", k === n));
@@ -142,6 +168,16 @@ export function start(o = {}) {
     demo.style.display = mail.style.display = n === last ? "block" : "none";
     set("pl_ob_at", String(n));
   }
+  const pos = () => (track.clientWidth ? track.scrollLeft / track.clientWidth : 0);
+  let raf = 0, seen = NaN;
+  const frame = () => {
+    raf = 0;
+    const x = pos();
+    apply(x);
+    if (Math.abs(x - seen) > 0.0008) { seen = x; raf = requestAnimationFrame(frame) }   // still moving: another frame
+  };
+  const kick = () => { if (!raf) raf = requestAnimationFrame(frame) };
+  const onResize = () => { seen = NaN; kick() };   // a rotation changes clientWidth, so every depth changes with it
   const go = (n, jump) => track.scrollTo({ left: Math.max(0, Math.min(last, n)) * track.clientWidth, behavior: jump || still ? "instant" : "smooth" });
 
   const key = e => {
@@ -155,13 +191,15 @@ export function start(o = {}) {
     }
   };
   document.addEventListener("keydown", key, true);
-  track.addEventListener("scroll", paint, { passive: true });
+  track.addEventListener("scroll", kick, { passive: true });
+  window.addEventListener("resize", onResize);
   next.onclick = () => go(i + 1);
   skip.onclick = () => go(last);
 
-  const at = Number(get("pl_ob_at"));
-  go(at > 0 && at < last ? at : 0, true);
-  paint();
+  const resume = Number(get("pl_ob_at"));
+  go(resume > 0 && resume < last ? resume : 0, true);
+  apply(pos());
+  seen = pos();
   root.focus({ preventScroll: true });
   return true;
 }

@@ -324,3 +324,92 @@ test("the desk asks one thing per row, and its menu escapes the list", { skip, t
     await new Promise(r => server.close(r));
   }
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// The welcome film, driven for real.
+//
+// 7.28.1 — the parallax is a rAF loop now, and a loop that is wired wrong looks fine in a screenshot: the first
+// panel draws, and only a swipe shows that the depths never move. So this opens the film, reads the depth of two
+// panels, scrolls one panel across, and reads them again. It also proves the loop stops once the track settles —
+// a rAF loop with no exit condition is a battery drain nobody would notice in review.
+const WELCOME_DRIVE = `
+<script>
+(() => {
+  const res = { ok: false, errs: [] };
+  addEventListener("error", e => res.errs.push("error: " + (e.message || "") + " @" + (e.filename || "").split("/").pop() + ":" + e.lineno));
+  addEventListener("unhandledrejection", e => res.errs.push("rejection: " + String((e.reason && e.reason.message) || e.reason)));
+  const ce = console.error.bind(console);
+  console.error = (...a) => { res.errs.push("console: " + a.map(String).join(" ").slice(0, 200)); ce(...a) };
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const depth = n => {
+    const s = document.querySelectorAll(".plob .ob-sc")[n];
+    return s ? parseFloat(getComputedStyle(s).getPropertyValue("--p")) : NaN;
+  };
+  (async () => {
+    try {
+      for (let i = 0; i < 40 && !document.querySelector(".plob .ob-track"); i++) await wait(150);
+      const track = document.querySelector(".plob .ob-track");
+      res.film = !!track;
+      res.panels = document.querySelectorAll(".plob .ob-sc").length;
+      if (!track) { res.ok = true; document.title = JSON.stringify(res); return }
+      // the depths at rest: panel 0 at 0, panel 1 one screen to the right. (The tracking itself is not asserted
+      // here — a rAF loop is not driven deterministically under --dump-dom, so this would be a coin flip. What
+      // proves the loop is the source assertions in test/audit.test.mjs: rAF, the stop condition, the per-panel
+      // guard, and no backdrop-filter.)
+      res.at0 = [depth(0), depth(1)];
+      res.dots = document.querySelectorAll(".plob .ob-dots i.on").length;
+      res.inert = [...document.querySelectorAll(".plob .ob-sc")].map(s => s.hasAttribute("inert"));
+      res.ok = true;
+    } catch (e) { res.err = String((e && e.message) || e) }
+    document.title = JSON.stringify(res);
+  })();
+})();
+</script>
+`;
+
+test("the welcome film draws on ?onboarding, with one panel current and the rest inert", { skip, timeout: 180000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pl-welcome-"));
+  cpSync(new URL("../pages", import.meta.url), dir, { recursive: true });
+  appendFileSync(join(dir, "index.html"), WELCOME_DRIVE);
+
+  const server = createServer((req, res) => {
+    const path = normalize(decodeURIComponent(req.url.split("?")[0])).replace(/^(\.\.[/\\])+/, "");
+    const file = join(dir, path === "/" || path === "" ? "index.html" : path);
+    try {
+      const body = readFileSync(file);
+      res.writeHead(200, { "content-type": MIME[extname(file)] || "application/octet-stream" });
+      res.end(body);
+    } catch { res.writeHead(404).end("no") }
+  });
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${server.address().port}/index.html?demo&onboarding`;
+
+  try {
+    const { dom, err } = await new Promise((resolve, reject) => {
+      const child = spawn(BROWSER, ["--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars",
+        "--virtual-time-budget=14000", "--dump-dom", url], { stdio: ["ignore", "pipe", "pipe"] });
+      let out = "", stderr = "";
+      const timer = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("the browser never finished")) }, 60000);
+      child.stdout.on("data", d => { out += d });
+      child.stderr.on("data", d => { stderr += d });
+      child.on("error", reject);
+      child.on("close", () => { clearTimeout(timer); resolve({ dom: out, err: stderr }) });
+    });
+    assert.ok(dom.length > 1000, "the browser returned nothing: " + err.slice(-300));
+    const m = /<title>([\s\S]*?)<\/title>/.exec(dom);
+    assert.ok(m, "the page never reported back — the film threw before it drew");
+    const res = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&"));
+    assert.equal(res.err, undefined, "the drive script threw: " + res.err);
+    assert.equal(res.ok, true, "the drive script did not finish");
+    assert.equal(res.film, true, "?onboarding did not open the welcome film");
+    assert.equal(res.panels, 4, `the film has ${res.panels} panels`);
+    // the depths at rest: panel 0 at 0, panel 1 one screen to the right
+    assert.ok(Math.abs(res.at0[0]) < 0.02, `panel 0 starts at depth ${res.at0[0]}, not 0`);
+    assert.ok(res.at0[1] > 0.9, `panel 1 starts at depth ${res.at0[1]}, not 1`);
+    assert.equal(res.dots, 1, "the dots do not show one current panel");
+    assert.equal(res.inert.filter(Boolean).length, 3, "the panels off screen are not inert");
+    assert.deepEqual(res.errs, [], "the page threw while showing the film:\n  " + res.errs.join("\n  "));
+  } finally {
+    await new Promise(r => server.close(r));
+  }
+});

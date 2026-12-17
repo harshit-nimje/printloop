@@ -548,6 +548,19 @@ test("the first-run tour is wired, themed by the app, and namespaced", () => {
   assert.match(ob, /translate:calc\(var\(--p\) \* var\(--z\) \* 1px\)/, "the layers share one depth, so there is no parallax");
   assert.match(ob, /\.plob \.ob-z,\.plob \.ob-tx\{translate:none;opacity:1\}/, "reduced motion still drifts the layers");
   assert.match(ob, /s\.toggleAttribute\("inert", k !== n\)/, "the panels that are off screen are still reachable");
+  // 7.28.1 — the parallax is a rAF loop, not a style write per scroll event: `scroll` is delivered at the browser's
+  // cadence (and is throttled during iOS momentum, which is what made the layers step), and the old code wrote all
+  // four panels on every event. Three things make it cheap enough to run at the display's rate, and all three are
+  // the sort of line a later edit removes without noticing.
+  assert.match(ob, /raf = requestAnimationFrame\(frame\)/, "the parallax is not driven by rAF");
+  assert.match(ob, /if \(!raf\) raf = requestAnimationFrame\(frame\)/, "every scroll event starts its own frame");
+  assert.match(ob, /if \(Math\.abs\(x - seen\) > 0\.0008\)/, "the loop has no exit: it runs every frame for as long as the film is open");
+  assert.match(ob, /if \(raf\) \{ cancelAnimationFrame\(raf\); raf = 0 \}/, "the loop is not cancelled when the film closes");
+  assert.match(ob, /will-change:translate/, "the moving layers are not promoted, so each frame re-rasterises them");
+  assert.match(ob, /@property --p\{syntax:'<number>'/, "--p is an untyped custom property again: a string re-parse per frame");
+  // comments out first: the note explaining why the blur went is not the blur
+  assert.ok(!/backdrop-filter/.test(ob.replace(/\/\*[\s\S]*?\*\//g, "")), "a moving backdrop-filter is back: it re-blurs the backdrop every frame and costs a mid-range phone the frame rate");
+  assert.match(ob, /if \(lastP\[k\] === v\) return;/, "every panel is rewritten every frame, including the two screens away");
   // and the gate the patch itself did not carry: without it the welcome replays on every cold open, covers the
   // shop PC's own screen, and hijacks a share or login link that already knows where it is going.
   assert.match(ob, /export function maybe\(/, "the first-run gate is gone: the film now plays on every open");
