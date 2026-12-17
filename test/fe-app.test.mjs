@@ -231,3 +231,18 @@ test("the Share page does not rise on the way in", () => {
   // and reduced motion still stops what is left
   assert.match(share, /@media \(prefers-reduced-motion:reduce\)\{\.share \*\{animation:none!important/, "reduced motion is ignored");
 });
+
+test("files sent to the shop PC carry their page count, and Share has no back chevron", () => {
+  // 7.36.1 — `pages: 0` was a literal. The counter screen reads the count off the meta the sender puts in front of
+  // the bytes (pages/shop.js), so every file that arrived from the Share page read "0 pages" and the page-range field
+  // had nothing to offer. It is the same count a print gets: the PDF's own pages, one for everything else.
+  assert.match(app, /pages: await countPages\(f\), copies: 1, two: false, colour: false, owner: me\?\.id \|\| ""/, "a shared file still arrives with 0 pages");
+  assert.match(app, /f\.j\.pages === 1 \? "1 page" : f\.j\.pages \+ " pages"/, "the pick sheet does not show what it is about to send");
+  // and the page is a dock page, not a sheet: its header is a title like Chat's, with no way back stacked on top
+  const share = readFileSync(new URL("../pages/share.js", import.meta.url), "utf8");
+  assert.doesNotMatch(share, /"data-act": "shback"/, "the Share header has a back chevron again");
+  assert.doesNotMatch(share, /act === "shback"/, "the back chevron still has a handler");
+  assert.doesNotMatch(share, /\bI\.back\b/, "the back icon is still shipped");
+  // the steps inside the flow keep their own way out: Receive had one, and Send's two screens get one each
+  assert.equal(share.split('"data-act": "shagain" }, "Back"').length - 1, 3, "a step has no way back to the picker");
+});

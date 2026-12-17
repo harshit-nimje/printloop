@@ -156,7 +156,6 @@ const CSS = `
 const I = {
   up: h("svg", { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M12 19V5M6 11l6-6 6 6" })),
   down: h("svg", { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M12 5v14M6 13l6 6 6-6" })),
-  back: h("svg", { width: 21, height: 21, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M15 5l-7 7 7 7" })),
   copy: h("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M9 9h10v10H9zM5 15V5h10" })),
   lock: h("svg", { width: 13, height: 13, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.9, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M6 11h12v9H6zM9 11V8a3 3 0 016 0v3" })),
   x: h("svg", { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "aria-hidden": "true" }, h("path", { d: "M6 6l12 12M18 6L6 18" })),
@@ -559,8 +558,11 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
   const copyCode = async () => { try { await navigator.clipboard.writeText(code); copied = true; draw(); setTimeout(() => { copied = false; draw() }, 1500) } catch (_) { toast("Code: " + code) } };
 
   /* ---------- view ---------- */
+  /* 7.36.1 — NO BACK BUTTON. Share is a dock page with its own tab, like Chat or Shop, and every other dock page has
+     a header that is a title and nothing else: the way out is the tab bar you came in on. A chevron here made the
+     page read as a sheet stacked on top of something. The steps inside the flow keep their own way back — Receive
+     has one in its actions, and Send gets one below — because that is a step, not the page. */
   const head = sub => h("header", { class: "top" },
-    h("button", { class: "ib", "data-act": "shback", "aria-label": "Back" }, I.back),
     h("div", null, h("h1", null, "Share"), h("p", null, sub)));
 
   // the header already names the state: a line only appears when it has something to add
@@ -608,10 +610,12 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
 
   function sendView() {
     if (!code) return [head("Sending from this device"),
-      h("div", { class: "pgbody share" },
+      h("div", { class: "pgbody share zen-stack" },
         h("div", { class: "zen-stage" }, err
           ? h("div", { class: "zen-warn" }, err)
-          : [h("div", { class: "zen-spin" }), h("div", { class: "st" }, h("span", { class: "dot" }), h("span", null, "Getting a code\u2026"))]))];
+          : [h("div", { class: "zen-spin" }), h("div", { class: "st" }, h("span", { class: "dot" }), h("span", null, "Getting a code\u2026"))]),
+        // the header no longer carries a back chevron, so every step keeps its own way out of itself
+        h("div", { class: "zen-acts" }, h("button", { class: "big ghost", "data-act": "shagain" }, "Back")))];
 
     const done = phase === "done";
     const live = phase === "live";
@@ -653,9 +657,9 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
         h("div", { class: "zen-acts" },
           done ? h("button", { class: "big", "data-act": "shagain" }, "Send something else")
             : live ? h("button", { class: "big ghost", "data-act": "shcancel" }, "Stop")
-              : out.length ? [h("label", { class: "big ghost", for: "shin2" }, "Change files"),
-                  h("input", { id: "shin2", type: "file", multiple: true, hidden: true, "data-pick": "1" })]
-                : null))];
+              : [out.length ? [h("label", { class: "big ghost", for: "shin2" }, "Change files"),
+                  h("input", { id: "shin2", type: "file", multiple: true, hidden: true, "data-pick": "1" })] : null,
+                h("button", { class: "big ghost", "data-act": "shagain" }, "Back")].flat().filter(Boolean)))];
   }
 
   function recvView() {
@@ -717,10 +721,6 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
   root.onclick = async e => {
     const b = e.target.closest("button,a,label"); if (!b) return;
     const act = b.dataset.act;
-    if (act === "shback") {
-      if (mode === "pick") { try { history.back() } catch (_) { } return }
-      reset(); return draw();
-    }
     if (act === "shsend") { stop(); dead = false; aborted = false; return roll() }
     if (act === "shrecv") { stop(); dead = false; mode = "recv"; typed = ""; code = ""; phase = "idle"; err = ""; msg = ""; tone = ""; return draw() }
     if (act === "shshop") return onShop?.();   // 7.35.0 — app.js owns the shop PC handshake; this page only offers the door
