@@ -127,7 +127,8 @@ test("everything you can press has an edge, and the destructive one says so", ()
   // 7.24.0 — a ghost action and an unselected chip were fills with no border, so on a glass card they read as
   // patches of the card rather than as things to press. The hairline is the run pill's own --line. And a withdraw is
   // irreversible, so it carries the urgent colour before it is pressed, not after.
-  const css = read("pages/app.css"), app = read("pages/app.js"), flow = read("pages/shopflow.js");
+  // 7.26.0 — the card moved to pages/feed.js, so the withdraw buttons it draws are counted there too
+  const css = read("pages/app.css"), app = read("pages/app.js") + read("pages/feed.js"), flow = read("pages/shopflow.js");
   assert.match(css, /\.act\.ghost\{[^}]*border:1px solid var\(--line\)/, "the ghost action lost its hairline");
   assert.match(css, /\.step\{[^}]*border:1px solid var\(--line\)/, "the copies stepper lost its hairline");
   assert.match(css, /\.opt\{[^}]*border:1px solid var\(--line\)/, "an unselected chip lost its hairline");

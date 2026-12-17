@@ -14,6 +14,11 @@
 #   for the student half of the counter screen. Same origin only; no other site may frame either document.
 # If the site comes up blank after a change here, comment the Content-Security-Policy line out, load the site,
 # and read the console: a blocked origin is named there.
+#
+# 7.26.0 — THE TWO HOSTS BELOW ARE PINNED BY HAND. This file is static, so it cannot read wrangler.toml's
+# ALLOW_ORIGIN or the API_HOST/SITE_HOST in .github/workflows/deploy.yml. Rename the worker, move the Cloudflare
+# account or point a custom domain at the site and these three places change together: connect-src and img-src
+# here, and the two env values in deploy.yml. Miss this one and the app half-loads with only a console error.
 /*
   X-Content-Type-Options: nosniff
   X-Frame-Options: SAMEORIGIN

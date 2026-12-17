@@ -46,3 +46,18 @@ test("a late page count only redraws the Add sheet when the Add sheet is the one
 test("dead code stays out: no UPI-save handler without a field, no run-minutes picker without chips", () => {
   for (const w of ["saveupi", "runpick", "runMin", "boardSeq", "boardOpen"]) assert.ok(!app.includes(w), w);
 });
+
+test("the card is its own module, and it does not import the app", () => {
+  // 7.26.0 — the timeline, the action row, the chips and the card moved out of pages/app.js (3,062 lines) into
+  // pages/feed.js, the same way the student's side of the counter left in 7.18.0. The split is only worth having if
+  // the direction is one-way: app.js imports the factory, the factory imports nothing from app.js.
+  const feed = readFileSync(new URL("../pages/feed.js", import.meta.url), "utf8");
+  assert.match(feed, /export function createFeed/, "the card factory is gone");
+  assert.ok(!/from "\.\/app\.js"/.test(feed), "pages/feed.js imports pages/app.js — that is the cycle the split avoids");
+  assert.ok(!/document\.|window\./.test(feed.replace(/\/\/[^\n]*/g, "")), "pages/feed.js touches the DOM directly; it renders through h()");
+  for (const f of ["card", "row", "action", "timeline", "chips"])
+    assert.match(feed, new RegExp(`\\b${f}\\b`), `feed.js no longer draws ${f}`);
+  // and the app really uses it, rather than keeping a copy
+  assert.match(app, /const feed = createFeed\(/, "app.js does not build the feed factory");
+  assert.match(app, /feed\.card\(/, "app.js draws a card without it");
+});

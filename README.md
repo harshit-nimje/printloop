@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.25.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.26.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,28 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.26.0
+
+**The card in the chat is its own file, and the deployment's hosts are named once.**
+
+- **`pages/feed.js` — the timeline, the action row, the chips and the card.** They were the middle of `app.js`
+  (3,062 lines): a pure function of (job, viewer) sitting in the biggest file in the repo, where every feed change
+  edited it. A card button carries `data-act` and `data-id` and app.js's one click listener does the rest, so the
+  whole block needed no callbacks — the same seam `shopflow.js` took in 7.18.0. `stepperV` went to `ui.js` beside
+  `fileIco` (the add-print sheet draws it too) and `isOrder` to `core.js` beside `isShop`. The run sheet stays
+  where it is: it is threaded through the pay flow and the click dispatcher, not a render block, and half an
+  extraction would be worse than none.
+- **A printed card says it once.** The timeline read "Printed · collect from <runner>" and the action row below it
+  read "Collect from <runner>" with the Received button — the same sentence twice, one line apart, with the name
+  as the only thing that varies.
+- **The two hosts this deployment answers on are named once.** `deploy.yml` had them inline in the verify step; they
+  are now `API_HOST`/`SITE_HOST` at the top of the job, and `pages/_headers` says in words that its CSP pins the
+  same two by hand. A worker rename or a custom domain is these places and nothing else — and getting it wrong
+  fails in the two quietest ways there are: a console-only CSP error, or a "version skew" about something that is
+  not a version.
+
+**Version.** 7.26.0; the cache key moves to `pl-v233`.
 
 ## What's new in 7.25.0
 

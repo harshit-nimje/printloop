@@ -74,6 +74,10 @@ export const ITEMS = [
   { id: "file-paper", name: "File \u00b7 Paper", price: 25, hue: "#B26A00", img: "", group: "file", variant: "Paper" },
 ];
 
+// 7.26.0 — a cart order (the Shop page's stationery list) is a different thing from a print that is at the shop,
+// and both are called "shop" in the data: `isOrder` is the row, `isShop` below is how it is billed. Two names,
+// because one is what the card says and the other is one line on a bill.
+export const isOrder = j => j.file === "Shop order";
 // amt on a live row is a cart price; on a paid row it is the settled total, unless the row is a shop order
 const isShop = j => !!j.amt && (j.status !== "paid" || j.file === "Shop order");
 // what one person owes the runner: owner = print + extra copies, +1 classmate = xerox copies only.

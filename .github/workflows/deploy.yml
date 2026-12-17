@@ -32,6 +32,14 @@ jobs:
     needs: test
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # 7.26.0 — the two hosts this deployment answers on, named once. They were repeated inside the verify step, and
+    # the same two appear again in pages/_headers (the CSP, a static file that cannot read this). Renaming the
+    # worker, moving the account or pointing a custom domain at the site is these two lines plus that file — and
+    # getting it wrong fails in the two quietest ways there are: CSP violations show only in a browser console, and
+    # this step reports "version skew" about something that is not a version.
+    env:
+      API_HOST: https://printloop-api.harshitnimje08.workers.dev
+      SITE_HOST: https://printloop.pages.dev
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -63,8 +71,8 @@ jobs:
       - name: Verify what is live
         run: |
           want=$(node -p "require('./package.json').version")
-          read_api() { curl -fsS --max-time 10 https://printloop-api.harshitnimje08.workers.dev/api/health | jq -r .ver; }
-          read_web() { curl -fsS --max-time 10 https://printloop.pages.dev/version.js | grep -o 'VER = "[0-9.]*"' | grep -o '[0-9][0-9.]*'; }
+          read_api() { curl -fsS --max-time 10 "$API_HOST/api/health" | jq -r .ver; }
+          read_web() { curl -fsS --max-time 10 "$SITE_HOST/version.js" | grep -o 'VER = "[0-9.]*"' | grep -o '[0-9][0-9.]*'; }
           # 6.20.9 — Pages says "Deployment complete" before the production alias serves the new files. This step
           # used to curl 58ms after that line, read the previous version, and fail a deploy that was fine (6.20.8).
           # Skew is still an error; it just gets 90 seconds to stop being one.
