@@ -106,7 +106,7 @@ export async function deskRoutes(c) {
     if (!(await staff())) return J({ error: "Sign in at the desk" }, 401);
     const rs = (await env.DB.prepare(
       `SELECT ${ROW} FROM jobs LEFT JOIN users u ON u.id=jobs.owner LEFT JOIN groups g ON g.id=jobs.gid
-        WHERE COALESCE(jobs.shop,'') NOT IN ('','collected') ORDER BY jobs.gid, jobs.created LIMIT 300`).all()).results;
+        WHERE COALESCE(jobs.shop,'') NOT IN ('','collected') ORDER BY jobs.created DESC LIMIT 300`).all()).results;
     // grouped the way the shop thinks: one class, one batch, one stack of paper
     const by = new Map();
     for (const o of rs) {
@@ -135,6 +135,9 @@ export async function deskRoutes(c) {
     const stamp = await sha(all.map(o => o.id + o.state + o.amount + o.copies + (o.dup ? "!" : "")).join("|"));
     return J({
       name: shopName(env), upi: shopUpi(env), now, stamp,
+      // 7.24.1 — the cap is a cut-off now, not a filter. Newest first means the row that falls off the end is the
+      // oldest order on the board, and the desk is told when that happened instead of quietly showing less.
+      truncated: rs.length >= 300,
       stats: {
         queued: all.filter(o => o.state === "q").length,
         paid: all.filter(o => o.state === "paid").length,
