@@ -308,6 +308,8 @@ function render() {
         ...TABS.map(([k, l]) => el("button", { "data-tab": k, "aria-pressed": tab === k ? "true" : "false" }, l))),
       el("label", { class: "field" }, searchEl, el("kbd", null, "/"))),
     el("div", { id: "list" }),
+    // 7.24.1 — the board is newest-first and capped, so a full board is a cut, not a filter: say which end was cut.
+    board?.truncated ? el("div", { class: "hint", role: "status" }, "Showing the newest 300 orders \u2014 older ones that were never collected are not on this list.") : null,
   ].filter(Boolean));
   if (typing) { searchEl.focus(); searchEl.setSelectionRange(a, b) }
   paint();

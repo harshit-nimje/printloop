@@ -209,6 +209,33 @@ test("a print carries the price it was posted at, and the cap prices off it", { 
   assert.match(taken.error, /Run cap/);
 });
 
+test("the cap prices the incoming job with the taker as its runner", { skip }, async () => {
+  // 7.24.1 — the two halves of one rule. `cost(j)` is what the taker would owe, and at the moment of the take
+  // `j.runner` is still null, so the old code billed them for their own +1 copies: paper they hand the xerox, which
+  // the SQL half of the same comparison takes out (CEW in src/lib/price-sql.js). The case that bites is a runner who
+  // already carries something, because the cap is what is left of Rs 200, not Rs 200.
+  const api = await load();
+  const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
+  // Riya is already carrying Rs 150 of paper: 50 pages, one side, B&W, 50 sheets x Rs 3
+  const first = await postJob(api, a, { pages: 50, copies: 1, two: false });
+  assert.equal(api.db.prepare("SELECT pp FROM jobs WHERE id=?").get(first.id).pp, 150);
+  assert.equal((await json(await req(api, api.ctx, `/api/jobs/${first.id}/take`, { method: "POST", token: b, body: {} }))).status, 200);
+  // a second print is Rs 50 a copy, and Riya asked for one copy of it before she carries it: the job is Rs 100, of
+  // which her own Rs 50 is paid at the machine. Rs 50 fits in what is left of the cap; Rs 100 does not.
+  const second = await postJob(api, a, { pages: 20, copies: 1, two: true });
+  assert.equal(api.db.prepare("SELECT pp FROM jobs WHERE id=?").get(second.id).pp, 50);
+  assert.equal((await req(api, api.ctx, `/api/jobs/${second.id}/wants`, { method: "POST", token: b, body: { n: 1 } })).status, 200);
+  const t = await json(await req(api, api.ctx, `/api/jobs/${second.id}/take`, { method: "POST", token: b, body: {} }));
+  assert.equal(t.status, 200, "Rs 150 + her own Rs 50 copy was read as Rs 250 of fronting: " + JSON.stringify(t));
+  // and the cap still refuses what really is over: Rs 150 + a fresh Rs 60 print is Rs 210
+  const third = await postJob(api, a, { pages: 20, copies: 1, two: false });
+  assert.equal(api.db.prepare("SELECT pp FROM jobs WHERE id=?").get(third.id).pp, 60);
+  const over = await json(await req(api, api.ctx, `/api/jobs/${third.id}/take`, { method: "POST", token: b, body: {} }));
+  assert.equal(over.status, 409, "Rs 210 of fronting should still be refused");
+  assert.match(over.error, /Run cap/);
+});
+
 test("a runner never pays themselves, and the job still completes", { skip }, async () => {
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", { name: "Aarav", upi: "aarav@okbank", branch: "COMP", yr: "SE", sec: "A" });

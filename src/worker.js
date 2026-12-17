@@ -289,6 +289,12 @@ export default {
       ["rl", "DELETE FROM rl WHERE ts<?", [now - 86400000]],
       ["handoff", "DELETE FROM handoff WHERE exp<?", [now]],
       ["jobs", "DELETE FROM jobs WHERE created<? AND status!='printed' AND COALESCE(shop,'') NOT IN ('paid','printed','collecting')", [now - 35 * 864e5]],
+      // 7.24.1 — a shop row was excluded from every sweep, with no clock: an order the shop never printed sat on the
+      // board for ever, and the board is capped at 300, so each abandoned order permanently cost the counter a slot
+      // (and inflated the profile read, which has no LIMIT). Fourteen days is longer than any term's queue. It moves
+      // to `collected`, which is what "settled, the sweep owns it from here" already means — the row above takes it
+      // on the next hourly run, and pay_log keeps the claim.
+      ["shopstale", "UPDATE jobs SET shop='collected', status='paid', hasfile=0 WHERE COALESCE(shop,'') IN ('paid','printed','collecting') AND created<?", [now - 14 * 864e5]],
       ["runs", "UPDATE runs SET status='done' WHERE status='open' AND starts<?", [now - 18e5]],
       ["todo", "DELETE FROM todo_items WHERE (done=1 AND updated<?) OR (kind='reminder' AND due<?)", [now - 30 * 864e5, now - 30 * 864e5]],
     ];
@@ -356,7 +362,10 @@ async function actOn(env, gid, me, id, act, b, pre) {
     // cap + claim in one statement: two runners can't both slip under Rs 200
     await ready(env, "size");   // the cap SQL prices an A3 sheet, and this is the query that reads it
     r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=?,lease=? WHERE id=? AND gid=? AND status='open' AND COALESCE(shop,'')='' AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(COALESCE(t.amt, ${CE("t")})),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
-      .bind(me.id, Date.now() + LEASE_TAKE, id, gid, j.copies, j.wants || "{}", cost(j), me.id).run();
+      // 7.24.1 — the row is priced as the taker's: at this moment `j.runner` is still null, so `cost(j)` billed the
+      // taker for their own +1 copies — paper they hand the xerox, which the SQL side of this same comparison takes
+      // out (CEW). Two halves of one rule disagreeing by exactly those copies. Price it with the taker as runner.
+      .bind(me.id, Date.now() + LEASE_TAKE, id, gid, j.copies, j.wants || "{}", cost({ ...j, runner: me.id }), me.id).run();
     if (!r.meta.changes) {
       const now2 = await env.DB.prepare("SELECT status FROM jobs WHERE id=?").bind(id).first();
       return { error: now2?.status === "open" ? `Run cap is Rs ${CAP}` : "Someone already took it", code: 409 };

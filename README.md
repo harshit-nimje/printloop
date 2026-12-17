@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.24.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.24.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,25 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.24.1
+
+**Three numbers that were wrong on the money path, found by an audit of 7.24.0.**
+
+- **The counter board keeps the newest orders, not the oldest.** It was `ORDER BY gid, created LIMIT 300`, so the
+  three hundred rows it kept were the three hundred *oldest*: once that many uncollected orders existed, a new paid
+  order was not in the reply at all — money in, order invisible. Newest first now, and the reply carries
+  `truncated` so the desk says which end it cut.
+- **An order the shop never collected stops eating a board slot after fourteen days.** `shop IN
+  ('paid','printed','collecting')` was excluded from *both* sweeps with no clock, so an abandoned order lived for
+  ever — one board slot, permanently. It now settles to `collected` at fourteen days, which is the state that
+  already means "the sweep owns it from here": gone at 35 days, `pay_log` keeps the claim.
+- **The ₹200 run cap stops charging a runner for their own +1 copies.** At the moment of the `take`, `j.runner` is
+  still null, so `cost(j)` billed the taker for paper they hand the xerox — the same copies the SQL half of the
+  comparison already subtracts (`CEW`). A runner carrying ₹150 was refused a ₹50 print because their own copy made
+  it read as ₹250 of fronting.
+
+**Version.** 7.24.1; the cache key moves to `pl-v231`.
 
 ## What's new in 7.24.0
 
