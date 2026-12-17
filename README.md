@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.35.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.35.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,24 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.35.1
+
+**The shop tile reads properly, the picker takes more than one file, and a page can no longer come up blank.**
+
+- **"Send to the shop" was one word per line.** The full-width tile was a flex row with `flex:1` on the title, so a
+  473 px row split three ways and the title got 109 px. It is a two-column grid now: icon beside a stack, title and
+  subtitle each on one line.
+- **The picker was single-file.** `multiple: ""` reads as true and is not — `ui.js` sets boolean attributes with
+  `el[k] = !!v`, and `!!""` is false. It is `multiple: true`.
+- **A page could come up invisible.** The enter class (`in-r`/`in-l`) was removed only on `animationend`; an
+  interrupted swap fires `animationcancel`, and a browser that skips animations fires neither, so the page kept the
+  animation's first frame — opacity 0 — and read as blank. The class is cleared on both events and by a 400 ms timer.
+- **And the Share page's content could stay invisible** for the same reason: its rows animated with `both`, which
+  pins the element to the from-frame (opacity 0) until the animation runs. Nothing there has a delay, so the fill
+  bought nothing and cost a blank page when the animation was skipped.
+
+**Version.** 7.35.1; the cache key moves to `pl-v246`.
 
 ## What's new in 7.35.0
 

@@ -154,7 +154,9 @@ test("the Share page can send its own files to the shop PC", () => {
   assert.match(share, /onShop \}\) \{/, "mount() does not accept the shop door");
   assert.match(app, /onShop: \(\) => \{ shopFiles = null; shopPickSheet\(\) \}/, "the app never wires the door");
   // the picker, and the two doors under it
-  assert.match(app, /const input = h\("input", \{ type: "file", id: "shopf", multiple: ""/, "the picker is single-file");
+  // 7.35.1 — `multiple: ""` reads as true and is not: ui.js sets boolean attributes with `el[k] = !!v`, and `!!""`
+  // is false, so the picker was single-file. The attribute has to be `true`, and the DOM check in the PR proves it.
+  assert.match(app, /const input = h\("input", \{ type: "file", id: "shopf", multiple: true/, "the picker is single-file");
   assert.match(app, /if \(e\.target\.id === "shopf"\) return shopPicked\(e\.target\.files\)/, "the picker is not wired");
   assert.match(app, /h\("button", \{ class: "big", "data-act": "pairscan" \}, "Scan the QR"\)/, "the picker sheet has no QR door");
   assert.match(app, /h\("button", \{ class: "big ghost", "data-act": "pairtype" \}, "Type the code"\)/, "the picker sheet has no code door");
@@ -163,4 +165,13 @@ test("the Share page can send its own files to the shop PC", () => {
   assert.match(app, /if \(shopFiles\) return sendShared\(code\)/, "the pair sheet always sends the run");
   // a closed sheet forgets it, so the next Send to PC is a run again
   assert.match(app, /shopFiles = null;   \/\/ 7\.35\.0 — a closed sheet forgets/, "the share outlives its sheet");
+});
+
+test("a page swap cannot leave a page invisible", () => {
+  // 7.35.1 — the enter class was removed only on animationend. An interrupted swap fires animationcancel, and a
+  // browser that skips animations fires neither: the page kept the animation's first frame (opacity 0) and read as
+  // blank. A timer and the cancel event clear it now, so the class can never outlive the 260 ms animation.
+  assert.match(app, /el\.addEventListener\("animationcancel", clear, \{ once: true \}\)/, "a cancelled animation leaves the class on");
+  assert.match(app, /setTimeout\(clear, 400\);/, "nothing clears the class if no animation event ever fires");
+  assert.match(app, /const clear = \(\) => el\.classList\.remove\("in-r", "in-l"\)/, "the clear helper is gone");
 });
