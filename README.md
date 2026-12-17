@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.28.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.28.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,24 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.28.1
+
+**The welcome film glides at the display's rate instead of stepping.**
+
+- **The parallax is one rAF loop, not a write per panel per scroll event.** `scroll` is delivered at the browser's
+  own cadence and is throttled hard during iOS momentum, so the layers stepped instead of gliding — that is the
+  30fps feel. The loop now reads the position once per frame, writes only the panel under the finger and its
+  neighbour, and stops as soon as the track settles, so it is a display-rate glide while you swipe and nothing at
+  all while you read.
+- **The moving blur is gone.** `backdrop-filter` on the glass cards re-reads and re-blurs the backdrop per layer per
+  frame, which is the most expensive thing a mid-range phone can be asked to do. The fill is a smoked dark instead
+  of a white wash — the blur was averaging the dark background in anyway, so it looks the same or crisper, and the
+  white type stays legible where the card crosses the white paper.
+- **The layers are promoted while they move** (`will-change: translate` on the current panel's layers only), and
+  `--p` is a typed `@property`, so a frame is a transform update rather than a style recalculation.
+
+**Version.** 7.28.1; the cache key moves to `pl-v236`.
 
 ## What's new in 7.28.0
 
