@@ -214,3 +214,18 @@ test("the smoothness setting survives the reason it was paused for", () => {
     "the page re-renders itself from inside its own measurement");
   assert.match(app, /let hzBusy = null;/, "two samples can run at once");
 });
+
+test("the Share page does not rise on the way in", () => {
+  // 7.35.3 — Share is emptied on every exit and rebuilt on every entry, so a first-paint animation is an animation
+  // on every visit: the drop zone and every row slid up 10 px, staggered by 50 ms, each time the tab was tapped.
+  // The rise is gone; the two motions that mark a real event (the code digits, the tick) are not.
+  const share = readFileSync(new URL("../pages/share.js", import.meta.url), "utf8");
+  assert.doesNotMatch(share, /zenRise/, "the entrance rise is back on the Share page");
+  assert.doesNotMatch(share, /\.zen-stack>\*\{animation:/, "the whole stack animates on arrival again");
+  assert.doesNotMatch(share, /\.zen-file\{[^}]*animation:/, "a file row animates on arrival again");
+  assert.doesNotMatch(share, /\.zen-drop\{[^}]*animation:/, "the drop zone animates on arrival again");
+  assert.match(share, /@keyframes zenDigit/, "the code digits no longer land");
+  assert.match(share, /@keyframes zenPop/, "the tick no longer pops when a transfer completes");
+  // and reduced motion still stops what is left
+  assert.match(share, /@media \(prefers-reduced-motion:reduce\)\{\.share \*\{animation:none!important/, "reduced motion is ignored");
+});
