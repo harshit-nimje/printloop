@@ -132,7 +132,14 @@ test("the high-refresh mode follows this screen, and never asks for a rate", () 
   // card uses, so one busy second cannot take the setting away.
   assert.match(app, /function verifyHr\(\) \{/, "nothing checks the saved mode against this screen");
   assert.match(app, /verifyHr\(\)\.catch\(\(\) => \{ \}\);/, "boot never runs the check");
-  assert.match(app, /return measureHz\(\)\.then\(hz => hz >= 90 \? true : measureHz\(true\)/, "the check takes one sample, so a busy cold open turns the mode off");
+  // 7.33.1 — the switch used to appear or not depending on what the page happened to be doing when it was measured:
+  // an adaptive panel idles at 60 Hz, so a quiet sample reads 60 on a 120 Hz screen. The best reading is kept now,
+  // and the sample is taken on every cold open (during the boot animation) instead of only on the Appearance page.
+  assert.match(app, /const hzStore = \(\) => \{ try \{ return \+localStorage\.getItem\("pl-hz"\) \|\| 0 \}/, "the panel's best reading is not remembered");
+  assert.match(app, /const bestHz = \(\) => Math\.max\(panelHz, hzStore\(\)\)/, "readiness does not use the remembered reading");
+  assert.match(app, /const hrReady = \(\) => bestHz\(\) >= 90/, "a single quiet sample can still hide the switch");
+  assert.match(app, /if \(\+\+n < 45\) \{ requestAnimationFrame\(tick\); return \}/, "the sample is too short to see past the warm-up");
+  assert.match(app, /const d = t\.slice\(7\)\.map\(\(v, i\) => v - t\[i \+ 6\]\)/, "the warm-up frames are still counted as the panel's rate");
   // and the copy says what it actually is: a page cannot request or cap a refresh rate
   assert.match(app, /never asks for a rate and never caps one/, "the card promises a refresh rate the app cannot set");
   assert.ok(!/force[sd]? (the )?(peak|high) refresh/i.test(app), "the card claims to force a refresh rate");

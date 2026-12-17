@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.33.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.33.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,22 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.33.1
+
+**Smooth motion stops appearing and disappearing on a screen that can do it.**
+
+- **The reading is remembered.** The switch existed or not depending on one 31-frame sample taken the first time
+  Appearance was opened. An adaptive panel (LTPO) idles at 60 Hz, and `requestAnimationFrame` is throttled to
+  whatever the panel is doing right now — so a quiet moment read 60 on a 120 Hz screen and hid the card. The best
+  reading this phone has ever given is kept in `localStorage`, and that is what the switch is tested against.
+- **The sample is taken on every cold open**, during the boot animation, which is the one moment the panel is
+  certainly at peak — not only when the Appearance page happens to be opened.
+- **Warm-up frames are dropped** (the first six describe the page settling, not the panel), the sample runs 45
+  frames instead of 31, and the reading uses the 5th percentile of the deltas rather than the 10th, because the
+  panel's ceiling is what is being measured, not its average.
+
+**Version.** 7.33.1; the cache key moves to `pl-v243`.
 
 ## What's new in 7.33.0
 
