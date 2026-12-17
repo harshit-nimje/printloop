@@ -2,7 +2,7 @@
 // Notes was retired in 5.4: the rows are still in the database, nothing reads them, nothing was deleted.
 // The dock's To-Do tab is this page: app.js imports it on first tap and calls mount() once, show() each visit.
 
-import { swipeDown } from './ui.js';
+import { swipeDown, buzz } from './ui.js';
 import { vq } from './version.js';
 import { createNet } from './net.js';
 
@@ -613,7 +613,7 @@ function holdToSelect(el, start) {
   el.addEventListener('pointerdown', (e) => {
     if (e.button || e.target.closest('.x,.ibtn,.tick')) return;
     el._held = 0; x = e.clientX; y = e.clientY; stop();   // iOS sends no click after a hold: clear it here, not only in click
-    t = setTimeout(() => { el._held = 1; try { navigator.vibrate?.(12); } catch {} start(); }, 450);
+    t = setTimeout(() => { el._held = 1; buzz(12); start(); }, 450);
   });
   el.addEventListener('pointermove', (e) => { if (Math.abs(e.clientX - x) + Math.abs(e.clientY - y) > 10) stop(); });
   for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(ev, stop);

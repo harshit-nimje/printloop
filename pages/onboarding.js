@@ -2,7 +2,7 @@
    Four panels you swipe; layers drift at different depths. Arrows move, Esc leaves.
    Lazily imported by app.js when there is no session; `?onboarding` runs it again. Prices come from core.js.
    prefers-reduced-motion gets no parallax. The hands-on tour stays in coach.js. */
-import { h, mk } from "./ui.js";
+import { h, mk, buzz } from "./ui.js";
 const el = (tag, props, ...kids) => { const n = mk(h(tag, props)); n.append(...kids); return n };
 import { sheets, rate, bill, money, L } from "./core.js";
 
@@ -137,7 +137,7 @@ export function start(o = {}) {
     document.body.style.overflow = overflow;
     setTimeout(() => { root.remove(); style.remove() }, 360);
   }
-  const leave = fn => { done(); close(); fn?.() };
+  const leave = fn => { buzz(10); done(); close(); fn?.() };
   // a real anchor for Google, so app.js's login-started guard sees the tap
   main.onclick = () => o.google && o.googleHref ? (done(), close()) : leave(o.onDone);
   demo.onclick = () => { set("pl_ob_at", null); location.href = location.pathname + "?demo&coach" };
@@ -159,6 +159,8 @@ export function start(o = {}) {
       s.style.setProperty("--p", v);
     });
     if (n === i) return;
+    // a panel landing under the finger is the one moment a swipe wants a tick; the first paint is not
+    if (i >= 0) buzz(6);
     i = n;
     [...dots.children].forEach((d, k) => d.classList.toggle("on", k === n));
     panels.forEach((s, k) => s.toggleAttribute("inert", k !== n));
