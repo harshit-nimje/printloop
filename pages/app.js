@@ -276,7 +276,10 @@ function logout() {
   cfg?.auth === "google" ? authStart() : authEmail();
 }
 async function boot() {
-  verifyHr().catch(() => { });   // 7.31.0 — a mode left on from another device is checked against this screen
+  // 7.31.0 — a mode left on from another device is checked against this screen. 7.33.1 — and the sample is taken
+  // on every cold open, not only when the Appearance page happens to be opened: the boot animation is the one
+  // moment the panel is certainly at its peak, and the answer decides whether a switch exists at all.
+  verifyHr().catch(() => { });
   // Both requests start together and the first one on screen wins: the saved copy from last time, or the
   // server's answer. Neither waits for the other, so a slow cache cannot delay a fast network.
   const netP = api("/api/state").then(d => ({ d }), e => ({ e }));
@@ -1141,13 +1144,15 @@ const hvReady = () => { try { return typeof navigator.vibrate === "function" } c
    mode its owner never chose there. Two samples, like the Appearance card: the first frames of a cold open are the
    busiest this page ever is, and one busy second must not take the setting away. */
 function verifyHr() {
-  if (localStorage.getItem("pl-hr") !== "1") return Promise.resolve(false);
-  return measureHz().then(hz => hz >= 90 ? true : measureHz(true).then(again => {
-    if (again >= 90) return true;
+  // 7.33.1 — one sample at boot is enough now that the best reading is remembered: if this phone has ever been
+  // 120 Hz, bestHz() knows, and a low sample on a quiet screen cannot take the setting away.
+  return measureHz().then(() => {
+    if (!hrOn()) return hrReady();
+    if (hrReady()) return true;
     document.documentElement.classList.remove("hr");
     try { localStorage.removeItem("pl-hr") } catch (_) { }
     return false;
-  }));
+  });
 }
 function setLite(v) {
   if (v && glassOn()) glassSet(false);   // the expensive one loses the tie
@@ -1166,22 +1171,36 @@ function setLite(v) {
    60 Hz panel has no extra frames to give and the switch stays off, with the measured rate written under it. */
 let panelHz = 0;
 const HZ = [60, 90, 120, 144];
+/* 7.33.1 — the reading used to be one sample, taken the first time Appearance opened, and it decided whether the
+   switch existed at all. On a 120 Hz phone that is a coin toss, for two reasons that have nothing to do with the
+   phone being capable:
+     · an adaptive panel (LTPO) drops to 60 Hz when the page is not animating, and a requestAnimationFrame loop is
+       throttled to whatever the panel is doing right now — so an idle sample reads 60 on a 120 Hz screen;
+     · the first frames of a cold open are the busiest this page ever is, so the same sample can read low there too.
+   Three changes: the sample is taken during the boot animation as well as on the page that shows the number, the
+   first frames are dropped as warm-up, and the best reading ever seen is kept in localStorage. A phone that has
+   been 120 once keeps the switch — the answer stops depending on what the page happened to be doing. */
+const hzStore = () => { try { return +localStorage.getItem("pl-hz") || 0 } catch (_) { return 0 } };
+const keepHz = hz => { if (hz < 90) return; try { if (hz > hzStore()) localStorage.setItem("pl-hz", String(hz)) } catch (_) { } };
+const bestHz = () => Math.max(panelHz, hzStore());
 function measureHz(again) {
   if (panelHz && !again) return Promise.resolve(panelHz);
   return new Promise(res => {
     const t = []; let n = 0;
     const tick = ts => {
       t.push(ts);
-      if (++n < 31) { requestAnimationFrame(tick); return }
-      // the fastest frames are the ones the panel could actually produce; a busy main thread only ever makes
-      // a frame longer, so the low end of the deltas is the honest reading and the average is not
-      const d = t.slice(1).map((v, i) => v - t[i]).sort((a, b) => a - b);
-      const p = d[Math.max(0, Math.floor(d.length * 0.1))] || d[0] || 16.7;
+      if (++n < 45) { requestAnimationFrame(tick); return }
+      // the fastest frames are the ones the panel could actually produce; a busy main thread only ever makes a
+      // frame longer, so the low end of the deltas is the honest reading and the average is not. The first six
+      // are warm-up: they land while the page is still settling and describe the page, not the panel.
+      const d = t.slice(7).map((v, i) => v - t[i + 6]).sort((a, b) => a - b);
+      const p = d[Math.max(0, Math.floor(d.length * 0.05))] || d[0] || 16.7;
       const raw = 1000 / p;
       const hz = HZ.reduce((a, b) => Math.abs(b - raw) < Math.abs(a - raw) ? b : a);
       // 6.7.2 — a second sample never lowers the reading: the panel's ceiling is the best either sample saw,
       // and a switch the app now hides must not be lost to one busy second
       panelHz = again ? Math.max(panelHz || 0, hz) : hz;
+      keepHz(panelHz);
       res(panelHz);
     };
     requestAnimationFrame(tick);
@@ -1207,15 +1226,15 @@ function setHr(v, auto) {
     chk(); b.addEventListener("levelchange", chk); b.addEventListener("chargingchange", chk);
   }).catch(() => { });
 })();
-const hrNote = () => panelHz >= 90
-  ? `This screen redraws about ${panelHz} times a second. On, each frame costs less to draw, so more of them arrive: the blur behind the bars shrinks, the cards stop blurring the photo behind them, and a row that changes stops repainting the page around it. `
+const hrNote = () => bestHz() >= 90
+  ? `This screen redraws about ${bestHz()} times a second. On, each frame costs less to draw, so more of them arrive: the blur behind the bars shrinks, the cards stop blurring the photo behind them, and a row that changes stops repainting the page around it. `
     // 7.31.0 — the honest shape of it, because "high refresh rate" reads like the app asks for one: it cannot, and
     // does not. Off, nothing here touches the rate and your phone decides exactly as it would anywhere else.
     + "It never asks for a rate and never caps one \u2014 the screen's own rate is what you get, this only makes each frame cheaper to reach it. "
     + (hrWhy ? `It turned itself off because ${hrWhy}.` : "Turns itself off on Data Saver and under 15% battery.")
   : "";
 // 6.7.2 — the only screen that gets the switch is one that can actually use it
-const hrReady = () => panelHz >= 90;
+const hrReady = () => bestHz() >= 90;
 
 function glassSet(v) {
   if (v && liteOn()) setLite(false);   // one switch at a time: glass and lite conflict, so lite stands down
@@ -1434,14 +1453,15 @@ function renderAppearance() {
   // the rate is measured once, on the page that shows it: an rAF sample is free, but it is not free on every
   // boot for a setting most people never open
   if (panelHz) return;
-  measureHz().then(hz => {
-    if (hz >= 90) return renderAppearance();
-    // 6.7.2 — the measurement now decides whether the card exists, not just whether its switch is greyed, so a
-    // wrong reading costs a feature instead of a greyed row. The first frames after a cold open are the busiest
-    // this page ever is, so a screen that measured low gets one more honest sample before it is refused.
+  // 7.33.1 — the boot sample usually landed already. When it did not (a cold open straight onto this page, or a
+  // background tab where rAF had not started), take one here and re-render; a low reading is no longer the end of
+  // the feature, because bestHz() remembers a better one.
+  measureHz().then(() => {
+    if (hrReady()) return renderAppearance();
+    // 7.33.1 — one more sample before refusing, and only when refusing: the page has just been swapped, which wakes
+    // an adaptive panel, and this is the one chance a first session gets to catch its ceiling. A re-sample can only
+    // raise the reading (panelHz is a max), so a busy second cannot take the feature away.
     measureHz(true).then(() => {
-      // a mode left on from another device, or from a build before this one, goes off with it: nothing in the
-      // app should say it is running when this screen cannot run it
       if (!hrReady()) { document.documentElement.classList.remove("hr"); try { localStorage.removeItem("pl-hr") } catch (_) { } }
       renderAppearance();
     });

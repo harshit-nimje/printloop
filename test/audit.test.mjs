@@ -946,7 +946,10 @@ test("High refresh rate is measured before it is offered, and shrinks the real c
   assert.match(app, /const HZ = \[60, 90, 120, 144\];/, "the panel rates are not enumerated");
   // 6.7.2 — the measurement decides whether the card exists at all. A switch that cannot be turned on is not a
   // setting, so a 60 Hz screen gets no card rather than a greyed one with an apology under it.
-  assert.match(app, /const hrReady = \(\) => panelHz >= 90;/, "the screen's ceiling is not the test for the card");
+  // 7.33.1 — the test is the best reading this phone has ever given, not the one sample taken just now: an adaptive
+  // panel idles at 60 Hz, so a quiet moment used to hide a switch the screen could use.
+  assert.match(app, /const hrReady = \(\) => bestHz\(\) >= 90;/, "the screen's ceiling is not the test for the card");
+  assert.match(app, /const bestHz = \(\) => Math\.max\(panelHz, hzStore\(\)\)/, "the remembered reading is not consulted");
   assert.match(app, /hrReady\(\) \? h\("div", \{ class: "pcard", id: "hrcard" \}/, "the card is drawn without asking the screen");
   assert.doesNotMatch(app, /disabled: !!panelHz && panelHz < 90/, "a dead switch is drawn on a slow screen again");
   assert.match(app, /if \(a === "hr"\) return hrReady\(\) \?/, "the switch still acts on a screen that cannot use it");
