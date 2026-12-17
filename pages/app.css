@@ -888,37 +888,17 @@ a.big.green{color:color-mix(in srgb,var(--done) 66%,var(--ink))}
 .dueread b{display:inline-block;font-size:20px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums;
   transform-origin:left center;transition:transform .16s var(--spring)}
 .dueread span{font-size:12.5px;color:var(--muted)}
-.duetrack{position:relative;height:34px;display:flex;align-items:center;padding:0 10px}
 
-.duetrack::before{content:"";position:absolute;left:10px;right:10px;height:4px;border-radius:4px;
-  background:color-mix(in srgb,var(--ink) 13%,transparent)}
-.duefill{position:absolute;left:10px;height:4px;border-radius:4px;
-  width:calc((100% - 20px) * var(--p, 0));background:var(--accent);transition:width .26s var(--spring)}
-
-/* a divider sits at its own travel position, so it lines up with the thumb at every stop */
-.dueticks{position:absolute;left:0;right:0;top:50%;pointer-events:none}
-.dueticks span{position:absolute;left:calc(10px + (100% - 20px) * var(--t, 0));translate:-50% -50%;
-  width:2px;border-radius:2px;background:color-mix(in srgb,var(--ink) 30%,transparent);
-  height:calc(9px + 8px / (var(--d, 8) + 1));opacity:calc(.5 + .5 / (var(--d, 8) + 1));
-  transition:height .24s var(--spring),opacity .24s var(--spring),background .24s var(--spring)}
-.dueticks span.past{background:color-mix(in srgb,var(--accent) 55%,transparent);opacity:.9}
-.dueticks span.on{background:var(--accent);opacity:0;height:0}   /* the thumb is the marker here */
-
-.dueslider input[type=range]{-webkit-appearance:none;appearance:none;position:relative;width:100%;height:34px;
-  margin:0;background:none;cursor:grab;z-index:1}
-.dueslider input[type=range]:active{cursor:grabbing}
-.dueslider input[type=range]::-webkit-slider-runnable-track{height:34px;background:none}
-.dueslider input[type=range]::-moz-range-track{height:34px;background:none}
-.dueslider input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;margin-top:6px;
-  border-radius:50%;background:var(--accent);border:3px solid var(--surface);
-  box-shadow:0 1px 4px rgba(0,0,0,.2),0 0 0 0 color-mix(in srgb,var(--accent) 20%,transparent);
-  transition:transform .2s var(--spring),box-shadow .2s var(--spring)}
-.dueslider input[type=range]:active::-webkit-slider-thumb{transform:scale(1.2);
-  box-shadow:0 2px 9px rgba(0,0,0,.24),0 0 0 8px color-mix(in srgb,var(--accent) 15%,transparent)}
-.dueslider input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--accent);
-  border:3px solid var(--surface);transition:transform .2s var(--spring)}
-.dueslider input[type=range]:active::-moz-range-thumb{transform:scale(1.2)}
-.dueslider input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:10px}
+/* 7.33.0 — the "Needed by" picker is the wallpaper opacity slider's control (.sld above), so all that is left here
+   is what makes it a picker of eight named stops rather than a free 0-100 run. The old .duetrack/.duefill/.dueticks
+   and every `input[type=range]` rule went with the native range it dressed. */
+.duesld{margin-top:0}
+/* the two ends of a free slider are not stops, but here they are: 1 hour and 3 days are choices like any other */
+.duesld .sld-ticks i:first-child,.duesld .sld-ticks i:last-child{opacity:1}
+/* the stop the puck is on is the puck's own marker — the same call the old picker made, so the row does not double
+   up on a dot under the thumb */
+.duesld .sld-ticks i.on{opacity:0}
+.duesld .sld-ticks i.past{background:color-mix(in srgb,var(--accent) 60%,transparent);opacity:1}
 @media(prefers-reduced-motion:reduce){
-  .duefill,.dueticks span,.dueread b,.dueslider input[type=range]::-webkit-slider-thumb{transition:none}
+  .dueread b,.duesld .sld-line,.duesld .sld-fill,.duesld .sld-ticks,.duesld .sld-puck{transition:none}
 }

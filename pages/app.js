@@ -1,7 +1,7 @@
 import { startScan } from "./scan.js";
 import { createShop } from "./shopflow.js";
 import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, ppOf, unit, sheets, rateOf, due, bucket, ice, kind, isOrder, left, stale, goneAt, pushState, visible, pl } from "./core.js";
-import { h, mount, mountAll, list, fileIco, stepperV, swipeDown, buzz } from "./ui.js";
+import { h, mount, mountAll, list, fileIco, stepperV, swipeDown, buzz, hvOn, setHv } from "./ui.js";
 import { createFeed } from "./feed.js";
 import { createWrites } from "./opt.js";
 import { V, VER, vq } from "./version.js";
@@ -953,22 +953,24 @@ function addSheet() {
   const dueIdx = () => { const i = DUE_STOPS.indexOf(+d.due); return i < 0 ? DUE_STOPS.reduce((b, v, k) => Math.abs(v - d.due) < Math.abs(DUE_STOPS[b] - d.due) ? k : b, 0) : i };
   /* 7.22.0 — a filled track, eight divider ticks that grow as the thumb reaches them, and no axis row underneath:
      the readout above already says the number, so the labels were twenty pixels of repetition. */
+  /* 7.33.0 — the wallpaper opacity slider's control, with the eight named stops this picker needs. Taken from the
+     opacity slider: a puck the finger owns, pointer capture so a drag that leaves the track still moves it, no
+     native range fighting the sheet for the gesture, and a thicker line under a finger. Kept from the old due
+     picker: the stops are named (1 h ... 3 days), the readout is in the unit the person thinks in, and a tick fills
+     as the thumb passes it. */
   const dueSlider = () => {
-    const i = dueIdx();
-    // --p is a 0..1 fraction of the travel, not a percentage: the track is inset by half a thumb at each end, so the
-    // fill is calc((100% - 20px) * var(--p)) and the thumb can reach both ends without being clipped.
-    return h("div", { class: "dueslider", style: `--p:${i / (DUE_STOPS.length - 1)}` },
+    const i = dueIdx(), n = DUE_STOPS.length - 1;
+    return h("div", { class: "dueslider" },
       h("div", { class: "dueread" }, h("b", { id: "dueout" }, dueWord(DUE_STOPS[i])), h("span", null, "from now")),
-      h("div", { class: "duetrack" },
-        h("div", { class: "duefill", "aria-hidden": "true" }),
-        h("div", { class: "dueticks", "aria-hidden": "true" },
-          ...DUE_STOPS.map((h2, k) => h("span", {
-            class: (k < i ? "past" : "") + (k === i ? " on" : ""),
-            style: `--t:${k / (DUE_STOPS.length - 1)};--d:${Math.abs(k - i)}`,
-          }))),
-        h("input", { type: "range", id: "duerange", min: "0", max: String(DUE_STOPS.length - 1), step: "1",
-          value: String(i), "aria-label": "Needed by, in hours from now",
-          "aria-valuetext": dueWord(DUE_STOPS[i]) })));
+      h("div", { class: "sld duesld", id: "duesld", role: "slider", tabindex: "0",
+        "aria-label": "Needed by, in hours from now", "aria-valuemin": "0", "aria-valuemax": String(n),
+        "aria-valuenow": String(i), "aria-valuetext": dueWord(DUE_STOPS[i]), "data-i": String(i),
+        style: `--p:${i / n}` },
+        h("div", { class: "sld-line", "aria-hidden": "true" }),
+        h("div", { class: "sld-fill", "aria-hidden": "true" }),
+        h("div", { class: "sld-ticks", "aria-hidden": "true" },
+          ...DUE_STOPS.map((h2, k) => h("i", { class: (k < i ? "past" : "") + (k === i ? " on" : "") }))),
+        h("div", { class: "sld-puck", "aria-hidden": "true" })));
   };
   open([
     h("h2", null, d.editId ? "Edit print" : "Add print"),
@@ -1046,10 +1048,29 @@ const PUSH_ROW = {
 function pushCard() {
   const st = pushNow();
   const [label, text] = PUSH_ROW[st];
+  // 7.33.0 — a switch, like every other setting on this page. Only two states are the person's to change: on, and
+  // the one that asks. Blocked, unsupported, not-installed and not-configured are facts, so the switch is disabled
+  // and the row says which fact it is instead of offering a control that cannot move.
+  const can = st === "on" || st === "ask";
   return h("div", { class: "pcard" }, h("h3", null, "Notifications"),
-    h("div", { class: "prow" }, h("span", null, "Status"), h("b", null, label)),
-    h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" }, text),
-    st === "ask" ? h("button", { class: "big", style: "margin-top:12px", "data-act": "pushon" }, "Turn on notifications") : null);
+    h("div", { class: "prow" }, h("span", null, "Send notifications"),
+      h("button", { class: "tgl", role: "switch", "aria-checked": String(st === "on"), "data-act": "pushtgl",
+        "aria-label": "Notifications", disabled: !can })),
+    h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" }, can ? text : `${label} \u00b7 ${text}`));
+}
+// 7.33.0 — the way back off. The subscription is dropped at the push service first and then at the server, because a
+// server row for an endpoint that no longer exists is a row that fails silently on every send.
+async function pushOff() {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      const ep = sub.endpoint;
+      await api("/api/push/sub", { method: "DELETE", json: { endpoint: ep } }).catch(() => { });
+      await sub.unsubscribe();
+    }
+    return true;
+  } catch (_) { return false }
 }
 let profD = null, cf = {}, profWait = 0;
 const chipCf = (k, arr, cur) => h("div", { class: "opts" }, ...arr.map(v =>
@@ -1347,14 +1368,15 @@ function appearanceV() {
           h("button", { class: "tgl", role: "switch", "aria-checked": String(glassOn()), "data-act": "glass", "aria-label": "Liquid Glass" })),
         h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
           "The tab bar, the dock and sheets float as glass over the page. Turn it off for the flat design.")),
-      // 7.31.1 — the phone is the only place this can be answered: an API that exists, a motor that spins, and a
-      // pulse long enough to feel. One button, one unmistakable two-beat pattern, so "is it me or the app" takes
-      // five seconds instead of a laptop and a remote-debug session.
+      // 7.33.0 — a setting, not a test button: the switch is the thing people look for, and the phone answers the
+      // question the button was there for the moment they tap anything (the steppers, the due slider, Add a print).
       h("div", { class: "pcard", id: "hvcard" }, h("h3", null, "Haptics"),
-        h("div", { class: "sub", style: "margin-bottom:10px;line-height:1.5" }, hvReady()
-          ? "A tick on the copy steppers, the due slider, Add a print and the shop. If those are silent, feel this:"
-          : "This browser has no vibration API, so nothing here can buzz. iPhone has none at all; Android Chrome does."),
-        hvReady() ? h("button", { class: "big ghost", "data-act": "hvtest" }, "Feel it") : null),
+        h("div", { class: "prow" }, h("span", null, "Vibrate on a tap"),
+          h("button", { class: "tgl", role: "switch", "aria-checked": String(hvOn() && hvReady()), "data-act": "hv",
+            "aria-label": "Haptics", disabled: !hvReady() })),
+        h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" }, hvReady()
+          ? (hvOn() ? "A tick on the copy steppers, the due slider, Add a print and the shop." : "Off. Nothing in the app will buzz; your phone still does its own.")
+          : "This browser has no vibration API, so nothing here can buzz. iPhone has none at all; Android Chrome does.")),
       // 6.7.0 — the two answers to "this phone is struggling", and the fact that they cannot both be on
       h("div", { class: "pcard", id: "litecard" }, h("h3", null, "Lite mode"),
         h("div", { class: "prow" }, h("span", null, "Drop the motion and the effects"),
@@ -2524,11 +2546,12 @@ document.addEventListener("click", async e => {
   if (a === "ledtab") { led.tab = t.dataset.v; return renderLedger() }
   if (a === "ledopen") return ledPerson(t.dataset.id, t.dataset.on === "1");
   if (a === "appback") return void (popLayer("sub") || setPage("profile"));
-  if (a === "pushon") {
+  if (a === "pushtgl") {
+    const was = pushNow() === "on";
     t.disabled = true;
-    const ok = await askPush();
-    profD = null; await renderProfile();          // re-read, so the row shows the new state
-    return toast(ok ? "Notifications on" : "Notifications were not allowed");
+    const ok = was ? await pushOff() : await askPush();
+    profD = null; await renderProfile();          // re-read, so the switch shows the state the browser reports
+    return toast(ok ? (was ? "Notifications off" : "Notifications on") : (was ? "Couldn\u2019t turn them off" : "Notifications were not allowed"));
   }
   if (a === "board") return openBoard();
   if (a === "logout") return logout();
@@ -2559,7 +2582,12 @@ document.addEventListener("click", async e => {
     try { await startDraft(f) } catch (_) { toast("Couldn\u2019t open the practice file") }
     return;
   }
-  if (a === "hvtest") return buzz([20, 60, 40]);   // two beats: unmistakable even on a slow motor
+  if (a === "hv") {
+    const v = !hvOn();
+    setHv(v);
+    if (v) buzz([20, 60, 40]);   // two beats: turning it on should be felt, and this is also the "does it work" check
+    return renderAppearance();
+  }
   if (a === "add") { buzz(25); dueWas = -1; draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "", batch: null, vis: null }; return addSheet() }
   if (a === "run" || a === "more") {
     buzz(15);
@@ -2869,29 +2897,62 @@ document.addEventListener("keydown", e => {
   if (e.target.id === "kn" && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); finishRun() }
   if (["board", "pick"].includes(e.target.dataset?.act) && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.target.click() }
 });
-/* 7.21.0 — the "Needed by" slider updates on `input`, not `change`: change only fires when the thumb is released,
-   so the number and the ticks would sit still through the whole drag. One delegated listener, one element. */
-document.addEventListener("input", e => {
-  if (e.target.id !== "duerange") return;
-  const DUE_STOPS = [1, 2, 3, 6, 12, 24, 48, 72], i = +e.target.value, h2 = DUE_STOPS[i] || 4;
-  // 7.31.0 — one tick per stop the thumb reaches, not one at the end: eight sticky stops are eight detents, and the
-  // finger is on the track for the whole drag, which is the one gesture a phone is built to answer with a buzz.
-  if (i !== dueWas) { dueWas = i; buzz(15) }
+/* 7.33.0 — the due picker is the opacity slider's control now, so it needs the opacity slider's gestures: pointer
+   capture (a drag that leaves the track still moves the puck), arrow keys, Home and End. The stops are discrete, so
+   the gesture layer's whole job is to turn a finger position into one of eight indices; everything that changes when
+   the index changes lives in setDue, which the keyboard path shares. */
+function setDue(i) {
+  const DUE_STOPS = [1, 2, 3, 6, 12, 24, 48, 72], n = DUE_STOPS.length - 1;
+  i = Math.max(0, Math.min(n, i | 0));
+  const h2 = DUE_STOPS[i], box = $("#duesld");
   draft.due = h2;
-  const box = e.target.closest(".dueslider"), out = $("#dueout");
-  box?.style.setProperty("--p", String(i / (DUE_STOPS.length - 1)));
-  if (out) out.textContent = h2 < 24 ? pl(h2, "hour") : pl(Math.round(h2 / 24), "day");
-  e.target.setAttribute("aria-valuetext", out ? out.textContent : String(h2));
-  // each tick knows how far it is from the thumb: the ones near it are taller and darker, so the row reads as a
-  // scale rather than as eight identical dots
-  for (const [k, n] of [...box.querySelectorAll(".dueticks span")].entries()) {
-    n.style.setProperty("--d", Math.abs(k - i));
-    n.classList.toggle("past", k < i);
-    n.classList.toggle("on", k === i);
+  if (!box) return;
+  box.style.setProperty("--p", String(i / n));
+  box.dataset.i = String(i);
+  box.setAttribute("aria-valuenow", String(i));
+  const out = $("#dueout");
+  if (out) {
+    out.textContent = h2 < 24 ? pl(h2, "hour") : pl(Math.round(h2 / 24), "day");
+    // the number lifts for a moment on every stop: the only motion in the sheet that is not the puck
+    out.style.transform = "scale(1.06)"; setTimeout(() => { out.style.transform = "" }, 120);
   }
-  // the number lifts for a moment on every stop: the only motion in the sheet that is not the thumb
-  if (out) { out.style.transform = "scale(1.06)"; setTimeout(() => { out.style.transform = "" }, 120) }
-});
+  box.setAttribute("aria-valuetext", out ? out.textContent : String(h2));
+  [...box.querySelectorAll(".sld-ticks i")].forEach((t, k) => { t.classList.toggle("past", k < i); t.classList.toggle("on", k === i) });
+  // one tick per stop the puck reaches, not one at the end: eight sticky stops are eight detents
+  if (i !== dueWas) { dueWas = i; buzz(15) }
+}
+(() => {
+  const N = 7, PAD = 11;   // PAD = half the puck, so the first and last stop sit inside the ends
+  let id = null, el = null;
+  const at = e => {
+    const b = el.getBoundingClientRect();
+    const p = (e.clientX - b.left - PAD) / Math.max(1, b.width - PAD * 2);
+    setDue(Math.round(Math.max(0, Math.min(1, p)) * N));
+  };
+  document.addEventListener("pointerdown", e => {
+    const s = e.target.closest?.("#duesld");
+    if (!s || (e.pointerType === "mouse" && e.button !== 0)) return;
+    el = s; id = e.pointerId; s.classList.add("drag");
+    try { s.setPointerCapture(id) } catch (_) { }
+    e.preventDefault(); at(e);
+  }, { passive: false });
+  document.addEventListener("pointermove", e => { if (id !== null && e.pointerId === id) at(e) }, { passive: true });
+  const end = e => {
+    if (id === null || (e && e.pointerId !== id)) return;
+    try { el?.releasePointerCapture(id) } catch (_) { }
+    el?.classList.remove("drag"); el = null; id = null;
+  };
+  ["pointerup", "pointercancel"].forEach(ev => document.addEventListener(ev, end, { passive: true }));
+  document.addEventListener("keydown", e => {
+    const s = e.target.closest?.("#duesld"); if (!s) return;
+    const cur = +s.dataset.i || 0;
+    const n = e.key === "ArrowLeft" || e.key === "ArrowDown" ? cur - 1
+      : e.key === "ArrowRight" || e.key === "ArrowUp" ? cur + 1
+        : e.key === "Home" ? 0 : e.key === "End" ? N : null;
+    if (n === null) return;
+    e.preventDefault(); setDue(n);
+  });
+})();
 
 document.addEventListener("change", async e => {
   if (e.target.id === "fi" && e.target.files[0]) {

@@ -87,7 +87,10 @@ test("the due picker covers every hour the server accepts, and the run window is
   const hours = stops[1].split(",").map(n => +n.trim());
   assert.deepEqual(hours, [1, 2, 3, 6, 12, 24, 48, 72], "the stops are not the progressive ones");
   assert.ok(Math.max(...hours) <= 72, "a stop is past the server's 72-hour cap");
-  assert.match(app, /type: "range", id: "duerange"/, "the picker is not a slider");
+  // 7.33.0 — the picker is the opacity slider's control now, not a native range: one puck, eight stops, and the
+  // same pointer-capture gesture layer. The stops above are what this test is really about, and they are unchanged.
+  assert.match(app, /class: "sld duesld", id: "duesld", role: "slider"/, "the picker is not a slider");
+  assert.match(app, /e\.key === "Home" \? 0 : e\.key === "End" \? N : null/, "the picker has no keyboard path");
   // the server's ceiling, and the client's, must be the same number of hours
   assert.match(jobs, /now \+ 24 \* 36e5/, "the server still refuses a run more than 12 hours out");
   assert.match(app, /RUN_MAX = 24 \* 36e5/, "the client still caps the picker at 12 hours");

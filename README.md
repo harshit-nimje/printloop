@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.32.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.33.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,24 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.33.0
+
+**The "Needed by" picker is the opacity slider's control, and haptics and notifications are switches.**
+
+- **One slider, two jobs.** The due picker was the last native `<input type=range>` in the app. It is the wallpaper
+  opacity slider's control now — a puck the finger owns, pointer capture so a drag that leaves the track still moves
+  it, a thicker line under a finger, and no native range fighting the sheet for the gesture — keeping what the due
+  picker had: eight named stops (1 h … 3 days), a readout in the unit the person thinks in, ticks that fill as the
+  puck passes, and a tick per stop.
+- **Haptics is a switch**, not a test button. Off means nothing in the app buzzes (the helper checks the preference,
+  so no call site has to); turning it on fires the two-beat pattern, which is also the "does this phone buzz at all"
+  answer. A browser with no vibration API shows the row disabled with the reason.
+- **Notifications is a switch too.** On asks for permission as before; off drops the subscription at the push
+  service and the row at the server, in that order. Blocked, unsupported, not-installed and not-configured are facts,
+  not settings, so the switch is disabled and the row says which one it is.
+
+**Version.** 7.33.0; the cache key moves to `pl-v242`.
 
 ## What's new in 7.32.0
 

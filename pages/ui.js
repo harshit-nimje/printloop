@@ -137,7 +137,11 @@ export const stepperV = (v, k, id = "") => h("span", { class: "step" },
 // system rounds a short pulse down to nothing. The one call anybody reported feeling was the To-Do long-press at
 // 12 ms, which is exactly the dose-response that says the API worked and the number did not. A tick is 15 ms and a
 // press is 25; below 12 is a no-op in practice, and test/fe-app.test.mjs now refuses it.
-export const buzz = (ms = 15) => { try { navigator.vibrate?.(ms) } catch (_) { } };
+// 7.33.0 — and it is a setting now, not a fact of the build. `pl-hv` is "0" when the person turned it off; anything
+// else (including absent) means on, so a phone that has never opened Appearance keeps the haptics it had.
+export const hvOn = () => { try { return localStorage.getItem("pl-hv") !== "0" } catch (_) { return true } };
+export const setHv = v => { try { v ? localStorage.removeItem("pl-hv") : localStorage.setItem("pl-hv", "0") } catch (_) { } };
+export const buzz = (ms = 15) => { try { if (!hvOn()) return; navigator.vibrate?.(ms) } catch (_) { } };
 
 export const fileIco = n => {
   const t = fileType(n);

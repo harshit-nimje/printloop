@@ -174,12 +174,14 @@ test("nothing is selectable, the slider is a slider, and the dock sits on a line
   // the slider is a role="slider" with a value, not a native range styled to look like one
   assert.match(app, /class: "sld", id: "walla", role: "slider", tabindex: "0"/, "the opacity slider lost its role");
   assert.match(app, /"aria-valuenow": String\(wallPct\(\)\)/, "the slider has no value for a screen reader");
-  // 7.21.0 — one native range is allowed, and only one: the "Needed by" picker has eight sticky stops and wants the
-  // platform's own drag physics and its built-in accessibility. The opacity slider stays custom because it is styled
-  // into the sheet's material, which a native range cannot be. Everywhere else, a native range is still a regression.
+  // 7.21.0 allowed one native range (the "Needed by" picker). 7.33.0 took it away: the due picker is the opacity
+  // slider's control now, so the count is zero and a native range anywhere is a regression again.
   const ranges = [...app.matchAll(/type: "range"/g)].length;
-  assert.equal(ranges, 1, `a native range came back: ${ranges} of them`);
-  assert.match(app, /id: "duerange"/, "the one native range is not the due picker");
+  assert.equal(ranges, 0, `a native range came back: ${ranges} of them`);
+  // and the due picker is that control, with its eight stops and its own value for a screen reader
+  assert.match(app, /class: "sld duesld", id: "duesld", role: "slider", tabindex: "0"/, "the due picker is not the slider control");
+  assert.match(app, /"aria-valuemax": String\(n\)/, "the due picker has no range for a screen reader");
+  assert.match(app, /const s = e\.target\.closest\?\.\("#duesld"\)/, "the due picker has no pointer capture");
   // and the dock has no invisible margin: the chats clip at the hairline
   assert.doesNotMatch(css, /html\.md \.dock\{[^}]*margin-top/, "the Android dock has a gap again");
   assert.match(css, /html\.md \.dock\{[^}]*border-top:1px solid/, "the Android dock has no line where the chat stops");
