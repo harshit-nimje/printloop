@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.28.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.29.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,23 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.29.0
+
+**The batch is set once, and a picture shows up everywhere a person does.**
+
+- **Your batch is set once and cannot be changed.** It decides which prints land in a feed, so moving it later
+  re-files other people's prints under a different batch — a card that says "batch 2" half of batch 2 can no longer
+  see, and the half that can see it was never meant to. It was one move a month; it is now the class rep's job,
+  like the roll number. Two things may still set it: the roster, and a promotion, which moves the class and clears
+  it. The card stops offering chips and a Save once it is set, and says why.
+- **One avatar, everywhere.** `avV` drew initials while `avEl` drew the picture, so a classmate's photo appeared in
+  Settings and nowhere else: not on their card in the chat, not in the ledger, not in a sheet. Both are one rule
+  now. And the header circle set its own text, so the one avatar everybody looks at could never be a picture at
+  all — it is the same markup as every other avatar now, and a picture you just saved reaches it on the same paint
+  instead of waiting for the next poll.
+
+**Version.** 7.29.0; the cache key moves to `pl-v237`.
 
 ## What's new in 7.28.1
 

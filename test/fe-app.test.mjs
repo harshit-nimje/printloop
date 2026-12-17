@@ -61,3 +61,23 @@ test("the card is its own module, and it does not import the app", () => {
   assert.match(app, /const feed = createFeed\(/, "app.js does not build the feed factory");
   assert.match(app, /feed\.card\(/, "app.js draws a card without it");
 });
+
+test("one avatar everywhere: the card, the ledger, a sheet and the header all draw the picture", () => {
+  // 7.29.0 — `avV` drew initials while `avEl` drew the picture, so a classmate's photo appeared in Settings and
+  // nowhere else: not on their card in the chat, not in the ledger, not in a sheet. And the header circle set its
+  // own textContent, so the one avatar everybody looks at could never be a picture at all.
+  assert.match(app, /const avV = \(id, c = ""\) => avEl\(id, nm\(id\), c\)/, "avV draws initials again: the chat and the ledger lose every photo");
+  assert.match(app, /const avimg|class: "avimg", src: API \+ "\/api\/pfp\/" \+ id/, "avEl no longer renders the image");
+  assert.match(app, /mount\(hav, havAt \? h\("img", \{ class: "avimg", src: API \+ "\/api\/pfp\/" \+ me\.id \+ "\?v=" \+ havAt/,
+    "the header avatar is initials again: the photo never reaches the top of the app");
+  // and a picture you just saved reaches the header on the same paint, not on the next state poll
+  assert.match(app, /me = \{ \.\.\.me, pfpAt: r\.pfpAt \|\| Date\.now\(\) \}; renderProfile\(\); syncHead\(\);/, "a saved picture does not reach the header");
+});
+
+test("the batch is set once, and the card stops offering to move it", () => {
+  // 7.29.0 — src/routes/profile.js refuses a move outright now, so the card must not invite one: no chips, no Save,
+  // and one sentence that says why. The old copy promised a monthly move that no longer exists.
+  assert.match(app, /const batchLock = \(\) => me\.batch \?/, "the batch lock is not permanent");
+  assert.match(app, /bLock \? null : chipCf\("batch", \[1, 2, 3\], cf\.batch\)/, "the batch chips are still tappable after the batch is set");
+  assert.ok(!/is saved\. Pick another one to change it/.test(app), "the card still promises a batch move it cannot make");
+});

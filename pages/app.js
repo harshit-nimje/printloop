@@ -27,7 +27,10 @@ const nm = id => members[id] || "Someone";
 // 7.20.0 — the roll number, for the one screen that lists people: a name can be anything, a roll finds you
 const rl = id => rolls[id] || "";
 const col = id => { let x = 0; for (const c of String(id)) x = (x * 31 + c.charCodeAt(0)) % 360; return `hsl(${x} 55% 45%)` };
-const avV = (id, c = "") => h("span", { class: "av " + c, style: `--c:${col(id)}` }, nm(id)[0] || "?");
+// 7.29.0 — one avatar, everywhere. `avV` drew initials while `avEl` drew the picture, so a classmate's photo
+// appeared in Settings and nowhere else: not on their card in the chat, not in the ledger, not in a sheet. Both are
+// the same rule now — the picture if they set one, the initial if they have not.
+const avV = (id, c = "") => avEl(id, nm(id), c);
 const myRun = () => jobs.filter(j => j.runner === me.id && j.status === "taken");
 // a shop order rides the job table (no file, one price) — the server names it exactly this
 // a shared code is reusable only while it covers exactly the jobs in the run right now
@@ -796,7 +799,11 @@ function syncFeed() {
 }
 function syncHead() {
   if (!me) return;
-  const hav = $("#hav"); hav.style.setProperty("--c", col(me.id)); hav.textContent = me.name[0] || "?";
+  // 7.29.0 — the header circle was always the initial: it set textContent and never asked for a picture, so the one
+  // avatar everybody looks at was the one place a photo could not appear. Same markup as every other avatar.
+  const hav = $("#hav"); hav.style.setProperty("--c", col(me.id));
+  const havAt = me.pfpAt || 0;
+  mount(hav, havAt ? h("img", { class: "avimg", src: API + "/api/pfp/" + me.id + "?v=" + havAt, alt: "", decoding: "async" }) : (me.name[0] || "?"));
   $("#gname").textContent = group?.name || "";
   $("#meta").textContent = live ? `Live \u00b7 ${Object.keys(members).length} classmates` : online ? "Reconnecting\u2026" : "Offline";
   const n = myRun().length, o = jobs.filter(j => j.status === "open" && j.owner !== me.id).length;
@@ -1045,13 +1052,16 @@ function pushCard() {
 let profD = null, cf = {}, profWait = 0;
 const chipCf = (k, arr, cur) => h("div", { class: "opts" }, ...arr.map(v =>
   h("button", { class: "opt" + (cur === v ? " on" : ""), "data-act": "cf", "data-k": k, "data-v": v }, String(v))));
-// 6.3.3 — there is no request sheet any more. Batch and name are yours to change, once a month each; the
+// 6.3.3 — there is no request sheet any more. The name is yours to change once a month; the batch is set once
+// (7.29.0) and the roll number once (7.20.0). The
 // server owns the clock and answers 429 with the date it will allow the next one.
 const lockUntil = ts => ts && ts > Date.now()
   ? new Date(ts).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) : "";
 // the server's month: batch_at + 30 days. Kept here too, for the one save that has not been answered yet
 const SELF_GAP = 30 * 864e5;
-const batchLock = () => { const u = lockUntil(profD?.batchAt); return u ? `Your batch is yours to change once a month. Next change on ${u}.` : "" };
+// 7.29.0 — the batch is set once (src/routes/profile.js), so there is no clock and no second chance to describe:
+// the line either says it is set, or invites the first pick.
+const batchLock = () => me.batch ? "Your batch is set once and cannot be changed. Ask your class rep if it is wrong." : "";
 const nameLock = () => { const u = lockUntil(profD?.nameAt); return u ? `Your name is yours to change once a month. Next change on ${u}.` : "" };
 const SEEDS = [["#2447F5", "Blue"], ["#B3263E", "Red"], ["#1E7A46", "Green"], ["#6750A4", "Purple"], ["#B35A00", "Orange"], ["#A3367A", "Pink"], ["#00696E", "Teal"]];
 const seed = () => { try { return localStorage.getItem("pl-seed") || SEEDS[0][0] } catch (_) { return SEEDS[0][0] } };
@@ -1459,12 +1469,11 @@ function profileV(d) {
     h("div", { class: "pcard" }, h("h3", null, "Your class"),
       h("div", { class: "prow" }, h("span", null, "Group"), h("b", null, group?.name || "Not in one")),
       h("div", { class: "prow" }, h("span", null, "Batch"), h("b", null, me.batch ? "Batch " + me.batch : "Not set")),
-      // 6.3.3 — no admin, no request: your batch is yours to move, once a month, and the server keeps the clock
+      // 7.29.0 — no admin, no request, and no second chance: the server refuses a move outright, so the card
+      // offers the pick once and then only says what the batch is
       h("div", { class: "sub", style: "margin:10px 0 8px" },
-        bLock || (bSame && me.batch
-          ? `Batch ${me.batch} is saved. Pick another one to change it \u2014 your batch is yours to move once a month.`
-          : "Pick 1, 2 or 3. A print you post can then go to just that batch instead of the whole class.")),
-      chipCf("batch", [1, 2, 3], cf.batch),
+        bLock || "Pick 1, 2 or 3. A print you post can then go to just that batch instead of the whole class."),
+      bLock ? null : chipCf("batch", [1, 2, 3], cf.batch),
       bLock || bSame ? null : h("button", { class: "big", style: "margin-top:10px", "data-act": "savebatch", disabled: !cf.batch }, "Save batch")),
     st ? h("div", { class: "pcard" }, h("h3", null, "Your record"), h("div", { class: "pstats" },
       h("div", { class: "pstat" }, h("b", null, String(st.posted)), h("span", null, "prints posted")),
@@ -2863,7 +2872,7 @@ document.addEventListener("change", async e => {
       const d = await shrinkPfp(f);
       const r = await opt(() => { me = { ...me, pfpAt: Date.now() }; renderProfile() }, () => api("/api/pfp", { method: "POST", json: { pfp: d } }), "Couldn\u2019t save that picture");
       if (!r) return;
-      me = { ...me, pfpAt: r.pfpAt || Date.now() }; renderProfile(); toast("Picture saved");
+      me = { ...me, pfpAt: r.pfpAt || Date.now() }; renderProfile(); syncHead(); toast("Picture saved");
     } catch (_) { toast("Couldn\u2019t read that photo. Try a JPG or PNG.") }
   }
   if (e.target.id === "wfi" && e.target.files[0]) {

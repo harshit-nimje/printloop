@@ -977,18 +977,28 @@ test("live updates for a batch-only print go to that batch's sockets only", { sk
   assert.equal(got.length, 3);
 });
 
-test("batch: the first pick is free, a move is one a month, and the roster still wins", { skip }, async () => {
+test("batch: the first pick is free, and after that it cannot move", { skip }, async () => {
+  // 7.29.0 — the batch is set once. It decides which prints land in a feed, so a later move re-files other people's
+  // prints under a different batch: a card that says "batch 2" half of batch 2 can no longer see. It used to be
+  // one move a month; now it is the class rep's job, like the roll number.
   const api = await load();
   const a = await signup(api, "a@student.sfit.ac.in", prof("Aarav", 2));
-  // 6.3.3 — no admin: you move your own batch, and the server keeps the clock
   let r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", 3) }));
-  assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(r.me.batch, 3, "a move you make yourself");
-  r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", 1) }));
-  assert.equal(r.status, 429, "one move a month"); assert.ok(r.batchAt > Date.now() + 29 * 864e5, "and it says when");
-  // a rename is a different clock, and does not spend the batch's
-  r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav Mehta", 3) }));
-  assert.equal(r.status, 200, "renaming without resending the batch is fine");
-  assert.equal(r.me.name, "Aarav Mehta"); assert.equal(r.me.batch, 3);
+  assert.equal(r.status, 409, "a batch that is set moved on its own: " + JSON.stringify(r));
+  assert.match(r.error, /cannot be changed/); assert.equal(r.batch, 2, "and the refusal says which batch it is");
+  assert.equal(api.db.prepare("SELECT batch FROM users WHERE email='a@student.sfit.ac.in'").get().batch, 2, "the row moved anyway");
+  // a save that does not touch the batch is fine, and so is a rename: the lock is on the batch, not on the profile
+  r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav", 2) }));
+  assert.equal(r.status, 200, JSON.stringify(r));
+  r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav Mehta", 2) }));
+  assert.equal(r.status, 200, "renaming without changing the batch is fine");
+  assert.equal(r.me.name, "Aarav Mehta"); assert.equal(r.me.batch, 2);
+  // a promotion moves the class and clears the batch, which is the one thing that may set it again
+  api.db.prepare("UPDATE users SET batch=NULL WHERE email='a@student.sfit.ac.in'").run();
+  assert.equal((await json(await req(api, api.ctx, "/api/state", { token: a }))).needsBatch, true);
+  r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav Mehta", 1) }));
+  assert.equal(r.status, 200, "a student with no batch cannot pick one: " + JSON.stringify(r));
+  assert.equal(r.me.batch, 1);
 
   // an account from before batches: it works without one, and picks once
   api.db.prepare("UPDATE users SET batch=NULL WHERE email='a@student.sfit.ac.in'").run();
@@ -1034,9 +1044,9 @@ test("a worker deployed before the migration still saves a profile", { skip }, a
   const a = await signup(api, "a@student.sfit.ac.in", prof("Aarav", 1));
   // the five columns 6.3.3 added, taken away again: this is the database the worker meets on the first deploy
   for (const c of ["pfp", "pfp_at", "hide", "name_at", "batch_at"]) api.db.prepare(`ALTER TABLE users DROP COLUMN ${c}`).run();
-  const r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav Mehta", 2) }));
+  const r = await json(await req(api, api.ctx, "/api/profile", { method: "PUT", token: a, body: prof("Aarav Mehta", 1) }));
   assert.equal(r.status, 200, "a profile save must not 500 because the migration has not run: " + JSON.stringify(r));
-  assert.equal(r.me.name, "Aarav Mehta"); assert.equal(r.me.batch, 2);
+  assert.equal(r.me.name, "Aarav Mehta"); assert.equal(r.me.batch, 1);
   // the state still builds, with no picture map and nothing hidden
   const st = await json(await req(api, api.ctx, "/api/state", { token: a }));
   assert.equal(st.status, 200); assert.deepEqual(st.pfps, {});

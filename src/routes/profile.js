@@ -27,8 +27,13 @@ export async function profilePut(c) {
     if (b.batch != null && b.batch !== "" && !want) return J({ error: "Batch is 1, 2 or 3" }, 400);
     let batch = moved ? null : me.batch || null;
     if (enrolled?.batch) { if (want && want !== enrolled.batch) return J({ error: `You are in batch ${enrolled.batch}. Ask an admin to fix the roster.` }, 403); batch = enrolled.batch }
-    else if (batch && want && want !== batch) batch = want;   // 6.3.3 — a move you make yourself, once a month
-    else batch = batch || want;
+    else if (batch) {
+      // 7.29.0 — the batch is set once. It decides which prints land in a feed, so moving it later re-files other
+      // people's prints under a different batch: a card that says "batch 2" half of batch 2 can no longer see, and
+      // the half that can see it was never meant to. Two things may still set it — the roster (above) and a
+      // promotion, which moves the class and clears it. Anything else is the class rep's job.
+      if (want !== null && want !== batch) return J({ error: `Your batch is ${batch} and cannot be changed. Ask your class rep if it is wrong.`, batch }, 409);
+    } else batch = want;
     // 6.3.3 — no admin, no request: your name and your batch are yours to change, one of each a month.
     // Only a value that actually changed counts against the month, so saving your UPI does not burn it.
     // the FIRST time you tell us your name or your batch is not a change: a typo at sign-up must not cost
@@ -36,7 +41,9 @@ export async function profilePut(c) {
     const hadName = !!(me.name || "").trim(), hadBatch = me.batch != null;
     const wantName = name !== (me.name || ""), wantBatch = !moved && want !== null && want !== (me.batch || null);
     if (wantName && hadName && now - (me.name_at || 0) < SELF_GAP) return J({ error: "You can change your name once a month", nameAt: me.name_at + SELF_GAP }, 429);
-    if (wantBatch && hadBatch && now - (me.batch_at || 0) < SELF_GAP) return J({ error: "You can change your batch once a month", batchAt: me.batch_at + SELF_GAP }, 429);
+    // 7.29.0 — the batch clock is gone with the move it timed: a batch that is set cannot change (see above), so
+    // there is nothing left to rate-limit. `batch_at` still records the first set and the reply still carries it, so
+    // a client that reads it never sees undefined.
     // no batch yet is allowed (needsBatch tells the app to ask): a server that demanded one would lock out
     // every sign-up until the frontend that asks for it ships
     // 7.20.0 — the roll number. One write, ever: it is how a class finds a person whose name is their own business,
