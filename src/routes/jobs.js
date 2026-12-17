@@ -74,7 +74,7 @@ export async function jobRoutes(c) {
     // 6.8.0 — the ownership check lived inside editJob, which runs after the old file has been read out of KV
     // and parsed for a page count. Any student could make the Worker do that for any job id they liked; the
     // same three answers, given before the work instead of after it.
-    const own = await env.DB.prepare("SELECT owner,status,created,COALESCE(shop,'') shop FROM jobs WHERE id=? AND gid=?").bind(ed[1], gid).first();
+    const own = await env.DB.prepare("SELECT owner,status,created,due,COALESCE(shop,'') shop FROM jobs WHERE id=? AND gid=?").bind(ed[1], gid).first();
     if (!own) return J({ error: "Not found" }, 404);
     if (own.owner !== me.id) return J({ error: "Only the owner can edit a print" }, 403);
     if (own.shop) return J({ error: "That print is at the shop. Its price was fixed when you paid." }, 409);
@@ -95,19 +95,19 @@ export async function jobRoutes(c) {
     }
     // the same floor the post route has: an edit must not price a PDF below the pages it holds, the new file's
     // or, when only the numbers change, the one already stored
-    let real = 0;
-    if (buf) real = type === "application/pdf" && buf.byteLength <= 8 << 20 ? pdfPages(new Uint8Array(buf)) : 0;
-    else {
-      const old = await getFile(env, ed[1]);
-      if (old.value && old.type === "application/pdf" && old.value.byteLength <= 8 << 20) real = pdfPages(new Uint8Array(old.value));
-    }
+    const src = buf ? { value: buf, type } : await getFile(env, ed[1]);
+    const counted = !!src.value && src.type === "application/pdf" && src.value.byteLength <= 8 << 20;
+    const real = counted ? pdfPages(new Uint8Array(src.value)) : 0;
     // 6.19.3 — only a deadline the body actually names moves. A full form sends `dueH` every time, and rebasing
     // it on `now` pushed a one-hour print out to a full hour from the edit, nine minutes at a time.
     const due = meta.dueH == null ? null : now + Math.min(72, Math.max(1, +meta.dueH || 4)) * 36e5;
     // both rules at once: the size column must exist for an A3 edit, and an edit may not price a PDF below
     // the pages it actually holds (a 40-page file edited down to 1 used to undercharge the runner)
     await ready(env, "edited"); await ready(env, "size");
-    const r = await editJob(env, me, { id: ed[1], gid, pages: meta.pages == null ? null : Math.max(1, meta.pages | 0, real), copies: meta.copies, colour: meta.colour, two: meta.two, size: meta.size === "A3" ? "A3" : null, note: meta.note, name, due, buf, type, ttl: ttl(due ?? now + 4 * 36e5, now), now, ping });
+    const r = await editJob(env, me, { id: ed[1], gid, pages: meta.pages == null ? null : Math.max(1, meta.pages | 0, real), copies: meta.copies, colour: meta.colour, two: meta.two, size: meta.size === "A3" ? "A3" : null, note: meta.note, name, due, buf, type, ttl: ttl(due ?? own.due, now), now, ping,
+      // 7.27.0 — a new file is judged afresh; no new file keeps the row's flag unless the stored one was just counted.
+      // Every edit used to write 0 here, so fixing a typo in the note cleared "count not verified" off a .docx.
+      unverified: buf ? !counted : (counted ? false : null) });
     if (r.error) return J({ error: r.error }, r.status);
     return J({ id: r.id, cost: r.cost });
   }

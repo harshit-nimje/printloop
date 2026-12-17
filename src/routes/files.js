@@ -5,11 +5,10 @@ export async function fileRoutes(c) {
   let { env, req, p, now, J, limit, ping, me, gid, LEASE_SEND } = c;
   if (p === "/api/drops" && req.method === "POST") {
     if (await limit("drops:" + me.id, 30, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
-    const body = await req.json().catch(() => ({})), pair = body.pair ?? null, ids = (body.ids || []).slice(0, 25);
+    const body = await req.json().catch(() => ({})), pair = body.pair ?? null, ids = (Array.isArray(body.ids) ? body.ids : []).slice(0, 25).map(String);
     if (!ids.length) return J({ error: "No jobs in your run" }, 400);
     const rs = (await env.DB.prepare(`SELECT id,owner,runner,file,batch,vis FROM jobs WHERE gid=? AND runner=? AND status='taken' AND id IN (${ids.map(() => "?").join(",")})`).bind(gid, me.id, ...ids).all()).results;
     if (!rs.length) return J({ error: "No jobs in your run" }, 400);
-    await env.DB.prepare("DELETE FROM drops WHERE exp<=?").bind(now).run();
     // the phone only ever adopts the code the shop PC shows; it never makes one of its own
     if (pair == null) return J({ error: "Scan the QR on the shop PC first" }, 400);
     let code = null, exp = now + 300000;

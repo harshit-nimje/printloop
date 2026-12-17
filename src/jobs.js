@@ -78,10 +78,14 @@ export async function editJob(env, me, o) {
   const pp = unitOf({ pages, colour, two, size });
   if (cost > L.CAP) return { error: `That print costs Rs ${cost} and a runner can only front Rs ${L.CAP}. Fewer pages or copies.`, status: 400, why: "cap" };
 
+  // 7.27.0 — the riders check above is a read; the write carries it. A classmate who tapped +1 between the two used
+  // to be repriced anyway, which is the exact thing the check exists to stop. And the bytes go in only once the row
+  // is ours: a new file written first landed under a runner who took the print in that same gap.
+  const ok = await env.DB.prepare("UPDATE jobs SET file=?,pages=?,colour=?,two=?,copies=?,note=?,due=?,hasfile=?,edited=?,pp=?,size=?,unverified=? WHERE id=? AND status='open' AND COALESCE(wants,'{}')=?")
+    .bind(o.name || j.file, pages, colour ? 1 : 0, two ? 1 : 0, copies, o.note == null ? j.note : String(o.note).slice(0, 120), o.due ?? j.due, o.buf ? 1 : j.hasfile, o.now, pp, size, o.unverified == null ? (j.unverified ? 1 : 0) : (o.unverified ? 1 : 0), j.id, j.wants || "{}").run();
+  if (!ok.meta.changes) return { error: "That print changed while you were editing. Refresh and try again.", status: 409, why: "changed" };
   // a new file replaces the old one in place: same key, so every reader (preview, the shop PC) gets the new bytes
   if (o.buf) await putFile(env, j.id, o.buf, o.ttl, o.type);
-  await env.DB.prepare("UPDATE jobs SET file=?,pages=?,colour=?,two=?,copies=?,note=?,due=?,hasfile=?,edited=?,pp=?,size=?,unverified=? WHERE id=? AND status='open'")
-    .bind(o.name || j.file, pages, colour ? 1 : 0, two ? 1 : 0, copies, o.note == null ? j.note : String(o.note).slice(0, 120), o.due ?? j.due, o.buf ? 1 : j.hasfile, o.now, pp, size, o.unverified ? 1 : 0, j.id).run();
   // a private print rings nobody, on an edit exactly as on a post: that is the whole promise of vis=self
   if (o.ping && j.vis !== "self") await o.ping(o.gid, { k: "edit", id: j.id, owner: j.owner, actor: me.id, file: o.name || j.file, b: j.batch || null });
   return { id: j.id, cost };

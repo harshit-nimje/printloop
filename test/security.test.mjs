@@ -164,7 +164,7 @@ test("an edit checks who owns the print before it reads the file", { skip }, asy
   // and the check is above the KV read, not below it
   const src = srv();
   const route = src.slice(src.indexOf('const ed = p.match'), src.indexOf('const ed = p.match') + 2000);
-  const check = route.indexOf("SELECT owner,status,created,COALESCE(shop,'') shop FROM jobs"), bodyAt = route.indexOf("formData()");
+  const check = route.indexOf("SELECT owner,status,created,due,COALESCE(shop,'') shop FROM jobs"), bodyAt = route.indexOf("formData()");
   assert.ok(check >= 0, "there is no ownership check ahead of the read");
   assert.ok(bodyAt >= 0, "the route no longer reads a body");
   assert.ok(check < bodyAt, "the file is still read before the owner is checked");

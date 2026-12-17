@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.26.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.27.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,27 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.27.0
+
+**A private print stays private at the counter, and an edit stops undoing three things it should keep.**
+
+- **Shop news goes to the people the print belongs to.** Every event the shop flow sends (sent to the shop, the UPI
+  reference, printed, at the counter, handed over, disputed, undone) went to the whole class socket with the file
+  name in it. A `vis=self` print promises the class never learns it exists, and a batch print is its batch's. They
+  now carry the same audience (`aud()` in `src/visibility.js`) as every other event on the row.
+- **An edit keeps "count not verified".** The edit route never passed the flag, so `editJob` wrote 0: fixing a typo
+  in the note of a `.docx` told the runner its page count had been checked. A new file is judged afresh, and no new
+  file keeps the row's flag unless the stored file is a PDF the server just counted.
+- **An edit loses to a classmate who joined first.** "Others joined this print" was a read; the write did not
+  carry it, so a +1 that landed in between was repriced anyway. The UPDATE now compares `wants`, and the new bytes
+  go in only after the row is won, so a runner who took the print in that gap never gets a file swapped under them.
+- **A new file on an edit lives as long as the job.** With no new deadline in the body, the file's lifetime was
+  measured from a made-up four-hour due time, so it could expire while the print was still in the feed.
+- **`/api/drops`** no longer deletes expired codes on every send (the hourly cron owns that, and the adopt query
+  already ignores them), and a non-string id in the body is a string instead of a 500.
+
+**Version.** 7.27.0; the cache key moves to `pl-v234`.
 
 ## What's new in 7.26.0
 

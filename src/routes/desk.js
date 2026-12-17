@@ -24,6 +24,7 @@
 import { CE } from "../lib/price-sql.js";
 import { sha, rnd } from "../crypto.js";
 import { shopFrom } from "../../pages/rules.js";
+import { aud } from "../visibility.js";
 
 const TOK = "d:";                     // KV prefix for a staff key
 const LIFE = 12 * 3600;               // seconds a desk stays signed in
@@ -191,8 +192,8 @@ export async function deskRoutes(c) {
     const r = await env.DB.prepare(`UPDATE jobs SET shop='printed', status='open', amt=NULL, hasfile=1
       WHERE id IN (${q}) AND shop='collected'`).bind(...list).run();
     if (r.meta.changes) {
-      const rows = (await env.DB.prepare(`SELECT id, gid, owner, file FROM jobs WHERE id IN (${q})`).bind(...list).all()).results;
-      for (const j of rows) c.ping(j.gid, { k: "shop-undone", id: j.id, owner: j.owner, file: j.file });
+      const rows = (await env.DB.prepare(`SELECT id, gid, owner, runner, file, batch, vis FROM jobs WHERE id IN (${q})`).bind(...list).all()).results;
+      for (const j of rows) c.ping(j.gid, { k: "shop-undone", id: j.id, owner: j.owner, file: j.file, ...aud(j) });
       tellDesk();
     }
     return J({ ok: true, changed: r.meta.changes });
@@ -211,8 +212,8 @@ export async function deskRoutes(c) {
     const r = await env.DB.prepare(`UPDATE jobs SET shop='', utr=NULL WHERE id IN (${q}) AND shop IN (${from.map(() => "?").join(",")})`)
       .bind(...list, ...from).run();
     if (r.meta.changes) {
-      const rows = (await env.DB.prepare(`SELECT id, gid, owner, file FROM jobs WHERE id IN (${q})`).bind(...list).all()).results;
-      for (const j of rows) c.ping(j.gid, { k: "shop-dispute", id: j.id, owner: j.owner, file: j.file });
+      const rows = (await env.DB.prepare(`SELECT id, gid, owner, runner, file, batch, vis FROM jobs WHERE id IN (${q})`).bind(...list).all()).results;
+      for (const j of rows) c.ping(j.gid, { k: "shop-dispute", id: j.id, owner: j.owner, file: j.file, ...aud(j) });
       tellDesk();
     }
     return J({ ok: true, changed: r.meta.changes });
@@ -243,8 +244,8 @@ export async function deskRoutes(c) {
     const r = await env.DB.prepare(`UPDATE jobs SET ${SETS[to]} WHERE id IN (${q}) AND shop IN (${from.map(() => "?").join(",")})`)
       .bind(...list, ...from).run();
     if (ev && r.meta.changes) {
-      const rows = (await env.DB.prepare(`SELECT id, gid, owner, file FROM jobs WHERE id IN (${q})`).bind(...list).all()).results;
-      for (const j of rows) c.ping(j.gid, { k: ev, id: j.id, owner: j.owner, file: j.file });
+      const rows = (await env.DB.prepare(`SELECT id, gid, owner, runner, file, batch, vis FROM jobs WHERE id IN (${q})`).bind(...list).all()).results;
+      for (const j of rows) c.ping(j.gid, { k: ev, id: j.id, owner: j.owner, file: j.file, ...aud(j) });
       tellDesk();
     }
     return J({ ok: true, changed: r.meta.changes, to });
