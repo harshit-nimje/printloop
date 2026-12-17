@@ -276,6 +276,7 @@ function logout() {
   cfg?.auth === "google" ? authStart() : authEmail();
 }
 async function boot() {
+  verifyHr().catch(() => { });   // 7.31.0 — a mode left on from another device is checked against this screen
   // Both requests start together and the first one on screen wins: the saved copy from last time, or the
   // server's answer. Neither waits for the other, so a slow cache cannot delay a fast network.
   const netP = api("/api/state").then(d => ({ d }), e => ({ e }));
@@ -1064,6 +1065,7 @@ const SELF_GAP = 30 * 864e5;
 // the line either says it is set, or invites the first pick.
 const batchLock = () => me.batch ? "Your batch is set once and cannot be changed. Ask your class rep if it is wrong." : "";
 const nameLock = () => { const u = lockUntil(profD?.nameAt); return u ? `Your name is yours to change once a month. Next change on ${u}.` : "" };
+let dueWas = -1;   // 7.31.0 — the stop the due thumb is on, so a drag ticks once per detent and not once per pixel
 const SEEDS = [["#2447F5", "Blue"], ["#B3263E", "Red"], ["#1E7A46", "Green"], ["#6750A4", "Purple"], ["#B35A00", "Orange"], ["#A3367A", "Pink"], ["#00696E", "Teal"]];
 const seed = () => { try { return localStorage.getItem("pl-seed") || SEEDS[0][0] } catch (_) { return SEEDS[0][0] } };
 // the status bar takes the page colour, so the Material theme reaches the top of the screen
@@ -1111,6 +1113,20 @@ const glassRefresh = () => { if (glassEngine && glassEngine.refresh) { try { gla
    is ever on: turning either on turns the other off. */
 const liteOn = () => document.documentElement.classList.contains("lite");
 const hrOn = () => document.documentElement.classList.contains("hr");
+/* 7.31.0 — the mode is a set of cheaper frames, nothing else: no page can ask for a refresh rate, cap one, or hold
+   the panel above what the OS chose, and this one does not try. So the only question a cold open has to answer is
+   whether the screen can use it at all, and a flag saved on a 120 Hz phone must not keep painting a 60 Hz one in a
+   mode its owner never chose there. Two samples, like the Appearance card: the first frames of a cold open are the
+   busiest this page ever is, and one busy second must not take the setting away. */
+function verifyHr() {
+  if (localStorage.getItem("pl-hr") !== "1") return Promise.resolve(false);
+  return measureHz().then(hz => hz >= 90 ? true : measureHz(true).then(again => {
+    if (again >= 90) return true;
+    document.documentElement.classList.remove("hr");
+    try { localStorage.removeItem("pl-hr") } catch (_) { }
+    return false;
+  }));
+}
 function setLite(v) {
   if (v && glassOn()) glassSet(false);   // the expensive one loses the tie
   try { v ? localStorage.setItem("pl-lite", "1") : localStorage.removeItem("pl-lite") } catch (_) { }
@@ -1171,6 +1187,9 @@ function setHr(v, auto) {
 })();
 const hrNote = () => panelHz >= 90
   ? `This screen redraws about ${panelHz} times a second. On, each frame costs less to draw, so more of them arrive: the blur behind the bars shrinks, the cards stop blurring the photo behind them, and a row that changes stops repainting the page around it. `
+    // 7.31.0 — the honest shape of it, because "high refresh rate" reads like the app asks for one: it cannot, and
+    // does not. Off, nothing here touches the rate and your phone decides exactly as it would anywhere else.
+    + "It never asks for a rate and never caps one \u2014 the screen's own rate is what you get, this only makes each frame cheaper to reach it. "
     + (hrWhy ? `It turned itself off because ${hrWhy}.` : "Turns itself off on Data Saver and under 15% battery.")
   : "";
 // 6.7.2 — the only screen that gets the switch is one that can actually use it
@@ -2529,8 +2548,9 @@ document.addEventListener("click", async e => {
     try { await startDraft(f) } catch (_) { toast("Couldn\u2019t open the practice file") }
     return;
   }
-  if (a === "add") { draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "", batch: null, vis: null }; return addSheet() }
+  if (a === "add") { buzz(8); dueWas = -1; draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "", batch: null, vis: null }; return addSheet() }
   if (a === "run" || a === "more") {
+    buzz(6);
     if (a === "run" && myRun().length) return showRun()
     picks.clear(); return pickSheet();
   }
@@ -2842,6 +2862,9 @@ document.addEventListener("keydown", e => {
 document.addEventListener("input", e => {
   if (e.target.id !== "duerange") return;
   const DUE_STOPS = [1, 2, 3, 6, 12, 24, 48, 72], i = +e.target.value, h2 = DUE_STOPS[i] || 4;
+  // 7.31.0 — one tick per stop the thumb reaches, not one at the end: eight sticky stops are eight detents, and the
+  // finger is on the track for the whole drag, which is the one gesture a phone is built to answer with a buzz.
+  if (i !== dueWas) { dueWas = i; buzz(6) }
   draft.due = h2;
   const box = e.target.closest(".dueslider"), out = $("#dueout");
   box?.style.setProperty("--p", String(i / (DUE_STOPS.length - 1)));
