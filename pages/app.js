@@ -1827,6 +1827,11 @@ let curPage = "chat";
 function pageSlide(from, to) {
   const a = PORDER[from] ?? 0, b = PORDER[to] ?? 0;
   if (a === b) return;
+  /* 7.35.2 — THE SHARE PAGE DOES NOT SLIDE IN. Every other page is a tab beside the one you were on, so the 26 px
+     arrival says which way you moved. Share is not that: its module mounts asynchronously after the swap, so the
+     slide played on an empty page and the content then appeared on top of it — a move-in on every visit, on a page
+     that always opens in the same state. It arrives still, like a sheet. */
+  if (to === "share") return;
   const el = to === "chat" ? feedEl : to === "shop" ? $("#pgshop") : to === "tools" ? toolsEl : to === "share" ? $("#pgshare") : to === "todo" ? $("#pgtodo") : to === "profile" ? $("#pgprofile") : to === "appearance" ? $("#pgappearance") : to === "ledger" ? ledgerHost() : null;
   if (!el) return;
   el.classList.remove("in-r", "in-l"); void el.offsetWidth;
