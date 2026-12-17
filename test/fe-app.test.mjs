@@ -144,3 +144,23 @@ test("the high-refresh mode follows this screen, and never asks for a rate", () 
   assert.match(app, /never asks for a rate and never caps one/, "the card promises a refresh rate the app cannot set");
   assert.ok(!/force[sd]? (the )?(peak|high) refresh/i.test(app), "the card claims to force a refresh rate");
 });
+
+test("the Share page can send its own files to the shop PC", () => {
+  // 7.35.0 — the Share page's third door: pick one or several files, then the two ways every runner already knows
+  // (scan the QR, or type the six digits) to reach the counter screen. It is the runner handshake without a run.
+  const share = readFileSync(new URL("../pages/share.js", import.meta.url), "utf8");
+  assert.match(share, /"data-act": "shshop"/, "the Share page has no way to the shop");
+  assert.match(share, /if \(act === "shshop"\) return onShop\?\.\(\)/, "the shop tile does nothing");
+  assert.match(share, /onShop \}\) \{/, "mount() does not accept the shop door");
+  assert.match(app, /onShop: \(\) => \{ shopFiles = null; shopPickSheet\(\) \}/, "the app never wires the door");
+  // the picker, and the two doors under it
+  assert.match(app, /const input = h\("input", \{ type: "file", id: "shopf", multiple: ""/, "the picker is single-file");
+  assert.match(app, /if \(e\.target\.id === "shopf"\) return shopPicked\(e\.target\.files\)/, "the picker is not wired");
+  assert.match(app, /h\("button", \{ class: "big", "data-act": "pairscan" \}, "Scan the QR"\)/, "the picker sheet has no QR door");
+  assert.match(app, /h\("button", \{ class: "big ghost", "data-act": "pairtype" \}, "Type the code"\)/, "the picker sheet has no code door");
+  // and the handshake goes out with no jobs in it
+  assert.match(app, /json: \{ files: true, pair: code \}/, "a shared file still asks the server for a run");
+  assert.match(app, /if \(shopFiles\) return sendShared\(code\)/, "the pair sheet always sends the run");
+  // a closed sheet forgets it, so the next Send to PC is a run again
+  assert.match(app, /shopFiles = null;   \/\/ 7\.35\.0 — a closed sheet forgets/, "the share outlives its sheet");
+});

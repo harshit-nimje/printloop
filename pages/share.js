@@ -64,6 +64,9 @@ const CSS = `
 .zen-hero h1{font-size:26px;line-height:1.18;font-weight:600;letter-spacing:-.022em;max-width:19ch}
 .zen-hero p{font-size:13.5px;line-height:1.5;color:var(--muted);max-width:34ch}
 .zen-tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.zen-tile.zen-wide{grid-column:1/-1;flex-direction:row;align-items:center;gap:12px;text-align:left}
+.zen-tile.zen-wide .zi{margin:0}
+.zen-tile.zen-wide b{flex:1}
 .zen-tile{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding:18px;border-radius:20px;background:var(--surface);border:1px solid var(--line);text-align:left;transition:transform .5s var(--zen),border-color .3s var(--zen),background .3s var(--zen)}
 .zen-tile:active{transform:scale(.982);border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
 .zen-tile .zi{width:34px;height:34px;border-radius:12px;display:grid;place-items:center;background:color-mix(in srgb,var(--accent) 9%,transparent);color:var(--accent);transition:background .3s var(--zen)}
@@ -163,7 +166,7 @@ export const parseScan = text => {
   return m ? { code: m[1], key: m[2] || "" } : null;
 };
 
-export function mount(root, { api, toast, prefill, prefillKey }) {
+export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
   if (!document.getElementById("share-css")) { const s = document.createElement("style"); s.id = "share-css"; s.textContent = CSS; document.head.appendChild(s) }
 
   let mode = prefill ? "recv" : "pick";   // pick | send | recv
@@ -590,6 +593,11 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
         h("div", { class: "zen-tiles" },
           h("button", { class: "zen-tile", "data-act": "shsend" }, h("span", { class: "zi" }, I.up), h("b", null, "Send"), h("small", null, "Show a code from this device")),
           h("button", { class: "zen-tile", "data-act": "shrecv" }, h("span", { class: "zi" }, I.down), h("b", null, "Receive"), h("small", null, "Type a code to get files"))),
+        // 7.35.0 — the third door: the same files, to the shop's PC instead of the phone next to you. It is the
+        // runner flow's last half without the run: pick files, then scan or type the code on the counter screen.
+        h("button", { class: "zen-tile zen-wide", "data-act": "shshop" },
+          h("span", { class: "zi" }, I.up), h("b", null, "Send to the shop"),
+          h("small", null, "Pick files, then scan or type the code on the shop PC")),
         h("div", { class: "zen-note" }, I.lock, h("span", null, "Nothing is stored. Files live in this tab until you save them, and stop existing when you close it.")),
         saver() ? h("div", { class: "zen-note" }, I.lock, h("span", null, "Data saver is on \u00b7 a direct link uses half the data of a relay, so this page will try harder for one.")) : null)];
   }
@@ -711,6 +719,7 @@ export function mount(root, { api, toast, prefill, prefillKey }) {
     }
     if (act === "shsend") { stop(); dead = false; aborted = false; return roll() }
     if (act === "shrecv") { stop(); dead = false; mode = "recv"; typed = ""; code = ""; phase = "idle"; err = ""; msg = ""; tone = ""; return draw() }
+    if (act === "shshop") return onShop?.();   // 7.35.0 — app.js owns the shop PC handshake; this page only offers the door
     if (act === "shjoin") return join(typed, typed === prefill ? prefillKey : "");   // the link's key belongs to the link's code only
     if (act === "shscan") return openScan();
     if (act === "shscanx") return closeScan();

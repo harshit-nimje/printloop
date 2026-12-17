@@ -950,9 +950,13 @@ test("High refresh rate is measured before it is offered, and shrinks the real c
   // panel idles at 60 Hz, so a quiet moment used to hide a switch the screen could use.
   assert.match(app, /const hrReady = \(\) => bestHz\(\) >= 90;/, "the screen's ceiling is not the test for the card");
   assert.match(app, /const bestHz = \(\) => Math\.max\(panelHz, hzStore\(\)\)/, "the remembered reading is not consulted");
-  assert.match(app, /hrReady\(\) \? h\("div", \{ class: "pcard", id: "hrcard" \}/, "the card is drawn without asking the screen");
+  // 7.35.0 — the card is drawn whatever the reading says. 6.7.2 hid it under 90 Hz, and since the reading itself is
+  // unreliable (an adaptive panel idles at 60) the setting used to vanish for days at a time.
+  assert.match(app, /h\("div", \{ class: "pcard", id: "hrcard" \}, h\("h3", null, "High refresh rate"\)/, "the card is gated on the reading again");
+  assert.match(app, /if \(a === "hr"\) return setHr\(/, "the switch is gated on the reading again");
   assert.doesNotMatch(app, /disabled: !!panelHz && panelHz < 90/, "a dead switch is drawn on a slow screen again");
-  assert.match(app, /if \(a === "hr"\) return hrReady\(\) \?/, "the switch still acts on a screen that cannot use it");
+  // 7.35.0 — and it acts on every screen: the mode only makes frames cheaper, which a 60 Hz phone benefits from too
+  assert.match(app, /if \(a === "hr"\) return setHr\(t\.getAttribute\("aria-checked"\) !== "true"\)/, "the switch does not act");
   // and a refusal is never a single busy sample
   assert.match(app, /measureHz\(true\)/, "a low reading is not sampled again before the card is refused");
   assert.match(app, /panelHz = again \? Math\.max\(panelHz \|\| 0, hz\) : hz/, "a re-sample can lower the reading");
