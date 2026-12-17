@@ -216,6 +216,26 @@ test("the desk's print toast offers the way back when nothing came out", async (
   // where anyone looks with a jammed printer and a student waiting. `printed -> paid` is a step pages/rules.js allows.
   const src = (await import("node:fs")).readFileSync(new URL("../pages/desk.js", import.meta.url), "utf8");
   assert.match(src, /async function mark\(list, to, note, act\)/, "mark() no longer forwards an action to the toast");
-  assert.match(src, /\{ label: "Nothing came out", fn: \(\) => mark\(\[o\.id\], "paid"\) \}/, "printing one order offers no way back");
-  assert.match(src, /\{ label: "Nothing came out", fn: \(\) => mark\(sent, "paid"\) \}/, "a batch offers no way back");
+  assert.match(src, /\{ label: "Nothing came out", fn: \(\) => mark\(\[o\.id\], "paid", "Back in the queue/, "printing one order offers no way back");
+  assert.match(src, /\{ label: "Nothing came out", fn: \(\) => mark\(sent, "paid", "Back in the queue/, "a batch offers no way back");
+});
+
+test("a print already at the counter can still go back to the queue", { skip }, async () => {
+  // 7.34.0 — the desk's row menu offers "Not printed · back to the queue" for printed AND collecting rows, but
+  // SHOP.collecting only allowed "collected": from the window the tap matched no row, changed nothing, and the
+  // order stayed exactly where it was. The shopkeeper's way out of a jam at hand-over now exists.
+  const api = await load(), t = await signup(api, "a@student.sfit.ac.in");
+  const id = await post(api, t, "at-window.pdf");
+  assert.equal((await json(await req(api, api.ctx, "/api/shop/send", { method: "POST", token: t, body: { id } }))).status, 200);
+  const desk = await board(api);
+  assert.equal(desk.status, 200);
+  const key = await json(await req(api, api.ctx, "/api/desk/login", { method: "POST", body: { pin: "4242" } }));
+  const mark = async to => json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key.token, body: { ids: [id], to } }));
+  assert.equal((await mark("printed")).changed, 1);
+  // the student says they are at the counter
+  assert.equal((await json(await req(api, api.ctx, "/api/shop/collect", { method: "POST", token: t, body: { id } }))).status, 200);
+  assert.equal(api.db.prepare("SELECT shop FROM jobs WHERE id=?").get(id).shop, "collecting");
+  const back = await mark("paid");
+  assert.equal(back.changed, 1, "the requeue matched nothing from the window");
+  assert.equal(api.db.prepare("SELECT shop FROM jobs WHERE id=?").get(id).shop, "paid");
 });

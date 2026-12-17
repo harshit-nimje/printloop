@@ -66,7 +66,7 @@ export function shopView({ preview, onFile } = {}) {
         // the next document starts on a fresh sheet, instead of on the back of somebody else's last page.
         h("div", { class: "prow", style: "margin-top:8px" },
           h("span", null, "Printing 2-sided",
-            h("span", { class: "sub", style: "display:block;margin-top:2px" }, "A document with an odd number of pages gets a blank back, so two never share a sheet")),
+            h("span", { class: "sub", id: "duplexwhy", style: "display:block;margin-top:2px" }, duplexWhy())),
           h("button", { class: "tgl", role: "switch", "data-pc": "duplex", "aria-checked": "true", "aria-label": "Printing 2-sided" }))),
       h("div", { id: "pnote", class: "note", hidden: true }, "Copies and page range are already built into what you print, so leave the print dialog on 1 copy. Colour and 2-sided can\u2019t be set from a web page \u2014 set the switch above to match the dialog."))),
       )));
@@ -76,6 +76,18 @@ export function shopView({ preview, onFile } = {}) {
   let files = [], cur = null, chunks = [], got = 0, clr = 0, raf = 0, rt = 0, tk = 0, wd = 0;
   // 6.7.3 — follows what the documents asked for until the operator says otherwise
   let duplex = true, duplexTouched = false;
+  /* 7.34.0 — the switch says what the batch actually is, in the same words an operator would use after looking at the
+     page counts. The odd/even analysis belongs here and not in the switch itself: a 2-sided document printed on a
+     1-sided dialog puts every page on its own sheet, so turning the switch off because nothing needed a blank back
+     would double the paper. What the odd pages decide is whether a blank back is needed at all. */
+  function duplexWhy(ok = []) {   // a declaration, not a const: the markup above calls it while this scope is still building
+    if (!ok.length) return "A document with an odd number of pages gets a blank back, so two never share a sheet";
+    const two = ok.filter(f => f.two), odd = two.filter(f => f.pages % 2);
+    if (two.length !== ok.length) return `Mixed \u2014 ${ok.length - two.length} of ${ok.length} asked for 1-sided, so the dialog is your call`;
+    if (!odd.length) return `Every one of the ${ok.length} asked for 2-sided and ends on an even page, so no blank back is needed`;
+    if (ok.length === 1) return `2-sided, ${odd[0].pages} pages: odd, and nothing follows it, so no blank back is needed`;
+    return `2-sided, and ${odd.length} of ${ok.length} end on an odd page: each gets a blank back, so two never share a sheet`;
+  }
   const say = (t, bad) => { res.textContent = t; res.className = bad ? "warn" : "sub" };
   const dg = () => { diag.textContent = `code ${code || "-"} \u00b7 server room: ${peers} socket${peers === 1 ? "" : "s"} \u00b7 link: ${up ? "up" : pc ? pc.connectionState : "none"}` };
   const send = o => { try { if (dc?.readyState === "open") { dc.send(JSON.stringify(o)); return true } } catch (_) { } return false };
@@ -166,6 +178,7 @@ export function shopView({ preview, onFile } = {}) {
     // 6.7.3 — until the operator touches it, the chain follows the documents: every one of them asked for 2-sided,
     // so every odd one gets its blank back. A mixed chain is the operator's call, and the switch is right there.
     if (!duplexTouched) duplex = ok.length ? ok.every(f => f.two) : true;
+    const why = $("#duplexwhy"); if (why) why.textContent = duplexWhy(ok);   // 7.34.0 — the caption follows the batch
     pbar.hidden = !files.length; pnote.hidden = !ok.length;
     pbar.querySelector('[data-pc="all"]').hidden = ok.length < 2;
     const tg = pbar.querySelector('[data-pc="duplex"]'); if (tg) tg.setAttribute("aria-checked", String(!!duplex));

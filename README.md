@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.33.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.34.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,27 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.34.0
+
+**The shop PC says what the batch needs, a print at the window can go back to the queue, and the boot screen can no longer trap you.**
+
+- **The 2-sided switch explains the batch instead of repeating one sentence.** Under it: how many documents asked for
+  2-sided, how many end on an odd page, and therefore whether a blank back is needed at all — "every one of the 3
+  ends on an even page, so no blank back is needed" instead of a line about blank backs over a batch that needs none.
+  The switch itself still defaults to "every document asked for 2-sided": a 2-sided document printed on a 1-sided
+  dialog puts every page on its own sheet, so turning it off because nothing needed a blank back would double the
+  paper.
+- **"Not printed · back to the queue" works from the window too.** The desk offered it for `printed` and
+  `collecting`, but the state machine only allowed `printed → paid`, so from the window the tap matched no row and
+  changed nothing. `collecting → paid` is allowed now, and the toast says "Back in the queue · not printed" instead
+  of the `paid` step's "Money in · ready to print".
+- **The boot screen cannot trap the app.** It left only when the app said it was ready, so a module that 404s against
+  a shell cached from an older deploy, or a connection that dies mid-load, left the bar at 88% for ever. Two floors:
+  the app reveals itself after six seconds whatever it thinks, and after nine the boot screen itself offers the one
+  thing that fixes it — "tap to reload".
+
+**Version.** 7.34.0; the cache key moves to `pl-v244`.
 
 ## What's new in 7.33.1
 
