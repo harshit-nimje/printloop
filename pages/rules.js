@@ -44,6 +44,13 @@ export const SHOP = {
 // the states a transition may start from. "" is not a shop order, so it can never match a row.
 export const shopFrom = to => Object.keys(SHOP).filter(k => k && SHOP[k].includes(to));
 
+/* The machine a print has to come out of. Colour and A3 cannot come out of the same run as black-and-white A4, so
+   this label is the bucket the counter thinks in: one document per printer, never clubbed.
+   7.36.0 — this lived in pages/desk-pdf.js, which is where the batch builder needs it. The board needs it too, to
+   count what is coming in by machine, and the worker is the side that counts: one copy, in the file the worker
+   already imports. desk-pdf.js re-exports it, so every existing import is unchanged. */
+export const printerOf = o => (o.colour ? "Colour" : "Black & white") + " \u00b7 " + (o.size || "A4");
+
 // Who an act belongs to. `party` is decided further down, in the worker, because it is a question about money.
 const BY = { take: "anyone", release: "runner", printed: "runner", paid: "party", copies: "owner", wants: "classmate" };
 

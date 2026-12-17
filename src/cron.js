@@ -8,6 +8,7 @@ import { aud } from "./visibility.js";
 import { pushEvent } from "./push.js";
 import { hubPing } from "./hub.js";
 import { mail } from "./mail.js";
+import { keep, sweepJobs } from "./tally.js";
 
 export async function scheduled(ev, env, ctx) {
   // 6.9.0 — this used to be eight deletes in ONE DB.batch (one transaction) behind `.catch(() => 0)`. A single
@@ -30,7 +31,9 @@ export async function scheduled(ev, env, ctx) {
     ["shares", "DELETE FROM shares WHERE exp<?", [now]],
     ["rl", "DELETE FROM rl WHERE ts<?", [now - 86400000]],
     ["handoff", "DELETE FROM handoff WHERE exp<?", [now]],
-    ["jobs", "DELETE FROM jobs WHERE created<? AND status!='printed' AND COALESCE(shop,'') NOT IN ('paid','printed','collecting')", [now - 35 * 864e5]],
+    // 7.36.0 — the job sweep is not in this list any more. It is the one delete whose rows have to be written down
+    // before they go (src/tally.js), so it runs as a function below, after `tidy` and not beside it: two sweeps
+    // reading the same row would count it twice.
     // 7.24.1 — a shop row was excluded from every sweep, with no clock: an order the shop never printed sat on the
     // board for ever, and the board is capped at 300, so each abandoned order permanently cost the counter a slot
     // (and inflated the profile read, which has no LIMIT). Fourteen days is longer than any term's queue. It moves
@@ -52,7 +55,15 @@ export async function scheduled(ev, env, ctx) {
   // print, and the hourly run is where every other clock lives. Its own waitUntil, like `seen` above, so a failure
   // here cannot take the rest of the sweep with it.
   ctx.waitUntil(Promise.resolve().then(() => env.DB.prepare("DELETE FROM pay_log WHERE ts<?").bind(now - 365 * 864e5).run()).catch(log("paylog")));
-  ctx.waitUntil(tidy(env, now, ctx).catch(log("tidy")));
+  // 7.36.0 — tidy first, then the 35-day job sweep, in that order and in one chain. Both of them delete job rows,
+  // and each row has to be written into `tally` exactly once: run side by side they would each read a row the other
+  // was about to take, and the class's record would count it twice. The two sweeps between them are the only way a
+  // job row leaves this database.
+  ctx.waitUntil((async () => {
+    await tidy(env, now, ctx).catch(log("tidy"));
+    await sweepJobs(env, "created<? AND status!='printed' AND COALESCE(shop,'') NOT IN ('paid','printed','collecting')",
+      [now - 35 * 864e5]).catch(log("jobs"));
+  })());
   // Promise.resolve().then(...) so a prepare() that throws synchronously is caught too: a missing table throws
   // from prepare, not from run, and that used to escape the whole waitUntil
   ctx.waitUntil(Promise.all(kill.map(([what, sql, args]) =>
@@ -97,25 +108,34 @@ export async function sweep(env, now, ctx) {
 }
 // hourly: an open print nobody took or renewed goes KEEP after its due time, and a paid job goes DONE_KEEP
 // after its last payment. Printed-but-unpaid jobs are never touched: that money is still owed.
+// 7.36.0 — both of these delete rows, so both write what the row meant into `tally` first. `tidy` deletes one row at
+// a time (each has a file to drop and a group to be told), so it collects the rows it actually removed and writes
+// them down after the loop: a guarded DELETE can match nothing, and counting a row that is still there would be a
+// number that never corrects itself.
 async function tidy(env, now, ctx) {
   // 6.19.3 — five pages a run instead of one. A quiet week left 400 expired prints in their parties' feeds for four
   // hours, because the sweep cleared 100 an hour and nothing caught up.
   for (let page = 0; page < 5; page++) {
   // a shop order is status 'open' with money taken: it waits at the counter, not on its due time
-  const rs = (await env.DB.prepare("SELECT id,gid,owner,file,hasfile,batch,vis FROM jobs WHERE status='open' AND due < ? AND COALESCE(shop,'') IN ('','q') LIMIT 100").bind(now - KEEP).all()).results;
+  // SELECT * rather than six columns: the row is written into `tally` on the way out, which needs owner, runner,
+  // pages, copies, wants and pays as well as the four fields the events below carry
+  const rs = (await env.DB.prepare("SELECT * FROM jobs WHERE status='open' AND due < ? AND COALESCE(shop,'') IN ('','q') LIMIT 100").bind(now - KEEP).all()).results;
   if (!rs.length) break;
+  const gone = [];
   for (const j of rs) {
     const r = await env.DB.prepare("DELETE FROM jobs WHERE id=? AND status='open' AND due < ? AND COALESCE(shop,'') IN ('','q')").bind(j.id, now - KEEP).run(); // not renewed or paid at the shop in the meantime
     if (!r.meta.changes) continue;
+    gone.push(j);
     if (j.hasfile) await delFile(env, j.id);
     const ev = { k: "removed", id: j.id, file: j.file, owner: j.owner, actor: "", ...aud(j) };
     try { ctx.waitUntil(hubPing(env, j.gid, ev)) } catch { }
     ctx.waitUntil(pushEvent(env, ev));
   }
+  await keep(env, gone).catch(e => console.error("cron", "tally", e && e.message));
   if (rs.length < 100) break;
   }
   // the paid stamp lives inside the pays JSON (_done); a row without one falls back to when it was posted
   // json_valid first: a single hand-edited row used to make json_extract raise for the whole statement, so no paid
   // job was ever deleted again and the table grew without bound. A malformed row is collected, not fatal.
-  await env.DB.prepare("DELETE FROM jobs WHERE status='paid' AND (json_valid(pays)=0 OR COALESCE(json_extract(pays,'$._done'), created) < ?)").bind(now - DONE_KEEP).run();
+  await sweepJobs(env, "status='paid' AND (json_valid(pays)=0 OR COALESCE(json_extract(pays,'$._done'), created) < ?)", [now - DONE_KEEP]);
 }

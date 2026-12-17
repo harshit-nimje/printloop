@@ -8,6 +8,7 @@ import { V, VER, vq } from "./version.js";
 import { createNet, ATTEMPTS } from "./net.js";
 import { apply } from "./rules.js";
 import { createLedger } from "./ledger.js";
+import { recents, remember, forgetAll } from "./recents.js";
 if (/[?&]demo/.test(location.search)) await import(vq("./demo.js")); // fake backend, see demo.js
 
 const $ = s => document.querySelector(s);
@@ -40,6 +41,12 @@ const codeCovers = J => !!drop && drop.exp > Date.now() && (drop.ids || []).join
 // which is created far below this line, so it is read at paint time rather than captured.
 const feed = createFeed({ name: nm, av: avV, eye: EYE, state: { me: () => me, flash: () => flash, runs: () => runs, sel: () => sel }, shop: () => shop });
 const chipRowV = (k, arr, cur) => h("div", { class: "opts" }, ...arr.map(v => h("button", { class: "opt" + (cur === v ? " on" : ""), "data-act": "pf", "data-k": k, "data-v": v }, v)));
+
+/* 7.36.0 — the shelf: the last few prints made on this phone, with the settings they were printed at (pages/recents.js).
+   Read once at boot and again after every post, because the sheet that shows it is drawn synchronously and a promise
+   in the middle of a render is a sheet that flickers. An empty shelf draws nothing at all. */
+let again = [];
+recents().then(r => { again = r; if (draft && !draft.editId && !draft.file) addSheet() });
 
 // Every request in the app goes through one module now (pages/net.js). These two lines are the binding: the
 // token is read at call time, because it changes on sign-in, and a 401 signs this tab out unless the call was
@@ -164,6 +171,13 @@ const avEl = (id, name, cls = "") => {
   return h("div", { class: "av " + cls, style: "--c:" + col(id) },
     at ? h("img", { class: "avimg", src: API + "/api/pfp/" + id + "?v=" + at, alt: "", loading: "lazy", decoding: "async" }) : (name || "?")[0]);
 };
+/* 7.36.0 — the demo, on the front door. A deployment is gated on one college's domain, so a student from anywhere
+   else can never sign in, and the whole product is invisible to them. `?demo` runs a full fake class in the browser
+   with no server and no account, and `&coach` walks through it — that link is the only surface this app has that is
+   not one class wide. It sits under the sign-in rather than beside it, because signing in is what a real student
+   came for, and a second big button would compete with the one that works. */
+const demoLink = () => h("a", { class: "sub demolink", href: "?demo&coach" },
+  "Not from SFIT? Open the demo \u2014 a whole class, no sign-in");
 const authStart = (err = "") => authShow([
   h("div", { class: "av", style: "--c:var(--accent);width:56px;height:56px;font-size:24px" }, "P"),
   h("h2", { style: "font-size:28px;font-weight:600" }, "PrintLoop"),
@@ -171,6 +185,7 @@ const authStart = (err = "") => authShow([
   h("a", { class: "big", href: googleHref(), style: "margin-top:8px" }, "Continue with college Google"),
   h("button", { class: "big ghost", "data-act": "reemail" }, "Use an email code instead"),
   h("div", { class: "sub" }, "Only @student.sfit.ac.in accounts. No passwords."),
+  demoLink(),
   err ? h("div", { class: "warn" }, err) : null,
 ]);
 const authEmail = (err = "") => authShow([
@@ -181,6 +196,7 @@ const authEmail = (err = "") => authShow([
   h("button", { class: "big", "data-act": "otp" }, "Send code"),
   h("div", { class: "sub" }, "We\u2019ll email you a 6-digit code. No passwords."),
   cfg?.auth === "google" ? h("a", { class: "big ghost", href: googleHref() }, "Continue with college Google") : null,
+  demoLink(),
   err ? h("div", { class: "warn" }, err) : null,
 ]);
 const authCode = email => authShow([
@@ -1007,6 +1023,18 @@ function addSheet() {
       // label, so a tap still opens the picker to change the file
       d.fileObj ? h("button", { class: "ib", "data-act": "pvdraft", "aria-label": "Preview " + d.file, title: "Preview" }, EYE) : null),
     h("input", { type: "file", id: "fi", accept: ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.rtf,.txt,.md,.csv,image/*", hidden: true }),
+    // 7.36.0 — the shelf. Same document, same settings, one tap: the most common print in this app is the one you
+    // already made. Only on a new print with nothing picked yet — an edit is about one existing row, and a shelf
+    // under a file you have already chosen is a second answer to a question that is answered.
+    !d.editId && !d.file && again.length ? [
+      h("div", { class: "lbl aglbl" }, "Print again",
+        h("button", { class: "againx", "data-act": "againclear", "aria-label": "Forget the prints kept on this phone" }, "Clear")),
+      h("div", { class: "again" }, ...again.map((r, i) =>
+        h("button", { class: "agchip", "data-act": "again", "data-i": String(i), "aria-label": "Print " + r.name + " again" },
+          fileIco(r.name),
+          h("span", { class: "agname" }, r.name),
+          h("i", null, pl(r.pages, "page") + " \u00b7 " + (r.two ? "2-sided" : "1-sided"))))),
+    ] : null,
     // demo only: the walkthrough asks a first-timer to post something, and they have no file on the phone yet
     window.__demo && !d.file ? h("button", { class: "opt", "data-act": "sample", style: "margin-top:10px" }, "Use a practice file") : null,
     h("div", { class: "lbl" }, "Needed by"), dueSlider(d),
@@ -2720,6 +2748,19 @@ document.addEventListener("click", async e => {
     return renderAppearance();
   }
   if (a === "add") { buzz(25); dueWas = -1; draft = { file: "", fileObj: null, pages: 1, due: 4, colour: false, two: true, copies: 1, note: "", busy: false, counting: false, run: "", batch: null, vis: null }; return addSheet() }
+  /* 7.36.0 — print it again. The row already holds the file and the settings it went out with, so this fills the
+     sheet instead of opening the picker: the person taps once more, on Send, and the only thing left to decide is
+     when they need it. */
+  if (a === "again") {
+    const r = again[+t.dataset.i];
+    if (!r) return;
+    buzz(15);
+    draft = { ...draft, file: r.name, fileObj: new File([r.file], r.name, { type: r.file.type || "" }),
+      pages: r.pages, colour: !!r.colour, two: !!r.two, copies: r.copies, size: r.size || null,
+      note: r.note || "", counting: false, busy: false };
+    return addSheet();
+  }
+  if (a === "againclear") { again = await forgetAll(); return addSheet() }
   if (a === "run" || a === "more") {
     buzz(15);
     if (a === "run" && myRun().length) return showRun()
@@ -2841,6 +2882,10 @@ document.addEventListener("click", async e => {
       const d = await sendFile(fd, p => upProgress(u, p), (n, ms) => upWait(u, n, ms));
       upDone(u, d.id);
       absorb(d.job);            // the card is the row the reply carried, not a guess about the next state
+      // 7.36.0 — keep the file on this phone, so this document can go again in one tap. Best-effort: a phone with no
+      // storage still posted the print, and a failure here must not read as a failure of the post.
+      if (mine.fileObj) remember({ file: mine.fileObj, name: mine.file, pages: mine.pages, colour: mine.colour, two: mine.two, copies: mine.copies, size: mine.size, note: mine.note })
+        .then(r => { if (r.length) again = r });
       await refresh();
       // the first thing they will want to hear about is this print being accepted: ask now, from a tap they made
       if (pushNow() === "ask") askPush();
