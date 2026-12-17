@@ -256,7 +256,7 @@ test("every act in the click chain is reachable", { skip }, () => {
   const nested = branches.filter((b) => b.indent !== base);
   assert.deepEqual(nested, [], `these acts are nested and can never fire: ${nested.map((b) => b.act).join(", ")}`);
   const acts = new Set(branches.map((b) => b.act));
-  assert.ok(acts.has("pushon"), "pushon has no branch at all");
+  assert.ok(acts.has("pushtgl"), "pushtgl has no branch at all");   // 7.33.0 — a switch, not a button
   // the diagnostic pair is gone on purpose: they were for a one-off investigation, not for a student's settings
   for (const a of ["pushtest", "pushsend"]) assert.ok(!acts.has(a), `${a} is back in the click chain`);
 });
@@ -311,6 +311,8 @@ test("the notification diagnostics are out of a student's settings", { skip }, (
   }
   assert.ok(!worker.includes("/api/push/test"), "the test endpoint is still served");
   assert.ok(!/t: "version"/.test(sw), "the worker still answers a version ping nothing asks for");
-  assert.match(app, /"data-act": "pushon"/, "the way to turn notifications on is gone too");
+  // 7.33.0 — the way to turn them on is a switch now, and the same switch turns them off
+  assert.match(app, /"data-act": "pushtgl"/, "the way to turn notifications on is gone too");
+  assert.match(app, /async function pushOff\(\)/, "there is no way to turn notifications off");
   assert.match(app, /PUSH_ROW\[st\]/, "the status row is gone too");
 });

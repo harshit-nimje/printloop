@@ -89,7 +89,7 @@ test("one buzz, in one place, and it fires where a tap should be felt", () => {
   // 7.30.0 — the app had four hand-rolled `navigator.vibrate` calls with four different durations and no rule, and
   // the two places a thumb actually wants a tick (the copy steppers and the welcome film's swipe) had none.
   const ui = readFileSync(new URL("../pages/ui.js", import.meta.url), "utf8");
-  assert.match(ui, /export const buzz = \(ms = 15\) => \{ try \{ navigator\.vibrate\?\.\(ms\) \} catch \(_\) \{ \} \}/,
+  assert.match(ui, /export const buzz = \(ms = 15\) => \{ try \{ if \(!hvOn\(\)\) return; navigator\.vibrate\?\.\(ms\) \} catch \(_\) \{ \} \}/,
     "the one haptics helper is gone or has grown a body");
   // 7.31.1 — 6-8 ms is below what a rotating motor can reach, which is why 7.30.0 felt like nothing on a phone that
   // could buzz (the one call anybody felt was the 12 ms To-Do hold). A tick is 15 ms, a press 25; nothing under 12.
@@ -112,9 +112,14 @@ test("one buzz, in one place, and it fires where a tap should be felt", () => {
   const store = readFileSync(new URL("../pages/store.js", import.meta.url), "utf8");
   assert.match(store, /if \(v\) \{ buzz\(15\);/, "picking a shop variant is silent");
   assert.match(store, /if \(b && !b\.disabled\) \{ buzz\(15\);/, "the cart's qty stepper is silent");
-  // 7.31.1 — and the phone can be asked directly, so "is it me or the app" is a five-second question
-  assert.match(app, /if \(a === "hvtest"\) return buzz\(\[20, 60, 40\]\)/, "Appearance has no way to test the motor");
-  assert.match(app, /hvReady\(\) \? h\("button", \{ class: "big ghost", "data-act": "hvtest" \}/, "the test button shows even where there is no vibrate API");
+  // 7.33.0 — the test button became the switch people were looking for, and turning it on still fires the two-beat
+  // pattern, so "is it me or the app" is answered by the act of turning it on.
+  assert.match(app, /"data-act": "hv",\n\s+"aria-label": "Haptics", disabled: !hvReady\(\)/, "the haptics switch is gone");
+  assert.match(app, /if \(a === "hv"\) \{\n    const v = !hvOn\(\);/, "the haptics switch has no branch");
+  assert.match(app, /if \(v\) buzz\(\[20, 60, 40\]\)/, "turning haptics on is silent");
+  // and the switch is honest: off means nothing in the app buzzes, which is a property of the helper, not of each call
+  assert.match(ui, /export const hvOn = \(\) => \{ try \{ return localStorage\.getItem\("pl-hv"\) !== "0" \} catch \(_\) \{ return true \} \}/, "there is no haptics preference");
+  assert.match(ui, /export const buzz = \(ms = 15\) => \{ try \{ if \(!hvOn\(\)\) return; navigator\.vibrate\?\.\(ms\) \} catch \(_\) \{ \} \}/, "buzz() ignores the preference");
   // the welcome film: a tick when a panel lands, and never on the first paint
   const ob = readFileSync(new URL("../pages/onboarding.js", import.meta.url), "utf8");
   assert.match(ob, /if \(i >= 0\) buzz\(15\)/, "the film's swipe has no tick, or it ticks when it opens");
