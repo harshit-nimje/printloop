@@ -173,3 +173,49 @@ test("the shop's printed and not-received events reach the owner's phone, not on
   for (const k of ["shop-printed", "shop-dispute"]) await pushEvent(env, { k, id: "j1", owner: "u1", file: "notes.pdf" });
   assert.deepEqual(asked, [["u1"], ["u1"]]);
 });
+
+test("a batch fetches its files four at a time, and still merges in the list's order", { skip: lib ? false : "npm i -D pdf-lib" }, async () => {
+  // 7.28.0 — twenty-five files were twenty-five round trips before the printer started. The bytes are now fetched
+  // with a small concurrency cap; the merge stays serial, in the order the desk listed them, because the stack's
+  // order is what the counter reads out loud.
+  const { mergeBatch } = await import("../pages/desk-pdf.js");
+  let inFlight = 0, peak = 0, calls = 0;
+  const ids = Array.from({ length: 10 }, (_, i) => "id" + i);
+  const orders = ids.map((id, i) => order(1, { id, file: id + ".pdf" }));
+  const r = await mergeBatch(lib, {
+    name: "X", group: { name: "g" }, orders,
+    getBytes: async id => {
+      calls++; inFlight++; peak = Math.max(peak, inFlight);
+      await new Promise(res => setTimeout(res, 5));
+      inFlight--;
+      return pdf(1);
+    },
+  });
+  assert.equal(r.merged, 10, JSON.stringify(r.failed));
+  assert.equal(calls, 10, "a file was fetched twice");
+  assert.ok(peak > 1, "the files were fetched one after another");
+  assert.ok(peak <= 4, `the fetch ran ${peak} at a time; the cap is 4`);
+  const out = await lib.PDFDocument.load(r.bytes);
+  assert.equal(out.getPageCount(), 10, "the merged stack lost a page");
+});
+
+test("a file that cannot be fetched is skipped, and the rest of the batch still prints", { skip: lib ? false : "npm i -D pdf-lib" }, async () => {
+  const { mergeBatch } = await import("../pages/desk-pdf.js");
+  const r = await mergeBatch(lib, {
+    name: "X", group: { name: "g" },
+    orders: [order(1, { id: "a", file: "a.pdf" }), order(1, { id: "b", file: "b.pdf" }), order(1, { id: "c", file: "c.pdf" })],
+    getBytes: async id => { if (id === "b") throw new Error("410 gone"); return pdf(1) },
+  });
+  assert.equal(r.merged, 2);
+  assert.deepEqual(r.failed.map(f => f.id), ["b"]);
+  assert.match(r.failed[0].error, /410 gone/);
+});
+
+test("the desk's print toast offers the way back when nothing came out", async () => {
+  // 7.28.0 — "printed" is stamped before the paper exists, and the way back lived behind the dots menu, which is not
+  // where anyone looks with a jammed printer and a student waiting. `printed -> paid` is a step pages/rules.js allows.
+  const src = (await import("node:fs")).readFileSync(new URL("../pages/desk.js", import.meta.url), "utf8");
+  assert.match(src, /async function mark\(list, to, note, act\)/, "mark() no longer forwards an action to the toast");
+  assert.match(src, /\{ label: "Nothing came out", fn: \(\) => mark\(\[o\.id\], "paid"\) \}/, "printing one order offers no way back");
+  assert.match(src, /\{ label: "Nothing came out", fn: \(\) => mark\(sent, "paid"\) \}/, "a batch offers no way back");
+});

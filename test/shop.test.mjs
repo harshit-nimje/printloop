@@ -352,3 +352,18 @@ test("the shop info a phone needs is public, and says nothing else", { skip }, a
   assert.equal(r.status, 200);
   assert.deepEqual({ name: r.name, upi: r.upi }, { name: "SFIT Xerox", upi: "xerox@sfit" });
 });
+
+test("an unknown path under /api/shop/ gets the API's own 404, not one from inside the module", { skip }, async () => {
+  // 7.28.0 — src/routes/shop.js answered its own `{error:"Not found"}` on its last line, so the API had two spellings
+  // of "not found" and a route added to a later module under the same prefix could never answer. It returns null now.
+  const api = await load();
+  const stu = await signup(api, "a@student.sfit.ac.in");
+  const shop404 = await json(await req(api, api.ctx, "/api/shop/nope", { token: stu }));
+  const plain404 = await json(await req(api, api.ctx, "/api/nope", { token: stu }));
+  assert.equal(shop404.status, 404, JSON.stringify(shop404));
+  assert.equal(plain404.status, 404);
+  assert.deepEqual(shop404, plain404, "an unknown /api/shop path answers differently from any other unknown path");
+  // and with no session it is the gate's answer, because the chain reaches it: the prefix is no longer a wall
+  const anon = await json(await req(api, api.ctx, "/api/shop/nope"));
+  assert.equal(anon.status, 401, JSON.stringify(anon));
+});

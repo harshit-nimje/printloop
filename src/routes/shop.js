@@ -84,5 +84,8 @@ export async function shopRoutes(c) {
     return J({ ok: true });
   }
 
-  return J({ error: "Not found" }, 404);
+  // 7.28.0 — an unmatched path under /api/shop/ is not this module's to answer. Returning null lets worker.js's own
+  // 404 (the last line of the route chain) answer every unknown path in the API from one place, and leaves the
+  // prefix open for a route added after this module.
+  return null;
 }

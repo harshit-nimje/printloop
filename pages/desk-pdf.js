@@ -145,8 +145,22 @@ export async function mergeBatch(lib, { name, group, orders, printer, getBytes, 
   const coverWanted = withCover === true;
   if (coverWanted) await cover(lib, out, { name, group, orders, printer, at, code });
   let ok = 0, failed = [];
+  // 7.28.0 — the bytes are fetched four at a time instead of one after another: a twenty-five-file batch was
+  // twenty-five round trips before the printer started, which on the shop's wifi is the difference between "prints
+  // while they wait" and "prints after they gave up". The merge itself stays serial and in the list's own order,
+  // because the order of the stack is the thing the counter reads out loud.
+  const got = new Map(), q = [...orders];
+  await Promise.all(Array.from({ length: Math.min(4, q.length) }, async () => {
+    while (q.length) {
+      const o = q.shift();
+      try { got.set(o.id, { buf: await bytesOf(getBytes(o.id)) }) }
+      catch (e) { got.set(o.id, { error: e }) }
+    }
+  }));
   for (const o of orders) {
-    try { await addOne(lib, out, o, await bytesOf(getBytes(o.id))); ok++ }
+    const g = got.get(o.id) || { error: new Error("not fetched") };
+    if (g.error) { failed.push({ id: o.id, file: o.file, error: g.error.message }); continue }
+    try { await addOne(lib, out, o, g.buf); ok++ }
     catch (e) { failed.push({ id: o.id, file: o.file, error: e.message }) }
   }
   return { bytes: await out.save(), merged: ok, failed, withCover: coverWanted };

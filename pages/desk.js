@@ -344,11 +344,11 @@ function start() {
 document.addEventListener("visibilitychange", () => { if (tk && document.visibilityState === "visible") load() });
 
 // ---- moving an order --------------------------------------------------------
-async function mark(list, to, note) {
+async function mark(list, to, note, act) {
   try {
     const d = await call("/api/desk/mark", { method: "POST", json: { ids: list, to } });
     toast(note || ({ paid: "Money in \u00b7 ready to print", printed: "Printed \u00b7 on the counter", collected: "Handed over", cancel: "Sent back to the class" }[to])
-      + (d.changed < list.length ? " (" + d.changed + "/" + list.length + ")" : ""));
+      + (d.changed < list.length ? " (" + d.changed + "/" + list.length + ")" : ""), act);
     await load();
     return d;
   } catch (e) { toast(e.message); return null }
@@ -433,7 +433,9 @@ async function printOne(o) {
     if (!merged) return nothingToPrint(failed);
     printPdf(new Blob([bytes], { type: "application/pdf" }));
     // 7.15.0 — no confirm sheet. The shopkeeper pressed Print; the row moves. A jam is a reprint from the dots.
-    await mark([o.id], "printed", "Sent to the printer");
+    // 7.28.0 — the dots are not where anyone looks with a jammed printer and a student waiting, so the toast carries
+    // the way back for the six seconds it is on screen. `printed \u2192 paid` is a step pages/rules.js already allows.
+    await mark([o.id], "printed", "Sent to the printer", { label: "Nothing came out", fn: () => mark([o.id], "paid") });
   } catch (e) { toast(e.message) }
   // finally: an early return (nothing to print) used to leave `busy` set, and a busy desk skips every reload
   finally { busy = ""; render() }
@@ -471,8 +473,10 @@ async function printBatch(gid, printer) {
     if (failed.length) toast(pl(failed.length, "file") + " skipped \u2014 " + failed[0].file);
     printPdf(new Blob([bytes], { type: "application/pdf" }));
     // one handshake: the batch goes to the printer and its rows move with it
-    await mark(list.filter(o => !failed.some(f => f.id === o.id)).map(o => o.id), "printed",
-      pl(merged, "file") + " sent to the printer \u00b7 batch " + code);
+    const sent = list.filter(o => !failed.some(f => f.id === o.id)).map(o => o.id);
+    await mark(sent, "printed",
+      pl(merged, "file") + " sent to the printer \u00b7 batch " + code,
+      { label: "Nothing came out", fn: () => mark(sent, "paid") });
   } catch (e) { toast(e.message) }
   finally { busy = ""; render() }
 }

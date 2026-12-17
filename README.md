@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.27.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.28.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,36 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.28.0
+
+**A new welcome film, and the last five findings of the 7.24.0 audit.**
+
+- **The welcome is v4: four panels you swipe, layers drifting at different depths.** A scroll-snap track with
+  parallax — the paper stack, the glass price card, the class pass — instead of the 7.14.0 film's auto-advancing
+  scenes. Prices still come from `core.js`, so the ₹25 on screen is what the shop charges. Two things the patch
+  itself did not carry, added back: `maybe()`, without which the welcome replays on every cold open, covers the
+  shop PC's own screen and hijacks a share or login link; and `steps()`, which the module already exported.
+  Instrument Serif went with the old design, so its two faces (43 kB, precached) are out of the shell.
+- **The dead `changes` table is no longer created.** The admin approval flow was removed in 6.3.3 and nothing has
+  read or written the table since. `migrate-v2.6.sql` stays — it is the record of what a live database ran, and
+  those rows are the only trace of what was approved before 6.3.3 — but a fresh database no longer makes a table
+  for a feature that does not exist.
+- **A refused tap no longer undoes a tap that succeeded.** The optimistic rollback restored a snapshot taken before
+  *its own* write, so with two writes in the air the second one's refusal also threw away the first one's change,
+  which the server had already accepted. It restores only when it is the only write in flight; otherwise the
+  refresh is the authority.
+- **A batch fetches its files four at a time.** Twenty-five files were twenty-five round trips before the printer
+  started. The merge stays serial and in the desk's own order, because the stack's order is what the counter reads
+  out loud.
+- **One spelling of "not found".** `src/routes/shop.js` answered its own 404 on its last line, so an unknown
+  `/api/shop/…` path replied differently from every other unknown path, and a route added to a later module under
+  that prefix could never answer. It returns `null` now, like the other route modules.
+- **A jam has a way back on screen.** "Printed" is stamped before the paper exists, and the undo lived behind the
+  dots menu — not where anyone looks with a jammed printer and a student waiting. The print toast now carries
+  "Nothing came out", which puts the order (or the whole batch) back in the queue.
+
+**Version.** 7.28.0; the cache key moves to `pl-v235`.
 
 ## What's new in 7.27.0
 

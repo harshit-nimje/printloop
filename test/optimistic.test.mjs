@@ -87,3 +87,28 @@ test("the snapshot is copied, so a later edit cannot rewrite the rollback", asyn
   await w.write(() => { obj.deep.v = 9 }, async () => { throw new Error("no") });
   assert.equal(r.n, 1, "the copy taken at the tap is what came back, not the mutated object");
 });
+
+test("a refusal does not undo a second write that the server already accepted", async () => {
+  // 7.28.0 — `before` is the screen from before THIS tap. With another write still in the air, putting it back also
+  // threw away that write's change, which the server had accepted: two taps, the second refused, and the first one's
+  // confirmed change vanished until the next refresh. The snapshot is only restored when this write is the only one.
+  const r = rig();
+  let releaseA, failB;
+  const a = r.w.write(() => { r.n = 1 }, () => new Promise(res => { releaseA = () => res({ ok: true }) }), "A");
+  const b = r.w.write(() => { r.n = 2 }, () => new Promise((_, no) => { failB = () => no(new Error("Busy")) }), "B");
+  assert.equal(r.n, 2, "the second tap moved the screen");
+  failB();
+  await b;
+  // A is still in the air, so B's refusal must not put the pre-A screen back
+  assert.equal(r.n, 2, "the refused write rewound a sibling's change");
+  releaseA();
+  await a;
+  assert.equal(r.n, 2, "the accepted write's change was lost");
+});
+
+test("a refusal with nothing else in the air still puts the screen back at once", async () => {
+  // the case the snapshot exists for: one tap, one refusal, no waiting for a refresh
+  const r = rig();
+  await r.w.write(() => { r.n = 5 }, async () => { throw new Error("nope") }, "Couldn't");
+  assert.equal(r.n, 0, "the old screen did not come back");
+});

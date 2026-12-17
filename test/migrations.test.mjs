@@ -26,12 +26,19 @@ const files = readdirSync(new URL("../", import.meta.url)).filter((f) => /^migra
 assert.ok(files.length >= 10, `only ${files.length} migrations found`);
 
 const missing = [];
+// 7.28.0 — RETIRED, not missing. A migration is history and stays on disk forever; a table for a feature that was
+// removed should stop being created on every fresh database. `changes` (the admin approval flow, gone in 6.3.3) is
+// the first of these. Naming it here keeps the guard above doing its real job — catching a table somebody forgot to
+// add — instead of freezing a dead one in place. A live database keeps the rows; they are the record of what was
+// approved before 6.3.3, and nothing drops them.
+const RETIRED = new Set(["changes", "changes_u"]);
 for (const f of files) {
   const sql = strip(read(f));
   for (const m of sql.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/gi)) {
-    if (!tables[m[1]]) missing.push(`${f}: table ${m[1]} is not in schema.sql`);
+    if (!tables[m[1]] && !RETIRED.has(m[1])) missing.push(`${f}: table ${m[1]} is not in schema.sql`);
   }
   for (const m of sql.matchAll(/CREATE (?:UNIQUE )?INDEX IF NOT EXISTS (\w+)/gi)) {
+    if (RETIRED.has(m[1])) continue;
     if (!new RegExp(`CREATE (UNIQUE )?INDEX IF NOT EXISTS ${m[1]}\\b`).test(schema)) missing.push(`${f}: index ${m[1]} is not in schema.sql`);
   }
   for (const m of sql.matchAll(/ALTER TABLE (\w+) ADD COLUMN (\w+)/gi)) {
@@ -69,4 +76,13 @@ test("the columns the worker adds at runtime are in schema.sql too", () => {
     if (!body || !new RegExp(`\\b${c}\\b`).test(body)) bad.push(`${t}.${c}`);
   }
   assert.deepEqual(bad, [], `the worker adds columns schema.sql does not have: ${bad.join(", ")}`);
+});
+
+test("the retired approval table is not created again", () => {
+  // 7.28.0 — `changes` was the admin approval flow for a class or batch move, removed in 6.3.3. Nothing has read or
+  // written it since, but every fresh database still created it. A migration is history; schema.sql is the target.
+  assert.ok(!/CREATE TABLE IF NOT EXISTS changes\b/.test(strip(schema)), "the dead approval table is back in schema.sql");
+  assert.ok(!/CREATE INDEX IF NOT EXISTS changes_u\b/.test(strip(schema)), "its index is back too");
+  // the migration itself stays on disk: it is the record of what a live database already ran
+  assert.ok(files.includes("migrate-v2.6.sql"), "the migration that added it was deleted, so the record is gone");
 });

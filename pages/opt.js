@@ -27,7 +27,11 @@ export function createWrites({ snap, put, paint, say, after, clone }) {
     } catch (e) {
       // the refusal: old screen back first, then the reason. Never the other way round, or the toast points
       // at a screen that has already changed.
-      try { put(before); paint() } catch (_) { }
+      // 7.28.0 — only when this write is the only one in the air. `before` is the screen from before THIS tap, so
+      // putting it back while a second write is still outstanding also undoes that write's change — which the
+      // server has already accepted. With a sibling in flight the snapshot is stale, so it is left alone and the
+      // refresh `after()` asks for is the authority; it lands in about 260 ms plus a round trip.
+      try { if (flying.size === 1) { put(before); paint() } } catch (_) { }
       const why = (e && e.message) || "Something went wrong";
       try { say(label ? `${label} — ${why}` : why) } catch (_) { }
       return null;

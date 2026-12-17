@@ -536,16 +536,24 @@ test("the first-run tour is wired, themed by the app, and namespaced", () => {
   assert.ok(SHELL.includes("onboarding.js"), "onboarding.js is not in the app shell");
   // and it can never block sign-in
   assert.match(app, /catch \(_\) \{ return false \}/, "a failed tour import is not caught");
-  // 7.14.0 — the welcome film is set in Instrument Serif, so the two faces have to be in the shell: a font that is
-  // missing does not error, it silently renders the whole design in a fallback. And reduced motion must stop the
-  // auto-advance, which is driven by an animation ending: no animation, no advance.
+  // 7.28.0 — the film is v4: four panels on a scroll-snap track, layers at different depths. It does not advance
+  // itself (the 7.14.0 film did, on a segment animation), so what has to hold is the swipe, the depth, and that
+  // reduced motion stops the drift instead of the advance. The serif faces went with the old design and are no
+  // longer in the shell, so a phone does not download 43 kB of type for a film that does not use it.
   const sh = read("pages/assets.js");
-  for (const f of ["fonts/instrument-serif-latin-400-normal.woff2", "fonts/instrument-serif-latin-400-italic.woff2"])
-    assert.ok(sh.includes(f), `${f} is not in the app shell, so the film renders in a fallback face`);
+  assert.ok(!sh.includes("instrument-serif"), "the serif faces are still precached for a film that no longer sets them");
   assert.match(ob, /prefers-reduced-motion:reduce/, "the film has no reduced-motion rule");
   assert.match(ob, /const still = matchMedia\("\(prefers-reduced-motion: reduce\)"\)\.matches/, "reduced motion is not read");
-  assert.match(ob, /k === n && \(still \|\| s\.end\)/, "reduced motion still auto-advances: the segment animation runs");
-  assert.match(ob, /animationend[\s\S]{0,80}ob-fill/, "the film no longer advances on the segment animation");
+  assert.match(ob, /scroll-snap-type:x mandatory/, "the panels do not snap: a swipe can rest between two of them");
+  assert.match(ob, /translate:calc\(var\(--p\) \* var\(--z\) \* 1px\)/, "the layers share one depth, so there is no parallax");
+  assert.match(ob, /\.plob \.ob-z,\.plob \.ob-tx\{translate:none;opacity:1\}/, "reduced motion still drifts the layers");
+  assert.match(ob, /s\.toggleAttribute\("inert", k !== n\)/, "the panels that are off screen are still reachable");
+  // and the gate the patch itself did not carry: without it the welcome replays on every cold open, covers the
+  // shop PC's own screen, and hijacks a share or login link that already knows where it is going.
+  assert.match(ob, /export function maybe\(/, "the first-run gate is gone: the film now plays on every open");
+  assert.match(ob, /location\.hash === "#shop" \|\| location\.hash === "#shoppc"/, "the film can cover the shop PC's screen");
+  assert.match(ob, /shared=\|#share=\|#login=/, "the film hijacks a share or login link");
+  assert.match(ob, /get\("pl_ob_done"\) && !forced/, "the film does not remember that it has been seen");
   // the hands-on part is the real app in demo mode, pointed at by coach.js, and it tells the truth about pairing
   const co = read("pages/coach.js");
   assert.match(ob, /\?demo&coach/, "the story does not hand off to the real-app walkthrough");
