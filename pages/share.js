@@ -99,7 +99,7 @@ const CSS = `
 .st.warn .dot{background:var(--urgent);animation:none}
 @keyframes zenPulse{0%,100%{opacity:.28;transform:scale(.9)}50%{opacity:1;transform:scale(1)}}
 .zen-files{display:flex;flex-direction:column}
-.zen-file{display:grid;grid-template-columns:32px 1fr auto;align-items:center;gap:12px;padding:13px 2px;border-top:1px solid var(--line);animation:zenRise .5s var(--zen)}
+.zen-file{display:grid;grid-template-columns:32px 1fr auto;align-items:center;gap:12px;padding:13px 2px;border-top:1px solid var(--line)}
 .zen-file:first-child{border-top:0}
 .zen-file .fi{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;background:color-mix(in srgb,var(--c,var(--accent)) 10%,transparent);color:var(--c,var(--accent))}
 .zen-file .fn{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -109,7 +109,7 @@ const CSS = `
 .zen-file.done .line i{background:var(--done)}
 .zen-file.sent .line i{background:color-mix(in srgb,var(--accent) 55%,transparent)}
 .zen-file a,.zen-file .sv{font-size:12px;font-weight:600;color:var(--accent);padding:6px 4px;border-radius:8px;white-space:nowrap}
-.zen-drop{display:flex;flex-direction:column;align-items:center;gap:6px;padding:24px 16px;border-radius:20px;border:1px dashed var(--line);background:var(--surface);text-align:center;animation:zenRise .5s var(--zen)}
+.zen-drop{display:flex;flex-direction:column;align-items:center;gap:6px;padding:24px 16px;border-radius:20px;border:1px dashed var(--line);background:var(--surface);text-align:center}
 .zen-drop b{font-size:13.5px;font-weight:600}
 .zen-drop small{font-size:11.5px;color:var(--muted);line-height:1.45}
 .zen-input{display:flex;gap:8px;align-items:center;width:100%;max-width:340px}
@@ -122,12 +122,12 @@ const CSS = `
 .zen-bar i{display:block;height:100%;border-radius:99px;background:var(--accent);transition:width .18s linear}
 .zen-tick{width:46px;height:46px;border-radius:99px;display:grid;place-items:center;background:color-mix(in srgb,var(--done) 12%,transparent);color:var(--done);margin:2px auto 0;animation:zenPop .55s var(--zen)}
 @keyframes zenPop{0%{opacity:0;transform:scale(.8)}60%{transform:scale(1.04)}100%{opacity:1;transform:none}}
-@keyframes zenRise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
-.zen-stack>*{animation:zenRise .52s var(--zen)}
-.zen-stack>*:nth-child(2){animation-delay:.05s}
-.zen-stack>*:nth-child(3){animation-delay:.1s}
-.zen-stack>*:nth-child(4){animation-delay:.15s}
-.zen-stack>*:nth-child(5){animation-delay:.2s}
+/* 7.35.3 — NOTHING RISES ON THE WAY IN. The 10 px rise was written as "content that just arrived", but Share is
+   torn down on every exit (setPage empties #pgshare) and rebuilt on every entry, so the first paint of a visit was
+   indistinguishable from new content: the whole page — the drop zone, every row, staggered by 50 ms — slid up on
+   each open. A page that always opens in the same state does not need to announce itself; the two motions that do
+   mark a real event stay: the code digits land once (zenDigit), and the tick pops when a transfer completes
+   (zenPop). */
 .zen-spin{width:26px;height:26px;border-radius:99px;border:2px solid var(--line);border-top-color:var(--accent);animation:zenSpin 1s linear infinite}
 @keyframes zenSpin{to{transform:rotate(360deg)}}
 .zen-warn{font-size:12px;line-height:1.45;color:var(--urgent);text-align:center}
