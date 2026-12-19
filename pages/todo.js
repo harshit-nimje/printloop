@@ -90,7 +90,10 @@ function sync(box, entries, make, fill) {
 // finger. After load() has replaced every object in S.items, a row whose data is identical would keep the
 // handler it was drawn with — and that handler closes over the object load() just threw away. One pass clears
 // that, so every row on screen is wired to the row the list now reads.
-const resig = () => [els.taskList, els.remList, els.fileList].forEach((b) => { for (const c of b?.children || []) c._s = null });
+// 7.36.2 — the automations list was missing from this pass. Its rows close over `e.r` too (the switch writes
+// `m.on`, the dots delete by id), so after a re-open every automation row kept a handler wired to the object
+// load() had just thrown away: the switch flipped on screen, the server heard it, and the next draw put it back.
+const resig = () => [els.taskList, els.remList, els.fileList, els.ruleList].forEach((b) => { for (const c of b?.children || []) c._s = null });
 
 // ── backends: real API, or a local demo store when there is no API yet / ?demo ────────────────────────────────
 const LOCAL = !HOST.api() || /[?&]demo\b/.test(location.search);
@@ -458,7 +461,12 @@ function tick() {
   for (const r of of('reminder')) if (!r.done && !r.meta.fired && r.due <= n) { r.meta.fired = 1; put(r); Notify.show(r.title, 'Reminder'); if (root.classList.contains('open')) toast('⏰ ' + r.title); }
   for (const r of of('rule')) if (!r.done && r.meta.on && r.due <= n && !tick.busy?.has(r.id)) {
     (tick.busy ||= new Set()).add(r.id);
-    BE.fire(r.id).then((o) => { const c = byId(r.id) || r; c.done = 1; c.meta.state = o.state; c.meta.err = o.error || null; cache(); render(); if (o.state === 'sent') toast('Posted to your group'); }).catch((e) => { if (e.status !== 409) tick.busy.delete(r.id); });
+    BE.fire(r.id).then((o) => { const c = byId(r.id) || r; c.done = 1; c.meta.state = o.state; c.meta.err = o.error || null; cache(); render(); if (o.state === 'sent') toast('Posted to your group'); })
+      // 7.36.2 — the one 409 this route sends is `too-early` (the phone's clock is ahead of the server's by under a
+      // minute), and the old `if (e.status !== 409)` kept the id in `busy` for exactly that case: one early attempt
+      // and the automation never fired again in this tab. The only non-transient answer, `already-fired`, comes back
+      // 200 and marks the rule done, so every error here is worth retrying — a minute later, not every 15 s.
+      .catch((e) => { tick.busy.delete(r.id); if (e.status === 409) r.due = Math.max(r.due, Date.now() + 60000); });
   }
 }
 
