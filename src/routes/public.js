@@ -67,9 +67,12 @@ export async function publicRoutes(c) {
       if (r.ok) { iceServers = (await r.json()).iceServers || stun; iceCache.set(env, { iceServers, until: now + 240000 }) } // the cache must outlive nothing: 4 min against a 10 min credential
     } catch { }
     // a TURN answer that came back without its stun entries still gets them: the relay is the bonus, not the base
-    const has = Array.isArray(iceServers) && iceServers.some(s => String(s.urls).includes("stun:"));
-    const turn = iceServers.some(s => /^turns?:/.test(String(s.urls)));
-    return J({ iceServers: has ? iceServers : [...stun, ...(Array.isArray(iceServers) ? iceServers : [])], turn });
+    // 7.36.2 — `Array.isArray` was asked on the line above and then not used: a reply whose `iceServers` was not a
+    // list reached `.some()` and threw, so the route that promises "never fail" answered 500. Normalise once.
+    const list = Array.isArray(iceServers) ? iceServers : [];
+    const has = list.some(s => String(s.urls).includes("stun:"));
+    const turn = list.some(s => /^turns?:/.test(String(s.urls)));
+    return J({ iceServers: has ? list : [...stun, ...list], turn });
   }
   /* ---- sign in with the college Google account: no mail, no code to type ---- */
   if (p === "/api/auth/google/start") {
