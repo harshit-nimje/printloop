@@ -316,3 +316,29 @@ test("the notification diagnostics are out of a student's settings", { skip }, (
   assert.match(app, /async function pushOff\(\)/, "there is no way to turn notifications off");
   assert.match(app, /PUSH_ROW\[st\]/, "the status row is gone too");
 });
+
+test("a body that is not a list is refused, not answered with a 500", { skip }, async () => {
+  // 7.36.3 — `/api/seen` and `/api/jobs/batch` did `(body.ids || []).slice(...).map(String)`. A string is truthy and
+  // has `.slice`, so a body of `{ ids: "abc" }` reached `.map` and threw out of the route: the caller got
+  // "Server error" and the worker logged a stack for typing the wrong shape. src/routes/files.js has always guarded
+  // this field; the other two now do too, and a bad shape means "nothing selected" — the same answer as an empty list.
+  const api = await load();
+  const t = await signup(api, "a@student.sfit.ac.in");
+  assert.equal((await profile(api, t, me)).status, 200);
+  const { id } = await postJob(api, t);
+
+  for (const body of [{ ids: "abc" }, { ids: 42 }, { ids: { a: 1 } }, { ids: [id, null, {}] }]) {
+    const seen = await json(await req(api, api.ctx, "/api/seen", { method: "POST", token: t, body }));
+    assert.equal(seen.status, 200, `POST /api/seen ${JSON.stringify(body)} -> ${seen.status} ${seen.error || ""}`);
+    assert.equal(seen.ok, true, "a seen report is best-effort: it never fails the caller");
+  }
+  for (const body of [{ act: "take", ids: "abc" }, { act: "take", ids: 42 }, { act: "take", ids: { a: 1 } }]) {
+    const r = await json(await req(api, api.ctx, "/api/jobs/batch", { method: "POST", token: t, body }));
+    assert.equal(r.status, 400, `POST /api/jobs/batch ${JSON.stringify(body)} -> ${r.status} ${r.error || ""}`);
+    assert.match(r.error, /Nothing selected/);
+  }
+  // and the shape that does work still works: one real id in the list
+  const batch = await json(await req(api, api.ctx, "/api/jobs/batch", { method: "POST", token: t, body: { act: "take", ids: [id] } }));
+  assert.equal(batch.status, 200);
+  assert.equal(batch.done.length, 1, JSON.stringify(batch));
+});
