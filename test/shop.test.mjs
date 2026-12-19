@@ -271,7 +271,14 @@ test("the card and the worker read one table: every shop state has a card, and n
   const rules = read("pages/rules.js"), app = read("pages/shopflow.js");   // 7.18.0 — the card moved out of app.js
   const table = rules.slice(rules.indexOf("export const SHOP = {"), rules.indexOf("};", rules.indexOf("export const SHOP = {")));
   const states = [...table.matchAll(/^  (\w*): \[/gm)].map(m => m[1]);
-  assert.ok(states.length >= 4, "the SHOP table lost its states");
+  // 7.36.3 — `states.length >= 4` was a test that could not fail: drop a state from the table and the count still
+  // passed, so the loop below had one fewer state to check and the drift this test exists to catch went through.
+  // The set is exact now: a new state has to come here and say what its card is.
+  assert.deepEqual(states.filter(Boolean).sort(), ["collecting", "paid", "printed", "q"],
+    "the SHOP table's states changed — a new state needs a card, a WHERE clause, and this line");
+  // the regex above reads bare keys; the table's empty state is written `""`, and it must stay: it is what makes a
+  // print with no shop value a print and not a shop order
+  assert.match(table, /^\s*"": \[/m, "the table keeps its empty entry: a print with no shop value is not a shop order");
   const card = app.slice(app.indexOf("const CARD = {"), app.indexOf("const card ="));
   for (const st of states) {
     if (!st) continue;                                     // "" is not a shop order
