@@ -145,18 +145,21 @@ export async function deskRoutes(c) {
     const inc = (await env.DB.prepare(`SELECT pages, copies, two, colour, size, due FROM jobs
         WHERE COALESCE(shop,'')='' AND status IN ('open','taken') AND hasfile=1 AND due BETWEEN ? AND ?
         ORDER BY due LIMIT 200`).bind(back, soon).all()).results;
-    const ip = new Map();
+    // 7.36.3 — this map was called `ip`, in a file that already destructured `ip` (the caller's address) at the top.
+    // It worked only because every read sits after the declaration, and the next edit inside this block that reads the
+    // real `ip` would have hit the temporal dead zone. It is a map of printers.
+    const perPrinter = new Map();
     for (const r of inc) {
       const k = printerOf(r), s = sheets(r) * (r.copies || 1);
-      const e = ip.get(k) || { printer: k, files: 0, sheets: 0 };
-      e.files++; e.sheets += s; ip.set(k, e);
+      const e = perPrinter.get(k) || { printer: k, files: 0, sheets: 0 };
+      e.files++; e.sheets += s; perPrinter.set(k, e);
     }
     const incoming = inc.length ? {
       n: inc.length,
-      sheets: [...ip.values()].reduce((s, p) => s + p.sheets, 0),
+      sheets: [...perPrinter.values()].reduce((s, p) => s + p.sheets, 0),
       late: inc.filter(r => r.due < now).length,
       next: inc[0].due,
-      printers: [...ip.values()].sort((a, b) => b.sheets - a.sheets || a.printer.localeCompare(b.printer)),
+      printers: [...perPrinter.values()].sort((a, b) => b.sheets - a.sheets || a.printer.localeCompare(b.printer)),
     } : null;
     // 7.5.0 — a short stamp of "what is on the board": a poll that finds the same one repaints nothing, which is
     // most polls on a quiet morning
