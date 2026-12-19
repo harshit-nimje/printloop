@@ -109,3 +109,30 @@ test("a database without the tally table behaves exactly as it did before", { sk
   assert.equal(r.status, 200, "a missing tally table broke the profile read");
   assert.equal((await json(r)).stats.posted, 1);
 });
+
+test("a print you joined as a +1 counts in your record before the sweep, not only after it", { skip }, async () => {
+  // 7.36.3 — the live half of the record read rows where you were the owner or the runner. A classmate who asked
+  // for one extra copy is neither: their payment sat in the row, unread, until the row was swept and src/tally.js
+  // credited it — so "spent" read Rs 0 for five weeks and then jumped. Both halves must answer the same before and
+  // after the row is gone, or the number is a window with a lag, which is the thing 7.36.0 set out to remove.
+  const api = await load();
+  const a = await signup(api, "f@student.sfit.ac.in", "Aarav");   // the owner
+  const b = await signup(api, "g@student.sfit.ac.in", "Riya");    // the runner
+  const c = await signup(api, "h@student.sfit.ac.in", "Kabir");   // the +1
+  const id = await post(api, a, 4);
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/wants`, { method: "POST", token: c, body: { n: 1 } })).status, 200);
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} })).status, 200);
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/printed`, { method: "POST", token: b, body: {} })).status, 200);
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/paid`, { method: "POST", token: c, body: { mode: "upi" } })).status, 200);
+
+  const live = await record(api, c);
+  assert.equal(live.spent, 10, "the +1 paid Rs 10 and their own record does not show it");
+  assert.equal(live.carried, 0, "joining a print is not carrying it");
+  assert.equal(live.posted, 0, "and it is not posting it");
+
+  assert.equal((await req(api, api.ctx, `/api/jobs/${id}/paid`, { method: "POST", token: a, body: { mode: "upi" } })).status, 200);
+  age(api, id);
+  await cron(api);
+  assert.equal(api.db.prepare("SELECT 1 FROM jobs WHERE id=?").get(id), undefined, "the sweep should have taken the row");
+  assert.deepEqual(await record(api, c), live, "the +1's record moved when the sweep took the print");
+});

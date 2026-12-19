@@ -83,7 +83,11 @@ export async function profileRest(c) {
     // 7.36.0 — and that 35-day sweep is why the live rows alone were never the whole record: they were the last 35
     // days of it, under a heading that said lifetime. The half that has already been swept is in `tally`, written on
     // the way out by src/cron.js, and the two add up exactly — a job is in one or the other, never both.
-    const js = (await env.DB.prepare("SELECT owner,runner,pages,copies,wants,pays,status FROM jobs WHERE owner=? OR runner=? ORDER BY created DESC LIMIT 2000").bind(me.id, me.id).all()).results;
+    // 7.36.3 — a print you joined as a +1 but never owned or carried was not read here at all: the live half only
+    // looked at owner and runner, so `spent` read 0 while the payment existed, and jumped by that amount the hour the
+    // row was swept and src/tally.js credited the same print. The two halves are meant to be one arithmetic over two
+    // row sets (7.36.0) — the row set was the half that disagreed. Same rows as tally's `uids`: owner, runner, payers.
+    const js = (await env.DB.prepare("SELECT owner,runner,pages,copies,wants,pays,status FROM jobs WHERE owner=? OR runner=? OR (json_valid(COALESCE(wants,'{}')) AND EXISTS(SELECT 1 FROM json_each(COALESCE(wants,'{}')) WHERE json_each.key=?)) ORDER BY created DESC LIMIT 2000").bind(me.id, me.id, me.id).all()).results;
     const st = { posted: 0, carried: 0, pagesCarried: 0, spent: 0, collected: 0 };
     for (const j of js) {
       const [ps] = paysOf(j);
