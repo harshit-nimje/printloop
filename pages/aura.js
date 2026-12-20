@@ -66,6 +66,8 @@ html.lg-svg .pl-field{-webkit-backdrop-filter:var(--pl-f) saturate(1.12) brightn
 `;
 
 let styled = false, busy = 0, warmed = false;
+// the pane and its filters, built while the page is idle (warmAura) so the moment itself only swaps ids
+let warmCtl = null;
 
 /** `bandsOnly` forces the two sliding bands (the 7.41 look): the way to put the two side by side.
  *  `dispersion` is the crest's colour fringe, 0..~0.1 (the dock's is 0.16). It is 0 because it triples the work of a
@@ -98,10 +100,26 @@ export function warmAura() {
       if (!g.running()) { warmed = false; return }
       const w = await import(vq("./aura-wave.js"));
       const [W, H] = size();
-      await w.bake(g, W, H);
+      const pack = await w.bake(g, W, H);
+      if (!pack || FLAGS.bandsOnly) return;
+      dropWarm();
+      const el = document.createElement("i");
+      el.className = "pl-field";
+      el.style.cssText = `position:fixed;left:0;top:0;width:${W}px;height:${H}px;z-index:399;display:none`;
+      document.body.appendChild(el);
+      const ctl = w.prime(g, pack, el, FLAGS.dispersion);
+      if (!ctl) { el.remove(); return }
+      warmCtl = { el, ctl, pack, W, H };
     } catch (_) { warmed = false }
   };
   (window.requestIdleCallback ? f => requestIdleCallback(f, { timeout: 2500 }) : f => setTimeout(f, 500))(run);
+}
+
+function dropWarm() {
+  if (!warmCtl) return;
+  try { warmCtl.ctl.done() } catch (_) { }
+  warmCtl.el.remove();
+  warmCtl = null;
 }
 
 /** The 7.41 look: two panes of the dock's glass sliding down the page. Kept as the fallback. */
@@ -143,21 +161,29 @@ export async function aura() {
       pack = w.ready(W, H);
     }
     if (pack) {
-      const field = document.createElement("i");
-      field.className = "pl-field";
-      field.style.width = W + "px"; field.style.height = H + "px";
-      // 7.42.1 — NOT inside .pl-aura. That wrapper is a fixed, clipped, stacked box, and a backdrop-filter pane
-      // inside one samples an empty backdrop root and paints as a white sheet (the first real run of 7.42.0 was
-      // exactly that). A direct child of <body> samples the page, which is what the whole effect is about.
-      document.body.appendChild(field);
-      field.style.zIndex = "399";
+      // the primed pane, if it was built for this viewport: its filters already exist, so nothing is parsed on the
+      // first frame of the moment. Otherwise build one now, exactly as before.
+      const reuse = warmCtl && warmCtl.W === W && warmCtl.H === H && warmCtl.el.isConnected ? warmCtl : null;
+      const field = reuse ? reuse.el : document.createElement("i");
+      const pre = reuse ? reuse.ctl : null;
+      if (reuse) { warmCtl = null; field.style.display = "block" }
+      else {
+        field.className = "pl-field";
+        field.style.width = W + "px"; field.style.height = H + "px";
+        // 7.42.1 — NOT inside .pl-aura. That wrapper is a fixed, clipped, stacked box, and a backdrop-filter pane
+        // inside one samples an empty backdrop root and paints as a white sheet (the first real run of 7.42.0 was
+        // exactly that). A direct child of <body> samples the page, which is what the whole effect is about.
+        document.body.appendChild(field);
+        field.style.zIndex = "399";
+      }
       // the pane is full-viewport and never moves: the engine changes the field it refracts through, frame by frame
-      played = await w.play(g, pack, field, FLAGS.dispersion);
+      played = await w.play(g, pack, field, FLAGS.dispersion, pre);
+      field.remove();
     } else {
       played = bands(wrap, g);
       if (w && !FLAGS.bandsOnly) { warmed = false; warmAura() }   // the next session gets the real thing
     }
   } catch (_) { }
-  if (!played) { clearTimeout(hardStop); wrap.remove(); document.querySelectorAll(".pl-field").forEach(f => f.remove()); return false }   // no engine, no material: leave nothing behind
+  if (!played) { clearTimeout(hardStop); wrap.remove(); document.querySelectorAll(".pl-field").forEach(f => f.remove()); dropWarm(); return false }   // no engine, no material: leave nothing behind
   return true;
 }

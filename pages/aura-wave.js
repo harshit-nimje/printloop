@@ -81,11 +81,21 @@ function state(t, W, H) {
  * Bake one instant into a displacement map. No light map: this moment is pure refraction — a whiteness that tugs at
  * the page rather than a beam shining on it. `g` is the glass module, for its Snell table.
  */
-function frame(g, t, W, H, GW, GH, px, cv) {
+const TAB_N = 2048, TAB_MAX = 4;         // slope range the table covers; the field's steepest is ~1.2
+let tab = null;
+/** offsetOf, tabulated. 3.6M calls of the Snell maths was most of the bake; a 2048-entry table is the same curve to
+ *  within a thousandth of a pixel and costs an array read. Built once per bake, from the engine's own function. */
+const off = s => {
+  const u = (s + TAB_MAX) / (2 * TAB_MAX) * TAB_N, i = u | 0;
+  return i <= 0 ? tab[0] : i >= TAB_N ? tab[TAB_N] : tab[i] + (tab[i + 1] - tab[i]) * (u - i);
+};
+
+function frame(g, t, W, H, GW, GH, px, cv, row) {
   const { orbY, orbA, pull, R, A } = state(t, W, H);
   const ox = W / 2, oy = -0.02 * H, sx = W / GW, sy = H / GH;
   const ro = Math.max(8, ORB * H), rp = 0.40 * H, wr = Math.max(10, RING_W * H);
   const mimg = cv.mctx.createImageData(GW, GH);
+  let bx0 = GW, by0 = GH, bx1 = -1, by1 = -1;                  // the band this instant touches, in grid cells
   new Uint32Array(mimg.data.buffer).fill(0xff808080);          // neutral: no displacement (as glass.js build() does)
   const md = mimg.data;
   const reachO = 3.2 * ro, reachR = 2.4 * wr;
@@ -100,25 +110,27 @@ function frame(g, t, W, H, GW, GH, px, cv) {
         if (q2 < reachO * reachO) {
           const rr = Math.sqrt(q2) || 1, u = rr / ro;
           const s = -2 * orbA * u * Math.exp(-u * u) / ro;
-          d += g.offsetOf(s, THICK) * (rr / (rr + ro * 0.22));
+          d += off(s) * (rr / (rr + ro * 0.22));
         }
       }
       // 2. the pull: at the top the two orbs meet and the page is dragged toward the contact point
       if (pull > 0.004) {
-        const dx = cx - ox, dy = cy - oy, rr = Math.hypot(dx, dy) || 1, q = rr / rp;
+        const dx = cx - ox, dy = cy - oy, rr = Math.sqrt(dx * dx + dy * dy) || 1, q = rr / rp;
         const t2 = Math.exp(1 - q * q) * pull;                 // strongest a little way out, none at the point itself
         d -= PULL * t2 * Math.min(1, rr / (rp * 0.35)) * (rr / rr);
       }
       // 3. the exhale: one thick, slow ring leaving the contact point
       if (A > 0.05) {
-        const dx = cx - ox, dy = cy - oy, rr = Math.hypot(dx, dy) || 1, dr = rr - R;
+        const dx = cx - ox, dy = cy - oy, rr = Math.sqrt(dx * dx + dy * dy) || 1, dr = rr - R;
         if (Math.abs(dr) < reachR) {
           const u = dr / wr, s = A * (-2 * u * Math.exp(-u * u * 0.9)) / wr;   // Gaussian band, thick and flat-topped
-          d += g.offsetOf(s, THICK) * (rr / (rr + wr * 0.22));
+          d += off(s) * (rr / (rr + wr * 0.22));
         }
       }
       if (!d) continue;
-      const dx = cx - ox, dy = cy - oy, rr = Math.hypot(dx, dy) || 1;
+      if (x < bx0) bx0 = x; if (x > bx1) bx1 = x;
+      if (y < by0) by0 = y; if (y > by1) by1 = y;
+      const dx = cx - ox, dy = cy - oy, rr = Math.sqrt(dx * dx + dy * dy) || 1;
       const w = wx(cx, W) * wy;                                // tapered to nothing at the viewport edge: no sampling off-screen
       d = Math.max(-px / 2, Math.min(px / 2, d)) * w;
       const i = (y * GW + x) * 4;
@@ -127,7 +139,11 @@ function frame(g, t, W, H, GW, GH, px, cv) {
     }
   }
   cv.mctx.putImageData(mimg, 0, 0);
-  return { map: cv.map.toDataURL("image/png") };
+  if (bx1 < 0) return { map: cv.map.toDataURL("image/png") };  // a flat instant: no band, and nothing to bend
+  // the band, in user px, padded by two cells and clipped to the viewport
+  const x = Math.max(0, (bx0 - 2) * sx), y = Math.max(0, (by0 - 2) * sy);
+  const w = Math.min(W - x, (bx1 - bx0 + 5) * sx), h = Math.min(H - y, (by1 - by0 + 5) * sy);
+  return { map: cv.map.toDataURL("image/png"), box: { x: Math.round(x), y: Math.round(y), w: Math.ceil(w), h: Math.ceil(h) } };
 }
 
 const wx = (x, W) => smooth(0, 34, x) * smooth(0, 34, W - x);
@@ -143,17 +159,26 @@ export function bake(g, W, H, budgetMs = 6000) {
   if (baking && baking.key === key) return baking.p;
   const p = (async () => {
     const GW = Math.min(GRID, W), GH = Math.max(2, Math.round(GW * H / W));
-    const mk = () => { const c = document.createElement("canvas"); c.width = GW; c.height = GH; return c };
-    const map = mk(), shade = mk();
-    const cv = { map, shade, mctx: map.getContext("2d"), sctx: shade.getContext("2d") };
+    const times = schedule();
+    const map = document.createElement("canvas");
+    map.width = GW; map.height = GH;
+    const cv = { map, mctx: map.getContext("2d") };
     const px = 2 * Math.abs(g.offsetOf(SLOPE_MAX, THICK)) + PULL;      // the displacement range every frame is encoded against
-    const times = schedule(), frames = [], t0 = performance.now();
+    tab = new Float32Array(TAB_N + 1);
+    for (let i = 0; i <= TAB_N; i++) tab[i] = g.offsetOf(-TAB_MAX + 2 * TAB_MAX * i / TAB_N, THICK);
+    const frames = [], t0 = performance.now();
     for (let i = 0; i < times.length; i++) {
-      frames.push(frame(g, times[i], W, H, GW, GH, px, cv));
+      frames.push(frame(g, times[i], W, H, GW, GH, px, cv, i));
       if (performance.now() - t0 > budgetMs) return null;
       if (i % 3 === 2) await new Promise(r => setTimeout(r, 0));
     }
-    const pack = { frames, times, px, W, H, bakeMs: Math.round(performance.now() - t0) };
+    // a flat instant is not a frame: it displaces nothing, so swapping to it costs a backdrop pass to show the page
+    // unchanged. Dropped, with its time, so the sequence starts and ends on the first and last thing that moves.
+    const live = frames.map((f, i) => [f, times[i]]).filter(([f]) => f.box);
+    const pack = {
+      frames: live.map(([f]) => f), times: live.map(([, t]) => t),
+      px, W, H, bakeMs: Math.round(performance.now() - t0),
+    };
     packs.set(key, pack);
     return pack;
   })().catch(() => null);
@@ -164,12 +189,21 @@ export function bake(g, W, H, budgetMs = 6000) {
 
 export const ready = (W, H) => packs.get(W + "x" + H) || null;
 
+/** Build the filters for a pack now, against `el`, and hand back a control `play()` can use later. */
+export const prime = (g, pack, el, dispersion) => pack ? g.sheet(el, pack.frames, pack.W, pack.H, pack.px, dispersion) : null;
+
 /** Frame-time record of the last run, for whoever has to prove it held 60 fps (see the worst field). */
 export const stats = { n: 0, worst: 0, over: 0, frames: 0 };
 
-/** Play a baked sequence on `el`. Resolves when it has finished and given the pane its filter back. */
-export function play(g, pack, el, dispersion) {
-  const ctl = g.sheet(el, pack.frames, pack.W, pack.H, pack.px, dispersion);
+/**
+ * Play a baked sequence on `el`. Resolves when it has finished and given the pane its filter back.
+ *
+ * `pre` is a control already built by `prime()` — twenty-seven filters are twenty-seven bits of SVG to parse, and
+ * doing that on the first frame of the moment was the one visible hitch in the whole effect. Built while the page
+ * is idle instead, and the moment itself only swaps ids.
+ */
+export function play(g, pack, el, dispersion, pre) {
+  const ctl = pre || g.sheet(el, pack.frames, pack.W, pack.H, pack.px, dispersion);
   if (!ctl) return Promise.resolve(false);
   const { times } = pack;
   stats.n = 0; stats.worst = 0; stats.over = 0; stats.frames = 0;

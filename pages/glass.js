@@ -255,12 +255,16 @@ function ensureFilter(w, h, radius, v) {
 /* The filter's primitives: the map, then one displacement per channel (or one, when dispersion is 0). Every pass
    uses the SAME map and the SAME scale basis; what differs is how far that channel travels, so a pass scaled by
    (sc / base) is a pass of the map multiplied by that ratio. A pane's filter and a wave frame's filter are this. */
-function filterBody(href, w, h, base, c) {
+function filterBody(href, w, h, base, c, img) {
   const d = c.dispersion > 0;
+  // `img` is where in user space the displacement image is drawn. The whole sequence can therefore be ONE image
+  // (a tall sprite, one row per frame) with each filter showing its own row, and each filter can declare the band
+  // it actually touches instead of the whole viewport.
+  const ix = img ? img.x : 0, iy = img ? img.y : 0, iw = img ? img.w : w, ih = img ? img.h : h;
   const pass = (n, sc) => '<feDisplacementMap in="SourceGraphic" in2="map" scale="' + sc.toFixed(3) +
     '" xChannelSelector="R" yChannelSelector="G" result="d' + n + '"/>';
-  let body = '<feImage href="' + href + '" xlink:href="' + href + '" x="0" y="0" width="' + w + '" height="' + h +
-    '" preserveAspectRatio="none" result="map"/>';
+  let body = '<feImage href="' + href + '" xlink:href="' + href + '" x="' + ix + '" y="' + iy + '" width="' + iw +
+    '" height="' + ih + '" preserveAspectRatio="none" result="map"/>';
   if (d) {
     const K = {
       R: "1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0",
@@ -448,11 +452,15 @@ export function sheet(el, frames, w, h, px, dispersion = cfg.dispersion) {
     const id = "pl-wv-" + i + "-" + tag;
     const f = document.createElementNS("http://www.w3.org/2000/svg", "filter");
     f.setAttribute("id", id);
-    f.setAttribute("x", "0"); f.setAttribute("y", "0");
-    f.setAttribute("width", String(w)); f.setAttribute("height", String(h));
+    // the region is the band this instant actually bends, not the viewport: the field is exactly zero outside it,
+    // so nothing is lost and the per-frame pass costs the band instead of the screen
+    // a flat instant has no band: a 1x1 region costs nothing and displaces nothing, which is exactly right
+    const b = fr.box || { x: 0, y: 0, w: 1, h: 1 };
+    f.setAttribute("x", String(b.x)); f.setAttribute("y", String(b.y));
+    f.setAttribute("width", String(b.w)); f.setAttribute("height", String(b.h));
     f.setAttribute("filterUnits", "userSpaceOnUse"); f.setAttribute("primitiveUnits", "userSpaceOnUse");
     f.setAttribute("color-interpolation-filters", "sRGB");
-    f.innerHTML = filterBody(fr.map, w, h, px, c);
+    f.innerHTML = filterBody(fr.map, w, h, px, c, fr.img);
     defs.appendChild(f); held.add(id);
     return id;
   });
