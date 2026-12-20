@@ -22,7 +22,7 @@ import { WSB, ice } from "./core.js";
 import { h, mountAll, fileIco } from "./ui.js";
 import qrcode from "./qr.js";
 import { startScan } from "./scan.js";
-import { nfcDevice, nfcInstalled, nfcWanted, arm as nfcArm, disarm as nfcDisarm } from "./nfcmod.js";
+import { nfcDevice, nfcWanted, arm as nfcArm, disarm as nfcDisarm } from "./nfcmod.js";
 import { aura } from "./aura.js";
 
 const qrImg = text => { const q = qrcode(0, "M"); q.addData(text); q.make(); return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(q.createSvgTag({ cellSize: 6, margin: 2, scalable: true })) };
@@ -183,6 +183,7 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
   let msg = "", err = "", tone = "";      // tone: "" calm, "ok", "warn"
   let out = [], got = [], total = 0;
   let pc = null, dc = null, ws = null, pumping = false, dead = false, aborted = false, linking = false;
+  let rdc = null, loopPeer = null, loop = false;   // the one-device loopback: both ends, one page
   let relay = false, relayT = 0, srflx = 0, restarted = false, tries = 0, retryT = 0, syncT = 0;
   let key = null, keySrc = prefillKey ? "link" : "none"; // link = fragment, socket = through the room, none = plaintext
   let keyText = "";                                       // the raw key, only for the QR and the handshake
@@ -211,7 +212,7 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
      Arming is a button and never a side effect: Chrome will not launch another app without a tap, so a setting can
      only decide whether the button is offered. Once armed, the tag carries this session's link and nothing else. */
   let tapOn = false;
-  const tapCan = () => nfcDevice() && nfcInstalled() && nfcWanted();
+  const tapCan = () => nfcDevice() && nfcWanted();   // the setting is the page's; whether the module is there is not knowable here
   function tapArm() {
     if (!tapCan() || !code) return;
     tapOn = nfcArm(nfcLink(location.origin + location.pathname, code, keyText), exp);
@@ -229,6 +230,7 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
     // closing a channel fires its onclose later, after reset() has revived this session: that would report a drop that never happened
     if (dc) dc.onclose = dc.onerror = dc.onmessage = null;
     try { dc?.close() } catch (_) { } try { pc?.close() } catch (_) { } try { ws?.close() } catch (_) { }
+    try { loopPeer?.close() } catch (_) { } loopPeer = null; rdc = null; loop = false;
     try { scanH?.stop?.() } catch (_) { }
     tapOff();   // leaving the flow is a stop: nothing of ours may stay readable on the back of the phone
     auraDone = false;   // the next session gets its own moment
@@ -244,7 +246,11 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
 
   /* ---------- transport: a data channel when ICE gets through, the worker's socket when it cannot ---------- */
   const open = () => relay ? (ws && ws.readyState === 1 ? ws : null) : (dc && dc.readyState === "open" ? dc : null);
+  // the receiving half's own channel. On a real pair `dc` IS the incoming channel and this stays null; in the
+  // one-device loopback both ends live here, and a reply has to go back the way it came.
+  const back = () => rdc && rdc.readyState === "open" ? rdc : open();
   const push = d => { const c = open(); if (!c) throw new Error("no link"); c.send(d) };
+  const reply = d => { const c = back(); if (!c) throw new Error("no link"); c.send(d) };
   const backlog = () => relay ? (ws?.bufferedAmount || 0) : (dc?.bufferedAmount || 0);
   const CHUNK = () => relay ? CHR : CH;
 
@@ -291,7 +297,7 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
       }
       if (cur.got > cur.size || gotBytes() > MAXALL) {
         cur.skip = true; cur.parts = []; aborted = true;
-        try { push(JSON.stringify({ t: "abort" })) } catch (_) { }
+        try { reply(JSON.stringify({ t: "abort" })) } catch (_) { }
         say(`That is over ${size(MAXALL)} \u00b7 stopped`, { tone: "warn" });
       } else paint();
       return;
@@ -312,7 +318,7 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
       else if (!cur.skip) {
         const blob = new Blob(cur.parts, { type: cur.type }), url = URL.createObjectURL(blob);
         got.push({ name: cur.name, size: blob.size, url, blob }); total += blob.size;
-        try { push(JSON.stringify({ t: "ack", i: m.i })) } catch (_) { }
+        try { reply(JSON.stringify({ t: "ack", i: m.i })) } catch (_) { }
       }
       cur = null; paint(true);
     } else if (m.t === "done") { phase = "done"; tone = "ok"; msg = ""; paint(true) }
@@ -363,6 +369,49 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
         } else draw();
       }, 1000);
     } catch (e) { if (g !== gen) return; phase = "code"; err = e.message || "Couldn\u2019t get a code"; draw() }
+  }
+
+  /* ---------- one device: the same transfer, with the other end inside this page ----------
+     Demo only (?demo). Two peer connections wired to each other with no signalling server, so the whole path runs
+     for real on one phone — the key, the chunks, the acks, the aura when the channel opens. The far end is not a
+     second screen: it is a receiver that saves what arrives, and the send view says what it got. */
+  async function loopback() {
+    mode = "send"; phase = "code"; err = ""; msg = ""; tone = ""; code = ""; out = []; got = []; total = 0;
+    relay = false; aborted = false; dead = false; loop = true;
+    const g = ++gen;
+    key = hasCrypto() ? await newKey() : null; keySrc = key ? "link" : "none";
+    keyText = key ? await keyOut(key) : "";
+    if (g !== gen) return;
+    draw();
+    let d = null;
+    try { d = await api("/api/share", { method: "POST" }) } catch (_) { }
+    if (g !== gen) return;
+    // demo mode has no /api/share, so a plausible code is minted here: six digits, same shape as the real one
+    code = String(d?.code || (100000 + Math.floor(Math.random() * 900000))); exp = d?.exp || Date.now() + 9e5;
+    myRole = "r";   // the receiving half is the one that must accept bytes; sending works either way
+    phase = "wait"; msg = "Both ends are this phone"; draw();
+    try {
+      const a = new RTCPeerConnection({ iceServers: [] });
+      const b = new RTCPeerConnection({ iceServers: [] });
+      pc = a; loopPeer = b;
+      dc = a.createDataChannel("f"); dc.binaryType = "arraybuffer"; dc.bufferedAmountLowThreshold = HIGH;
+      dc.onmessage = onFrame;
+      dc.onclose = () => { if (phase !== "done") say("The loopback closed", { tone: "warn" }) };
+      dc.onopen = () => {
+        phase = "live"; tone = "ok";
+        msg = out.length ? "Sending to this phone" : "Connected \u00b7 add files to send";
+        if (out.length) { for (const f of out) if (f.state !== "done") f.state = "wait"; pump() }
+        draw();
+      };
+      b.ondatachannel = ev => { rdc = ev.channel; rdc.binaryType = "arraybuffer"; rdc.onmessage = onFrame };
+      a.onicecandidate = e => { if (e.candidate) b.addIceCandidate(e.candidate).catch(() => { }) };
+      b.onicecandidate = e => { if (e.candidate) a.addIceCandidate(e.candidate).catch(() => { }) };
+      await a.setLocalDescription(await a.createOffer());
+      await b.setRemoteDescription(a.localDescription);
+      await b.setLocalDescription(await b.createAnswer());
+      await a.setRemoteDescription(b.localDescription);
+    } catch (e) { say("The loopback did not come up \u00b7 " + (e.message || "unknown"), { tone: "warn" }); return }
+    draw();
   }
 
   async function room(role) {
@@ -636,6 +685,10 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
         h("button", { class: "zen-tile zen-wide", "data-act": "shshop" },
           h("span", { class: "zi" }, I.up), h("b", null, "Send to the shop"),
           h("small", null, "Pick files, then scan or type the code on the shop PC")),
+        // demo only: the whole transfer, with the other end in this page, so one phone can prove it works
+        typeof window !== "undefined" && window.__demo ? h("button", { class: "zen-tile zen-wide", "data-act": "shloop" },
+          h("span", { class: "zi" }, I.down), h("b", null, "Try it on this phone"),
+          h("small", null, "Demo: both ends in one tab, a real transfer between them")) : null,
         h("div", { class: "zen-note" }, I.lock, h("span", null, "Nothing is stored. Files live in this tab until you save them, and stop existing when you close it.")),
         saver() ? h("div", { class: "zen-note" }, I.lock, h("span", null, "Data saver is on \u00b7 a direct link uses half the data of a relay, so this page will try harder for one.")) : null)];
   }
@@ -674,6 +727,8 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
               status(),
               tapCan() ? h("button", { class: "big ghost", style: "margin-top:10px", "data-act": "shtap" },
                 tapOn ? "Tap is on" : "Or let them tap your phone") : null,
+              tapCan() && !tapOn ? h("div", { class: "zen-meta", style: "max-width:34ch;margin:8px auto 0" },
+                "Nothing happens? The module is not installed \u2014 Profile \u25b8 Tap to send.") : null,
               transport()),
 
         out.length
@@ -685,6 +740,10 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
               h("small", null, `PDFs, photos, anything up to ${size(MAXFILE)} each`),
               h("label", { class: "big ghost", style: "margin-top:10px", for: "shin" }, "Choose files"),
               h("input", { id: "shin", type: "file", multiple: true, hidden: true, "data-pick": "1" })),
+
+        // the loopback's other end is this phone: say what it received, or the demo proves nothing
+        loop ? h("div", { class: "zen-meta", style: "text-align:center" },
+          got.length ? `Received here \u00b7 ${got.length} file${got.length === 1 ? "" : "s"} \u00b7 ${size(gotBytes())} \u00b7 ${cryptoNote()}` : "Waiting for bytes to come back") : null,
 
         live && out.length ? h("div", { class: "zen-bar" }, h("i", { style: `width:${overall}%` })) : null,
 
@@ -756,6 +815,7 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
     const b = e.target.closest("button,a,label"); if (!b) return;
     const act = b.dataset.act;
     if (act === "shsend") { stop(); dead = false; aborted = false; return roll() }
+    if (act === "shloop") { stop(); dead = false; aborted = false; return loopback() }
     if (act === "shrecv") { stop(); dead = false; mode = "recv"; typed = ""; code = ""; phase = "idle"; err = ""; msg = ""; tone = ""; return draw() }
     if (act === "shshop") return onShop?.();   // 7.35.0 — app.js owns the shop PC handshake; this page only offers the door
     if (act === "shjoin") return join(typed, typed === prefill ? prefillKey : "");   // the link's key belongs to the link's code only

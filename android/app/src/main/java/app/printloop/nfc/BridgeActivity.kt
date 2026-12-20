@@ -3,7 +3,9 @@ package app.printloop.nfc
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.nfc.NfcAdapter
 import android.os.Bundle
+import android.widget.Toast
 
 /**
  * The module has no icon and no screen, and this activity is why it can still be driven.
@@ -39,6 +41,10 @@ class BridgeActivity : Activity() {
                 if (!ours(link)) return
                 if (until in 1..System.currentTimeMillis()) return   // a dead code is not worth broadcasting
                 NdefHostApduService.arm(this, link, until)
+                // Armed, and it can never be read: with NFC off a phone presents nothing and the other phone just
+                // sits there. There is no other sign, so this is the only place the nudge can come from.
+                if (NfcAdapter.getDefaultAdapter(this)?.isEnabled != true)
+                    Toast.makeText(this, "Turn NFC on to tap \u2014 Settings \u203a Connected devices \u203a NFC", Toast.LENGTH_LONG).show()
             }
             "off" -> NdefHostApduService.disarm(this)
             "ping" -> Unit                                       // the page only needs to know it launched

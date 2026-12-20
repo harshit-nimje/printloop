@@ -46,51 +46,41 @@ test("off and ping carry no session", () => {
   assert.ok(intentUrl("ping").startsWith("intent://ping#Intent;"));
 });
 
-// The check button. It used to write the flag and never repaint, so the card kept saying "not installed" until the
-// whole app was reloaded — and every press re-downloaded the module because nothing had been marked.
-import { probe, nfcInstalled, setNfcWanted, nfcWanted } from "../pages/nfcmod.js";
+// The switch is the page's own preference and nothing more. The two versions that claimed to know whether the
+// module was installed both lied: "the tab did not navigate, so the app launched" is false when Chrome silently
+// ignores an intent, and a remembered flag outlives an uninstall. There is no probe to test because there is no
+// probe: what is left is one key, and it is read by exactly the two functions below.
+import { nfcWanted, setNfcWanted, nfcDevice } from "../pages/nfcmod.js";
 
-// A browser where an intent that resolves leaves the tab where it is, and one that does not is followed as a
-// navigation. That difference IS the detection, so the stub has to model it rather than pretend.
-const fakeBrowser = (href, resolves = true) => {
+const fakeBrowser = (ua = "Mozilla/5.0 (Linux; Android 14; Pixel 7)") => {
   const store = new Map();
   globalThis.localStorage = {
     getItem: k => (store.has(k) ? store.get(k) : null),
     setItem: (k, v) => store.set(k, String(v)),
     removeItem: k => store.delete(k),
   };
-  let at = href;
-  globalThis.location = {
-    get href() { return at },
-    set href(v) { if (!v.startsWith("intent:") || !resolves) at = v },
-  };
+  globalThis.navigator = { userAgent: ua };
   return store;
 };
 
-test("a launch that stays on the page marks the module installed and repaints", async () => {
-  fakeBrowser("https://printloop.pages.dev/");
-  assert.equal(nfcInstalled(), false);
-  let repaints = 0;
-  probe(() => repaints++);
-  await new Promise(r => setTimeout(r, 1300));
-  assert.equal(nfcInstalled(), true, "the module was reached but the page still calls it missing");
-  assert.equal(repaints, 1, "nothing repainted: the row would only update on a full reload");
-});
-
-test("a launch that fell through to the download marks nothing", async () => {
-  const store = fakeBrowser("https://printloop.pages.dev/", false);
-  let repaints = 0;
-  probe(() => repaints++);                // Chrome followed the fallback: the module is not there
-  await new Promise(r => setTimeout(r, 1300));
-  assert.equal(nfcInstalled(), false, "a missing module was marked installed");
-  assert.equal(repaints, 0);
-  assert.equal(store.has("pl-nfc-mod"), false);
-});
-
-test("the switch is the page's own state, not the module's", () => {
-  fakeBrowser("https://printloop.pages.dev/");
+test("the switch is the only state the page keeps, and it defaults to off", () => {
+  fakeBrowser();
+  assert.equal(nfcWanted(), false);
   setNfcWanted(true);
   assert.equal(nfcWanted(), true);
   setNfcWanted(false);
   assert.equal(nfcWanted(), false);
+});
+
+test("nothing is remembered about the module itself", () => {
+  const store = fakeBrowser();
+  setNfcWanted(true);
+  assert.deepEqual([...store.keys()], ["pl-nfc"], "a second key is a claim the page cannot make");
+});
+
+test("the row exists on Android and never on iOS", () => {
+  fakeBrowser();
+  assert.equal(nfcDevice(), true);
+  fakeBrowser("Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)");
+  assert.equal(nfcDevice(), false);
 });
