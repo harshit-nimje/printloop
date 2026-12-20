@@ -47,7 +47,7 @@ The Gradle wrapper files are not committed: CI supplies Gradle 8.9 itself.
 |---|---|
 | `printloopnfc://on?link=<share link>&exp=<ms>` | arms the tag with that link, and remembers it (with its expiry) so a killed process can restore it |
 | `printloopnfc://off` | clears the tag and the stored link |
-| `printloopnfc://ping` | nothing — it exists so the page can find out whether the module is there |
+| `printloopnfc://ping` | nothing. The page cannot tell whether this app is installed, and a launch that "did not navigate" is not proof — so nothing depends on it |
 
 Every intent carries `S.browser_fallback_url=<the release APK>`, so a missing module is not an error to detect:
 Chrome follows the fallback and the person lands on the download.
@@ -70,6 +70,8 @@ effect of the setting being on. The setting decides whether that button is offer
 - The tag stays readable while it is armed: any phone that touches the back of yours gets the session link. It stops
   when the transfer starts, is stopped, the code expires, or the Share page is left. Arm it for the moment you are
   sharing, not before.
-- No icon means no way to uninstall it from the drawer: use Settings ▸ Apps ▸ PrintLoop.
+- No icon means no way to uninstall it from the drawer, and no way to see that it landed: Settings ▸ Apps ▸ PrintLoop.
+- With NFC off the module arms and does nothing visible, so it raises a toast on the way in. That toast is the only
+  signal the app can give — the page cannot read the phone's NFC state either.
 - An APK from a CI run is debug-signed with a key GitHub generates per run, so a newer build will not install over
   an older one — uninstall first, then install.

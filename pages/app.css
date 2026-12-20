@@ -339,6 +339,11 @@ textarea{height:auto;padding:12px;resize:vertical}
 #toast{position:fixed;inset:auto;left:50%;bottom:calc(168px + env(safe-area-inset-bottom,0px));margin:0;transform:translateX(-50%);width:max-content;border:0;background:var(--ink);color:var(--bg);padding:12px 16px;border-radius:99px;font-size:14px;max-width:92%;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.18)}
 .warn{font-size:12px;padding:8px 12px;border-radius:12px;background:var(--ubg);color:var(--urgent);text-align:center}
 button,a,label{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+/* 7.40.0 — this is an app, and a page that can be pinched is a page that looks like a tab. `manipulation` already
+   kills double-tap zoom on the controls; this kills the pinch on the scroll surface, while leaving pan-x/pan-y so
+   every drag in the app (the sheet, the lens, the slider knob) still works. iOS Safari ignores user-scalable=no in a
+   tab and honours it from the Home Screen, which is the only place this app is meant to be used. */
+html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 .act,.pill,.big,.opt{transition:transform .12s var(--ease),background .15s,border-color .15s,color .15s}
 .act:active,.pill:active,.big:active,.opt:active{transform:scale(.97)}
 /* 7.23.0 — the receiver is two panels on a desktop: the pair code on the left, the incoming files on the right.

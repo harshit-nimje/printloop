@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.39.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.40.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,32 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.40.0
+
+**One phone can prove the transfer works, and the app stops claiming to know whether the module is installed.**
+
+- **Share ▸ Try it on this phone** (`?demo` only) runs the real transfer with both ends inside the page: two peer
+  connections wired to each other with no signalling server, so the key, the chunks, the acks and the aura on
+  connect are all the production path. The send screen reports what came back — *Received here · 1 file · 156 KB ·
+  End to end encrypted* — because a demo that does not show the bytes arriving proves nothing.
+- **The receiving half got its own channel.** `dc` was doing double duty: on a real pair it is the incoming channel
+  for the receiver and the outgoing one for the sender, so one page could not be both. `rdc` holds the receiving
+  end's channel and the receiver's two replies — the ack and the abort — go back the way they came.
+- **The "installed" flag is gone, because both versions of it lied.** "The tab did not navigate, so the app
+  launched" is false when Chrome silently ignores an intent — a download click was enough to make the row say
+  installed — and a remembered flag outlives an uninstall. A web page cannot see another app, so the row no longer
+  pretends to: one switch, one Get, and a line that says plainly that a tap doing nothing means it is not there.
+- **NFC off now says so.** The module cannot present a tag with NFC disabled and the phone gives no other sign, so
+  arming with NFC off raises a toast pointing at Settings; the install sheet has the same step, and it tells you
+  how to confirm the install (Settings ▸ Apps ▸ PrintLoop) since there is no icon to look for.
+
+- **It cannot be pinched any more.** `user-scalable=no` plus `touch-action: pan-x pan-y` on the shell: a page that
+  zooms under two fingers is a page that looks like a tab, and the double-tap zoom on the controls is gone with it.
+  Panning is untouched — every drag in the app is pan-x or pan-y. `desk.html` keeps its zoom: that one is a browser
+  on a wall, where browser zoom is an aid rather than a tell.
+
+**Version.** 7.40.0; the cache key moves to `pl-v258`.
 
 ## What's new in 7.39.0
 

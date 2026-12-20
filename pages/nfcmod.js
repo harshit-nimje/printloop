@@ -9,14 +9,16 @@
 //
 // 1. Chrome will not launch another app without a tap. So arming is a button on the Share screen, never a side
 //    effect of a setting being on. The setting decides whether that button is offered at all.
-// 2. A web page cannot ask Android "is this package installed" — there is no API for it. What it CAN see is
-//    whether the launch fell through to the fallback URL. That is the only honest signal, and it is used once:
-//    the page learns the module is there the first time it actually reaches it, and remembers.
+// 2. A web page cannot ask Android "is this package installed" — there is no API for it, and the two things that
+//    looked like one both lied: "the tab did not navigate, so the app launched" is false when Chrome silently
+//    ignores an intent, and a remembered flag survives the app being uninstalled. So nothing here claims the
+//    module is installed. The switch is the page's own preference; whether a tap actually lands is a fact only the
+//    other phone can settle, and the copy says so instead of guessing.
 import { h } from "./ui.js";
 
 export const RELEASE = "https://github.com/harshit-nimje/printloop/releases/download/nfc/printloop-nfc.apk";
 export const MODULE_MB = "0.8";
-const PKG = "app.printloop.nfc", SCHEME = "printloopnfc", KEY = "pl-nfc-mod", PREF = "pl-nfc";
+const PKG = "app.printloop.nfc", SCHEME = "printloopnfc", PREF = "pl-nfc";
 
 const get = k => { try { return localStorage.getItem(k) } catch (_) { return null } };
 const set = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k) } catch (_) { } };
@@ -25,7 +27,6 @@ const set = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.remo
 export const nfcDevice = () => {
   try { return /Android/i.test(navigator.userAgent) && !/iPhone|iPad|iPod/i.test(navigator.userAgent) } catch (_) { return false }
 };
-export const nfcInstalled = () => get(KEY) === "1";
 export const nfcWanted = () => get(PREF) === "1";
 export const setNfcWanted = on => set(PREF, on ? "1" : "");
 
@@ -52,20 +53,6 @@ export function disarm() {
 }
 
 /**
- * "Is it installed?" — asked the only way the web can ask: launch it and watch whether the tab left.
- *
- * If the module is missing, Chrome follows the fallback to the download and this page unloads, so `done` never
- * runs. If it is there, the tab stays put and `done` marks it. `done` is not optional politeness: without it the
- * card kept saying "not installed" until the whole app was reloaded, which is exactly what the first version of
- * this file did.
- */
-export function probe(done) {
-  const at = location.href;
-  setTimeout(() => { if (location.href === at) { set(KEY, "1"); try { done?.() } catch (_) { } } }, 1200);
-  try { location.href = intentUrl("ping") } catch (_) { }
-}
-
-/**
  * The Settings card. It lives here, not in app.js, for the reason the 1k-line rule exists: the feature owns its
  * markup, its copy and its three states, and app.js only has to place one call and route three taps.
  *
@@ -74,18 +61,16 @@ export function probe(done) {
  */
 export function tapCard() {
   if (!nfcDevice()) return null;
-  const have = nfcInstalled(), on = nfcWanted();
+  const on = nfcWanted();
   return h("div", { class: "pcard" }, h("h3", null, "Tap to send"),
     h("div", { class: "prow" }, h("span", null, "Touch two phones to send"),
-      have
-        ? h("button", { class: "tgl", role: "switch", "aria-checked": String(on), "data-act": "nfctgl", "aria-label": "Tap to send" })
-        : h("button", { class: "act ghost", "data-act": "nfcget" }, "Get")),
+      h("button", { class: "tgl", role: "switch", "aria-checked": String(on), "data-act": "nfctgl", "aria-label": "Tap to send" })),
     h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
-      have
-        ? (on ? "The Share screen offers a tap; the tag carries one session's link and stops with it."
-              : "Turn this on and Share offers a tap instead of a code.")
-        : `A ${MODULE_MB} MB module from GitHub. It installs with no icon and never opens on its own \u2014 it only answers a tap.`),
-    have ? null : h("button", { class: "act ghost", style: "margin-top:8px", "data-act": "nfccheck" }, "Already installed? Check"));
+      on ? "Share offers a tap next to the code." : "Turn this on and Share offers a tap instead of a code."),
+    // no "installed" claim: the page cannot see another app, and the two things that looked like a check both lied
+    h("button", { class: "act ghost", style: "margin-top:8px", "data-act": "nfcget" }, "Get the module"),
+    h("div", { class: "sub", style: "margin-top:6px;line-height:1.5" },
+      "It is a separate 0.8 MB app with no icon. If a tap does nothing, it is not installed \u2014 the Share screen says the same thing rather than pretending."));
 }
 
 const download = () => { try { location.href = RELEASE } catch (_) { } };
@@ -108,11 +93,12 @@ export function installSheet() {
         ["Download it", "Chrome saves printloop-nfc.apk to your Downloads."],
         ["Allow this source", "Open the file. Android says unknown apps are blocked: tap Settings on that prompt, allow Chrome, then come back and open it again."],
         ["Install anyway", "Play Protect may call it unscanned \u2014 every APK from outside the Play Store is. Tap More details \u2192 Install anyway. Do not turn Play Protect off for the whole phone; this prompt is per install."],
+        ["Turn NFC on", "The module cannot present a tag with NFC off, and the phone gives no other sign. Settings \u2192 Connected devices \u2192 NFC."],
       ].map(([t, d], k) => h("div", { class: "bl" },
         h("span", null, `${k + 1} \u00b7 ${t}`, h("small", null, d))))),
     h("button", { class: "big", "data-act": "nfcdl" }, "Download the APK"),
     h("div", { class: "sub center", style: "margin-top:10px;line-height:1.5" },
-      "It installs with no icon and no screen to open. Come back to this row and it turns into a switch."),
+      "No icon appears and there is nothing to open \u2014 that is the design, not a failed install. To confirm it landed: Settings \u2192 Apps \u2192 PrintLoop."),
   ];
 }
 
@@ -120,7 +106,6 @@ export function installSheet() {
 export function tapAct(act, refresh, sheet) {
   if (act === "nfcget") { sheet ? sheet(installSheet()) : download(); return true }
   if (act === "nfcdl") { download(); return true }
-  if (act === "nfccheck") { probe(refresh); return true }
   if (act === "nfctgl") { setNfcWanted(!nfcWanted()); refresh?.(); return true }
   return false;
 }

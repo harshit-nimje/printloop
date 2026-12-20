@@ -148,6 +148,11 @@ Settings ▸ **Tap to send** installs it from a GitHub release, and the Share sc
   stays in the fragment, so a tap is end to end for the same reason a scan is.
 - **The page arms it, on a tap.** Chrome will not launch another app without a user gesture, so the tag is armed by
   the button on the Share screen, never by the setting alone. The setting decides whether that button is offered.
+- **The page never claims the module is installed.** It cannot see another app, and the two things that looked
+  like a check both lied — a tab that does not navigate is not proof of a launch, and a remembered flag outlives an
+  uninstall. One switch, one Get, and copy that says a silent tap means it is not there.
+- **NFC off is the module's one visible moment.** With NFC disabled a phone presents nothing and the other phone
+  just waits, so arming raises a toast pointing at Settings ▸ Connected devices ▸ NFC.
 - **One session at a time.** The module holds one URL with its expiry and answers "not found" otherwise, so a phone
   in a pocket serves nothing. It stops when the transfer starts, is stopped, the code expires, or the page is left.
 - **Host-checked at both ends.** The page sends only our own link; the module refuses any other host, and any link
@@ -161,6 +166,26 @@ Settings ▸ **Tap to send** installs it from a GitHub release, and the Share sc
 
 iOS cannot run any of this: no iOS app may emulate a tag, only read one, which is why the setting does not appear
 there at all.
+
+## Trying it on one phone
+
+`?demo` adds a fourth tile to the Share screen: **Try it on this phone**. It mints a code, opens two peer
+connections wired to each other inside the page — no signalling server, no second device — and then runs the real
+path: the same key, the same 16 KB chunks, the same acks, the same aura when the channel opens. The send screen
+reports what came back, so a green line there means the transfer code is sound and not just painted.
+
+It is the only place two ends share one page, which is why `dc` is not the only channel any more: `rdc` holds the
+receiving end's, and the receiver's two replies (the ack and the abort) go back through it.
+
+## Trying it on one phone
+
+`?demo` adds a fourth tile to the Share screen: **Try it on this phone**. It mints a code, opens two peer
+connections wired to each other inside the page — no signalling server, no second device — and then runs the real
+path: the same key, the same 16 KB chunks, the same acks, the same aura when the channel opens. The send screen
+reports what came back, so a green line there means the transfer code is sound and not just painted.
+
+It is the only place two ends share one page, which is why `dc` is not the only channel any more: `rdc` holds the
+receiving end's, and the receiver's two replies (the ack and the abort) go back through it.
 
 ## Limits
 
