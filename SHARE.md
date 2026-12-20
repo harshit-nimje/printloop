@@ -157,9 +157,11 @@ Settings ▸ **Tap to send** installs it from a GitHub release, and the Share sc
   in a pocket serves nothing. It stops when the transfer starts, is stopped, the code expires, or the page is left.
 - **Host-checked at both ends.** The page sends only our own link; the module refuses any other host, and any link
   whose code has already expired.
-- **The moment it connects.** With Liquid Glass on, a session that comes up plays a NameDrop: a bloom at the contact
-  point, then two bands of the app's own glass travelling down the page — the same material as the dock, so what they
-  cross is refracted (`pages/aura.js` + `tag()` in `pages/glass.js`, ~1.6 s). Lite mode, a browser without
+- **The moment it connects.** With Liquid Glass on, a session that comes up plays a NameDrop (~1.5 s): a white-hot bloom
+  at the contact point, then a swell that crosses the WHOLE screen, bending, brightening and refracting what is under
+  it with a caustic behind the crest. It is one stationary pane whose displacement field changes frame to frame
+  (`pages/aura-wave.js`, painted with the glass engine's own optics via `sheet()` in `pages/glass.js`), baked when Share
+  opens. If a touch beats the bake, the older two-band version plays once. Lite mode, a browser without
   backdrop-filter and `prefers-reduced-motion` skip it: there is no material to move.
 - **The receiver is just the browser.** Chrome's WebAPK declares `NDEF_DISCOVERED` filters for the site's scope, so a
   tap on a phone with the PWA installed opens the app and the page joins from the fragment.

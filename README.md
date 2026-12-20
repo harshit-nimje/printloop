@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.41.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.42.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,37 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.42.0
+
+**The NameDrop wave is the screen itself being disturbed, not a band sliding over it.**
+
+- **It was an element that moved; it is a surface that changes.** 7.41 slid two panes of glass down the page, and a pane's
+  displacement map never changes, so the "wave" was a lens-shaped strip with a hard rim. Now one full-viewport pane stays
+  put and the *field it refracts through* evolves: `pages/aura-wave.js` evaluates a radial swell from the contact point
+  at 29 instants, bakes each into a displacement map and a light map, and the pane swaps its filter as the clock passes
+  each one. Every pixel of the viewport is displaced by a smooth gradient at every frame; there is no edge to find.
+- **Same material, not a lookalike.** The swell's slope goes through `offsetOf()` (Snell's law through a slab, the same
+  function the dock's rim uses), the crest is lit by `shine()` (the dock's Blinn-Phong + Fresnel), and the filter is
+  built by the same `filterBody()` as every pane. `glass.js` only gained those three helpers and `sheet()`.
+- **Five beats.** Pull-in (0-250 ms), a white-hot bloom with rays at the top-centre (200-500), the crest crossing the
+  viewport with a caustic just behind it (350-1100), settle (900-1500). Nothing is left in the DOM afterwards.
+- **Baked off the critical path.** `warmAura()` runs when Share opens, a few frames per task, ~0.5 s of work in total on
+  a desktop and keyed by viewport size. If a touch lands before it is ready, the 7.41 bands play instead (`FLAGS.bandsOnly`
+  forces them) and the next session gets the real thing.
+- **Cost, measured.** Software-rendered Chromium at 390x844: one displacement pass holds 60 fps (worst frame 16.8 ms,
+  92 frames in 1.5 s). The dock's three-pass colour fringe does not at this size (worst 66 ms), so `FLAGS.dispersion`
+  ships at 0. Not measured: a real phone GPU.
+
+- **The first real run of it was a blank screen.** The baked light map is a specular image built for a pill, and a
+  viewport-sized pane painted it as a white sheet at the crest; and a `backdrop-filter` pane *inside* the aura's
+  fixed, clipped, stacked wrapper samples an empty backdrop root and paints white too. The field carries the bend
+  only, it is a direct child of `<body>`, and its CSS selector follows it there. Light comes from the bloom layers,
+  which are gradients and cannot flood the page.
+- **One pace constant.** `PACE` in `pages/aura-wave.js` stretches the baked schedule and the CSS beats together, so
+  the moment can be slowed without the light drifting out of step with the crest. It is 1.3 — about 1.95 s.
+
+**Version.** 7.42.0; the cache key moves to `pl-v260`.
 
 ## What's new in 7.41.0
 

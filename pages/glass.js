@@ -88,6 +88,7 @@ if (lite) cfg.dispersion = 0;
 const LENS = { thickness: 28, bevel: 18, dispersion: lite ? 0 : 0.3 };
 const optics = v => v === "lens" ? { ...cfg, ...LENS } : cfg;
 
+const held = new Set();   // filter ids a live wave owns: scan() must not sweep them as "unused"
 let on = false, guard = null, svg = null, defs = null, ro = null, mo = null, panes = [];
 const mapCache = new Map();   // key -> {map, shade, maxD}
 const filters = new Map();    // key -> filter id
@@ -109,6 +110,14 @@ function refractXY(slope, ior) {
   return { xy: c * nxy, z: -eta + c * nz };             // xy is along the outward normal: c < 0, so it points inward
 }
 
+/* Snell's law on a surface slope -> how far, in px, the ray lands from where it entered, through a slab `thick` px
+   deep. Signed: a negative slope bends the other way. lipTable() below and the NameDrop wave (7.42.0) both ask this,
+   so a crest of liquid and the rim of the dock bend light by the same rule. */
+export function offsetOf(slope, thick, ior = cfg.ior) {
+  const r = refractXY(Math.min(Math.abs(slope), 8), ior);
+  return Math.sign(slope) * (-r.xy / Math.max(-r.z, 0.2) * thick);
+}
+
 /* One table: for each ring u (0 = rim .. 1 = end of the lip), the surface slope and the inward
    sample offset in px. Built per (bevel, ior-set), not per pixel. */
 function lipTable(bevelPx, ior, thick, rise) {
@@ -119,10 +128,21 @@ function lipTable(bevelPx, ior, thick, rise) {
     const dh = (h(Math.min(1, u + e)) - h(Math.max(0, u - e))) / (Math.min(1, u + e) - Math.max(0, u - e));
     const s = Math.min(dh * rise, 8);                   // vertical wall at the rim, capped
     slope[i] = s;
-    const r = refractXY(s, ior);
-    off[i] = -r.xy / Math.max(-r.z, 0.2) * thick; // positive px, inward
+    off[i] = offsetOf(s, thick, ior);               // positive px, inward
   }
   return { slope, off, N };
+}
+
+/* Two lights, in the plane of the glass: top-left strong, bottom-right weak (screen y is down). `shine` is the whole
+   lighting model: Blinn-Phong off the surface tilt plus a Fresnel rim, as an alpha 0..1. Exported so the wave lights
+   its crest with the dock's light instead of a gradient of its own. */
+const L1 = [-0.568, -0.823], L2 = [0.568, 0.823];   // unit vectors toward each light
+export function shine(nx, ny, tilt) {
+  const lit1 = Math.max(0, nx * L1[0] + ny * L1[1]); // surface-facing direction vs. direction to the light
+  const lit2 = Math.max(0, nx * L2[0] + ny * L2[1]);
+  const spec = Math.pow(lit1, 2) * Math.pow(tilt, 2.2) * 1.0 + Math.pow(lit2, 2) * Math.pow(tilt, 2.2) * 0.34;
+  const fres = Math.pow(tilt, 3) * 0.26;            // thin even rim all the way round
+  return Math.min(1, spec * 0.95 + fres);
 }
 
 function keyFor(w, h, radius, v) {
@@ -158,9 +178,6 @@ function build(w, h, radius, v) {
   const mimg = mctx.createImageData(cw, ch), simg = sctx.createImageData(cw, ch);
   const md = mimg.data, sd8 = simg.data;
 
-  // two lights, in the plane of the glass: top-left strong, bottom-right weak (screen y is down)
-  const L1 = [-0.568, -0.823], L2 = [0.568, 0.823];   // unit vectors toward each light
-
   // every pixel starts neutral (128,128 = no displacement, alpha 255), so the loop below only ever has to
   // touch the lip. One native fill instead of four writes per pixel.
   new Uint32Array(mimg.data.buffer).fill(0xff808080);
@@ -193,11 +210,7 @@ function build(w, h, radius, v) {
       // the flat middle and the gentle part of the lip get exactly zero: only the wall catches light.
       const s = Math.min(tbl.slope[k], 3);
       const tilt = s / Math.hypot(s, 1);                // 0 flat .. ~0.95 at the wall
-      const lit1 = Math.max(0, nx * L1[0] + ny * L1[1]); // outward normal vs. direction to the light
-      const lit2 = Math.max(0, nx * L2[0] + ny * L2[1]);
-      const spec = Math.pow(lit1, 2) * Math.pow(tilt, 2.2) * 1.0 + Math.pow(lit2, 2) * Math.pow(tilt, 2.2) * 0.34;
-      const fres = Math.pow(tilt, 3) * 0.26;            // thin even rim all the way round
-      const a = Math.min(1, spec * 0.95 + fres);
+      const a = shine(nx, ny, tilt);
       const edge = Math.max(0, Math.min(1, (0.5 - sd) / 1));   // soft outer edge, 1px
       simg.data[i] = 255; simg.data[i + 1] = 255; simg.data[i + 2] = 255;
       simg.data[i + 3] = Math.round(a * edge * 255);
@@ -226,13 +239,27 @@ function ensureFilter(w, h, radius, v) {
   id = "pl-lg-" + filters.size + "-" + Math.random().toString(36).slice(2, 6);
   filters.set(b.key, id);
 
-  const c = optics(v), d = c.dispersion > 0;
-  // every pass uses the SAME map and the SAME scale basis; what differs is how far that channel
-  // travels. A pass scaled by (sc / base) is a pass of the map multiplied by that ratio.
-  const base = b.scale;
+  const body = filterBody(b.map, w, h, b.scale, optics(v));
+  const f = document.createElementNS("http://www.w3.org/2000/svg", "filter");
+  f.setAttribute("id", id);
+  f.setAttribute("x", "0"); f.setAttribute("y", "0");
+  f.setAttribute("width", String(w)); f.setAttribute("height", String(h));
+  f.setAttribute("filterUnits", "userSpaceOnUse");
+  f.setAttribute("primitiveUnits", "userSpaceOnUse");
+  f.setAttribute("color-interpolation-filters", "sRGB");
+  f.innerHTML = body;
+  defs.appendChild(f);
+  return { id, shade: b.shade };
+}
+
+/* The filter's primitives: the map, then one displacement per channel (or one, when dispersion is 0). Every pass
+   uses the SAME map and the SAME scale basis; what differs is how far that channel travels, so a pass scaled by
+   (sc / base) is a pass of the map multiplied by that ratio. A pane's filter and a wave frame's filter are this. */
+function filterBody(href, w, h, base, c) {
+  const d = c.dispersion > 0;
   const pass = (n, sc) => '<feDisplacementMap in="SourceGraphic" in2="map" scale="' + sc.toFixed(3) +
     '" xChannelSelector="R" yChannelSelector="G" result="d' + n + '"/>';
-  let body = '<feImage href="' + b.map + '" xlink:href="' + b.map + '" x="0" y="0" width="' + w + '" height="' + h +
+  let body = '<feImage href="' + href + '" xlink:href="' + href + '" x="0" y="0" width="' + w + '" height="' + h +
     '" preserveAspectRatio="none" result="map"/>';
   if (d) {
     const K = {
@@ -247,17 +274,7 @@ function ensureFilter(w, h, radius, v) {
   } else {
     body += pass(0, base);
   }
-
-  const f = document.createElementNS("http://www.w3.org/2000/svg", "filter");
-  f.setAttribute("id", id);
-  f.setAttribute("x", "0"); f.setAttribute("y", "0");
-  f.setAttribute("width", String(w)); f.setAttribute("height", String(h));
-  f.setAttribute("filterUnits", "userSpaceOnUse");
-  f.setAttribute("primitiveUnits", "userSpaceOnUse");
-  f.setAttribute("color-interpolation-filters", "sRGB");
-  f.innerHTML = body;
-  defs.appendChild(f);
-  return { id, shade: b.shade };
+  return body;
 }
 
 /* ----------------------------------------------------------------- panes */
@@ -310,7 +327,7 @@ function scan() {
   panes = [...seen];
   // drop filters no pane points at any more
   const live = new Set(panes.map(p => (p.style.getPropertyValue("--pl-f").match(/#([^)]+)/) || [])[1]).filter(Boolean));
-  [...defs.children].forEach(c => { if (!live.has(c.id)) { c.remove() } });
+  [...defs.children].forEach(c => { if (!live.has(c.id) && !held.has(c.id)) { c.remove() } });
   [...filters.entries()].forEach(([k, id]) => { if (!live.has(id)) filters.delete(k) });
 }
 
@@ -414,6 +431,50 @@ export function tag(el) {
   if (!panes.includes(el)) panes.push(el);   // so disable() takes the material back off it
   return true;
 }
+
+/**
+ * 7.42.0 — a pane whose displacement field changes over time.
+ *
+ * A filter's parameters cannot be animated by CSS, so "the surface itself moves" has to be a SEQUENCE: one filter per
+ * baked instant, each built by the same filterBody() as every pane, and the pane's `--pl-f` / `--pl-shade` swapped as
+ * the clock passes each one. `frames` is [{map, shade}] (PNG data URIs); `px` is the displacement range the maps were
+ * encoded against (offset = px * (C - .5)), shared by every frame so amplitude lives in the pixels, not in a scale.
+ * Returns {show(i), done()}, or null when the engine is off.
+ */
+export function sheet(el, frames, w, h, px, dispersion = cfg.dispersion) {
+  if (!on || !el || !defs) return null;
+  const c = { ...cfg, dispersion: lite ? 0 : dispersion }, tag = Math.random().toString(36).slice(2, 6);
+  const ids = frames.map((fr, i) => {
+    const id = "pl-wv-" + i + "-" + tag;
+    const f = document.createElementNS("http://www.w3.org/2000/svg", "filter");
+    f.setAttribute("id", id);
+    f.setAttribute("x", "0"); f.setAttribute("y", "0");
+    f.setAttribute("width", String(w)); f.setAttribute("height", String(h));
+    f.setAttribute("filterUnits", "userSpaceOnUse"); f.setAttribute("primitiveUnits", "userSpaceOnUse");
+    f.setAttribute("color-interpolation-filters", "sRGB");
+    f.innerHTML = filterBody(fr.map, w, h, px, c);
+    defs.appendChild(f); held.add(id);
+    return id;
+  });
+  let at = -1;
+  return {
+    show(i) {
+      i = Math.max(0, Math.min(frames.length - 1, i));
+      if (i === at) return;
+      at = i;
+      el.style.setProperty("--pl-f", "url(#" + ids[i] + ")");
+      el.style.setProperty("--pl-shade", "url(" + frames[i].shade + ")");
+    },
+    done() {
+      ids.forEach(id => { held.delete(id); const n = defs && defs.querySelector("#" + id); if (n) n.remove() });
+      el.style.removeProperty("--pl-f"); el.style.removeProperty("--pl-shade");
+    }
+  };
+}
+/** Whether the engine is running (the wave plays only on glass). */
+export const running = () => on;
+/** The engine's own optics, for the wave to bend light with: thickness is the wave's, ior and dispersion are glass's. */
+export const optic = () => ({ ior: cfg.ior, dispersion: lite ? 0 : cfg.dispersion, lite });
 
 export function refresh() { if (on) soon() }
 export const config = cfg;
