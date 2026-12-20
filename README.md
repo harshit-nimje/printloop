@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.36.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.36.2-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,30 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.36.2
+
+**Two switches that lied, and a route that could not keep its promise.**
+
+- **The automation switch stopped working on the second visit.** The To-Do room's lists are drawn from the objects
+  in `S.items`, and `load()` replaces every one of them; `resig()` exists to unwire the rows drawn from the old
+  copies. It listed the tasks, the reminders and the files — not the automations. So after closing and reopening the
+  room, every automation row kept a handler holding the discarded object: the switch flipped under the thumb, the
+  server heard it, and the next draw put it back. `els.ruleList` is in the list now.
+- **One early attempt killed an automation for the rest of the session.** `tick()` fires a due rule and, on a
+  failure, kept the rule's id in `tick.busy` when the answer was a 409 — on the reading that 409 meant "already
+  fired". It does not: the only 409 `/rules/:id/fire` sends is `too-early`, which is a phone whose clock runs up to a
+  minute ahead of the server's. The one answer that is genuinely final, `already-fired`, comes back 200 and marks the
+  rule done. A transient answer now releases the id and waits a minute instead of disabling the automation until the
+  tab is reloaded.
+- **`/api/ice` could answer 500, the one thing it exists not to do.** The TURN reply is normalised into a list before
+  it is used — except on the line that looks for a `turn:` entry, which called `.some()` on whatever Cloudflare sent.
+  A reply whose `iceServers` was not an array threw out of the route, and the browser read the 500 as "no ICE at all"
+  — the exact failure the surrounding code was written to prevent.
+- **The test that pinned the first bug now pins the fix.** `test/audit.test.mjs` asserted the `resig()` line
+  character for character, list included, so the three-list version passed as correct. It asserts all four now.
+
+**Version.** 7.36.2; the cache key moves to `pl-v251`.
 
 ## What's new in 7.36.1
 
