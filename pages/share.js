@@ -23,7 +23,7 @@ import { h, mountAll, fileIco } from "./ui.js";
 import qrcode from "./qr.js";
 import { startScan } from "./scan.js";
 import { nfcDevice, nfcWanted, arm as nfcArm, disarm as nfcDisarm } from "./nfcmod.js";
-import { aura } from "./aura.js";
+import { aura, warmAura } from "./aura.js";
 
 const qrImg = text => { const q = qrcode(0, "M"); q.addData(text); q.make(); return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(q.createSvgTag({ cellSize: 6, margin: 2, scalable: true })) };
 const MAXFILE = 100 * 1024 * 1024;
@@ -175,6 +175,7 @@ export const parseScan = text => {
 export const nfcLink = (base, code, key) => `${base}#share=${code}${key ? "&k=" + key : ""}`;
 
 export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
+  warmAura();   // bake the NameDrop wave while the page is idle, so the first touch plays the real thing
   if (!document.getElementById("share-css")) { const s = document.createElement("style"); s.id = "share-css"; s.textContent = CSS; document.head.appendChild(s) }
 
   let mode = prefill ? "recv" : "pick";   // pick | send | recv
