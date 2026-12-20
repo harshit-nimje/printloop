@@ -16,12 +16,21 @@ The app broadcasts, accepts and opens links on that host only. Anything else goe
 
 ## 2. Build
 
+**Without Android Studio (GitHub Actions, nothing installed locally).** Push to `main` with a change under
+`android/`, or run the **android** workflow from the Actions tab (`Run workflow`). When it finishes, download
+`printloop-nfc-debug-apk` from the run's *Artifacts* section: that zip holds `app-debug.apk`, which installs on a
+phone (allow "install unknown apps" for your browser or file manager).
+
+The APK is debug-signed with the key GitHub generates for that run, so it installs and runs but will not update over
+an APK you built yourself — uninstall first. If you ever want a release-signed build, it needs a keystore in
+repository secrets and a `release` step; nothing else here changes.
+
 - **Android Studio:** open this folder, let it sync (it creates the Gradle wrapper), then Build ▸ Build APK(s).
 - **Command line:** `gradle wrapper` once (needs Gradle 8.7+), then `./gradlew assembleDebug`.
   APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 The Gradle wrapper files are not committed: nothing here can build an Android app without the SDK, so a checked-in
-wrapper would be the only unverified part of the project.
+wrapper would be the only unverified part of the project. CI supplies Gradle 8.9 itself.
 
 ## 3. What the page calls
 
