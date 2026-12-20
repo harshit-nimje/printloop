@@ -130,6 +130,7 @@ pages/tools.js       the 10 PDF tools (loads on first use)
 pages/preview.js     Word/Excel/CSV/text preview (mammoth + SheetJS on first use)
 pages/_headers       security headers for Pages
 pages/sw.js          app shell cache
+android/             optional NFC wrapper: a WebView plus a Type 4 Tag, no dependency on the web build
 ```
 
 Nothing is bundled. The browser loads `core.js`, `ui.js` and `app.js` (≈29 KB gzipped) and pulls
@@ -139,6 +140,10 @@ Nothing is bundled. The browser loads `core.js`, `ui.js` and `app.js` (≈29 KB 
 
 The repo has three layers and the edges between them are written down here because an unwritten edge becomes a web:
 one file reaches into another "just this once", and a year later changing a label breaks the worker.
+
+`android/` is outside those layers: it is a WebView and two NFC halves that speak to `pages/share.js` over the
+`AndroidNFC` bridge and nothing else. No page imports it, no build step reads it, and a change there cannot break
+the site. The contract both sides honour is in `android/README.md`.
 
 | From | May import | Not |
 |---|---|---|

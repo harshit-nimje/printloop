@@ -139,6 +139,25 @@ npx wrangler secret put TURN_KEY_TOKEN
 Without those two secrets the app falls back to STUN (`stun.cloudflare.com`, `stun.l.google.com`) and the
 Share page says "the direct link failed" when a relay was needed. That message is the signal to set them.
 
+## Tap to share (Android)
+
+The wrapper in `android/` puts the same link on an NFC tag: the sender's phone emulates a Type 4 Tag, the receiver
+reads it, and the page joins exactly as it does from a scan.
+
+- **One link, two carriers.** `nfcLink()` builds `#share=<code>&k=<key>` — the string the QR already carries. The key
+  stays in the fragment, so a tap is end to end for the same reason a scan is.
+- **Broadcast only while it is worth reading.** The page starts the tag when the code and the key exist, and stops it
+  when the transfer starts, is stopped, the code expires, or the page is left.
+- **Listen only while waiting.** Reader mode is on for the six-digit screen with no code, off the moment one is
+  joined, and off in `onPause`: a phone in a pocket should not be reading tags.
+- **The host is the only thing accepted.** Both ends check scheme, host and a six-digit code, so a stray tag cannot
+  push the app somewhere else.
+- **Without the app** the OS opens the link in the browser and the page joins from there. The tap adds a carrier, not
+  a second flow.
+
+Android to Android needs `Type4Reader.kt`: a phone emulating a tag is an ISO-DEP card with no platform NDEF, so
+`Ndef.get()` returns null for it and the platform reader has nothing to read.
+
 ## Limits
 
 | | |
@@ -158,9 +177,8 @@ to them.
 ## Checking it
 
 ```bash
-node --test test/share.test.mjs
+node --test test/share.test.mjs test/share-nfc.test.mjs
 ```
 
-Seven tests: who may mint, that a receiver needs no account, that the sender must own the code, that a
-receiver may rejoin while the code lives and not after three joins, that a spent code stops answering yes,
-that an expired code is refused, and that a share code never collides with a shop code.
+Seven tests on the server side, and three on the link a tap carries: that it is the QR's own string, that a session
+with no WebCrypto broadcasts one without a key, and that the key never leaves the fragment.

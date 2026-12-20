@@ -169,6 +169,11 @@ export const parseScan = text => {
   return m ? { code: m[1], key: m[2] || "" } : null;
 };
 
+// 7.37.0 — the same link the QR carries, so a tap and a scan are one handshake and cannot drift apart.
+export const nfcLink = (base, code, key) => `${base}#share=${code}${key ? "&k=" + key : ""}`;
+// the Android wrapper's bridge, when the page is running inside it (android/README.md has the contract)
+const nfcBridge = () => (typeof window !== "undefined" && window.AndroidNFC) || null;
+
 export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
   if (!document.getElementById("share-css")) { const s = document.createElement("style"); s.id = "share-css"; s.textContent = CSS; document.head.appendChild(s) }
 
@@ -188,10 +193,35 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
   let relayAt = 0, nudgeT = 0;          // when the relay took over, and the "still trying" nudge
   let tick = 0, paintT = 0, gen = 0;   // gen: bumped by stop(), so an await that outlived its session can tell
 
-  const draw = () => { try { mountAll(root, view()) } catch (_) { } };
+  const draw = () => { try { mountAll(root, view()); nfcSync() } catch (_) { } };
   const paint = (now = false) => { if (now) { clearTimeout(paintT); paintT = 0; return draw() } if (paintT) return; paintT = setTimeout(() => { paintT = 0; draw() }, 110) };
   const say = (t, o = {}) => { msg = t || ""; if (o.tone !== undefined) tone = o.tone; if (o.phase) phase = o.phase; paint(true) };
   const enc = () => !!key;
+
+  /* ---------- tap to share, when the page is running inside the Android wrapper ---------- */
+  // One rule for both ends: broadcast only while a link is worth reading, listen only while this screen waits for a
+  // code, and stop for everything else. A tag that answers with a dead session is worse than no tag at all.
+  const bridge = nfcBridge();
+  let nfcOn = "";   // what the wrapper is doing for us: "b:<link>", "l", or ""
+  const nfcCan = () => { try { return !!(bridge && bridge.isNfcSupported() && bridge.isNfcEnabled()) } catch (_) { return false } };
+  function nfcSync() {
+    if (!bridge) return;
+    const want = mode === "send" && code && (phase === "wait" || phase === "live") && Date.now() < exp
+      ? "b:" + nfcLink(location.origin + location.pathname, code, keyText)
+      : mode === "recv" && !code && phase === "idle" ? "l" : "";
+    if (want === nfcOn) return;
+    nfcOn = want;
+    try {
+      if (want.slice(0, 2) === "b:") { bridge.stopListen(); bridge.startBroadcast(want.slice(2)) }
+      else if (want === "l") { bridge.stopBroadcast(); bridge.startListen() }
+      else { bridge.stopBroadcast(); bridge.stopListen() }
+    } catch (_) { nfcOn = "" }
+  }
+  function nfcOff() {
+    if (!bridge || !nfcOn) return;
+    nfcOn = "";
+    try { bridge.stopBroadcast(); bridge.stopListen() } catch (_) { }
+  }
 
   function stop() {
     dead = true; aborted = true; gen++; clearInterval(tick); clearTimeout(paintT); clearTimeout(relayT); clearTimeout(retryT); clearTimeout(syncT); clearTimeout(nudgeT);
@@ -200,6 +230,7 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
     if (dc) dc.onclose = dc.onerror = dc.onmessage = null;
     try { dc?.close() } catch (_) { } try { pc?.close() } catch (_) { } try { ws?.close() } catch (_) { }
     try { scanH?.stop?.() } catch (_) { }
+    nfcOff();   // leaving the flow is a stop: nothing of ours may stay readable on the back of the phone
     dc = pc = ws = null; cur = null; scanH = null; scanOn = false;
     for (const g of got) if (g.url) URL.revokeObjectURL(g.url);
   }
@@ -640,6 +671,7 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
                 h("button", { class: "zen-chip", "data-act": "shcopy" }, I.copy, copied ? "Copied" : "Copy code"),
                 h("span", { class: "zen-meta" }, live ? "live" : Date.now() < exp ? `expires in ${clock(exp)}` : "expired")),
               status(),
+              nfcOn === "b:" ? h("div", { class: "zen-meta" }, "Or let them tap your phone") : null,
               transport()),
 
         out.length
@@ -672,6 +704,9 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
             h("button", { class: "big go", "data-act": "shjoin", disabled: typed.replace(/\D/g, "").length !== 6 }, "Join")),
           h("button", { class: "big ghost", "data-act": "shscan" }, "Scan the QR with this camera"),
           h("div", { class: "zen-meta", style: "max-width:32ch" }, "Scanning also carries the encryption key, so the transfer stays end to end."),
+          bridge ? h("div", { class: "zen-meta", style: "max-width:32ch" }, nfcCan()
+            ? nfcOn === "l" ? "Tap: hold the sender\u2019s phone on the back of yours" : "Or hold the sender\u2019s phone on the back of yours"
+            : "NFC is off \u00b7 turn it on to tap instead of typing") : null,
           err ? h("div", { class: "zen-warn" }, err) : null),
         h("div", { class: "zen-acts" }, h("button", { class: "big ghost", "data-act": "shagain" }, "Back")))];
 
@@ -750,6 +785,15 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
     if (!e.target.dataset.typed) return;
     const v = e.target.value.replace(/\D/g, "").slice(0, 6);
     if (v !== typed) { typed = v; draw() }
+  };
+
+  // the wrapper's callback: a tap is a scan, and a transfer already running is not interrupted by one
+  window.__plNfc = url => {
+    const p = parseScan(url);
+    if (!p || mode === "send" || phase === "live" || pumping) return false;
+    stop(); dead = false; aborted = false;
+    join(p.code, p.key);
+    return true;
   };
 
   // the key has to exist before the QR can carry it
