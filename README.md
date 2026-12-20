@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.36.2-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.36.3-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,26 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.36.3
+
+**A record that does not jump, and two routes that answered a wrong shape with a 500.**
+
+- **"Your record" counted a payment you made only after the print was deleted.** The live half of the read looked at
+  rows where you are the owner or the runner; a classmate who asked for one extra copy is neither. Their Rs 10 sat in
+  the row unread until the 35-day sweep wrote it into `tally`, so `spent` read 0 for five weeks and then jumped. The
+  row set is the same one `src/tally.js` credits now: owner, runner, and everyone in `wants`.
+- **`/api/seen` and `/api/jobs/batch` 500'd on a body that was not a list.** `(body.ids || []).slice(0, n).map(...)`:
+  a string is truthy and has `.slice`, so `.map` threw out of the route and the caller got "Server error" for typing
+  the wrong shape. `src/routes/files.js` has always guarded this field; the other two do now, and the answer is the
+  same one an empty list gets — nothing selected.
+- **`/api/desk/board` had a `const ip = new Map()`** inside a route whose own `ip` is the caller's address. It worked
+  only because every read came after the declaration; it is `perPrinter` now.
+
+**Test.** `length >= 4` in the SHOP-table test could not fail — drop a state and the count still passed — so it is an
+exact set now. Two behaviour tests cover the record before and after the sweep, and a bad body on both routes.
+
+**Version.** 7.36.3; the cache key moves to `pl-v252`.
 
 ## What's new in 7.36.2
 

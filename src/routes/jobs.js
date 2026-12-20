@@ -150,7 +150,10 @@ export async function jobRoutes(c) {
   // one call for a whole run: taking 6 jobs or finishing them is a single round trip, not six
   // the app reports the classmates' prints that were on screen; only prints this student can see are recorded
   if (p === "/api/seen" && req.method === "POST") {
-    const ids = [...new Set(((await req.json().catch(() => ({}))).ids || []).slice(0, 100).map(String))].filter(x => /^\w+$/.test(x));
+    // 7.36.3 — a body that is not a list is a bad request, not a server error. `("abc").slice(0,100).map` threw out of
+    // the route, and the caller got a 500 for typing the wrong shape: src/routes/files.js has always guarded this field.
+    const seenBody = await req.json().catch(() => ({}));
+    const ids = [...new Set((Array.isArray(seenBody.ids) ? seenBody.ids : []).slice(0, 100).map(String))].filter(x => /^\w+$/.test(x));
     if (!ids.length || await limit("seen:" + me.id, 300, 3600000)) return J({ ok: true }); // a lost "seen" is harmless
     await ready(env, "seen"); await ready(env, "vis");
     await env.DB.prepare(`INSERT OR IGNORE INTO seen(jid,uid,ts) SELECT j.id,?,? FROM jobs j WHERE j.id IN (SELECT value FROM json_each(?)) AND j.gid=? AND j.owner!=? AND ${SEES}`)
@@ -167,7 +170,8 @@ export async function jobRoutes(c) {
     return J({ seen, not });
   }
   if (p === "/api/jobs/batch" && req.method === "POST") {
-    const b = await req.json().catch(() => ({})), act = String(b.act || ""), ids = [...new Set((b.ids || []).slice(0, 25).map(String))];
+    // 7.36.3 — same guard as /api/seen and src/routes/files.js: a non-array `ids` is nothing selected, never a 500
+    const b = await req.json().catch(() => ({})), act = String(b.act || ""), ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).slice(0, 25).map(String))];
     if (!["take", "release", "printed"].includes(act)) return J({ error: "Unknown action" }, 400);
     if (!ids.length) return J({ error: "Nothing selected" }, 400);
     const done = [], failed = [], rows = await preload(env, gid, ids);
