@@ -3,7 +3,7 @@
 // A module service worker, so the shell list and the cache key are imported rather than copied: assets.js is the
 // one list, version.js the one key. Registering with { type: "module" } is what makes the imports legal.
 import { V } from "./version.js";
-import { SHELL, CORE, REST } from "./assets.js";
+import { CORE, REST } from "./assets.js";
 const C = V;
 
 self.addEventListener("install", e => e.waitUntil(
