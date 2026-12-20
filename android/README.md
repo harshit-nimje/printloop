@@ -16,6 +16,9 @@ The app broadcasts, accepts and opens links on that host only. Anything else goe
 
 ## 2. Build
 
+Status: built by CI on every change under `android/` (Actions ▸ **android** ▸ latest run ▸ *Artifacts*). The
+first green run of that workflow is the only evidence the Kotlin in this folder compiles.
+
 **Without Android Studio (GitHub Actions, nothing installed locally).** Push to `main` with a change under
 `android/`, or run the **android** workflow from the Actions tab (`Run workflow`). When it finishes, download
 `printloop-nfc-debug-apk` from the run's *Artifacts* section: that zip holds `app-debug.apk`, which installs on a
