@@ -88,9 +88,38 @@ export function tapCard() {
     have ? null : h("button", { class: "act ghost", style: "margin-top:8px", "data-act": "nfccheck" }, "Already installed? Check"));
 }
 
+const download = () => { try { location.href = RELEASE } catch (_) { } };
+
+/**
+ * What "Get" opens: the three prompts Android shows between a browser download and an installed app.
+ *
+ * None of this is a trick and none of it disables anything. An APK that did not come from the Play Store is
+ * always "unknown source", and one Play Protect has never seen is always "not scanned" \u2014 so the honest thing is
+ * to say which prompt comes next and what the safe answer to it is. Switching Play Protect off for the whole
+ * phone is the wrong answer and is not suggested here; the prompt is per install.
+ */
+export function installSheet() {
+  return [
+    h("h2", null, "Install the tap module"),
+    h("div", { class: "sub" },
+      `${MODULE_MB} MB from this project's own GitHub release. Android asks twice on the way in \u2014 both prompts are its normal sideload checks, not a problem with the file.`),
+    h("div", { class: "bill" },
+      ...[
+        ["Download it", "Chrome saves printloop-nfc.apk to your Downloads."],
+        ["Allow this source", "Open the file. Android says unknown apps are blocked: tap Settings on that prompt, allow Chrome, then come back and open it again."],
+        ["Install anyway", "Play Protect may call it unscanned \u2014 every APK from outside the Play Store is. Tap More details \u2192 Install anyway. Do not turn Play Protect off for the whole phone; this prompt is per install."],
+      ].map(([t, d], k) => h("div", { class: "bl" },
+        h("span", null, `${k + 1} \u00b7 ${t}`, h("small", null, d))))),
+    h("button", { class: "big", "data-act": "nfcdl" }, "Download the APK"),
+    h("div", { class: "sub center", style: "margin-top:10px;line-height:1.5" },
+      "It installs with no icon and no screen to open. Come back to this row and it turns into a switch."),
+  ];
+}
+
 // The card's taps, in one place. Returns true when it handled the action, so app.js can ask and move on.
-export function tapAct(act, refresh) {
-  if (act === "nfcget") { try { location.href = RELEASE } catch (_) { } return true }
+export function tapAct(act, refresh, sheet) {
+  if (act === "nfcget") { sheet ? sheet(installSheet()) : download(); return true }
+  if (act === "nfcdl") { download(); return true }
   if (act === "nfccheck") { probe(refresh); return true }
   if (act === "nfctgl") { setNfcWanted(!nfcWanted()); refresh?.(); return true }
   return false;
