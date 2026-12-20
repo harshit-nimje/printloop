@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.43.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.44.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,29 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.44.0
+
+**The same wave, a third of the work to bake it, and half the screen rasterised per frame.**
+
+- **The Snell table was the bake.** 27 instants × 125 000 pixels each called `offsetOf()` — asin, sqrt, division — about
+  3.6 million times. It is tabulated once per bake now (2048 entries over the slope range the field can reach), and
+  `Math.hypot` is a `sqrt` of a sum. Measured back to back on the same machine: **293 ms → 184 ms**, with the same
+  curve to a thousandth of a pixel.
+- **Each frame declares the band it bends, not the viewport.** `glass.js sheet()` takes a region per filter and the
+  baker computes it from the pixels that actually moved: **61% of the viewport on average** instead of 100%, and the
+  orb's frames are 20–40% of it. The field is exactly zero outside the band, so nothing is lost.
+- **Flat instants are not frames.** The first, second and last instants displaced nothing, and each still cost a
+  backdrop pass to show the page unchanged: dropped, with their times. 27 frames → 24.
+- **The filters are built while the page is idle.** Twenty-seven filters is twenty-seven bits of SVG to parse, and
+  doing it on the first frame of the moment was the one hitch in it; `prime()` builds them during the warm phase and
+  the moment only swaps ids.
+
+**What did not change.** The optics, the beats, the amplitudes and the look. The cost that remains is one backdrop
+re-raster per frame — that is the technique, and the only lever left is fewer frames, which is a visible loss of
+smoothness rather than a saving.
+
+**Version.** 7.44.0; the cache key moves to `pl-v262`.
 
 ## What's new in 7.43.0
 
