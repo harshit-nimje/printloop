@@ -400,5 +400,20 @@ export function disable() {
   svg = defs = null;
 }
 
+/**
+ * 7.41.0 — paint one element the engine does not scan for.
+ *
+ * The selectors in SEL are the app's furniture, found by a walk of the document. The NameDrop wave is a pane that
+ * exists for one second and is not furniture, so it asks for the material directly instead of being added to a list
+ * that every scan then has to walk. Same paint(), same optics, same cache: it is the dock's material, built for a
+ * different box.
+ */
+export function tag(el) {
+  if (!on || !el) return false;
+  paint(el);
+  if (!panes.includes(el)) panes.push(el);   // so disable() takes the material back off it
+  return true;
+}
+
 export function refresh() { if (on) soon() }
 export const config = cfg;
