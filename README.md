@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.42.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.43.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,26 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.43.0
+
+**No rays. A whiteness that tugs at the page, climbs, meets, and lets go.**
+
+- **The god rays are gone.** A conic fan of light, a clipped white disc and a top-of-screen wash all read as beams
+  shining on the app. The moment is refraction now: nothing in it is brighter than the page, it is only bent.
+- **It starts at the bottom.** A faint white orb climbs from the bottom edge to the contact point, bending what it
+  passes — the digits, the card edges, the button it crosses. That is the "barely visible glasslike" part: the orb
+  itself is soft, and the deformation is what you actually see.
+- **They meet, and the page is pulled.** At the top the field drags content toward the contact point: a hard inward
+  tug for ~260 ms, which is the collision the whole gesture is about.
+- **Then the exhale.** One thick ring — a third of the screen, flat-topped, not a hairline crest — leaves the point
+  and travels out slowly, decaying as it goes. Thick and bodiless: a band of bending, with no rim, no light and no
+  edge to find.
+- **One timeline, two consumers.** `BEATS` in `pages/aura-wave.js` holds the four beats; the baked field and every
+  CSS beat in `pages/aura.js` are derived from it, so the orb the eye follows and the field it refracts through can
+  never disagree. `PACE` (1.15) still stretches both together — about 2.4 s in total.
+
+**Version.** 7.43.0; the cache key moves to `pl-v261`.
 
 ## What's new in 7.42.0
 

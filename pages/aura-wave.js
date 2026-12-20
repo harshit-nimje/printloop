@@ -24,84 +24,112 @@
 
 /** How much slower than the design timeline it plays. One number: it stretches the baked schedule (frames are
  *  swapped later) and the CSS beats in aura.js together, so nothing can drift out of step with anything else. */
-export const PACE = 1.3;
+export const PACE = 1.15;
 
-const T = 1500;                          // ms, the whole moment — design time, before PACE
-const CREST0 = 350, CREST1 = 1100;       // ms, the crest leaves the contact point / has left the viewport
-const SIGMA = 92;                        // px, how wide the swell is (a crest much narrower than this reads as a ring)
-const THICK = 46;                        // px of slab the light crosses: the dock's is 20, a swell is deeper than a lip
-const SLOPE_MAX = 1.6;                   // the steepest the surface is allowed to get, in px/px
-const PULL = 7;                          // px, the beat-1 inward pull at its strongest
+/** The four beats, in design milliseconds, before PACE. aura.js builds its CSS from these, so the orb it draws and
+ *  the field it refracts through can never disagree about when anything happens. */
+export const BEATS = { rise: [120, 620], pull: [620, 880], ring: [880, 1900], end: 2100 };
+
+const T = BEATS.end;                     // the whole moment, design time
+const ORB = 0.105;                       // the orb's radius, as a fraction of the viewport height
+const ORB_A = 110;                       // px of surface height at the orb's centre: a lens, not a ripple. Its
+                                         // steepest slope is 0.86*A/r_o, so this stays well under the ior of 1.5
+const PULL = 30;                         // px the page is dragged toward the contact point at the top
+const RING_W = 0.17;                     // the ripple's thickness, as a fraction of the height. Thick on purpose: this is
+                                         // the exhale, not a hairline crest
+const RING_A = 150;                      // px of surface height in the ripple at its strongest
+const THICK = 46;                        // px of slab the refraction crosses: the dock's is 20, a swell is deeper
+const SLOPE_MAX = 1.6;                   // the steepest the surface may get, in px/px
 const GRID = 240;                        // px across the baked maps; they are fields, not pictures, so this is plenty
 
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) };
+const span = (a, b, x) => smooth(a, a + (b - a) * 0.35, x) * (1 - smooth(b - (b - a) * 0.35, b, x));
 
-/** When each frame is taken. Dense while the crest travels (a crest that jumps more than its own width stops being
- *  a wave), sparse where the field barely changes: the pull-in at the start and the settle at the end. */
-export function schedule(crestFrames = 21) {
-  const t = [0, 90, 180, 270];
-  for (let i = 0; i < crestFrames; i++) t.push(CREST0 + (CREST1 - CREST0) * i / (crestFrames - 1));
-  t.push(1200, 1300, 1400, T);
+/**
+ * When each frame is taken. Dense where the field changes fast — the orb climbing, the pull, the ripple leaving —
+ * and sparse where it barely moves. A ripple that jumps more than its own thickness stops being a ripple.
+ */
+export function schedule() {
+  const t = [0];
+  for (let i = 0; i <= 6; i++) t.push(BEATS.rise[0] + (BEATS.rise[1] - BEATS.rise[0]) * i / 6);
+  for (let i = 1; i <= 3; i++) t.push(BEATS.pull[0] + (BEATS.pull[1] - BEATS.pull[0]) * i / 3);
+  for (let i = 1; i <= 14; i++) t.push(BEATS.ring[0] + (BEATS.ring[1] - BEATS.ring[0]) * i / 14);
+  t.push(1990, T);
   return t;
 }
 
-/** The state of the surface at time `t`: where the crest is, how tall, how hard the pull-in is. */
+/**
+ * The state of the surface at `t`, in design time.
+ *
+ *   orbY   the orb's centre, in px from the top: it starts below the bottom edge and climbs to the contact point
+ *   orbA   how hard the orb bends what it passes over
+ *   pull   how hard the page is dragged toward the contact point once the two orbs meet
+ *   R, A   the ripple's radius and height: thick, slow, and gone by the end
+ */
 function state(t, W, H) {
-  const rmax = Math.hypot(W / 2, H * 1.03) + 1.8 * SIGMA;
-  const p = Math.max(0, Math.min(1, (t - CREST0) / (CREST1 - CREST0)));
-  const R = -2 * SIGMA + (rmax + 2 * SIGMA) * p;
-  // swells build fast, thin out as they spread (the same energy over a longer ring), and the whole thing decays to flat
-  const A = (t < CREST0 ? 0 : 1) * smooth(0, 0.14, p) * (1 / (1 + 0.55 * R / H)) * (1 - smooth(900, 1500, t));
-  const pull = smooth(0, 200, t) * (1 - smooth(260, 520, t));
-  return { R, A: A * SLOPE_MAX * SIGMA / 1.95, pull, fade: 1 - smooth(900, 1500, t) };
+  const rise = smooth(BEATS.rise[0], BEATS.rise[0] + 180, t) * (1 - smooth(BEATS.pull[0], BEATS.pull[0] + 120, t));
+  const orbY = H * 1.06 + (-0.03 * H - H * 1.06) * smooth(BEATS.rise[0], BEATS.rise[1], t);
+  const pull = span(BEATS.pull[0], BEATS.ring[0] + 160, t);
+  const p = smooth(BEATS.ring[0], BEATS.ring[1], t);
+  const R = -0.10 * H + (Math.hypot(W / 2, H * 1.05) + 0.30 * H) * p;
+  const decay = 1 / (1 + 0.85 * Math.max(0, R) / H);        // the same energy over a longer ring
+  const fade = 1 - smooth(BEATS.ring[1] - 260, T, t);
+  return { orbY, orbA: ORB_A * rise, pull, R, A: RING_A * smooth(0, 0.10, p) * decay * fade };
 }
 
-/** Bake one instant into a displacement map and a light map. `g` is the glass module. Returns {map, shade} data URIs. */
+/**
+ * Bake one instant into a displacement map. No light map: this moment is pure refraction — a whiteness that tugs at
+ * the page rather than a beam shining on it. `g` is the glass module, for its Snell table.
+ */
 function frame(g, t, W, H, GW, GH, px, cv) {
-  const { R, A, pull, fade } = state(t, W, H);
-  const ox = W / 2, oy = -0.03 * H, sx = W / GW, sy = H / GH, rp = 0.42 * H;
-  const mimg = cv.mctx.createImageData(GW, GH), simg = cv.sctx.createImageData(GW, GH);
+  const { orbY, orbA, pull, R, A } = state(t, W, H);
+  const ox = W / 2, oy = -0.02 * H, sx = W / GW, sy = H / GH;
+  const ro = Math.max(8, ORB * H), rp = 0.40 * H, wr = Math.max(10, RING_W * H);
+  const mimg = cv.mctx.createImageData(GW, GH);
   new Uint32Array(mimg.data.buffer).fill(0xff808080);          // neutral: no displacement (as glass.js build() does)
-  const md = mimg.data, sd = simg.data;
-  const reach = 3.4 * SIGMA;
+  const md = mimg.data;
+  const reachO = 3.2 * ro, reachR = 2.4 * wr;
   for (let y = 0; y < GH; y++) {
-    const cy = (y + 0.5) * sy, dy0 = cy - oy;
-    const wy = smooth(0, 34, cy) * smooth(0, 34, H - cy);
+    const cy = (y + 0.5) * sy, wy = smooth(0, 30, cy) * smooth(0, 30, H - cy);
     for (let x = 0; x < GW; x++) {
-      const cx = (x + 0.5) * sx, dx0 = cx - ox;
-      const r = Math.hypot(dx0, dy0) || 1;
-      const d0 = r - R;
-      const nearCrest = A > 0.01 && d0 > -reach && d0 < reach;
-      if (!nearCrest && pull < 0.003) continue;
-      const nx = dx0 / r, ny = dy0 / r;
-      let d = 0, s = 0, u = 0;
-      if (nearCrest) {
-        u = d0 / SIGMA;
-        // slope of a Ricker swell: h = A(1-2u²)e^-u², dh/dr = A(4u³-6u)e^-u² / σ
-        s = A * (4 * u * u * u - 6 * u) * Math.exp(-u * u) / SIGMA;
-        d = g.offsetOf(s, THICK);
+      const cx = (x + 0.5) * sx;
+      let d = 0;
+      // 1. the orb: a lens climbing the page. h = A e^-u², so dh/dr = -2A u e^-u² / r_o — content bends toward it
+      if (orbA > 0.05) {
+        const dyo = cy - orbY, ro2 = ro * ro, q2 = (cx - ox) * (cx - ox) + dyo * dyo;
+        if (q2 < reachO * reachO) {
+          const rr = Math.sqrt(q2) || 1, u = rr / ro;
+          const s = -2 * orbA * u * Math.exp(-u * u) / ro;
+          d += g.offsetOf(s, THICK) * (rr / (rr + ro * 0.22));
+        }
       }
-      if (pull > 0.003) { const q = r / rp; d += PULL * pull * q * Math.exp(1 - q * q) }
+      // 2. the pull: at the top the two orbs meet and the page is dragged toward the contact point
+      if (pull > 0.004) {
+        const dx = cx - ox, dy = cy - oy, rr = Math.hypot(dx, dy) || 1, q = rr / rp;
+        const t2 = Math.exp(1 - q * q) * pull;                 // strongest a little way out, none at the point itself
+        d -= PULL * t2 * Math.min(1, rr / (rp * 0.35)) * (rr / rr);
+      }
+      // 3. the exhale: one thick, slow ring leaving the contact point
+      if (A > 0.05) {
+        const dx = cx - ox, dy = cy - oy, rr = Math.hypot(dx, dy) || 1, dr = rr - R;
+        if (Math.abs(dr) < reachR) {
+          const u = dr / wr, s = A * (-2 * u * Math.exp(-u * u * 0.9)) / wr;   // Gaussian band, thick and flat-topped
+          d += g.offsetOf(s, THICK) * (rr / (rr + wr * 0.22));
+        }
+      }
+      if (!d) continue;
+      const dx = cx - ox, dy = cy - oy, rr = Math.hypot(dx, dy) || 1;
       const w = wx(cx, W) * wy;                                // tapered to nothing at the viewport edge: no sampling off-screen
       d = Math.max(-px / 2, Math.min(px / 2, d)) * w;
       const i = (y * GW + x) * 4;
-      md[i] = 127.5 + nx * d / px * 255;
-      md[i + 1] = 127.5 + ny * d / px * 255;
-      if (nearCrest) {
-        const as = Math.abs(s), tilt = as / Math.hypot(as, 1), sg = s < 0 ? 1 : -1;   // surface faces back toward the origin where s<0
-        const lit = g.shine(nx * sg, ny * sg, tilt);
-        // the caustic: light focused into a thin line just BEHIND the crest, where the swell has the most curvature
-        const dc = (d0 + 0.62 * SIGMA) / 2.1;
-        const caustic = Math.exp(-dc * dc) * Math.min(1, as / 0.7) * 0.85;
-        const a = Math.min(1, lit * 1.15 + caustic) * fade * w;
-        sd[i] = sd[i + 1] = sd[i + 2] = 255;
-        sd[i + 3] = a * 255;
-      }
+      md[i] = 127.5 + dx / rr * d / px * 255;
+      md[i + 1] = 127.5 + dy / rr * d / px * 255;
     }
   }
-  cv.mctx.putImageData(mimg, 0, 0); cv.sctx.putImageData(simg, 0, 0);
-  return { map: cv.map.toDataURL("image/png"), shade: cv.shade.toDataURL("image/png") };
+  cv.mctx.putImageData(mimg, 0, 0);
+  return { map: cv.map.toDataURL("image/png") };
 }
+
 const wx = (x, W) => smooth(0, 34, x) * smooth(0, 34, W - x);
 
 const packs = new Map();     // "WxH" -> {frames, times, px, W, H} | Promise
