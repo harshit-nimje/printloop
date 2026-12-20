@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.38.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.39.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,26 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.39.0
+
+**Two phones meeting now looks like something, and getting the module stops being a dead end.**
+
+- **The NameDrop moment, for Liquid Glass.** When a share session actually comes up — the sender's channel opening,
+  the receiver's data channel arriving — light that was waiting at the top of the screen is pulled into the
+  ear-piece, blooms at the contact point, and leaves as a ripple through the app. Three rings converging, one hot
+  core, two waves and a spill; about 1.6 seconds, all CSS, no canvas.
+- **It only plays where glass is on.** `pages/aura.js` checks `html.lg-svg`, so Lite mode, a browser without
+  backdrop-filter and `prefers-reduced-motion` all get the plain session and nothing else. One rule, in one place.
+- **The aura takes the app's colour.** White light on a white page is fog, which is exactly what the first version
+  rendered as; the rings, core and waves are mixed from `--seed`, so a blue app gets blue light and a green one gets
+  green. The release is a ripple edge, not a filled disc — an edge reads as light moving, a disc reads as a tint.
+- **"Get" now explains the two prompts instead of dropping you at a file.** Download → allow this source → install
+  anyway, each named, with the reason Play Protect flags every APK from outside the Play Store. The sheet says
+  plainly not to turn Play Protect off for the whole phone: the prompt is per install, and that is the only
+  difference between this and any other sideload.
+
+**Version.** 7.39.0; the cache key moves to `pl-v256`.
 
 ## What's new in 7.38.1
 

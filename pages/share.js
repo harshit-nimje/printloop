@@ -23,6 +23,7 @@ import { h, mountAll, fileIco } from "./ui.js";
 import qrcode from "./qr.js";
 import { startScan } from "./scan.js";
 import { nfcDevice, nfcInstalled, nfcWanted, arm as nfcArm, disarm as nfcDisarm } from "./nfcmod.js";
+import { aura } from "./aura.js";
 
 const qrImg = text => { const q = qrcode(0, "M"); q.addData(text); q.make(); return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(q.createSvgTag({ cellSize: 6, margin: 2, scalable: true })) };
 const MAXFILE = 100 * 1024 * 1024;
@@ -192,10 +193,13 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
   let relayAt = 0, nudgeT = 0;          // when the relay took over, and the "still trying" nudge
   let tick = 0, paintT = 0, gen = 0;   // gen: bumped by stop(), so an await that outlived its session can tell
 
-  // a tag that answers with a dead session is worse than no tag at all: one rule, checked on every paint
+  // a tag that answers with a dead session is worse than no tag at all: one rule, checked on every paint.
+  // The NameDrop moment hangs off the same funnel: a session that comes up plays it once, and no repaint after that.
+  let auraDone = false;
   const draw = () => {
     try {
       if (tapOn && !(mode === "send" && code && (phase === "wait" || phase === "live") && Date.now() < exp)) tapOff();
+      if (phase === "live" && !auraDone) { auraDone = true; aura(); }
       mountAll(root, view());
     } catch (_) { }
   };
@@ -227,6 +231,7 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
     try { dc?.close() } catch (_) { } try { pc?.close() } catch (_) { } try { ws?.close() } catch (_) { }
     try { scanH?.stop?.() } catch (_) { }
     tapOff();   // leaving the flow is a stop: nothing of ours may stay readable on the back of the phone
+    auraDone = false;   // the next session gets its own moment
     dc = pc = ws = null; cur = null; scanH = null; scanOn = false;
     for (const g of got) if (g.url) URL.revokeObjectURL(g.url);
   }

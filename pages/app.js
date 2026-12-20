@@ -2714,7 +2714,7 @@ document.addEventListener("click", async e => {
     return toast(ok ? (was ? "Notifications off" : "Notifications on") : (was ? "Couldn\u2019t turn them off" : "Notifications were not allowed"));
   }
   // 7.38.0 — tap to send owns its own three taps (pages/nfcmod.js); this dispatcher only has to ask
-  if (tapAct(a, renderProfile)) return;
+  if (tapAct(a, renderProfile, open)) return;
   if (a === "board") return openBoard();
   if (a === "logout") return logout();
   if (a === "nav") return setPage(t.dataset.p);
