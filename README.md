@@ -68,7 +68,51 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
   `app/build.gradle.kts`, `singleTop` so it arrives in `onNewIntent`). The tag reader stops in `onPause`; the WebView
   does not, because freezing its timers would stall a transfer the moment someone switches apps to open the file.
 
-**Version.** 7.37.0; the cache key moves to `pl-v251`.
+**Version.** 7.37.0; the cache key moves to `pl-v253`.
+
+## What's new in 7.36.3
+
+**A record that does not jump, and two routes that answered a wrong shape with a 500.**
+
+- **"Your record" counted a payment you made only after the print was deleted.** The live half of the read looked at
+  rows where you are the owner or the runner; a classmate who asked for one extra copy is neither. Their Rs 10 sat in
+  the row unread until the 35-day sweep wrote it into `tally`, so `spent` read 0 for five weeks and then jumped. The
+  row set is the same one `src/tally.js` credits now: owner, runner, and everyone in `wants`.
+- **`/api/seen` and `/api/jobs/batch` 500'd on a body that was not a list.** `(body.ids || []).slice(0, n).map(...)`:
+  a string is truthy and has `.slice`, so `.map` threw out of the route and the caller got "Server error" for typing
+  the wrong shape. `src/routes/files.js` has always guarded this field; the other two do now, and the answer is the
+  same one an empty list gets — nothing selected.
+- **`/api/desk/board` had a `const ip = new Map()`** inside a route whose own `ip` is the caller's address. It worked
+  only because every read came after the declaration; it is `perPrinter` now.
+
+**Test.** `length >= 4` in the SHOP-table test could not fail — drop a state and the count still passed — so it is an
+exact set now. Two behaviour tests cover the record before and after the sweep, and a bad body on both routes.
+
+**Version.** 7.36.3; the cache key moves to `pl-v252`.
+
+## What's new in 7.36.2
+
+**Two switches that lied, and a route that could not keep its promise.**
+
+- **The automation switch stopped working on the second visit.** The To-Do room's lists are drawn from the objects
+  in `S.items`, and `load()` replaces every one of them; `resig()` exists to unwire the rows drawn from the old
+  copies. It listed the tasks, the reminders and the files — not the automations. So after closing and reopening the
+  room, every automation row kept a handler holding the discarded object: the switch flipped under the thumb, the
+  server heard it, and the next draw put it back. `els.ruleList` is in the list now.
+- **One early attempt killed an automation for the rest of the session.** `tick()` fires a due rule and, on a
+  failure, kept the rule's id in `tick.busy` when the answer was a 409 — on the reading that 409 meant "already
+  fired". It does not: the only 409 `/rules/:id/fire` sends is `too-early`, which is a phone whose clock runs up to a
+  minute ahead of the server's. The one answer that is genuinely final, `already-fired`, comes back 200 and marks the
+  rule done. A transient answer now releases the id and waits a minute instead of disabling the automation until the
+  tab is reloaded.
+- **`/api/ice` could answer 500, the one thing it exists not to do.** The TURN reply is normalised into a list before
+  it is used — except on the line that looks for a `turn:` entry, which called `.some()` on whatever Cloudflare sent.
+  A reply whose `iceServers` was not an array threw out of the route, and the browser read the 500 as "no ICE at all"
+  — the exact failure the surrounding code was written to prevent.
+- **The test that pinned the first bug now pins the fix.** `test/audit.test.mjs` asserted the `resig()` line
+  character for character, list included, so the three-list version passed as correct. It asserts all four now.
+
+**Version.** 7.36.2; the cache key moves to `pl-v251`.
 
 ## What's new in 7.36.1
 
