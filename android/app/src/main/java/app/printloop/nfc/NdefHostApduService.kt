@@ -1,5 +1,6 @@
 package app.printloop.nfc
 
+import android.content.Context
 import android.nfc.cardemulation.HostApduService
 import android.os.Bundle
 
@@ -12,6 +13,24 @@ class NdefHostApduService : HostApduService() {
     companion object {
         @Volatile private var ndefFile: ByteArray? = null   // NLEN (2 bytes) + NDEF message
         private const val MAX_NDEF = 250                     // matches the CC's max NDEF size (0x00FF)
+        private const val PREFS = "pl-tag"
+
+        /**
+         * The tag outlives the app process: Android starts this service on its own when a reader is close, and by
+         * then the page that armed it is long gone. The link is therefore written to disk, with the expiry it came
+         * with, and restored in onCreate.
+         */
+        fun arm(ctx: Context, url: String, until: Long): Boolean {
+            if (!setUrl(url)) return false
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString("url", url).putLong("until", until).apply()
+            return true
+        }
+
+        fun disarm(ctx: Context) {
+            setUrl(null)
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+        }
 
         /** Update the broadcast URL in memory. No service restart. Returns false if the URL is unusable. */
         fun setUrl(url: String?): Boolean {
@@ -45,6 +64,15 @@ class NdefHostApduService : HostApduService() {
     }
 
     private var selected = 0   // 0 none, 1 CC (E103), 2 NDEF (E104)
+
+    override fun onCreate() {
+        super.onCreate()
+        val p = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val url = p.getString("url", null) ?: return
+        val until = p.getLong("until", 0L)
+        if (until in 1..System.currentTimeMillis()) { p.edit().clear().apply(); return }   // the code expired while we were dead
+        setUrl(url)
+    }
 
     override fun processCommandApdu(c: ByteArray, extras: Bundle?): ByteArray {
         if (c.size < 4) return NOT_FOUND

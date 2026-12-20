@@ -9,6 +9,7 @@ import { createNet, ATTEMPTS } from "./net.js";
 import { apply } from "./rules.js";
 import { createLedger } from "./ledger.js";
 import { recents, remember, forgetAll } from "./recents.js";
+import { RELEASE as NFC_RELEASE, MODULE_MB, nfcDevice, nfcInstalled, nfcWanted, setNfcWanted, probe as nfcProbe } from "./nfcmod.js";
 if (/[?&]demo/.test(location.search)) await import(vq("./demo.js")); // fake backend, see demo.js
 
 const $ = s => document.querySelector(s);
@@ -1093,6 +1094,24 @@ const PUSH_ROW = {
 /* 6.11.2 — three hops, three answers. "It doesn't work" has meant "no subscription", "the push service refused"
    and "the phone swallowed it" in the same week, and the app could not tell them apart. These two buttons can, and
    they print what each hop said. Neither is on the path of a real reminder. */
+/* 7.38.0 — tap to send. This is the one setting on this page that genuinely cannot exist on iOS: no iOS app may
+   emulate an NFC tag, only read one, so the row is absent there rather than offered and dead. On Android it has
+   two states — the module is not installed yet, or it is and the switch decides whether Share offers a tap. */
+function nfcRow() {
+  if (!nfcDevice()) return null;
+  const have = nfcInstalled(), on = nfcWanted();
+  return h("div", { class: "pcard" }, h("h3", null, "Tap to send"),
+    h("div", { class: "prow" }, h("span", null, "Touch two phones to send"),
+      have
+        ? h("button", { class: "tgl", role: "switch", "aria-checked": String(on), "data-act": "nfctgl", "aria-label": "Tap to send" })
+        : h("button", { class: "act ghost", "data-act": "nfcget" }, "Get")),
+    h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
+      have
+        ? (on ? "The Share screen offers a tap; the tag carries one session's link and stops with it."
+              : "Turn this on and Share offers a tap instead of a code.")
+        : `A ${MODULE_MB} MB module from GitHub. It installs with no icon and never opens on its own \u2014 it only answers a tap.`),
+    have ? null : h("button", { class: "act ghost", style: "margin-top:8px", "data-act": "nfccheck" }, "Already installed? Check"));
+}
 function pushCard() {
   const st = pushNow();
   const [label, text] = PUSH_ROW[st];
@@ -1636,6 +1655,7 @@ function profileV(d) {
     h("button", { class: "pcard pnav", "data-act": "appearance" },
       h("div", { class: "grow" }, h("h3", null, "Appearance"), h("div", { class: "sub" }, "Light or dark, Liquid Glass, and the wallpaper")),
       h("span", { class: "chev", "aria-hidden": "true" }, "\u203a")),
+    nfcRow(),
     // the tour, on demand: it is the only place the whole product is explained in one go
     h("div", { class: "pcard" }, h("h3", null, "The tour"),
       h("div", { class: "prow" }, h("span", null, "Show me around again"),
@@ -2711,6 +2731,10 @@ document.addEventListener("click", async e => {
     profD = null; await renderProfile();          // re-read, so the switch shows the state the browser reports
     return toast(ok ? (was ? "Notifications off" : "Notifications on") : (was ? "Couldn\u2019t turn them off" : "Notifications were not allowed"));
   }
+  // 7.38.0 — tap to send: get the module, check for it, or switch the Share page's tap button on and off
+  if (a === "nfcget") { try { location.href = NFC_RELEASE } catch (_) { } return; }
+  if (a === "nfccheck") { nfcProbe(); return toast("If the module is installed, this row switches over"); }
+  if (a === "nfctgl") { setNfcWanted(!nfcWanted()); return renderProfile(); }
   if (a === "board") return openBoard();
   if (a === "logout") return logout();
   if (a === "nav") return setPage(t.dataset.p);

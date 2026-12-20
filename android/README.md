@@ -1,79 +1,75 @@
-# PrintLoop NFC wrapper (Android)
+# PrintLoop tap module (Android)
 
-A tiny Android app (no dependencies) that loads PrintLoop in a WebView and adds tap to share: the sender's phone
-emulates an NFC Forum Type 4 Tag holding the session link, the receiver's phone reads it and the page joins from it.
+A headless Android app that lets a phone *be* an NFC tag, so two phones can hand a share link to each other with a
+touch. The web app offers it from **Profile ▸ Tap to send** and installs it from a GitHub release.
 
-It is a convenience, not a second client. The page owns the session, the code, the key and the transfer; the app
-only moves one URL across a tap.
+It is the smallest native thing that could exist: no icon, no screen, no WebView, no INTERNET permission, no camera.
+It holds one URL in memory and answers a reader.
 
-## 1. Set the production URL
+## 1. Why it is a separate install
 
-`app/build.gradle.kts` → `siteUrl` (must be `https:`, with the trailing slash). It feeds two things from one value:
-`BuildConfig.SITE_URL`, which the WebView loads and every link is checked against, and the manifest placeholder
-`siteHost`, which is the host in the deep link.
+A web page cannot emulate an NFC tag. Web NFC reads and writes NDEF messages; ISO-DEP and Host Card Emulation are
+out of scope for it. The sender's whole job is to *be* a tag, so that half has to be native.
 
-The app broadcasts, accepts and opens links on that host only. Anything else goes to the real browser.
+Everything else stays in the browser. The **receiver** needs nothing installed: Chrome's WebAPK declares
+`NDEF_DISCOVERED` filters for the site's scope, so a tap on a phone with the PWA installed opens the app and the page
+joins from the link's fragment. This module is sender-only.
 
-## 2. Build
+## 2. Set the production URL
 
-Status: built by CI on every change under `android/` (Actions ▸ **android** ▸ latest run ▸ *Artifacts*). The
-first green run of that workflow is the only evidence the Kotlin in this folder compiles.
+`app/build.gradle.kts` → `siteUrl` (must be `https:`, with the trailing slash). It becomes `BuildConfig.SITE_URL`,
+and the module refuses to broadcast any link whose host is not that one.
 
-**Without Android Studio (GitHub Actions, nothing installed locally).** Push to `main` with a change under
-`android/`, or run the **android** workflow from the Actions tab (`Run workflow`). When it finishes, download
-`printloop-nfc-debug-apk` from the run's *Artifacts* section: that zip holds `app-debug.apk`, which installs on a
-phone (allow "install unknown apps" for your browser or file manager).
+## 3. Build
 
-The APK is debug-signed with the key GitHub generates for that run, so it installs and runs but will not update over
-an APK you built yourself — uninstall first. If you ever want a release-signed build, it needs a keystore in
-repository secrets and a `release` step; nothing else here changes.
+**Without Android Studio (GitHub Actions).** Push a change under `android/`, or run the **android** workflow from the
+Actions tab. It builds `app-debug.apk` and re-uploads it to the release tagged `nfc`, which is the URL the web app
+downloads from:
+
+```
+https://github.com/harshit-nimje/printloop/releases/download/nfc/printloop-nfc.apk
+```
+
+That URL is stable and always the newest build — the release is a moving target, not a version. The run's own
+*Artifacts* section also holds the APK, if you want the one from a specific commit.
 
 - **Android Studio:** open this folder, let it sync (it creates the Gradle wrapper), then Build ▸ Build APK(s).
 - **Command line:** `gradle wrapper` once (needs Gradle 8.7+), then `./gradlew assembleDebug`.
   APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
-The Gradle wrapper files are not committed: nothing here can build an Android app without the SDK, so a checked-in
-wrapper would be the only unverified part of the project. CI supplies Gradle 8.9 itself.
+The Gradle wrapper files are not committed: CI supplies Gradle 8.9 itself.
 
-## 3. What the page calls
+## 4. What the page calls
 
-`pages/share.js` does all of this itself; this is the contract, for anyone changing either side.
+`pages/nfcmod.js` builds every one of these; `pages/share.js` fires them from a tap. This is the contract.
 
-| Call | When the page makes it |
+| intent | what the module does |
 |---|---|
-| `AndroidNFC.isNfcSupported()` / `isNfcEnabled()` | to decide whether to offer tap at all |
-| `AndroidNFC.startBroadcast(link)` | sender, once the code and the key exist and the link is worth reading |
-| `AndroidNFC.stopBroadcast()` | transfer done, stopped, code expired, or the page left |
-| `AndroidNFC.startListen()` | receiver, on the six-digit screen with no code yet |
-| `AndroidNFC.stopListen()` | the moment a code is joined, or the page is left |
-| `AndroidNFC.openNfcSettings()` | when NFC is off and the user taps the hint |
+| `printloopnfc://on?link=<share link>&exp=<ms>` | arms the tag with that link, and remembers it (with its expiry) so a killed process can restore it |
+| `printloopnfc://off` | clears the tag and the stored link |
+| `printloopnfc://ping` | nothing — it exists so the page can find out whether the module is there |
 
-The app calls back into the page with `window.__plNfc(url)` when it reads a tag. That is the same handshake as a
-scanned QR, so a tap and a scan cannot drift apart.
+Every intent carries `S.browser_fallback_url=<the release APK>`, so a missing module is not an error to detect:
+Chrome follows the fallback and the person lands on the download.
 
-Link format, identical to the QR:
+Chrome will not launch another app without a user gesture, so arming is a button on the Share screen, never a side
+effect of the setting being on. The setting decides whether that button is offered.
 
-```
-https://<host>/#share=<six digits>&k=<key>
-```
+## 5. Test
 
-The key stays in the `#fragment`, so the tap is end to end for the same reason the scan is.
-
-## 4. Test
-
-1. Install on the sender (NFC on, screen on and unlocked). Open Share ▸ Send, add a file.
-2. **iPhone XS or newer (iOS 14+ is safest):** wake the screen and hold the top back of the iPhone to the back of
-   the Android. A Safari banner appears; tap it. Older iPhones (7/8/X) have no background tag reading: add
-   "NFC Tag Reader" to Control Center and tap it first.
-3. **Another Android:** open Share ▸ Receive and just tap. Phones with this app read it in the app; unmodified
-   phones open the link in the browser and join from there.
+1. Install from the web app (**Profile ▸ Tap to send ▸ Get**), or sideload the APK. Nothing appears in the app
+   drawer — that is correct.
+2. Sender: Share ▸ Send ▸ add a file ▸ **Or let them tap your phone**. NFC on, screen on and unlocked.
+3. **iPhone XS or newer (iOS 14+ is safest):** hold the top back of the iPhone to the back of the Android. A Safari
+   banner appears; tap it. Older iPhones (7/8/X) have no background tag reading: add "NFC Tag Reader" to Control
+   Center and tap it first.
+4. **Another Android:** open Share ▸ Receive and just tap. The link opens in the browser and the page joins.
 
 ## Known limits
 
-- Google blocks sign-in inside WebViews. The wrapper opens other hosts in the real browser, so Google sign-in
-  returns to the browser, not the app. Use email-code sign-in in the wrapper (or sign in once in the browser).
-- HCE needs the screen on. The link is readable by any phone that touches the back of yours while it waits: that is
-  the point, so keep it to the moment you are sharing. It stops when the transfer starts, is stopped, the code
-  expires, or the page is left.
-- A phone emulating a tag is an ISO-DEP card, not an NDEF tag: `Ndef.get()` returns null for it. `Type4Reader.kt`
-  speaks the Type 4 Tag sequence itself and keeps the platform reader only for real sticker tags.
+- The tag stays readable while it is armed: any phone that touches the back of yours gets the session link. It stops
+  when the transfer starts, is stopped, the code expires, or the Share page is left. Arm it for the moment you are
+  sharing, not before.
+- No icon means no way to uninstall it from the drawer: use Settings ▸ Apps ▸ PrintLoop.
+- An APK from a CI run is debug-signed with a key GitHub generates per run, so a newer build will not install over
+  an older one — uninstall first, then install.

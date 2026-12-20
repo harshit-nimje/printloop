@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.37.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.38.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,26 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.38.0
+
+**Tap to send is a setting, and the app stops offering settings that cannot work on your phone.**
+
+- **The tap is installable from the app.** Profile ▸ **Tap to send** shows the module, a 0.8 MB download from a
+  GitHub release, and switches the Share screen's tap button on once it is there. No store, no file manager, no
+  "find the APK": one button, and the release URL is fixed, so it is always the newest build.
+- **The module has no icon and no screen.** It is not the old WebView wrapper: no launcher activity, no WebView, no
+  INTERNET, no camera. It holds one share link and answers a reader. Nothing appears in the app drawer because
+  there is nothing to open — the page drives it with three intents (`on`, `off`, `ping`).
+- **Arming is a button, not a setting.** Chrome will not launch another app without a tap behind it, so the tag is
+  armed from the Share screen and stops with the session. The setting only decides whether that button is offered.
+- **The receiver needs nothing installed.** A tap on a phone with the PWA opens the app and joins from the link's
+  fragment, because Chrome's WebAPK already declares the tag filters for the site's scope. Only the sender needs
+  native code, and the old in-app reader — with its ISO-DEP reader and its permission dance — is deleted.
+- **Settings that cannot work on iOS are not shown.** Tap to send is the one setting on that page an iPhone can
+  never honour: no iOS app may emulate a tag, only read one. The row is absent there instead of present and dead.
+
+**Version.** 7.38.0; the cache key moves to `pl-v254`.
 
 ## What's new in 7.37.0
 

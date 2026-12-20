@@ -1,8 +1,8 @@
 name: android
 
-# The site deploys itself; this builds the one thing that cannot be deployed — the APK that emulates the NFC tag.
-# It is deliberately NOT part of deploy.yml: a broken Android build must never stop the site from shipping, and the
-# site is what every student uses. Nothing here touches Pages, the worker or the database.
+# The site deploys itself; this builds the one thing that cannot be deployed — the headless module behind Tap to
+# send. It is deliberately NOT part of deploy.yml: a broken Android build must never stop the site from shipping,
+# and the site is what every student uses.
 on:
   workflow_dispatch:
   push:
@@ -11,8 +11,9 @@ on:
       - 'android/**'
       - '.github/workflows/android.yml'
 
+# contents: write is for the release the web app downloads from. Nothing else here writes anything.
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-${{ github.ref }}
@@ -42,3 +43,20 @@ jobs:
           name: printloop-nfc-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+      # The web app has a fixed URL for the module, so the release is a moving target: one tag, one asset name,
+      # replaced on every build. `--latest` also keeps releases/latest/download/printloop-nfc.apk pointing here.
+      - name: publish the module the web app links to
+        if: github.ref == 'refs/heads/main'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          cp android/app/build/outputs/apk/debug/app-debug.apk printloop-nfc.apk
+          if gh release view nfc >/dev/null 2>&1; then
+            gh release upload nfc printloop-nfc.apk --clobber
+          else
+            gh release create nfc printloop-nfc.apk --latest \
+              --title "Tap module (always the newest build)" \
+              --notes "The headless NFC module behind PrintLoop's Tap to send. No icon, no screen, no internet permission: it holds one share link and answers a tap. Install it from the web app: Profile -> Tap to send."
+          fi

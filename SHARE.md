@@ -141,22 +141,22 @@ Share page says "the direct link failed" when a relay was needed. That message i
 
 ## Tap to share (Android)
 
-The wrapper in `android/` puts the same link on an NFC tag: the sender's phone emulates a Type 4 Tag, the receiver
-reads it, and the page joins exactly as it does from a scan.
+A headless module in `android/` lets the sender's phone emulate an NFC tag; the receiver needs nothing installed.
+Settings ▸ **Tap to send** installs it from a GitHub release, and the Share screen then offers a tap next to the code.
 
 - **One link, two carriers.** `nfcLink()` builds `#share=<code>&k=<key>` — the string the QR already carries. The key
   stays in the fragment, so a tap is end to end for the same reason a scan is.
-- **Broadcast only while it is worth reading.** The page starts the tag when the code and the key exist, and stops it
-  when the transfer starts, is stopped, the code expires, or the page is left.
-- **Listen only while waiting.** Reader mode is on for the six-digit screen with no code, off the moment one is
-  joined, and off in `onPause`: a phone in a pocket should not be reading tags.
-- **The host is the only thing accepted.** Both ends check scheme, host and a six-digit code, so a stray tag cannot
-  push the app somewhere else.
-- **Without the app** the OS opens the link in the browser and the page joins from there. The tap adds a carrier, not
-  a second flow.
+- **The page arms it, on a tap.** Chrome will not launch another app without a user gesture, so the tag is armed by
+  the button on the Share screen, never by the setting alone. The setting decides whether that button is offered.
+- **One session at a time.** The module holds one URL with its expiry and answers "not found" otherwise, so a phone
+  in a pocket serves nothing. It stops when the transfer starts, is stopped, the code expires, or the page is left.
+- **Host-checked at both ends.** The page sends only our own link; the module refuses any other host, and any link
+  whose code has already expired.
+- **The receiver is just the browser.** Chrome's WebAPK declares `NDEF_DISCOVERED` filters for the site's scope, so a
+  tap on a phone with the PWA installed opens the app and the page joins from the fragment.
 
-Android to Android needs `Type4Reader.kt`: a phone emulating a tag is an ISO-DEP card with no platform NDEF, so
-`Ndef.get()` returns null for it and the platform reader has nothing to read.
+iOS cannot run any of this: no iOS app may emulate a tag, only read one, which is why the setting does not appear
+there at all.
 
 ## Limits
 
