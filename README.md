@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.40.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.41.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,27 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.41.0
+
+**The wave is made of the same glass the dock is.**
+
+- **It was lines before; it is a material now.** The NameDrop used to draw rings and a ripple — a picture of light
+  travelling over the page. It is two bands of the app's own Liquid Glass instead: `pages/glass.js` paints them with
+  the same optics it paints the dock and the Run pill with, so the digits, the cards and the buttons are
+  **refracted** as the wave crosses them, not tinted.
+- **`tag()` is the one new thing in the engine.** Its selectors are the app's furniture, found by a walk of the
+  document; a pane that exists for one second is not furniture, so it asks for the material directly. Same `paint()`,
+  same cache, same teardown.
+- **Travel, not scale.** The band's box never changes, so the engine builds one displacement map for it and the GPU
+  moves it — a resize per frame would rebuild a 256-entry optics table per frame.
+- **A page module loaded twice is two modules.** `aura.js` imported `./glass.js` while the app imports
+  `./glass.js?v=pl-v258`, so the engine it asked for was a second instance whose `on` flag was false, and the wave
+  silently did nothing. It goes through `vq()` now, like every other lazy import in this project.
+- **A wave you look through wants the bend, not the milk.** The pane rule's blur is tuned for a pill you look at;
+  the bands override it to a third of the blur and more saturation, and drop the veil to 45%.
+
+**Version.** 7.41.0; the cache key moves to `pl-v259`.
 
 ## What's new in 7.40.0
 
