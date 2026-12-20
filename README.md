@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.36.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.37.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,34 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.37.0
+
+**A tap moves a share, and the Android wrapper finally exists in the repo.**
+
+- **The wrapper was a zip, not a page.** It shipped in `android-nfc-wrapper/` expecting `AndroidNFC` and
+  `window.__plNfc` to already be on the site, and neither was: nothing in `pages/` had ever heard of it, so the app
+  loaded the site and did nothing. It lives in `android/` now, and `pages/share.js` holds its half — broadcast while
+  a link is worth reading, listen while the receive screen waits for a code, and stop for everything else.
+- **A tap and a scan are one link.** The wrapper expected `?r=<code>#<key>`; the QR carries
+  `#share=<code>&k=<key>`. `nfcLink()` builds the second one for both, so a tap cannot land on a page that joins
+  nothing, and the key still never leaves the fragment.
+- **Android to Android was never going to work.** A phone emulating a tag is an ISO-DEP card, not an NDEF tag:
+  `Ndef.get()` returns null for it, so the in-app receiver read nothing from the phone beside it. `Type4Reader.kt`
+  speaks the Type 4 Tag sequence itself (SELECT app → CC → NDEF file → NLEN → message), and the platform reader is
+  kept for real sticker tags.
+- **The card told the reader a lie.** The capability container declared `MLe` 59 and then answered with up to 256
+  bytes, and a four-byte `SELECT` with no `Lc` read past the end of the buffer and took the service down mid-tap.
+  Both fixed, and every APDU read is bounds-checked.
+- **The broadcast was any `https` link.** The README promised our host only; the bridge checked the scheme and
+  nothing else. It now checks host and a six-digit `share=` code, and answers `true`/`false` so the page knows.
+- **The camera could not be granted.** WebView hands the page a camera request that needs the app's runtime
+  permission; granting it without asking throws, so the QR scanner failed on the first try. The wrapper asks now.
+- **Tapping a link opens the app** (`VIEW` filter on the site host, host taken from `siteUrl` in
+  `app/build.gradle.kts`, `singleTop` so it arrives in `onNewIntent`). The tag reader stops in `onPause`; the WebView
+  does not, because freezing its timers would stall a transfer the moment someone switches apps to open the file.
+
+**Version.** 7.37.0; the cache key moves to `pl-v251`.
 
 ## What's new in 7.36.1
 
