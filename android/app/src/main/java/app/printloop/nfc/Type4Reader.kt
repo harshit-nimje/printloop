@@ -126,7 +126,7 @@ object Type4Reader {
         try {
             n.connect()
             val rec = n.ndefMessage?.records?.firstOrNull() ?: return null
-            return try { rec.toUri() } catch (_: Exception) { null }
+            return try { rec.toUri()?.toString() } catch (_: Exception) { null }   // Uri, not String: the CI compile said so
         } finally { try { n.close() } catch (_: Exception) { } }
     }
 }
