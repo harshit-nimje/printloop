@@ -1,0 +1,44 @@
+name: android
+
+# The site deploys itself; this builds the one thing that cannot be deployed — the APK that emulates the NFC tag.
+# It is deliberately NOT part of deploy.yml: a broken Android build must never stop the site from shipping, and the
+# site is what every student uses. Nothing here touches Pages, the worker or the database.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      # The Gradle wrapper is not committed (see android/README.md §2), so Gradle comes from here. 8.9 is the line
+      # AGP 8.5.2 is built against; the runner image already carries the Android SDK, platform 34 and build-tools,
+      # so nothing needs sdkmanager.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - run: gradle --no-daemon --stacktrace assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: printloop-nfc-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
