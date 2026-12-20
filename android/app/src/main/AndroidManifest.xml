@@ -1,32 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- No INTERNET, no CAMERA, no storage: this module holds one URL and answers a reader. There is also no
+         LAUNCHER category anywhere in this file, so the app installs with no icon and never opens by itself. -->
     <uses-permission android:name="android.permission.NFC" />
-    <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.nfc" android:required="false" />
     <uses-feature android:name="android.hardware.nfc.hce" android:required="false" />
 
     <application
         android:label="@string/app_name"
         android:allowBackup="false"
-        android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
-        <!-- singleTop: a tap while the app is already open must arrive in onNewIntent, not as a second activity -->
-        <activity android:name=".MainActivity" android:exported="true"
-            android:launchMode="singleTop"
-            android:configChanges="orientation|screenSize|keyboardHidden">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <!-- a share link opened by the OS (an unmodified phone's own NFC handling) lands in the app, where the
-                 page joins from the link. The host comes from SITE_URL in app/build.gradle.kts. -->
+        <!-- the whole visible surface: nothing. NoDisplay requires finishing in onCreate, which it does. -->
+        <activity android:name=".BridgeActivity" android:exported="true"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="${siteHost}" android:path="/" />
+                <data android:scheme="printloopnfc" />
             </intent-filter>
         </activity>
 
