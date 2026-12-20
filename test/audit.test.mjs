@@ -1011,8 +1011,10 @@ test("a tap lands on the row the list reads, not on the copy it was drawn from",
   assert.match(put, /const live = byId\(it\.id\);/, "put() does not look the live row up by id");
   assert.match(put, /if \(live && live !== it\) \{ Object\.assign\(live,/, "put() does not carry the change onto the live row");
   assert.match(put, /it = live/, "put() still writes the object the handler was holding");
-  // and the signatures are cleared once the objects are replaced, so the next draw rewires every row
-  assert.match(todo, /const resig = \(\) => \[els\.taskList, els\.remList, els\.fileList\]/, "there is no signature reset");
+  // and the signatures are cleared once the objects are replaced, so the next draw rewires every row.
+  // 7.36.2 — the automations list is one of those rows and was left out of the pass, which is why this line
+  // asserts the whole set and not the first three: the bug was a list that stopped at `fileList`.
+  assert.match(todo, /const resig = \(\) => \[els\.taskList, els\.remList, els\.fileList, els\.ruleList\]/, "there is no signature reset, or it skips a list");
   assert.match(todo, /seed\(S\.items\); resig\(\); cache\(\);/, "load() replaces the objects without resetting the rows drawn from the old ones");
 });
 
