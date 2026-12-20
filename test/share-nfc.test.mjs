@@ -59,7 +59,8 @@ const fakeBrowser = (ua = "Mozilla/5.0 (Linux; Android 14; Pixel 7)") => {
     setItem: (k, v) => store.set(k, String(v)),
     removeItem: k => store.delete(k),
   };
-  globalThis.navigator = { userAgent: ua };
+  // Node 21+ ships a read-only global `navigator`, so assigning it throws on CI and passes on Node 20. Redefine it.
+  Object.defineProperty(globalThis, "navigator", { value: { userAgent: ua }, configurable: true, writable: true });
   return store;
 };
 
