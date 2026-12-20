@@ -662,7 +662,7 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
               h("div", { class: "zen-eyebrow" }, live ? "Keep both screens awake" : "Read it out, or let them scan"),
               h("div", { class: "zen-code" }, ...[...code].map((c, i) => h("span", { style: `animation-delay:${i * 45}ms` }, c))),
               h("div", { class: "zen-rule" }, h("i", { style: `width:${live ? 0 : left}%` })),
-              h("div", { class: "zen-qr" }, h("img", { src: qrImg(`${location.origin}${location.pathname}#share=${code}${keyText ? "&k=" + keyText : ""}`), width: 128, height: 128, alt: "Code " + code })),
+              h("div", { class: "zen-qr" }, h("img", { src: qrImg(nfcLink(location.origin + location.pathname, code, keyText)), width: 128, height: 128, alt: "Code " + code })),
               h("div", { class: "zen-row" },
                 h("button", { class: "zen-chip", "data-act": "shcopy" }, I.copy, copied ? "Copied" : "Copy code"),
                 h("span", { class: "zen-meta" }, live ? "live" : Date.now() < exp ? `expires in ${clock(exp)}` : "expired")),

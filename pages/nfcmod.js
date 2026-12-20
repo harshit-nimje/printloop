@@ -12,6 +12,7 @@
 // 2. A web page cannot ask Android "is this package installed" — there is no API for it. What it CAN see is
 //    whether the launch fell through to the fallback URL. That is the only honest signal, and it is used once:
 //    the page learns the module is there the first time it actually reaches it, and remembers.
+import { h } from "./ui.js";
 
 export const RELEASE = "https://github.com/harshit-nimje/printloop/releases/download/nfc/printloop-nfc.apk";
 export const MODULE_MB = "0.8";
@@ -20,7 +21,7 @@ const PKG = "app.printloop.nfc", SCHEME = "printloopnfc", KEY = "pl-nfc-mod", PR
 const get = k => { try { return localStorage.getItem(k) } catch (_) { return null } };
 const set = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k) } catch (_) { } };
 
-// Android only, and never iOS: iOS cannot emulate a tag from an app either, so the row must not exist there.
+// Android only, and never iOS: iOS cannot emulate a tag from an app either, so the card must not exist there.
 export const nfcDevice = () => {
   try { return /Android/i.test(navigator.userAgent) && !/iPhone|iPad|iPod/i.test(navigator.userAgent) } catch (_) { return false }
 };
@@ -51,13 +52,46 @@ export function disarm() {
 }
 
 /**
- * "Is it installed?" — asked the only way the web can ask: launch it and watch whether the tab left. If the module
- * is missing, Chrome follows the fallback to the download and this page unloads, so the timer below never lands.
- * If it is there, the tab stays put and the module is remembered.
+ * "Is it installed?" — asked the only way the web can ask: launch it and watch whether the tab left.
+ *
+ * If the module is missing, Chrome follows the fallback to the download and this page unloads, so `done` never
+ * runs. If it is there, the tab stays put and `done` marks it. `done` is not optional politeness: without it the
+ * card kept saying "not installed" until the whole app was reloaded, which is exactly what the first version of
+ * this file did.
  */
-export function probe() {
+export function probe(done) {
   const at = location.href;
-  setTimeout(() => { if (location.href === at) set(KEY, "1") }, 1200);
+  setTimeout(() => { if (location.href === at) { set(KEY, "1"); try { done?.() } catch (_) { } } }, 1200);
   try { location.href = intentUrl("ping") } catch (_) { }
 }
-export const forget = () => set(KEY, "");
+
+/**
+ * The Settings card. It lives here, not in app.js, for the reason the 1k-line rule exists: the feature owns its
+ * markup, its copy and its three states, and app.js only has to place one call and route three taps.
+ *
+ * Absent on iOS on purpose — no iOS app may emulate a tag, only read one, so a row there would be a control that
+ * can never move.
+ */
+export function tapCard() {
+  if (!nfcDevice()) return null;
+  const have = nfcInstalled(), on = nfcWanted();
+  return h("div", { class: "pcard" }, h("h3", null, "Tap to send"),
+    h("div", { class: "prow" }, h("span", null, "Touch two phones to send"),
+      have
+        ? h("button", { class: "tgl", role: "switch", "aria-checked": String(on), "data-act": "nfctgl", "aria-label": "Tap to send" })
+        : h("button", { class: "act ghost", "data-act": "nfcget" }, "Get")),
+    h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
+      have
+        ? (on ? "The Share screen offers a tap; the tag carries one session's link and stops with it."
+              : "Turn this on and Share offers a tap instead of a code.")
+        : `A ${MODULE_MB} MB module from GitHub. It installs with no icon and never opens on its own \u2014 it only answers a tap.`),
+    have ? null : h("button", { class: "act ghost", style: "margin-top:8px", "data-act": "nfccheck" }, "Already installed? Check"));
+}
+
+// The card's taps, in one place. Returns true when it handled the action, so app.js can ask and move on.
+export function tapAct(act, refresh) {
+  if (act === "nfcget") { try { location.href = RELEASE } catch (_) { } return true }
+  if (act === "nfccheck") { probe(refresh); return true }
+  if (act === "nfctgl") { setNfcWanted(!nfcWanted()); refresh?.(); return true }
+  return false;
+}
