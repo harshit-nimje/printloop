@@ -51,6 +51,9 @@ const ROW = `jobs.id, jobs.gid, jobs.owner, jobs.file, jobs.pages, jobs.copies, 
 // every desk tab sees every change; c.ping() would also fire a web push, and a push to a student about their own
 // order is what the group event is for — this one is only for the other screens behind the counter
 export const tellDesk = c => c.ctx.waitUntil(c.hub("g:desk").fetch("https://h/ping", { method: "POST", body: JSON.stringify({ k: "desk" }) }).catch(() => 0));
+// 8.1.3 — a runner answered "no, the paper never reached me": the board repaints (the order is back on the counter) and
+// the screen says why, in words, because a row that reappears on its own is not an explanation.
+export const tellDeskHelp = (c, n) => c.ctx.waitUntil(c.hub("g:desk").fetch("https://h/ping", { method: "POST", body: JSON.stringify({ k: "shop-help", n: n || 1 }) }).catch(() => 0));
 
 export async function deskRoutes(c) {
   const { env, req, p, now, J, limit, ip } = c;

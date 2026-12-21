@@ -246,13 +246,31 @@ a.big{color:var(--on)}
 /* 8.1.1 — the run bar's three slots: (Send to PC)(Pay for Xerox)(shop). `.big` is width:100% with flex-shrink:0,
    which is right in a column and wrong three-to-a-line: the middle slot took the whole row, the first was crushed to
    a sliver and the shop icon overflowed off the edge. Each slot now names its own width instead. */
-.rbar{display:flex;gap:6px;min-width:0}
-.rbar>.big{width:auto;flex-shrink:1}
-.rbar>.big.pc{flex:1 1 auto;min-width:0}
-.rbar>.big.pay{flex:0 0 auto;padding:0 10px;font-size:13px}
-.rbar>.big.shop{flex:0 0 88px;width:88px;padding:0;display:grid;place-items:center}
+.rbar{display:flex;gap:6px;min-width:0;align-items:center;transition:gap .32s cubic-bezier(.4,0,.2,1)}
+.rbar>.big{width:auto;flex-shrink:1;transition:max-width .32s cubic-bezier(.4,0,.2,1),flex-basis .32s cubic-bezier(.4,0,.2,1),padding .3s,border-radius .32s,opacity .18s}
+.rbar>.big.pc,.rbar>.big.pay{flex:1 1 0;min-width:0;max-width:999px}
+.rbar>.big.pay{padding:0 10px;font-size:13px}
+/* the shop is a circle, always: it is one icon, not a label, and an icon stretched into a pill reads as an oval */
+.rbar>.big.shop{flex:0 0 48px;width:48px;padding:0;border-radius:50%;display:flex;align-items:center;justify-content:center;overflow:hidden}
+/* the strip the runner's status lives in: zero wide until every file is at the counter, then it takes the two slots'
+   space. The circle does not change shape — only the strip beside it appears. */
+.rbar>.stat{flex:0 1 auto;max-width:0;height:48px;border-radius:99px;background:var(--chip);color:var(--ink);display:flex;align-items:center;overflow:hidden;opacity:0;transition:max-width .32s cubic-bezier(.4,0,.2,1),opacity .2s .06s,padding .3s}
+.rbar>.stat .slabel{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;display:block;font-weight:600;font-size:13.5px}
+/* every file is at the counter: the two left slots have nothing left to do, so they collapse and the strip grows */
+.rbar.sent{gap:6px}
+.rbar.sent>.pc,.rbar.sent>.pay{flex-basis:0;max-width:0;padding:0;border-width:0;opacity:0;pointer-events:none;overflow:hidden}
+.rbar.sent>.stat{flex:1 1 auto;max-width:100%;padding:0 16px;opacity:1}
+/* the circle is a status mark once the run is at the counter, not a button that is switched off */
+.rbar.sent>.shop:disabled{opacity:1}
+/* "no": the paper never reached the runner. Red, because it is the one thing here that is a complaint, and it
+   squeezes in from the right, shortening the strip. (`deny`, not `no`: `.no` is the step number in the run list.) */
+.rbar>.big.deny{flex:0 0 auto;max-width:0;padding:0;border-width:0;opacity:0;pointer-events:none;overflow:hidden;white-space:nowrap}
+.rbar.got>.deny{max-width:64px;padding:0 12px;border-width:1px;opacity:1;pointer-events:auto}
 /* a 320 px phone is still a phone: give the two small slots less and let Send to PC keep one line */
-@media (max-width:350px){.rbar>.big.pay{padding:0 8px;font-size:12px}.rbar>.big.shop{flex-basis:72px;width:72px}}
+@media (max-width:350px){.rbar>.big.pay{padding:0 8px;font-size:12px}.rbar>.stat .slabel{font-size:12.5px}.rbar.sent>.stat{padding:0 10px}.rbar.got>.deny{max-width:58px;padding:0 10px}}
+/* and the slide is only a finish once the paper is in hand */
+.slide.lock{opacity:.5;pointer-events:none}
+.slide.lock .knob{background:var(--chip);color:var(--sub)}
 .two>.warn,.two>.sub{flex:1;min-width:0;align-self:center}
 .two>*{flex:1;min-width:0}
 /* one field style, so the date and the time cannot drift apart: this block used to be typed twice, inline */

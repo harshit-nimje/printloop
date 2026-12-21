@@ -106,7 +106,11 @@ async function live() {
   catch (_) { return wsRetry() }
   ws.onopen = () => { wsTries = 0; if (!wsLive) { wsLive = true; render() } };
   // an event is a hint, not a payload: one debounced reload for a burst of them
-  ws.onmessage = () => { clearTimeout(wsTimer); wsTimer = setTimeout(() => { if (!busy) load() }, 250) };
+  ws.onmessage = ev => {
+    clearTimeout(wsTimer); wsTimer = setTimeout(() => { if (!busy) load() }, 250);
+    // 8.1.3 — a runner said their files never reached them: the order is back on the board, and this says why
+    try { const m = JSON.parse(ev.data || "{}"); if (m.k === "shop-help") toast("A runner says the paper never reached them \u00b7 it is back on the counter"); } catch (_) { }
+  };
   ws.onclose = () => { ws = null; if (wsLive) { wsLive = false; render() } wsRetry() };
   ws.onerror = () => { };
 }

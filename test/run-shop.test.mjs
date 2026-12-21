@@ -110,3 +110,24 @@ test("a classmate cannot collect a print the runner carried", { skip }, async ()
   assert.equal(r.status, 409, "an owner collected a file they did not carry");
   assert.equal(t.row(t.theirs).shop, "printed");
 });
+
+test("'no, the paper never reached me' puts the file back on the counter", { skip }, async () => {
+  const t = await boot();
+  await t.batch(t.runner, "take");
+  await t.call("/api/shop/run", { method: "POST", token: t.runner, body: {} });
+  await t.mark("printed");
+  await t.mark("collected");
+  assert.equal(t.row(t.mine).shop, "collected");
+
+  // the runner says no: the file is the counter's again, which is where the desk board shows it
+  const r = await t.call("/api/shop/help", { method: "POST", token: t.runner, body: { ids: t.ids } });
+  assert.equal(r.status, 200);
+  assert.equal(r.changed, 2);
+  for (const id of t.ids) assert.equal(t.row(id).shop, "printed", "a denied file did not go back to the counter");
+
+  // and only the runner carrying them can say it
+  await t.mark("collected");
+  const d = await t.call("/api/shop/help", { method: "POST", token: t.owner, body: { ids: t.ids } });
+  assert.equal(d.status, 409, "a classmate answered for the runner's files");
+  assert.equal(t.row(t.theirs).shop, "collected");
+});
