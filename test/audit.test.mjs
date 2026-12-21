@@ -661,24 +661,17 @@ test("the tab lens is a ball on a spring, one page owner, and cheap where it mus
   // own rule, and the numbers were retuned (a wider, softer lip and a quieter fringe). The pins follow the shape.
   assert.match(js, /const LENS = \{ thickness: 28, bevel: 18/, "the lens has no optics of its own");
   assert.match(js, /el\.__plVar = el\.matches\("\.navpill \.ind"\) \? "lens" : ""/, "the lens is not painted with the lens variant");
-  // 8.1.8 — the optics sit on the puck's own child layer. `backdrop-filter` is not interpolable (the map is a url(),
-  // so the whole list is discrete), so a lens that carried it directly could only switch its bend on and off — which
-  // is the chop on release. `opacity` on the layer that carries it IS animatable, and a faded layer contributes no
-  // backdrop, so the same pixels cross-fade. The puck still has optics of its own; they are one level down.
-  assert.match(css, /html\.lg-svg \.navpill \.ind\.pl-glass\.pl-glass::after\{[^}]*backdrop-filter:[^}]*var\(--pl-f\)/, "the puck has no optics of its own");
-  assert.match(css, /opacity:0;transition:opacity \.45s/, "the puck's bend cannot fade, so a release cuts it");
-  assert.match(css, /html\.lg-svg \.navpill\.drag \.ind\.pl-glass::after,html\.lg-svg \.navpill\.moving \.ind\.pl-glass::after\{opacity:1\}/, "the bend is never switched on");
+  // 8.1.9 — the puck carries its own optics again. The 8.1.8 attempt (a ::after layer whose opacity faded) made
+  // the release worse and is reverted; this pins the shape back to what it was.
+  assert.match(css, /html\.lg-svg \.navpill \.ind\.pl-glass\.pl-glass\{[^}]*backdrop-filter:[^}]*var\(--pl-f\)/, "the puck has no optics of its own");
   // it rides over the tabs while it moves — a backdrop-filter can only bend what is painted beneath it — and drops
   // back under at rest so the active label stays crisp. Pointer events stay with the tabs either way.
-  // 8.1.8 — and it says it for 480 ms longer than the spring, because `.moving` is also what keeps the lens above
-  // the tabs: dropping it with the spring hid the fade behind the icons it was supposed to be fading off.
-  assert.match(app, /const moving = on => \{\s*\n\s*clearTimeout\(offT\);/, "the puck never says it is in flight");
-  assert.match(app, /else offT = setTimeout\(\(\) => bar\.classList\.remove\("moving"\), 480\)/, "the puck drops back under the tabs before its bend has faded");
+  assert.match(app, /const moving = on => bar\.classList\.toggle\("moving", on\)/, "the puck never says it is in flight");
   assert.match(app, /const run = \(\) => \{ moving\(true\);/, "the glide does not lift the puck over the tabs");
   assert.match(app, /pos = target; vel = 0; write\(\); raf = 0; moving\(false\); return/, "the puck never settles back under the tabs");
   assert.match(css, /html\.lg-svg \.navpill\.drag \.ind\.pl-glass,html\.lg-svg \.navpill\.moving \.ind\.pl-glass\{z-index:2;pointer-events:none\}/, "the puck does not ride over the tabs");
   // and the lite tier still wins for the puck: its own rule carries a doubled class, so the override needs six
-  assert.match(css, /html\.lg-lite\.lg-svg \.navpill \.ind\.pl-glass\.pl-glass::after\{/, "a lite phone pays for the puck's blur again");
+  assert.match(css, /html\.lg-lite\.lg-svg \.navpill \.ind\.pl-glass\.pl-glass\{/, "a lite phone pays for the puck's blur again");
   // and the cheap tier that is left (the scroll tier was removed in 5.29: it read as a render glitch)
   assert.match(js, /classList\.toggle\("lg-lite", lite\)/, "a lite phone is not marked");
   assert.match(js, /const LIST = lite \? SEL\.filter/, "a lite phone still pays for the header buttons");

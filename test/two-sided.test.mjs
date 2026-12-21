@@ -107,9 +107,12 @@ test("the due slider reaches its last stop, and the shelf shows one print", () =
   assert.match(app, /\.\.\.again\.slice\(0, 1\)\.map\(/, "the print-again shelf lists every kept print");
 });
 
-test("the tools page sits under the floating dock, like every other page", () => {
-  const css = read("pages/app.css"), glass = read("pages/glass.css");
-  // the dock is z-index 2; the panel was 3, so its own background painted over the glass and the dock read solid
-  assert.match(css, /#app #tools\.panel\{[^}]*z-index:1;/, "the tools panel is still painted over the dock");
-  assert.match(glass, /html\.lg #tools #runbody\{padding-bottom:calc\(var\(--navh\) \+ 84px\)\}/, "the tools list runs under the floating glass");
+test("the tools page is as transparent as every other page", () => {
+  const css = read("pages/app.css");
+  // 8.1.9 — the "patch behind the dock" on Tools was the panel's own opaque background. Every other page is a
+  // `.page` or `#feed`, which paint nothing, so the app background and the wallpaper show through and the floating
+  // glass has something to bend. `.panel` paints var(--bg), and #tools is the only panel that is a page.
+  assert.match(css, /#app #tools\.panel\{[^}]*background:none;/, "the tools panel paints over the wallpaper again");
+  // and z-index was never the cause: the dock is not rendered off the chat page at all
+  assert.match(css, /#app:not\(\[data-page=chat\]\)>:is\(\.top,#feed,\.dock,#pinwrap\)\{display:none\}/, "the dock is no longer hidden off the chat page");
 });

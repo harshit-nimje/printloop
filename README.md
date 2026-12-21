@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.8-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.9-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,27 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.1.9
+
+## What's new in 8.1.9
+
+**Two corrections to 8.1.8, and nothing else.**
+
+- **The lens fade is reverted.** 8.1.8 moved the puck's bend onto a child layer so its `opacity` could fade on
+  release. It made the release worse, not better. The bend is back on the puck itself, `.moving` is a plain toggle
+  again, and the lite tier is back to its own rule. The chop on release is where it was before 8.1.8 — still open,
+  and it needs a real device to tune, not a guess.
+- **Tools is transparent, which was the whole of the dock complaint.** The "patch behind the dock" on the tools page
+  was never a stacking problem: `#app:not([data-page=chat])>.dock` is `display:none`, so nothing was covering the dock
+  — it is not on that page at all. It was the panel's own background. Every other page is a `.page` or `#feed`, and
+  those paint nothing, so the app background and the wallpaper show through and the floating glass has something to
+  bend. `#tools` is a `.panel`, and `.panel` paints `var(--bg)`: one opaque rectangle over the whole page area, which
+  the glass then refracted as a flat colour. `background:none`, and the 8.1.8 z-index change and its padding are
+  reverted with it — neither was doing anything.
+
+**Version.** 8.1.9; the cache key moves to `pl-v275`. It has to move: the shell is cache-first under that key, so a
+fixed `app.css` that kept `pl-v274` would never reach a device that already had 8.1.8.
 
 ## What's new in 8.1.8
 
