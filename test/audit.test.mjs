@@ -543,7 +543,9 @@ test("first paint: a boot screen before anything else, and a saved copy that bea
   assert.match(app, /applyState\(r\.d\); stateCache\.put\(r\.d\); savedChip\(false\)/, "the saved copy is never refreshed");
   assert.match(app, /if \(!saved\) \{ const s = await savedP;/, "an offline open gives up on the cache it already has");
   assert.match(app, /stopScan\(\); stateCache\.drop\(\)/, "the saved copy outlives the session");
-  assert.match(app, /toast\("Offline \\u00b7 showing the saved copy"\)/, "an offline open replaces a usable feed with a retry screen");
+  // 8.1.5 — the same strip, but the sentence now names the right cause: a 500 is not an offline phone.
+  assert.match(app, /toast\(off \? "Offline \\u00b7 showing the saved copy" : "The server is busy \\u00b7 showing the saved copy"\)/, "an offline open replaces a usable feed with a retry screen, or a server error is called offline");
+  assert.match(app, /const off = navigator\.onLine === false \|\| !r\.e\.status;/, "the saved-copy path cannot tell a dead network from a 500");
   assert.match(app, /function skeletonFeed\(\)/, "no skeleton for a first open");
   // the worker downloads the shell first and the optional modules after
   assert.ok(CORE.length > 10 && REST.length > 3, "the core / rest split has collapsed");
@@ -1396,4 +1398,38 @@ test("a partial edit keeps the fields it did not name, including the deadline", 
   assert.equal(after.two, 1, "an edit reset the sides");
   assert.equal(after.note, "keep me", "an edit wiped the note");
   assert.equal(after.due, before.due, "an edit moved the deadline");
+});
+
+test("the header reports whether the feed is current, not whether the socket is open", () => {
+  // 8.1.5 — it read `live ? "Live · N classmates" : online ? "Reconnecting…" : "Offline"`, where `live` is the
+  // WebSocket being open. So a 1.2 s backoff, a wifi handover or a heartbeat printed "Reconnecting…", and a room
+  // that dropped for a minute read as an app that was down for a minute while the feed underneath was fine. What a
+  // student needs from that line is whether what they are looking at is current.
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js");
+  assert.ok(!/\$\("#meta"\)\.textContent = live \?/.test(app), "the header still reports the socket's state");
+  assert.match(app, /function metaText\(\)/, "there is no single place that decides the header's sentence");
+  assert.match(app, /if \(!online\) return "Offline";/, "Offline is not reserved for a browser that has no network");
+  assert.match(app, /if \(inFlight\) return "Updating\\u2026";/, "a request in the air is not shown");
+  assert.match(app, /if \(freshAt && Date\.now\(\) - freshAt < 90000\) return `Live \\u00b7 \$\{n\} classmates`;/, "Live is not tied to a recent answer from /api/state");
+  assert.match(app, /return "Reconnecting\\u2026";/, "there is no stale state left to show");
+  // and it has to move on its own: the sentence changes with the clock, not with the next event
+  assert.match(app, /\{ syncPin\(\); metaTick\(\) \} \}, 15000\)/, "nothing re-reads the header as time passes");
+});
+
+test("a failed refresh asks again, and ends the saved-copy strip", () => {
+  // Two halves of the same report. `run(..., true)` swallowed every failure, so the feed stopped moving with nothing
+  // on screen to say so and the next attempt was up to 45 s away. And `savedChip(false)` lived in boot() alone, so
+  // one failed open labelled a perfectly current feed "Saved copy · updating" for the rest of the session.
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js");
+  const body = app.slice(app.indexOf("async function refresh()"), app.indexOf("const kick = "));
+  assert.match(body, /if \(err\) \{ clearTimeout\(ft\); fails\+\+; ft = setTimeout\(refresh, Math\.min\(30000, 1500 \* 2 \*\* Math\.min\(fails, 5\)\)\) \}/, "a failed refresh is dropped in silence again");
+  assert.ok(!/run\(\(\) => api\("\/api\/state"/.test(body), "refresh() is back behind the error-swallowing helper");
+  assert.match(body, /inFlight\+\+; metaTick\(\);/, "the header cannot tell that a request is in the air");
+  assert.match(body, /clearTimeout\(ft\); fails = 0; freshAt = Date\.now\(\);/, "a good answer does not clear the backoff or stamp freshness");
+  assert.match(body, /applyState\(d, s\);\s*\n\s*\/\/ 8\.1\.5 — the "Saved copy/, "the strip is not ended by a server-sourced state");
+  assert.match(body, /savedChip\(false\);/, "the saved-copy strip is never taken down");
+  // and a boot that fell back to the saved copy has to start the socket and ask again, or it stays there for ever
+  assert.match(app, /connect\(\); kick\(\);\s*\n\s*return true;/, "the saved-copy boot never reconnects or retries");
 });

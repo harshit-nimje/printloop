@@ -201,7 +201,11 @@ test("a socket that dies without a close frame is noticed", () => {
   // once every 5 minutes, and showed a feed from minutes ago with nothing on screen to explain it.
   const app = read("pages/app.js"), hub = read("src/hub.js");
   assert.match(app, /ws\.send\("pl-ping"\)/, "the client never asks whether its socket is alive");
-  assert.match(app, /Date\.now\(\) - wsSeen > 45000/, "nothing gives up on a silent socket");
+  assert.match(app, /const quiet = Date\.now\(\) - wsSeen;/, "nothing measures how long the room has been silent");
+  // 8.1.5 — and it downgrades `live` rather than hanging up. Closing a healthy socket every 45 s is a reconnect
+  // storm, and it was one: the header read "Reconnecting…" all day and the room was never actually the problem.
+  assert.match(app, /if \(quiet > 45000\) \{\s*\n\s*if \(live\) \{ live = false; syncHead\(\) \}/, "a silent socket does not downgrade live, so the 45 s poll stays off");
+  assert.match(app, /if \(quiet > 600000\) \{ try \{ ws\.close\(\) \} catch \(_\) \{ \} \}/, "nothing ever tries a fresh socket, or it tries one every 45 s");
   assert.match(app, /if \(e\.data === "pl-pong"\) return;/, "the keepalive would be parsed as an event");
   assert.match(hub, /setWebSocketAutoResponse\(new WebSocketRequestResponsePair\("pl-ping", "pl-pong"\)\)/, "the room does not answer the keepalive, so every ping wakes the Durable Object");
 });
