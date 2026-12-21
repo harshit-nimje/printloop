@@ -243,6 +243,16 @@ a.big{color:var(--on)}
 .two{display:flex;gap:10px;align-items:stretch}
 .two>.big{width:auto;flex:1;min-width:0}                 /* width:100% inside a row is what overflowed */
 .two>.big.narrow{flex:0 0 auto;padding:0 20px}           /* "Done", "Cash", "Keep it": a way out, not a slab */
+/* 8.1.1 — the run bar's three slots: (Send to PC)(Pay for Xerox)(shop). `.big` is width:100% with flex-shrink:0,
+   which is right in a column and wrong three-to-a-line: the middle slot took the whole row, the first was crushed to
+   a sliver and the shop icon overflowed off the edge. Each slot now names its own width instead. */
+.rbar{display:flex;gap:6px;min-width:0}
+.rbar>.big{width:auto;flex-shrink:1}
+.rbar>.big.pc{flex:1 1 auto;min-width:0}
+.rbar>.big.pay{flex:0 0 auto;padding:0 10px;font-size:13px}
+.rbar>.big.shop{flex:0 0 88px;width:88px;padding:0;display:grid;place-items:center}
+/* a 320 px phone is still a phone: give the two small slots less and let Send to PC keep one line */
+@media (max-width:350px){.rbar>.big.pay{padding:0 8px;font-size:12px}.rbar>.big.shop{flex-basis:72px;width:72px}}
 .two>.warn,.two>.sub{flex:1;min-width:0;align-self:center}
 .two>*{flex:1;min-width:0}
 /* one field style, so the date and the time cannot drift apart: this block used to be typed twice, inline */

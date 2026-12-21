@@ -124,8 +124,9 @@ test("a run of only your own prints can still pay the xerox", () => {
   const run = app.slice(i, i + 8000);
   // the button is the machine's bill (xb), not the collect total (sum). Your own copies are nothing to collect
   // and they were exactly the reason the button was disabled on the one bill you actually had to pay.
-  assert.match(run, /: xb > 0\s*\n\s*\? h\("button", \{ class: "big ghost", "data-act": "xpay" \}/, "the pay button is gated on the collect total");
-  assert.match(run, /live && xb > 0/, "the live branch is gated on the collect total");
+  // 8.1.1 — one bar of three: (Send to PC)(Pay for Xerox)(shop). The pay button is always there and disabled on the
+  // machine's bill, which is still the rule this test exists for.
+  assert.match(run, /"data-act": "xpay", disabled: !\(xb > 0\)/, "the pay button is gated on the collect total");
   assert.doesNotMatch(run, /sum > 0/, "a run of only your own prints cannot reach the xerox bill");
   // and the collect side stays what it was: your own copies are not money anyone owes you
   assert.match(run, /h\("span", null, "To collect"\), h\("b", null, "Rs " \+ sum\)/, "the collect line moved");
@@ -261,6 +262,23 @@ test("share to PrintLoop: manifest, worker and hand-off agree", () => {
   assert.match(read("pages/app.js"), /await startDraft\(new File\(\[blob\], name/, "the shared file never becomes a print");
 });
 
+test("the run bar is three slots on one line, and .big's full width cannot crush them", () => {
+  // 8.1.1 — `.big` is width:100% with flex-shrink:0, which is right in a column and wrong three to a line: the first
+  // version of this bar put them in a bare flex row and the shop slot overflowed off the edge while "Send to PC" was
+  // crushed to a sliver of vertical letters. The slots name their own widths in the sheet; nothing sets flex inline.
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), css = read("pages/app.css");
+  assert.match(app, /h\("div", \{ class: "rbar" \}/, "the run bar is not the three-slot row");
+  assert.match(app, /class: "big pc"/, "no Send to PC slot");
+  assert.match(app, /class: "big ghost pay"/, "no Pay for Xerox slot");
+  assert.match(app, /class: "big shop"/, "no shop slot");
+  assert.match(css, /\.rbar\{display:flex/, "the row has no layout");
+  assert.match(css, /\.rbar>\.big\{width:auto;flex-shrink:1\}/, ".big keeps its full width inside the run bar");
+  assert.match(css, /\.rbar>\.big\.shop\{flex:0 0 \d+px/, "the shop slot has no fixed width");
+  const row = app.slice(app.indexOf('class: "rbar"'), app.indexOf('class: "rbar"') + 900);
+  assert.ok(!/style: "flex:/.test(row), "a slot sets its own flex inline again");
+});
+
 test("the feed folds old prints away, and the bar can send again", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const app = read("pages/app.js");
@@ -273,7 +291,8 @@ test("the feed folds old prints away, and the bar can send again", () => {
   // the second send starts from nothing: the old socket, the claimed code and the sent list all go
   assert.match(app, /if \(a === "resend"\)/, "no Send again action");
   assert.match(app, /drop = null; pairC = null;\s*\n\s*await refresh\(\);/, "Send again does not drop the live pairing");
-  assert.match(app, /live\s*\? h\("button", \{ class: "big ghost", "data-act": "resend"/, "the bar does not offer Send again while live");
+  // 8.1.1 — the left slot of the bar is the PC one, and it becomes "Send again" while a pairing is live
+  assert.match(app, /"data-act": live \? "resend" : "share"/, "the bar does not offer Send again while live");
   // and a person is reminded what is waiting on them each time they walk into the chat
   assert.match(app, /nudgeT = setTimeout\(nudge, 450\)/, "the chat entry does not nudge");
   assert.match(app, /function nudge\(\)/, "no nudge at all");

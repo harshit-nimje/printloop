@@ -75,6 +75,14 @@ export function createFeed({ name, av, eye, state, shop }) {
       if (w) return [h("span", { class: "status" }, "Your copies \u00b7 ", h("b", null, "Rs " + bill(j, me().id).total)), stepperV(w, "wc", id)];
       return [h("span", { class: "status" }, "Need a copy too?"), h("button", { class: "act", "data-act": "wc+", "data-id": id }, "+ 1 copy \u00b7 Rs " + ppOf(j))];
     }
+    // 8.1.1 — a file a runner carried to the counter is not "in your run" on anyone else's card: it says where the
+    // paper is, and that the runner is the one to ask for it.
+    if (j.shop && j.status === "taken") {
+      const w = j.shop === "paid" ? "At the shop \u00b7 queued to print"
+        : j.shop === "collected" ? "Collected \u00b7 collect it from " + name(j.runner)
+        : "Printed at the shop \u00b7 collect it from " + name(j.runner);
+      return [h("span", { class: "status" }, w)];
+    }
     if (j.status === "taken") return j.runner === me().id
       ? [h("span", { class: "status" }, "In your run"), h("button", { class: "act ghost", "data-act": "run" }, "Open run")]
       : [h("span", { class: "status" }, `${pl(T(j), "copy")} \u00b7 ${j.pages * T(j)} pages`)];
@@ -100,7 +108,15 @@ export function createFeed({ name, av, eye, state, shop }) {
   const plus = j => { const e = Object.entries(j.wants || {}); return e.length ? h("div", { class: "sub" }, "+1 copies \u00b7 " + e.map(([u, n]) => `${u === me().id ? (j.runner === me().id ? "You (carrying, free)" : "You") : name(u)} \u00d7${n}`).join(", ")) : null };
   const clearsIn = d => { const l = d + 864e5 - Date.now(); return "Removed in " + Math.max(1, Math.round(l / 36e5)) + "h" };
   // a claim has a clock, and showing it is what makes it real: "24m left" on the runner's own card
-  const leaseChip = j => { const m = left(j); return m == null || j.status !== "taken" ? null : h("span", { class: "chip " + (m <= 5 ? "urgent" : "") }, m <= 0 ? "expiring" : m + "m left") };
+  // 8.1.1 — not once the file is at the shop. That clock is the counter's, not the runner's: all the runner has left
+  // to do is collect, so a countdown there was counting down to nothing. Past it the card says Late, which is the one
+  // thing the class still needs to know.
+  const leaseChip = j => {
+    if (j.status !== "taken") return null;
+    const m = left(j);
+    if (j.shop) return m != null && m <= 0 ? h("span", { class: "chip urgent" }, "Late") : null;
+    return m == null ? null : h("span", { class: "chip " + (m <= 5 ? "urgent" : "") }, m <= 0 ? "expiring" : m + "m left");
+  };
 
   function chips(j) {
     const [dt, dc] = due(j);

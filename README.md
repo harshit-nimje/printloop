@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.1-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,32 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.1.1
+
+**A run at the counter is prepaid, and the paper — not the hand-over — is what settles the money.**
+
+- **Sending to the shop is prepaid, always.** The shop icon on the run page opens the shop's own bill — every file in
+  the run, one amount, editable — and pays it on the shop's UPI before anything is sent. The `cash` path is gone with
+  the student's payment-method setting: a legacy `q` row still reads, but nothing new is born unpaid.
+- **The bar is three buttons:** (Send to PC)(Pay for Xerox)(shop). The shop is the widest because it is the only one
+  that opens a bill; Pay for Xerox is a compact ghost beside it, and it becomes "Send again" only while a pairing is
+  live.
+- **No countdown once the file is at the shop.** That clock was the counter's, and the runner had nothing left to do
+  on it. Past it the card says **Late**, which is the one thing the class still needs to know.
+- **Everyone hears that the shop printed it.** Every file of a run is announced, not just the runner's own; owners are
+  told to collect from their runner. The runner hears once, when the last file is printed.
+- **The runner collects their own run.** "I'm at the counter" now belongs to the runner for the files they carried
+  (the owner still does it for a print nobody carried), the counter hands the paper over, and the swipe to finish is
+  what turns each file into *printed* (classmates pay) or settles it (their own, nobody to collect from).
+- **Cancel run is refused once the shop has printed.** Paper that exists cannot be withdrawn: the button disables, and
+  the server refuses the release with the one instruction that is left — collect it and finish.
+
+- **The bar itself.** `.big` is `width:100%` with `flex-shrink:0` — right in a column, wrong three to a line: the
+  first cut put them in a bare flex row and the shop slot overflowed off the edge while "Send to PC" was crushed to a
+  sliver. The slots name their own widths in `.rbar` now, and a 320 px phone gets a narrower pair.
+
+**Version.** 8.1.1; the cache key moves to `pl-v267`.
 
 ## What's new in 8.1.0
 

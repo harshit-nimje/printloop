@@ -2099,12 +2099,21 @@ const hidePay = () => { clearTimeout(pay?.t); if (!popLayer("pay")) { pay = null
 /* ---------- run page ---------- */
 const shopOk = j => !isOrder(j) && j.hasfile && !j.shop;
 const SHOPICO = h("svg", { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M4 10v10h16V10M3 9l2-5h14l2 5a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0zM10 20v-5h4v5" }));
+// 8.1.1 — the shop icon opens the shop's own bill: every file in the run, one amount, editable, paid on UPI before
+// anything is sent. Sending to the counter is prepaid, so there is no "pay at the counter" path left to offer.
 function runShop() {
-  const n = myRun().filter(shopOk).length;
-  if (!n) return toast("Nothing left to send");
-  open([h("h2", null, "Send to the shop"), h("div", { class: "sub" }, `All ${pl(n, "file")} in your run. Pay at the counter on collection.`),
-    h("button", { class: "big", style: "margin-top:16px", "data-act": "shopall" }, "Send all")]);
+  const ids = myRun().filter(shopOk).map(j => j.id);
+  if (!ids.length) return toast("Nothing left to send");
+  return shop.startRun(ids);
 }
+// a run the shop has already printed cannot be withdrawn: the paper exists, so the only way out is to collect it and
+// finish. "paid" is the last state where nothing has been printed yet.
+const shopLocked = J => J.some(j => j.shop && j.shop !== "paid");
+const shopText = j => j.shop === "paid" ? "At the shop"
+  : j.shop === "printed" ? "Printed \u00b7 collect at the counter"
+  : j.shop === "collecting" ? "At the counter \u00b7 hand over the sheets"
+  : j.shop === "collected" ? "Collected \u00b7 hand the sheets back, then finish"
+  : "";
 function runV() {
   const J = myRun(), pg = J.reduce((a, j) => a + (isOrder(j) ? 0 : j.pages * T(j)), 0), sum = J.reduce((a, j) => a + cost(j), 0), xb = J.reduce((a, j) => a + billed(j), 0), live = codeCovers(J), paper = J.some(j => !isOrder(j));
   return [
@@ -2131,7 +2140,7 @@ function runV() {
             // cost() zero and the card said "Rs 0" for a Rs 20 order
             h("b", null, isOrder(j) ? "Rs " + billed(j) : `${j.pages * T(j)} pg`)),
           feed.chips(j),
-          j.shop && j.shop !== "collected" ? h("div", { class: "sub" }, j.shop === "paid" ? "At the shop" : "Printed \u00b7 collect at the counter") : null,
+          j.shop ? h("div", { class: "sub" }, shopText(j)) : null,
           payers(j).length
             ? h("div", { class: "sub" }, "Collect \u00b7 " + payers(j).map(u => `${u === me.id ? "You" : nm(u)} Rs ${bill(j, u).total}`).join(" \u00b7 "))
             : h("div", { class: "sub" }, j.owner === me.id ? `Yours \u00b7 Rs ${billed(j)} at the xerox, nothing to collect` : "Nothing to collect"),
@@ -2142,23 +2151,12 @@ function runV() {
             : h("div", { class: "warn" }, "File expired. Ask " + nm(j.owner) + " to repost.")))),
       J.length ? null : h("div", { class: "empty", style: "padding:24px" }, "Nothing in your run.")),
     h("div", { class: "bar" },
-      // once the PC is paired the left half becomes the transfer's status and the right half sends it again
-      // from scratch — the pairing that was live is dropped first, so nothing stale rides the second attempt
-      h("div", { class: "two" },
-        h("div", { style: "display:flex;gap:6px;min-width:0" },
-          h("button", { class: "big", style: "flex:1;min-width:0", "data-act": "share", disabled: !paper || finishing }, live ? "Sending status" : "Send to PC"),
-          h("button", { class: "big", style: "flex:0 0 52px;width:52px;padding:0;display:grid;place-items:center", "data-act": "runshop", "aria-label": "Send straight to the shop", title: "Send straight to the shop", disabled: finishing || !J.some(shopOk) }, SHOPICO)),
-        live
-          ? h("button", { class: "big ghost", "data-act": "resend", disabled: finishing }, "Send again")
-          // 6.2.3 — the machine's bill (xb) decides, not the collect total (sum). A run of only your own
-          // prints collected Rs 0 from anybody and still owed the xerox the lot, so the button was disabled
-          // on the one bill you actually had to pay.
-          : xb > 0
-            ? h("button", { class: "big ghost", "data-act": "xpay" }, "Pay for Xerox")
-            : h("button", { class: "big ghost", disabled: true, title: "Nothing to pay yet" }, "Pay for Xerox")),
-      live && xb > 0
-        ? h("button", { class: "big ghost", "data-act": "xpay" }, "Pay for Xerox")
-        : null,
+      // 8.1.1 — three slots, in the order a run is actually worked: send the bytes to the PC, pay the counter, or hand
+      // the whole thing to the shop. The shop is the widest because it is the only one that opens a bill.
+      h("div", { class: "rbar" },
+        h("button", { class: "big pc", "data-act": live ? "resend" : "share", disabled: !paper || finishing }, live ? "Send again" : "Send to PC"),
+        h("button", { class: "big ghost pay", "data-act": "xpay", disabled: !(xb > 0) }, "Pay for Xerox"),
+        h("button", { class: "big shop", "data-act": "runshop", "aria-label": "Send the run to the shop", title: "Send the run to the shop \u2014 pay on UPI first", disabled: finishing || !J.some(shopOk) }, SHOPICO)),
       finishing
         ? h("div", { class: "slide busy", role: "status", "aria-live": "polite" },
             h("span", { class: "slt" }, "Finishing\u2026"),
@@ -2173,7 +2171,7 @@ function runV() {
             h("button", { class: "knob", id: "kn", "aria-label": "Finish job. Press Enter, or slide" },
               h("svg", { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 3.2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" },
                 h("path", { d: "M9 5.5l6.5 6.5L9 18.5" })))),
-      h("button", { class: "big ghost", "data-act": "cancelask", disabled: finishing }, "Cancel run")),
+      h("button", { class: "big ghost", "data-act": "cancelask", disabled: finishing || shopLocked(J), title: shopLocked(J) ? "The shop has printed these. Collect them and finish the run." : null }, "Cancel run")),
   ];
 }
 // 6.7.2 — one way out of a drag, for every way out of a drag. The knob's inline transform and the bar's --p are
@@ -2419,7 +2417,9 @@ const XEROX_UPI = "Q631060516@ybl";
    UPI app, and the four card states. It is built here, once, with the machinery it needs. */
 const shop = createShop({
   h, api, toast, open, close, refresh, pl, T, billed, amtOf, amountRow, upiPay,
-  state: { jobs: () => jobs, sheetOpen: () => sh.open, pay: () => pay, setPay: v => { pay = v } },
+  // 8.1.1 — `me` joins the getters: the runner's card is only the runner's, and the shop cannot ask who is looking
+  // any other way.
+  state: { jobs: () => jobs, sheetOpen: () => sh.open, pay: () => pay, setPay: v => { pay = v }, me: () => me },
 });
 
 function openPay(id) {
@@ -2945,13 +2945,9 @@ document.addEventListener("click", async e => {
     if (myRun().length) showRun();
     return;
   }
-  // 7.0.0 — hand this print to the shop, and open the shop's UPI for it. Both answer on the tap: the card says
-  // what happened, and the desk board is what actually moves the order on.
-  if (a === "shopall") {
-    if (t.disabled) return; t.disabled = true;
-    try { await api("/api/shop/run", { method: "POST", json: {} }); close(); await refresh(); toast("Sent to the shop") } catch (e) { t.disabled = false; toast(e.message) }
-    return;
-  }
+  // 8.1.1 — there is no bare "send all" action any more: the only way into /api/shop/run is the shop's bill, because
+  // sending to the counter is prepaid. A button that posted the run without the payment was the cash path by another
+  // name, and it is gone.
   if (a === "runshop") return runShop();
   if (a === "toshop") {
     const j = jobs.find(x => x.id === id); if (!j) return;
@@ -2981,9 +2977,13 @@ document.addEventListener("click", async e => {
   if (a === "shoppick") return shopPick();
   if (a === "pairtype") return typeSheet();
   if (a === "pairgo") { const c = ($("#pcc")?.value || "").replace(/\D/g, ""); return /^\d{6}$/.test(c) ? sendTo(c) : typeSheet("Enter the 6 digits shown on the PC") }
-  if (a === "cancelask") return open([
-    h("h2", null, "Cancel this run?"), h("div", { class: "sub" }, "Jobs go back to the group feed. Owners are told."),
-    h("div", { class: "two", style: "margin-top:16px" }, h("button", { class: "big ghost", "data-act": "close" }, "Keep run"), h("button", { class: "big", style: "background:var(--urgent);color:#fff", "data-act": "cancel" }, "Cancel run"))]);
+  if (a === "cancelask") {
+    // the button is disabled once the shop has printed, but a stale render or a keyboard path can still get here
+    if (shopLocked(myRun())) return toast("The shop has printed these. Collect them and finish the run.");
+    return open([
+      h("h2", null, "Cancel this run?"), h("div", { class: "sub" }, "Jobs go back to the group feed. Owners are told."),
+      h("div", { class: "two", style: "margin-top:16px" }, h("button", { class: "big ghost", "data-act": "close" }, "Keep run"), h("button", { class: "big", style: "background:var(--urgent);color:#fff", "data-act": "cancel" }, "Cancel run"))]);
+  }
   if (a === "cancel") {
     const ids = myRun().map(x => x.id);
     close(); hideRun();
