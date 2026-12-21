@@ -15,7 +15,10 @@ self.addEventListener("activate", e => e.waitUntil((async () => {
   const keys = await caches.keys();
   await Promise.all(keys.filter(x => x !== C && x !== SHARE).map(x => caches.delete(x)));
   // the optional modules follow the shell, not the other way round: warmed here, after the app is interactive
-  await caches.open(C).then(c => Promise.all(REST.map(u => c.add(u).catch(() => { }))));
+  // on Data Saver or 2G they are not warmed at all: each is fetched (and then cached) the first time it is opened
+  const net = self.navigator?.connection;
+  if (!net?.saveData && !/2g/.test(net?.effectiveType || ""))
+    await caches.open(C).then(c => Promise.all(REST.map(u => c.add(u).catch(() => { }))));
   // a share the app was never opened to collect (a redirect that died, a sign-in that took too long) must not
   // sit in the cache for ever
   try {
