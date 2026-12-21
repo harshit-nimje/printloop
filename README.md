@@ -59,6 +59,12 @@ anything broke: nothing in the database, the API or a saved draft changed shape.
 - **Hindi and Marathi for the fixed labels.** Keys are the exact English strings, so a file name or a sentence with
   a number in it stays as written. `pages/i18n.js` is the whole vocabulary.
 - **30 minutes is a deadline you can pick**, and a phone on Data Saver or 2G stops downloading in the background.
+- **A new mark: the printer.** The ribbon P gives way to a xerox on the same blue — the machine the whole app is
+  about, in the same paper white. `icon-192.png` and `icon-512.png` are replaced in place, so the manifest, the
+  `<link rel="icon">`, the apple-touch icon, the notification icon and the service worker's precache list all keep
+  naming the two files they already name. Both sit inside the maskable safe circle, so the same 512 is still what
+  Android crops to a squircle. The tags carry no `?v=`, so the query is not what busts them — the cache name is:
+  `pl-v265` is a different cache, so activation drops the old copies and the new mark cannot sit behind a stale one.
 
 **Version.** 8.0.0; the cache key moves to `pl-v265`.
 
