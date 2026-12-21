@@ -99,7 +99,8 @@ export async function jobRoutes(c) {
       ({ buf, type, name } = up);
     }
     // the same floor the post route has: an edit must not price a PDF below the pages it holds, the new file's
-    // or, when only the numbers change, the one already stored
+    // or, when only the numbers change, the one already stored. 8.1.6 — a new file with no `pages` in the body is
+    // still floored: it used to keep the old count (and be marked verified), so 40 pages went out at a 1-page price.
     const src = buf ? { value: buf, type } : await getFile(env, ed[1]);
     const real = countPages(src.value, src.type), counted = real != null;
     // 6.19.3 — only a deadline the body actually names moves. A full form sends `dueH` every time, and rebasing
@@ -108,7 +109,7 @@ export async function jobRoutes(c) {
     // both rules at once: the size column must exist for an A3 edit, and an edit may not price a PDF below
     // the pages it actually holds (a 40-page file edited down to 1 used to undercharge the runner)
     await ready(env, "edited"); await ready(env, "size");
-    const r = await editJob(env, me, { id: ed[1], gid, pages: meta.pages == null ? null : Math.max(1, meta.pages | 0, real || 0), copies: meta.copies, colour: meta.colour, two: meta.two, size: meta.size === "A3" ? "A3" : null, note: meta.note, name, due, buf, type, ttl: ttl(due ?? own.due, now), now, ping,
+    const r = await editJob(env, me, { id: ed[1], gid, pages: meta.pages == null && !(buf && real) ? null : Math.max(1, meta.pages | 0, real || 0), copies: meta.copies, colour: meta.colour, two: meta.two, size: meta.size === "A3" ? "A3" : null, note: meta.note, name, due, buf, type, ttl: ttl(due ?? own.due, now), now, ping,
       // 7.27.0 — a new file is judged afresh; no new file keeps the row's flag unless the stored one was just counted.
       // Every edit used to write 0 here, so fixing a typo in the note cleared "count not verified" off a .docx.
       unverified: buf ? !counted : (counted ? false : null) });

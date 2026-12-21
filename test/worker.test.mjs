@@ -957,9 +957,12 @@ test("a batch-only print is invisible to the other batches everywhere, not just 
   assert.equal((await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: three2, body: {} })).status, 200, "a batch-mate can take it");
 });
 
+// 8.1.6 — a request's events reach the room as one ?many=1 call; each event still names its own audience
+const expand = (u, b) => u.includes("many=1") ? JSON.parse(b).map(ev => [u.replace(/\?many=1$/, ev.u ? "?u=" + ev.u.join(",") : ev.b ? "?b=" + ev.b : ""), JSON.stringify(ev)]) : [[u, b]];
+
 test("live updates for a batch-only print go to that batch's sockets only", { skip }, async () => {
   const api = await load(), calls = [];
-  api.env.HUB = { idFromName: n => n, get: n => ({ fetch: async u => { calls.push(String(u.url || u)); return new Response("ok") } }) };
+  api.env.HUB = { idFromName: n => n, get: n => ({ fetch: async (u, o) => { for (const [x] of expand(String(u.url || u), o?.body || "")) calls.push(x); return new Response("ok") } }) };
   const three = await signup(api, "c@student.sfit.ac.in", prof("Kabir", 3));
   await postFor(api, three, 3); await postFor(api, three, null);
   const pings = calls.filter(u => u.includes("/ping"));
@@ -1332,7 +1335,7 @@ test("an edit cannot price a PDF below the pages it holds", { skip }, async () =
 
 test("live news of a private print reaches only its owner's and runner's sockets", { skip }, async () => {
   const api = await load(), calls = [];
-  api.env.HUB = { idFromName: n => n, get: n => ({ fetch: async (u, o) => { calls.push([String(u.url || u), o?.body || ""]); return new Response("ok") } }) };
+  api.env.HUB = { idFromName: n => n, get: n => ({ fetch: async (u, o) => { calls.push(...expand(String(u.url || u), o?.body || "")); return new Response("ok") } }) };
   const a = await signup(api, "a@student.sfit.ac.in", prof("Aarav", 1));
   const { id } = await postJob(api, a, { name: "secret.pdf", vis: "self" });
   assert.equal((await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: a, body: {} })).status, 200);

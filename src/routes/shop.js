@@ -98,12 +98,15 @@ export async function shopRoutes(c) {
   // 8.1.3 — the runner's answer to "Files handed over to you?". The order goes back to the counter, where the desk
   // board shows it again, and the counter is told. Nothing new to store: "printed" already means "on the counter, not
   // in anyone's hands", so the row is its own message.
+  // 8.1.6 — only while the run is still the runner's (status 'taken'). After the swipe to finish the row keeps
+  // shop='collected', and a tap from a stale screen used to put a finished print back on the counter, which locked
+  // the classmates' Pay button and showed the desk an order whose file was already gone.
   if (p === "/api/shop/help" && req.method === "POST") {
     if (!me) return J({ error: "Please sign in" }, 401);
     if (await limit("help:" + me.id, 10, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
     const b = await req.json().catch(() => ({})), list = (Array.isArray(b.ids) ? b.ids : [b.id]).map(String).filter(Boolean).slice(0, 25);
     if (!list.length) return J({ error: "Which file?" }, 400);
-    const r = await env.DB.prepare(`UPDATE jobs SET shop='printed', lease=NULL WHERE id IN (${list.map(() => "?").join(",")}) AND runner=? AND shop IN ('collected','collecting')`).bind(...list, me.id).run();
+    const r = await env.DB.prepare(`UPDATE jobs SET shop='printed', lease=NULL WHERE id IN (${list.map(() => "?").join(",")}) AND runner=? AND status='taken' AND shop IN ('collected','collecting')`).bind(...list, me.id).run();
     if (!r.meta.changes) return J({ error: "That file is not waiting on you" }, 409);
     if (me.gid) for (const id of list) c.ping(me.gid, { k: "shop-help", id, owner: me.id, actor: me.id, ...(await audOf(id)) });
     tellDesk(); tellDeskHelp(c, r.meta.changes);

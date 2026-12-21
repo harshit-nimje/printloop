@@ -131,3 +131,36 @@ test("'no, the paper never reached me' puts the file back on the counter", { ski
   assert.equal(d.status, 409, "a classmate answered for the runner's files");
   assert.equal(t.row(t.theirs).shop, "collected");
 });
+
+// 8.1.6 — "the paper never reached me" is only an answer while the run is still the runner's. After the swipe to
+// finish, a tap from a stale screen used to put the print back on the counter and lock the classmates' Pay button.
+test("'no, the paper never reached me' cannot reopen a run the runner already finished", { skip }, async () => {
+  const t = await boot();
+  await t.batch(t.runner, "take");
+  await t.call("/api/shop/run", { method: "POST", token: t.runner, body: {} });
+  await t.mark("printed");
+  await t.mark("collected");
+  await t.batch(t.runner, "printed");
+  assert.equal(t.row(t.theirs).status, "printed");
+  const r = await t.call("/api/shop/help", { method: "POST", token: t.runner, body: { ids: t.ids } });
+  assert.equal(r.status, 409, "a finished run went back to the counter");
+  assert.equal(t.row(t.theirs).shop, "collected");
+  // and the owner can still pay the runner
+  assert.equal((await t.call(`/api/jobs/${t.theirs}/paid`, { method: "POST", token: t.owner, body: { mode: "upi" } })).status, 200);
+});
+
+// 8.1.6 — a run is prepaid, so a ditched file is money the shop holds. The row leaves the board; pay_log keeps it.
+test("ditching a prepaid file leaves a record of what was paid for it", { skip }, async () => {
+  const t = await boot();
+  await t.batch(t.runner, "take");
+  await t.call("/api/shop/run", { method: "POST", token: t.runner, body: {} });
+  assert.equal((await t.batch(t.runner, "release", [t.theirs])).done.length, 1);
+  const log = t.x.db.prepare("SELECT uid, act, amt, mode FROM pay_log WHERE jid=?").all(t.theirs);
+  assert.equal(log.length, 1, "the ditch left no record");
+  assert.equal(log[0].act, "ditched"); assert.equal(log[0].uid, "runner"); assert.equal(log[0].mode, "shop");
+  assert.ok(log[0].amt > 0, "the record says what was paid");
+  // a plain release (nothing paid to the shop) writes nothing
+  await t.batch(t.runner, "take", [t.theirs]);
+  await t.batch(t.runner, "release", [t.theirs]);
+  assert.equal(t.x.db.prepare("SELECT COUNT(*) n FROM pay_log WHERE jid=?").get(t.theirs).n, 1);
+});

@@ -16,9 +16,11 @@ export class Hub {
     // a batch-only print is news for that batch alone: its sockets carry a "b<n>" tag
     // a private print is news for its owner and runner alone: every class socket also carries a "u<id>" tag
     if (u.pathname === "/ping") {
-      const m = await req.text(), b = u.searchParams.get("b"), us = u.searchParams.get("u");
-      const ws = us != null ? us.split(",").filter(Boolean).flatMap(id => this.s.getWebSockets("u" + id)) : this.s.getWebSockets(b ? "b" + b : undefined);
-      for (const w of ws) try { w.send(m) } catch { }
+      const m = await req.text();
+      // 8.1.6 — `many`: a list of events in one call, each carrying its own audience (ev.u / ev.b, as hubPing reads
+      // them). A batch of 30 files used to be 30 calls into this object from one request.
+      if (u.searchParams.get("many")) { for (const ev of JSON.parse(m)) this.fan(JSON.stringify(ev), ev.b, ev.u && ev.u.join(",")); return new Response("ok") }
+      this.fan(m, u.searchParams.get("b"), u.searchParams.get("u"));
       return new Response("ok");
     }
     if (req.headers.get("Upgrade") !== "websocket") return new Response("ws only", { status: 426 });
@@ -30,6 +32,10 @@ export class Hub {
     this.s.acceptWebSocket(sv, k === "g" ? ["g", "b" + (u.searchParams.get("b") | 0), "u" + (u.searchParams.get("u") || "")] : [k]);
     if (k === "d" && others.length) { sv.send('{"t":"peer"}'); for (const w of others) try { w.send('{"t":"peer"}') } catch { } }
     return new Response(null, { status: 101, webSocket: c });
+  }
+  fan(m, b, us) {
+    const ws = us != null ? us.split(",").filter(Boolean).flatMap(id => this.s.getWebSockets("u" + id)) : this.s.getWebSockets(b ? "b" + b : undefined);
+    for (const w of ws) try { w.send(m) } catch { }
   }
   webSocketMessage(ws, m) {
     if (!this.s.getTags(ws).includes("d")) return; // group sockets are server-push only
@@ -43,4 +49,6 @@ export class Hub {
 }
 
 // tell a class's room about an event: a private print reaches its owner and runner ("u"), a batch print its batch
+// every event a request raised for one class, in one call (see /ping?many)
+export const hubPingMany = (env, gid, evs) => env.HUB.get(env.HUB.idFromName("g:" + gid)).fetch("https://h/ping?many=1", { method: "POST", body: JSON.stringify(evs) });
 export const hubPing = (env, gid, ev) => env.HUB.get(env.HUB.idFromName("g:" + gid)).fetch("https://h/ping" + (ev.u ? "?u=" + ev.u.map(encodeURIComponent).join(",") : ev.b ? "?b=" + ev.b : ""), { method: "POST", body: JSON.stringify(ev) });

@@ -184,6 +184,9 @@ export async function actOn(env, gid, me, id, act, b, pre) {
     ev.runner = me.id;
   } else if (act === "release") {
     r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL,shop='' WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run(); ev.k = ditch ? "ditched" : "cancel";
+    // 8.1.6 — a run is prepaid (8.1.1), so a ditched file is money the shop holds for paper it never made. The row
+    // goes back to the feed and leaves the board, so pay_log is the only place that still says it was paid for.
+    if (ditch && r.meta.changes) await payLog(env, id, me.id, "ditched", fronted(row(j), me.id), "shop", Date.now());
   } else if (act === "printed") {
     // printed jobs keep no clock: the owner may collect hours later, and reopening would lose the money owed
     r = await env.DB.prepare("UPDATE jobs SET status='printed',lease=NULL WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run();

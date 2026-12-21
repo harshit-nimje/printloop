@@ -13,8 +13,6 @@ import { hubPing } from './hub.js';
 export const HOST = {
   db: (env) => env.DB,            // D1 binding         (grep -n "binding" wrangler.toml)
   kv: (env) => env.FILES,         // KV binding         (same)
-  jobOpen: 'open',                // status of a freshly posted job (grep -n "status" src/worker.js)
-  jobFileKey: (id) => `f:${id}`,  // src/worker.js reads env.FILES.getWithMetadata("f:" + j.id)
   jobTtl: 349200,                 // due (24 h) + KEEP (3 days) + 1 h slack, so the file outlives its job
 };
 

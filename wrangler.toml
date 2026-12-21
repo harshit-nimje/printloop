@@ -41,6 +41,8 @@ OAUTH_REDIRECT = "https://printloop.pages.dev/auth/callback"
 # 7.0.0 — the shop desk (/desk.html). The counter signs in with a PIN instead of a student session, and its key
 # lives twelve hours. Without DESK_PIN the desk route answers 503 and nothing else changes.
 #   npx wrangler secret put DESK_PIN
+# Make it long and random (10+ characters). The login limit is per address, so a short PIN falls to a few hundred
+# addresses in an afternoon, and the desk key opens every shop order's file.
 # SHOP_UPI is the shop's own UPI, printed on the counter and shown to students who tap Pay. It is not a secret and
 # never touches our money: the student pays the shop, the desk confirms the credit it can see, and only then does the
 # print button unlock. Leave it empty and /api/shop/send refuses every order with a 503 that says so.

@@ -29,15 +29,20 @@ const SELF = {
   idx_seen_ts:    "CREATE INDEX IF NOT EXISTS seen_ts ON seen(ts)",
   idx_sessions_exp: "CREATE INDEX IF NOT EXISTS sessions_exp ON sessions(exp)",
 };
-const done = new Map();
+// per database: one isolate serves one D1, but a test process opens many
+const memo = new WeakMap();
 export function ready(env, name) {
+  let done = memo.get(env.DB);
+  if (!done) memo.set(env.DB, done = new Map());
   const hit = done.get(name);
   if (hit) return hit;
   if (!SELF[name]) return Promise.reject(new Error("no such self-applied column: " + name));
   // Promise.resolve().then, because prepare() itself throws synchronously on a duplicate column in some drivers
   // (the same reason src/worker.js wraps its cron statements) — a sync throw would escape the catch below.
   const p = Promise.resolve().then(() => env.DB.prepare(SELF[name]).run())
-    .catch(e => { done.delete(name); if (!/duplicate column/i.test(String((e && e.message) || ""))) throw e })
+    // 8.1.6 — only a real failure forgets the promise. A duplicate column is the steady state on a migrated database,
+    // and forgetting it too sent the same ALTER TABLE to D1 on every request: ~200 ms on every /api/ call.
+    .catch(e => { if (!/duplicate column/i.test(String((e && e.message) || ""))) { done.delete(name); throw e } })
     .then(() => true);
   done.set(name, p);
   return p;
