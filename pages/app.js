@@ -2094,6 +2094,15 @@ const showPay = () => { payEl.classList.add("on"); pushLayer("pay", () => { pay 
 const hidePay = () => { clearTimeout(pay?.t); if (!popLayer("pay")) { pay = null; payEl.classList.remove("on") } };
 
 /* ---------- run page ---------- */
+// only your own print with nobody joined: the counter's hand-over settles the row, which would wipe what classmates owe
+const shopOk = j => j.owner === me.id && !isOrder(j) && j.hasfile && !j.shop && !Object.keys(j.wants || {}).length;
+const SHOPICO = h("svg", { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M4 10v10h16V10M3 9l2-5h14l2 5a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0zM10 20v-5h4v5" }));
+function runShop() {
+  const L2 = myRun().filter(shopOk);
+  if (!L2.length) return toast("Only your own prints (no +1s) can go straight to the shop");
+  open([h("h2", null, "Send to the shop"), h("div", { class: "sub" }, "One print at a time."),
+    ...L2.map(j => h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "toshop", "data-id": j.id }, j.file + " \u00b7 Rs " + billed(j)))]);
+}
 function runV() {
   const J = myRun(), pg = J.reduce((a, j) => a + (isOrder(j) ? 0 : j.pages * T(j)), 0), sum = J.reduce((a, j) => a + cost(j), 0), xb = J.reduce((a, j) => a + billed(j), 0), live = codeCovers(J), paper = J.some(j => !isOrder(j));
   return [
@@ -2133,7 +2142,9 @@ function runV() {
       // once the PC is paired the left half becomes the transfer's status and the right half sends it again
       // from scratch — the pairing that was live is dropped first, so nothing stale rides the second attempt
       h("div", { class: "two" },
-        h("button", { class: "big", "data-act": "share", disabled: !paper || finishing }, live ? "Sending status" : "Send to PC"),
+        h("div", { style: "display:flex;gap:6px;min-width:0" },
+          h("button", { class: "big", style: "flex:1;min-width:0", "data-act": "share", disabled: !paper || finishing }, live ? "Sending status" : "Send to PC"),
+          h("button", { class: "big", style: "flex:0 0 52px;width:52px;padding:0;display:grid;place-items:center", "data-act": "runshop", "aria-label": "Send straight to the shop", title: "Send straight to the shop", disabled: finishing || !J.some(shopOk) }, SHOPICO)),
         live
           ? h("button", { class: "big ghost", "data-act": "resend", disabled: finishing }, "Send again")
           // 6.2.3 — the machine's bill (xb) decides, not the collect total (sum). A run of only your own
@@ -2933,6 +2944,7 @@ document.addEventListener("click", async e => {
   }
   // 7.0.0 — hand this print to the shop, and open the shop's UPI for it. Both answer on the tap: the card says
   // what happened, and the desk board is what actually moves the order on.
+  if (a === "runshop") return runShop();
   if (a === "toshop") {
     const j = jobs.find(x => x.id === id); if (!j) return;
     let info;

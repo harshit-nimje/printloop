@@ -37,7 +37,8 @@ export async function shopRoutes(c) {
     const j = await env.DB.prepare("SELECT id, owner, runner, file, status, COALESCE(shop,'') shop, gid, pages, copies, created, due, batch, vis FROM jobs WHERE id=? AND gid=?").bind(id, me.gid).first();
     if (!j) return J({ error: "No such print" }, 404);
     if (j.owner !== me.id) return J({ error: "That print is not yours" }, 403);
-    if (j.status !== "open") return J({ error: "Only a live print can go to the shop" }, 409);
+    // a runner may send their own claimed print straight from the run; it leaves the run as it goes
+    if (j.status !== "open" && !(j.status === "taken" && j.runner === me.id)) return J({ error: "Only a live print can go to the shop" }, 409);
     if (j.shop) return J({ error: "Already at the shop", shop: j.shop }, 409);
     // the bytes are already stored; re-stamp the TTL so a print posted yesterday is still there at 9 a.m. tomorrow
     const f = await c.getFile(env, id);
@@ -46,7 +47,7 @@ export async function shopRoutes(c) {
     // rewriting the bytes costs a full copy against the 1,000-writes-a-day KV allowance. Measured from `due`, not
     // `created`: a one-hour print sent the same day has three days left, which a shut weekend can still outlast.
     if ((j.due || 0) + c.KEEP - now < 2 * 864e5) await c.putFile(env, id, f.value, 7 * 86400, f.type);
-    const r = await env.DB.prepare("UPDATE jobs SET shop='paid' WHERE id=? AND owner=? AND status='open' AND COALESCE(shop,'')=''").bind(id, me.id).run();
+    const r = await env.DB.prepare("UPDATE jobs SET shop='paid', status='open', runner=NULL, sent=0, lease=NULL, run_id=NULL WHERE id=? AND owner=? AND (status='open' OR (status='taken' AND runner=?)) AND COALESCE(shop,'')=''").bind(id, me.id, me.id).run();
     if (!r.meta.changes) return J({ error: "It moved. Pull to refresh." }, 409);
     c.ping(me.gid, { k: "shop-send", id, owner: me.id, file: j.file, ...aud(j) });
     tellDesk();

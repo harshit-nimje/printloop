@@ -70,7 +70,6 @@ export function createFeed({ name, av, eye, state, shop }) {
     if (j.status === "open") {
       if (mine) return [h("span", { class: "status" }, "Copies"), stepperV(j.copies, "mc", id),
         h("button", { class: "act ghost danger", "data-act": "wd", "data-id": id }, "Withdraw"),
-        h("button", { class: "act ghost", "data-act": "toshop", "data-id": id, title: "Pay the xerox and collect it there \u2014 no runner needed" }, "Shop"),
         h("button", { class: "act", "data-act": "take1", "data-id": id, title: "Carry this to the xerox yourself" }, "Carry it")];
       const w = j.wants?.[me().id];
       if (w) return [h("span", { class: "status" }, "Your copies \u00b7 ", h("b", null, "Rs " + bill(j, me().id).total)), stepperV(w, "wc", id)];
