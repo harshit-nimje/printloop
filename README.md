@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.1-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.2-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,22 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.1.2
+
+**The run bar's three buttons were a mess on a phone: fixed.**
+
+- **Why it broke.** `.big` is `width:100%` with `flex-shrink:0` — correct in a column, and wrong three to a line. The
+  first cut of the bar put the three slots in a bare flex row with inline `flex`, so "Pay for Xerox" took the whole
+  row, "Send to PC" was crushed to a sliver of vertical letters and the shop icon overflowed off the edge.
+- **The fix.** A `.rbar` row in `pages/app.css` where each slot names its own width: the PC send takes what is left,
+  Pay for Xerox is a compact ghost, the shop is a fixed square. Under 350 px the two small slots give back a few
+  pixels so "Send to PC" still holds one line on a 320 px phone. No slot sets `flex` inline again — `test/audit`
+  fails if one does.
+- **Checked, not assumed:** headless Chromium renders of the real markup and the real stylesheet at 360 px and
+  320 px.
+
+**Version.** 8.1.2; the cache key moves to `pl-v268`.
 
 ## What's new in 8.1.1
 
