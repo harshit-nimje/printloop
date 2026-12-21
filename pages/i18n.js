@@ -1,6 +1,8 @@
 // i18n.js — Hindi and Marathi for the fixed labels. Keys are the exact English strings; anything not listed
 // (file names, names, sentences with numbers in them) stays as written.
 const D = {
+  "Add a print": ["प्रिंट जोड़ें", "प्रिंट जोडा"],
+  "Run": ["ट्रिप", "फेरी"],
   "Chat": ["चैट", "चॅट"],
   "Shop": ["दुकान", "दुकान"],
   "Tools": ["टूल्स", "टूल्स"],
