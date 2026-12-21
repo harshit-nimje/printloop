@@ -7,7 +7,7 @@ import { ready } from "./schema.js";
 import { overLimit } from "./limit.js";
 import { sha } from "./crypto.js";
 import { pushEvent, pushReady } from "./push.js";
-import { hubPing } from "./hub.js";
+import { hubPingMany } from "./hub.js";
 import { sendCode, GOOGLE_TOKEN } from "./mail.js";
 import { scheduled, sweep } from "./cron.js";
 import { publicRoutes } from "./routes/public.js";
@@ -75,12 +75,11 @@ const grantDel = async (env, uid) => { await ready(env, "drive"); await env.DB.p
 let hoTbl = null;
 const hoDB = env => hoTbl ??= env.DB.prepare("CREATE TABLE IF NOT EXISTS handoff(k TEXT PRIMARY KEY, v TEXT NOT NULL, exp INTEGER)").run().catch(e => { hoTbl = null; throw e });
 const handoffPut = async (env, k, v, sec) => { await hoDB(env); await env.DB.prepare("INSERT OR REPLACE INTO handoff(k,v,exp) VALUES(?,?,?)").bind(k, v, Date.now() + sec * 1000).run() };
+// 8.1.6 — one statement: a read then a delete let two requests racing on one login code both read it (two sessions)
 async function handoffTake(env, k) {
   await hoDB(env);
-  const r = await env.DB.prepare("SELECT v FROM handoff WHERE k=? AND exp>?").bind(k, Date.now()).first();
-  if (!r) return null;
-  await env.DB.prepare("DELETE FROM handoff WHERE k=?").bind(k).run();
-  return r.v;
+  const r = await env.DB.prepare("DELETE FROM handoff WHERE k=? RETURNING v, exp").bind(k).first();
+  return r && r.exp > Date.now() ? r.v : null;
 }
 async function grantGet(env, uid) {
   await ready(env, "drive");
@@ -106,13 +105,17 @@ export default {
     const cors = { "access-control-allow-origin": origin, "access-control-allow-headers": "authorization,content-type", "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS", "access-control-max-age": "86400", "vary": "origin" };
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
     const J = (o, s = 200, extra = {}) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...cors, ...extra } });
+    const pings = new Map();
     try {
       const p = url.pathname, ip = req.headers.get("cf-connecting-ip") || "0", now = Date.now();
       if (p.startsWith("/api/")) await ready(env, "pp");   // 5.23's jobs.pp, added before anything reads it
       const hub = name => env.HUB.get(env.HUB.idFromName(name));
       // a socket only reaches a tab that is open; the push fan-out is what reaches a phone in a pocket.
       // Both hang off this one helper so no call site has to remember to do either.
-      const ping = (gid, ev) => { ctx.waitUntil(hubPing(env, gid, ev)); ctx.waitUntil(pushEvent(env, ev)); };
+      // 8.1.6 — socket events are held until the request ends and go out as one call per class: a desk marking thirty
+      // files, or a runner taking a batch, made a Durable Object call per file, and past the free plan's subrequest
+      // budget the rest failed in silence, which is a feed that did not move until the next poll.
+      const ping = (gid, ev) => { if (!pings.has(gid)) pings.set(gid, []); pings.get(gid).push(ev); ctx.waitUntil(pushEvent(env, ev)); };
       const recent = async (k, win) => (await env.DB.prepare("SELECT COUNT(*) n FROM rl WHERE k=? AND ts>?").bind(k, now - win).first()).n;
       // counts and records in one statement (src/limit.js): atomic, and a refused request writes nothing
       const limit = (k, max, win) => overLimit(env, k, max, win, now);
@@ -177,6 +180,8 @@ export default {
     } catch (e) {
       console.error("printloop", req.method, new URL(req.url).pathname, e && e.stack || e);
       return new Response(JSON.stringify({ error: "Server error" }), { status: 500, headers: { "content-type": "application/json", "access-control-allow-origin": origin } });
+    } finally {
+      for (const [gid, evs] of pings) ctx.waitUntil(hubPingMany(env, gid, evs).catch(e => console.error("hub", e && e.message)));
     }
   },
   scheduled,

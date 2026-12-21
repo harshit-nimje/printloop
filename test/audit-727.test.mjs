@@ -11,7 +11,10 @@ async function load() {
   const { env, db, kv, ctx } = makeEnv();
   Object.assign(env, { DESK_PIN: "4242", SHOP_UPI: "xerox@sfit", SHOP_NAME: "SFIT Xerox" });
   const pings = [];   // every URL the worker sends a hub event to
-  env.HUB = { idFromName: n => n, get: name => ({ fetch: async (u, o) => { if (String(u).includes("/ping")) pings.push({ name, url: String(u), body: o && o.body }); return new Response("ok") } }) };
+  env.HUB = { idFromName: n => n, get: name => ({ fetch: async (u, o) => { if (!String(u).includes("/ping")) return new Response("ok");
+    // 8.1.6 — one ?many=1 call carries every event of a request, each with its own audience: split it back out
+    if (String(u).includes("many=1")) for (const ev of JSON.parse(o.body)) pings.push({ name, url: "https://h/ping" + (ev.u ? "?u=" + ev.u.join(",") : ev.b ? "?b=" + ev.b : ""), body: JSON.stringify(ev) });
+    else pings.push({ name, url: String(u), body: o && o.body }); return new Response("ok") } }) };
   const w = await import("../src/worker.js");
   return { default: w.default, env, ctx, db, kv, pings };
 }
@@ -93,4 +96,19 @@ test("a new file on an edit lives as long as the job does", { skip }, async () =
   assert.equal((await json(await req(api, api.ctx, "/api/jobs/" + id, { method: "PATCH", token: a, body: fd, raw: true }))).status, 200);
   const due = api.db.prepare("SELECT due FROM jobs WHERE id=?").get(id).due;
   assert.ok(api.kv.get("f:" + id).exp >= due + KEEP, "the new file expires while the job is still in the feed");
+});
+
+// 8.1.6 — a new file with no `pages` in the body is floored at the pages it holds, like a post. It used to keep the
+// old count and be marked verified, so a 40-page PDF went out at a 1-page price.
+test("an edit with a new file and no page count is priced on the new file", { skip }, async () => {
+  const api = await load();
+  const a = await signup(api, "floor@student.sfit.ac.in");
+  const { id } = await post(api, a, { file: "one.pdf", pages: 1 });
+  const big = new TextEncoder().encode("%PDF-1.4\n" + "<< /Type /Page >>\n".repeat(40));
+  const fd = new FormData();
+  fd.append("meta", JSON.stringify({ file: "forty.pdf" }));
+  fd.append("file", new Blob([big], { type: "application/pdf" }), "forty.pdf");
+  const r = await json(await req(api, api.ctx, "/api/jobs/" + id, { method: "PATCH", token: a, body: fd, raw: true }));
+  assert.equal(r.status, 200, JSON.stringify(r));
+  assert.equal(api.db.prepare("SELECT pages FROM jobs WHERE id=?").get(id).pages, 40, "the new file kept the old page count");
 });

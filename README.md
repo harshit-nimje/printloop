@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.5-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.6-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -42,7 +42,30 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
 
-## What's new in 8.1.5
+## What's new in 8.1.6
+
+**The server stops asking D1 the same question on every request, and a batch stops outrunning its own events.**
+
+8.1.5 fixed what the app said about the server. This fixes the server underneath it: "offline", a UI that did not move
+and a refresh that seemed to do nothing were mostly a `/api/state` that answered slowly.
+
+- **Every API call ran an `ALTER TABLE`.** `ready()` in `src/schema.js` adds a column once per isolate and remembers
+  it. On a migrated database the ALTER answers "duplicate column", and that branch forgot the answer too, so the same
+  ALTER went to D1 on every request: about 200 ms on even `/api/config`, several per `/api/state`, and each one a
+  write statement D1 has to serialise. A duplicate column is now remembered; only a real failure is retried.
+- **A batch made one Durable Object call per file.** A desk marking 30 files, or a runner taking a run, pinged the
+  class room once per file, and past the free plan's subrequest budget the rest failed silently, so the feed waited for
+  the next poll. A request's events now go out as one `?many=1` call per class, each still to its own audience.
+- **A new file in an edit is priced on that file.** With no `pages` in the body it kept the old count and was marked
+  verified, so a 40-page PDF went out at a 1-page price.
+- **"The paper never reached me" cannot reopen a finished run.** It now needs the row to still be `taken`; a stale tap
+  used to put a finished print back on the counter and lock the classmates' Pay button.
+- **Ditching a prepaid file is written down.** A run is paid before it reaches the counter, so a ditched file is money
+  the shop holds. The row leaves the board; `pay_log` now records `ditched` with the amount.
+- **A login code is taken in one statement** (`DELETE … RETURNING`), so two racing requests cannot both use it.
+- `DESK_PIN` should be long and random: `wrangler.toml` now says why.
+
+**Version.** 8.1.6; the cache key moves to `pl-v272`.
 
 ## What's new in 8.1.5
 
