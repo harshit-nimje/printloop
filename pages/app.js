@@ -3,6 +3,7 @@ import { createShop } from "./shopflow.js";
 import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, unit, sheets, rateOf, due, bucket, ice, kind, isOrder, left, stale, pushState, visible, pl } from "./core.js";
 import { h, mount, mountAll, list, fileIco, stepperV, swipeDown, buzz, hvOn, setHv } from "./ui.js";
 import { createFeed } from "./feed.js";
+import { LANG, LANGS, setLang } from "./i18n.js";
 import { createWrites } from "./opt.js";
 import { VER, vq } from "./version.js";
 import { createNet, ATTEMPTS } from "./net.js";
@@ -746,7 +747,7 @@ function upStart(d) {
   const u = { id: "u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), pct: 0, done: false, wait: 0, try: 0, real: "",
     // the same deadline arithmetic the server does, so the block is in the bucket its card will land in
     j: { file: d.file, pages: d.pages, copies: d.copies, colour: !!d.colour, two: !!d.two, note: d.note || "",
-      due: Date.now() + Math.min(72, Math.max(1, +d.due || 4)) * 36e5 } };
+      due: Date.now() + Math.min(72, Math.max(0.5, +d.due || 4)) * 36e5 } };
   u.at = Date.now();
   ups.set(u.id, u); syncFeed();
   // the block is where the print went: bring it into view rather than scrolling the feed to the end
@@ -985,8 +986,8 @@ function addSheet() {
      with a 3 pm lab could not say 2 hours, and one with a Monday deadline could not say three days. Eight sticky
      stops on a range: the picker now covers the whole range the server accepts, and it reads in the unit the person
      thinks in — hours while it is close, days once it is not. */
-  const DUE_STOPS = [1, 2, 3, 6, 12, 24, 48, 72];
-  const dueWord = h => h < 24 ? pl(h, "hour") : pl(Math.round(h / 24), "day");
+  const DUE_STOPS = [0.5, 1, 2, 3, 6, 12, 24, 48, 72];
+  const dueWord = h => h < 1 ? "30 minutes" : h < 24 ? pl(h, "hour") : pl(Math.round(h / 24), "day");
   const dueIdx = () => { const i = DUE_STOPS.indexOf(+d.due); return i < 0 ? DUE_STOPS.reduce((b, v, k) => Math.abs(v - d.due) < Math.abs(DUE_STOPS[b] - d.due) ? k : b, 0) : i };
   /* 7.22.0 — a filled track, eight divider ticks that grow as the thumb reaches them, and no axis row underneath:
      the readout above already says the number, so the labels were twenty pixels of repetition. */
@@ -1627,6 +1628,12 @@ function profileV(d) {
       me.roll ? h("div", { class: "sub", style: "margin-bottom:8px" }, "Your roll number is set once and cannot be changed.") : null,
       nameLock() ? h("div", { class: "sub", style: "margin-bottom:8px" }, nameLock()) : null,
       h("button", { class: "big", style: "margin-top:2px", "data-act": "saveprofile" }, "Save")),
+    h("div", { class: "pcard" }, h("h3", null, "Payment method"),
+      h("div", { class: "opts" },
+        h("button", { class: "opt" + (cashPref() ? "" : " on"), "data-act": "paypref", "data-v": "" }, "UPI"),
+        h("button", { class: "opt" + (cashPref() ? " on" : ""), "data-act": "paypref", "data-v": "1" }, "Cash"))),
+    h("div", { class: "pcard" }, h("h3", null, "Language"),
+      h("div", { class: "opts" }, ...LANGS.map(([v, l]) => h("button", { class: "opt" + (LANG === v ? " on" : ""), "data-act": "lang", "data-v": v }, l)))),
     // 6.3.1 — the colour seeds moved to Appearance, with the rest of the look
     // 6.2.4 — glass, theme and wallpaper are one page now, reached from this single row
     // 6.5.0 — the khatabook: who owes you and who you owe, one row per person. It sits above Appearance because
@@ -2094,6 +2101,15 @@ const showPay = () => { payEl.classList.add("on"); pushLayer("pay", () => { pay 
 const hidePay = () => { clearTimeout(pay?.t); if (!popLayer("pay")) { pay = null; payEl.classList.remove("on") } };
 
 /* ---------- run page ---------- */
+// only your own print with nobody joined: the counter's hand-over settles the row, which would wipe what classmates owe
+const shopOk = j => j.owner === me.id && !isOrder(j) && j.hasfile && !j.shop && !Object.keys(j.wants || {}).length;
+const SHOPICO = h("svg", { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M4 10v10h16V10M3 9l2-5h14l2 5a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0zM10 20v-5h4v5" }));
+function runShop() {
+  const L2 = myRun().filter(shopOk);
+  if (!L2.length) return toast("Only your own prints (no +1s) can go straight to the shop");
+  open([h("h2", null, "Send to the shop"), h("div", { class: "sub" }, "One print at a time."),
+    ...L2.map(j => h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "toshop", "data-id": j.id }, j.file + " \u00b7 Rs " + billed(j)))]);
+}
 function runV() {
   const J = myRun(), pg = J.reduce((a, j) => a + (isOrder(j) ? 0 : j.pages * T(j)), 0), sum = J.reduce((a, j) => a + cost(j), 0), xb = J.reduce((a, j) => a + billed(j), 0), live = codeCovers(J), paper = J.some(j => !isOrder(j));
   return [
@@ -2133,7 +2149,9 @@ function runV() {
       // once the PC is paired the left half becomes the transfer's status and the right half sends it again
       // from scratch — the pairing that was live is dropped first, so nothing stale rides the second attempt
       h("div", { class: "two" },
-        h("button", { class: "big", "data-act": "share", disabled: !paper || finishing }, live ? "Sending status" : "Send to PC"),
+        h("div", { style: "display:flex;gap:6px;min-width:0" },
+          h("button", { class: "big", style: "flex:1;min-width:0", "data-act": "share", disabled: !paper || finishing }, live ? "Sending status" : "Send to PC"),
+          h("button", { class: "big", style: "flex:0 0 52px;width:52px;padding:0;display:grid;place-items:center", "data-act": "runshop", "aria-label": "Send straight to the shop", title: "Send straight to the shop", disabled: finishing || !J.some(shopOk) }, SHOPICO)),
         live
           ? h("button", { class: "big ghost", "data-act": "resend", disabled: finishing }, "Send again")
           // 6.2.3 — the machine's bill (xb) decides, not the collect total (sum). A run of only your own
@@ -2405,9 +2423,10 @@ const XEROX_UPI = "Q631060516@ybl";
    UPI app, and the four card states. It is built here, once, with the machinery it needs. */
 const shop = createShop({
   h, api, toast, open, close, refresh, pl, T, billed, amtOf, amountRow, upiPay,
-  state: { jobs: () => jobs, sheetOpen: () => sh.open, pay: () => pay, setPay: v => { pay = v } },
+  state: { cash: () => cashPref(), jobs: () => jobs, sheetOpen: () => sh.open, pay: () => pay, setPay: v => { pay = v } },
 });
 
+const cashPref = () => ls("pl-cash") === "1";
 function openPay(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
   // never open checkout on a job you carry: there is nobody to pay but the xerox, and that is the run's
@@ -2417,6 +2436,7 @@ function openPay(id) {
   pay = { kind: "classmate", id, step: "pick", mode: "", b, amtx: String(b.total), tn: "PrintLoop", file: j.file, pages: j.pages, who: nm(j.runner), upi: j.upi || "", left: false, busy: false, t: 0 };
   payEl.dataset.step = "pick";
   renderPay(); showPay();
+  if (cashPref()) { pay.mode = "cash"; return payStep("cash") }
   setTimeout(() => payEl.querySelector(".ib")?.focus(), 60);
 }
 const payStep = s => { pay.step = s; payEl.dataset.step = s; setTimeout(() => payEl.querySelector(`.bar[data-s="${s}"] .big:not([disabled])`)?.focus(), 60) };
@@ -2619,7 +2639,7 @@ document.addEventListener("click", async e => {
     const j = jobs.find(x => x.id === id); if (!j) return;
     // the sheet's due chips are 1/4/24 hours, so the print's own deadline maps back to the nearest of them
     const hrs = Math.max(1, Math.round((j.due - Date.now()) / 36e5));
-    draft = { editId: id, file: j.file, fileObj: null, pages: j.pages, due: hrs <= 2 ? 1 : hrs <= 12 ? 4 : 24, colour: !!j.colour, two: !!j.two, size: j.size || null, copies: j.copies, note: j.note || "", busy: false, counting: false, run: "", batch: j.batch ?? null, vis: j.vis ?? null };
+    draft = { editId: id, file: j.file, fileObj: null, pages: j.pages, due: j.due - Date.now() <= 18e5 ? 0.5 : hrs <= 2 ? 1 : hrs <= 12 ? 4 : 24, colour: !!j.colour, two: !!j.two, size: j.size || null, copies: j.copies, note: j.note || "", busy: false, counting: false, run: "", batch: j.batch ?? null, vis: j.vis ?? null };
     close(); return addSheet();
   }
   if (a === "sel1") return selStart(id);
@@ -2933,8 +2953,13 @@ document.addEventListener("click", async e => {
   }
   // 7.0.0 — hand this print to the shop, and open the shop's UPI for it. Both answer on the tap: the card says
   // what happened, and the desk board is what actually moves the order on.
+  if (a === "lang") return setLang(t.dataset.v);
+  if (a === "paypref") { try { localStorage.setItem("pl-cash", t.dataset.v) } catch (_) { } return renderProfile() }
+  if (a === "shopcash") { if (t.disabled) return; t.disabled = true; await shop.send(id, true); t.disabled = false; return }
+  if (a === "runshop") return runShop();
   if (a === "toshop") {
     const j = jobs.find(x => x.id === id); if (!j) return;
+    if (cashPref()) return shop.start(id);
     let info;
     try { info = await api("/api/shop/info") } catch (e) { return toast(e.message || "Couldn\u2019t reach the shop") }
     if (!info || !info.upi) return toast("No shop UPI is set up yet");
@@ -3082,7 +3107,7 @@ document.addEventListener("keydown", e => {
    the gesture layer's whole job is to turn a finger position into one of eight indices; everything that changes when
    the index changes lives in setDue, which the keyboard path shares. */
 function setDue(i) {
-  const DUE_STOPS = [1, 2, 3, 6, 12, 24, 48, 72], n = DUE_STOPS.length - 1;
+  const DUE_STOPS = [0.5, 1, 2, 3, 6, 12, 24, 48, 72], n = DUE_STOPS.length - 1;
   i = Math.max(0, Math.min(n, i | 0));
   const h2 = DUE_STOPS[i], box = $("#duesld");
   draft.due = h2;

@@ -1,5 +1,6 @@
 // ui.js — 1.4 kB virtual DOM. Patch in place, never rebuild: no focus loss, no scroll jump, no replayed animation.
 // h(tag, props, ...kids) -> vnode. mount(host, vnode) patches. list(host, items) keyed reconcile.
+import { tr } from "./i18n.js";
 const P = Symbol("p"), NS = "http://www.w3.org/2000/svg";
 const SVG = new Set(["svg", "path", "circle", "rect", "line", "polyline", "polygon", "g", "use", "defs", "ellipse", "text", "tspan"]);
 const create = tag => SVG.has(tag) ? document.createElementNS(NS, tag) : document.createElement(tag);
@@ -23,7 +24,7 @@ const set = (el, k, v) => {
 export function patch(el, v) {
   if (v == null || v === false) return el;
   if (typeof v === "string" || typeof v === "number") {
-    const s = String(v);
+    const s = tr(String(v));
     if (el && el.nodeType === 3) { if (el.nodeValue !== s) el.nodeValue = s; return el }
     const n = document.createTextNode(s); if (el) el.replaceWith(n); return n;
   }

@@ -29,7 +29,7 @@ export function createShop({ h, api, toast, open, close, refresh, pl, T, billed,
       return mine
         ? [h("span", { class: "status" }, "At the shop \u00b7 " + amt),
           h("button", { class: "act ghost danger", "data-act": "wd", "data-id": id }, "Withdraw"),
-          h("button", { class: "act green", "data-act": "shoppay", "data-id": id }, "Pay " + amt)]
+          h("span", { class: "status" }, "Pay cash at the counter")]
         : [h("span", { class: "status" }, "Sent to the shop \u00b7 " + amt)];
     },
     paid: () => [h("span", { class: "status" }, "Accepted by the shop \u00b7 queued to print")],
@@ -69,6 +69,11 @@ export function createShop({ h, api, toast, open, close, refresh, pl, T, billed,
   async function start(id) {
     const j = state.jobs().find(x => x.id === id);
     if (!j) return;
+    if (state.cash()) return open([
+      h("h2", null, "Send to the shop"),
+      h("div", { class: "sub" }, `${j.file} \u00b7 pay Rs ${billed(j)} in cash at the counter. It prints once they take it.`),
+      h("button", { class: "big", style: "margin-top:16px", "data-act": "shopcash", "data-id": id }, "Send, pay cash"),
+    ]);
     let info;
     try { info = await api("/api/shop/info") } catch (e) { return toast(e.message || "Couldn\u2019t reach the shop") }
     if (!info || !info.upi) return toast("The shop has no UPI set up yet");
@@ -77,10 +82,10 @@ export function createShop({ h, api, toast, open, close, refresh, pl, T, billed,
     sheet();
   }
 
-  async function send(id) {
+  async function send(id, cash) {
     const j = state.jobs().find(x => x.id === id);
     try {
-      await api("/api/shop/send", { method: "POST", json: { id } });
+      await api("/api/shop/send", { method: "POST", json: { id, cash: !!cash } });
       clear(); state.setPay(null); close();
       await refresh();
       toast("Sent \u00b7 the shop has it" + (j ? " (" + j.file + ")" : ""));

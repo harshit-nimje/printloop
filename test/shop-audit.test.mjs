@@ -211,13 +211,11 @@ test("a file that cannot be fetched is skipped, and the rest of the batch still 
   assert.match(r.failed[0].error, /410 gone/);
 });
 
-test("the desk's print toast offers the way back when nothing came out", async () => {
-  // 7.28.0 — "printed" is stamped before the paper exists, and the way back lived behind the dots menu, which is not
-  // where anyone looks with a jammed printer and a student waiting. `printed -> paid` is a step pages/rules.js allows.
+test("the desk asks before marking anything printed", async () => {
+  // the browser cannot tell a cancelled print dialog from a finished one, so only a "Yes" moves the row
   const src = (await import("node:fs")).readFileSync(new URL("../pages/desk.js", import.meta.url), "utf8");
-  assert.match(src, /async function mark\(list, to, note, act\)/, "mark() no longer forwards an action to the toast");
-  assert.match(src, /\{ label: "Nothing came out", fn: \(\) => mark\(\[o\.id\], "paid", "Back in the queue/, "printing one order offers no way back");
-  assert.match(src, /\{ label: "Nothing came out", fn: \(\) => mark\(sent, "paid", "Back in the queue/, "a batch offers no way back");
+  assert.equal((src.match(/confirmPrinted\(/g) || []).length, 3, "both print paths must ask");
+  assert.equal((src.match(/mark\(\w+, "printed"/g) || []).length, 1, "something marks printed without asking");
 });
 
 test("a print already at the counter can still go back to the queue", { skip }, async () => {
@@ -238,4 +236,13 @@ test("a print already at the counter can still go back to the queue", { skip }, 
   const back = await mark("paid");
   assert.equal(back.changed, 1, "the requeue matched nothing from the window");
   assert.equal(api.db.prepare("SELECT shop FROM jobs WHERE id=?").get(id).shop, "paid");
+});
+
+test("a runner's own claimed print goes straight to the shop, and cash waits for the desk", { skip }, async () => {
+  const api = await load(), t = await signup(api, "a@student.sfit.ac.in");
+  const id = await post(api, t, "run.pdf");
+  await req(api, api.ctx, "/api/jobs/" + id + "/take", { method: "POST", token: t });
+  const r = await json(await req(api, api.ctx, "/api/shop/send", { method: "POST", token: t, body: { id, cash: true } }));
+  assert.equal(r.status, 200);
+  assert.equal(r.shop, "q");
 });

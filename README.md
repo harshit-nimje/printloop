@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.45.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.0.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,32 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.0.0
+
+**The shop left the feed, and the counter can see the whole class. A major because the flow moved, not because
+anything broke: nothing in the database, the API or a saved draft changed shape.**
+
+- **One Shop button on the run page, not one on every card.** Every card in the feed carried a "Shop" button, which
+  read as "buy this" on a print somebody else had posted. The one place the counter was ever reachable from is the
+  run you are already on, so that is where it lives now — and a runner can hand over a print they have already
+  claimed, which used to need the claim released first. Own prints with no +1s only: the counter's hand-over
+  settles the row, and settling it would wipe what a classmate owes.
+- **Cash is a preference, and unproven money is not released.** A shop order paid in cash is born unpaid
+  (`shop='q'`) and the desk's "Payment in" is what releases it to print. UPI keeps paying first, as before.
+- **The desk can now read the class.** Counts in the header, year / branch / division chips over the board, and
+  "Did it print?" before a row moves — a cancelled dialog no longer marks an order printed.
+- **Hindi and Marathi for the fixed labels.** Keys are the exact English strings, so a file name or a sentence with
+  a number in it stays as written. `pages/i18n.js` is the whole vocabulary.
+- **30 minutes is a deadline you can pick**, and a phone on Data Saver or 2G stops downloading in the background.
+- **A new mark: the printer.** The ribbon P gives way to a xerox on the same blue — the machine the whole app is
+  about, in the same paper white. `icon-192.png` and `icon-512.png` are replaced in place, so the manifest, the
+  `<link rel="icon">`, the apple-touch icon, the notification icon and the service worker's precache list all keep
+  naming the two files they already name. Both sit inside the maskable safe circle, so the same 512 is still what
+  Android crops to a squircle. The tags carry no `?v=`, so the query is not what busts them — the cache name is:
+  `pl-v265` is a different cache, so activation drops the old copies and the new mark cannot sit behind a stale one.
+
+**Version.** 8.0.0; the cache key moves to `pl-v265`.
 
 ## What's new in 7.45.0
 

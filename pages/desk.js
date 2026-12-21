@@ -148,6 +148,14 @@ const closeMenus = () => { try { if (menuEl?.matches(":popover-open")) menuEl.hi
 const searchEl = el("input", { type: "search", id: "q", placeholder: "File, student or code", autocomplete: "off", spellcheck: "false", "aria-label": "Filter orders" });
 const query = () => searchEl.value.trim().toLowerCase();
 const matches = o => !query() || (o.file + " " + o.owner.name + " " + (o.gname || "") + " " + pickupCode(o.id)).toLowerCase().includes(query());
+// class filter. Group names are YEAR-BRANCH-DIV; the lists come from the server so they are edited in one place.
+const pick = ["", "", ""];
+let cls = { years: ["FE", "SE", "TE", "BE"], branches: ["COMP", "IT", "EXTC", "MECH", "AIDS"], divs: ["A", "B", "C", "D"] };
+call("/api/config").then(c => { if (c.years) { cls = c; if (tk) render() } }).catch(() => { });
+const inClass = name => { const p = String(name || "").split("-"); return pick.every((v, i) => !v || p[i] === v) };
+const chipRows = () => el("div", { class: "chiprows" }, ...[cls.years, cls.branches, cls.divs].map((list, i) =>
+  el("div", { class: "chiprow", role: "group", "aria-label": ["Year", "Branch", "Division"][i] }, ...list.map(v =>
+    el("button", { class: "fchip", "data-chip": i + "|" + v, "aria-pressed": pick[i] === v ? "true" : "false" }, v === "BE" ? "Fourth Year" : v)))));
 const inTab = o => tab === "all" || (tab === "new" ? o.state === "q" : tab === "paid" ? o.state === "paid" : o.state === "printed" || o.state === "collecting");
 
 /* One action per row.
@@ -184,7 +192,7 @@ function menuItems(o) {
   if (o.state === "printed" || o.state === "collecting") {
     items.push({ t: "Print again", act: "printone", id: o.id });
     // 7.16.0 — a cancelled batch, or a jam: back to the queue instead of claiming paper that is not there
-    items.push({ t: "Not printed \u00b7 back to the queue", act: "requeue", id: o.id, danger: true });
+    items.push({ t: "Not printed?", act: "requeue", id: o.id, danger: true });
   }
   if (o.state === "q") items.push({ t: "Send back to the class", act: "cancel", id: o.id, danger: true });
   items.push({ t: "Open the file", act: "open", id: o.id });
@@ -238,7 +246,7 @@ function row(o) {
    A4, so they are never clubbed into one document. The key is the setting, and the header says what to put on the
    machine before the first page comes out. */
 function buckets(g) {
-  const rows = g.orders.filter(o => inTab(o) && matches(o)).map(o => ({ ...o, gname: g.name, gid: g.gid }));
+  const rows = g.orders.filter(o => inClass(g.name) && inTab(o) && matches(o)).map(o => ({ ...o, gname: g.name, gid: g.gid }));
   const map = new Map();
   for (const o of rows) {
     const k = printerOf(o);
@@ -279,7 +287,7 @@ function paint() {
   const host = $("#list"); if (!host) return;
   const blocks = (board?.groups || []).map(classBlock).filter(Boolean);
   host.replaceChildren(...(blocks.length ? blocks : [el("div", { class: "empty" },
-    board ? (query() || tab !== "all" ? "Nothing matches that." : "Nothing in the queue. Orders land here the moment a student sends a file.")
+    board ? (query() || tab !== "all" || pick.some(Boolean) ? "Nothing matches that." : "Nothing in the queue. Orders land here the moment a student sends a file.")
       : err ? "Can't reach the server. Trying again every 30 seconds." : "Loading\u2026")]));
 }
 
@@ -294,17 +302,18 @@ function render() {
     el("div", { class: "top" },
       el("div", { class: "brand" }, board?.name || "Shop desk", el("small", null, "PrintLoop \u00b7 counter")),
       el("div", { class: "spacer" }),
+      el("div", { class: "stats" },
+        el("div", { class: "tile p" }, el("span", null, "Paid \u00b7 to print"), el("b", null, st.paid)),
+        el("div", { class: "tile r" }, el("span", null, "On the counter"), el("b", null, st.printed)),
+        el("div", { class: "tile h" }, el("span", null, "At the window"), el("b", null, st.here || 0)),
+        el("div", { class: "tile" }, el("span", null, "Paid in"), el("b", null, money(st.money)), el("i", null, pl(st.sheets, "sheet")))),
+      el("div", { class: "spacer" }),
       el("div", { class: "status" + (err || !wsLive ? " off" : "") }, el("i"), err ? "no connection" : wsLive ? "live" : "reconnecting"),
       el("div", { class: "sep" }),
       el("div", { class: "clock", id: "clock" }, clock()),
       el("div", { class: "sep" }),
       el("button", { class: "txt", "data-act": "out" }, "Sign out")),
     err ? el("div", { class: "err", role: "alert" }, err) : null,
-    el("div", { class: "stats" },
-      el("div", { class: "tile p" }, el("span", null, "Paid \u00b7 to print"), el("b", null, st.paid)),
-      el("div", { class: "tile r" }, el("span", null, "On the counter"), el("b", null, st.printed)),
-      el("div", { class: "tile h" }, el("span", null, "At the window"), el("b", null, st.here || 0)),
-      el("div", { class: "tile" }, el("span", null, "Paid in"), el("b", null, money(st.money)), el("i", null, pl(st.sheets, "sheet")))),
     // 7.36.0 — the class's prints on their way here in someone's bag. None of it is paid to the shop, so it is not
     // an order and never joins the list below: it is the counter's day in paper, and the point of it is that the
     // twenty-eight-page job can go on the machine before the runner walks in.
@@ -321,6 +330,7 @@ function render() {
       el("div", { class: "seg", role: "group", "aria-label": "Filter" },
         ...TABS.map(([k, l]) => el("button", { "data-tab": k, "aria-pressed": tab === k ? "true" : "false" }, l))),
       el("label", { class: "field" }, searchEl, el("kbd", null, "/"))),
+    chipRows(),
     el("div", { id: "list" }),
     // 7.24.1 — the board is newest-first and capped, so a full board is a cut, not a filter: say which end was cut.
     board?.truncated ? el("div", { class: "hint", role: "status" }, "Showing the newest 300 orders \u2014 older ones that were never collected are not on this list.") : null,
@@ -446,13 +456,21 @@ async function printOne(o) {
     });
     if (!merged) return nothingToPrint(failed);
     printPdf(new Blob([bytes], { type: "application/pdf" }));
-    // 7.15.0 — no confirm sheet. The shopkeeper pressed Print; the row moves. A jam is a reprint from the dots.
-    // 7.28.0 — the dots are not where anyone looks with a jammed printer and a student waiting, so the toast carries
-    // the way back for the six seconds it is on screen. `printed \u2192 paid` is a step pages/rules.js already allows.
-    await mark([o.id], "printed", "Sent to the printer", { label: "Nothing came out", fn: () => mark([o.id], "paid", "Back in the queue \u00b7 not printed") });
+    if (o.state === "paid") confirmPrinted([o.id], o.file);
   } catch (e) { toast(e.message) }
   // finally: an early return (nothing to print) used to leave `busy` set, and a busy desk skips every reload
   finally { busy = ""; render() }
+}
+
+// the browser never says whether the print dialog was cancelled, so ask. Closing this leaves the rows unprinted.
+function confirmPrinted(list, what) {
+  const no = el("button", { class: "b quiet" }, "No, cancelled"), yes = el("button", { class: "b" }, "Yes, printed");
+  no.onclick = () => closeSheet();
+  yes.onclick = () => { closeSheet(); mark(list, "printed", "Printed \u00b7 on the counter") };
+  showSheet(el("div", { class: "sheet" },
+    el("h2", null, "Did it print?"),
+    el("div", { class: "sub" }, what),
+    el("div", { class: "row2" }, no, yes)));
 }
 
 // a batch that could not read anything must say so instead of sending a cover sheet to the printer
@@ -469,7 +487,7 @@ async function printBatch(gid, printer) {
   if (!g) return;
   const list = g.orders.map(o => ({ ...o, gname: g.name, gid: g.gid }))
     // the same filter the button counted: with a search on, "Print 1 file" used to print every paid file of the printer
-    .filter(o => o.state === "paid" && printerOf(o) === printer && inTab(o) && matches(o));
+    .filter(o => o.state === "paid" && printerOf(o) === printer && inClass(g.name) && inTab(o) && matches(o));
   if (!list.length) return toast("Nothing paid for " + printer + " yet");
   const key = gid + "|" + printer;
   busy = key; render();
@@ -486,22 +504,23 @@ async function printBatch(gid, printer) {
     if (!merged) return nothingToPrint(failed);
     if (failed.length) toast(pl(failed.length, "file") + " skipped \u2014 " + failed[0].file);
     printPdf(new Blob([bytes], { type: "application/pdf" }));
-    // one handshake: the batch goes to the printer and its rows move with it
     const sent = list.filter(o => !failed.some(f => f.id === o.id)).map(o => o.id);
-    await mark(sent, "printed",
-      pl(merged, "file") + " sent to the printer \u00b7 batch " + code,
-      { label: "Nothing came out", fn: () => mark(sent, "paid", "Back in the queue \u00b7 not printed") });
+    confirmPrinted(sent, pl(merged, "file") + " \u00b7 batch " + code);
   } catch (e) { toast(e.message) }
   finally { busy = ""; render() }
 }
 
 // ---- wiring -----------------------------------------------------------------
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-print],[data-printone],[data-close],[data-menu],[data-mi]");
+  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-print],[data-printone],[data-close],[data-menu],[data-mi],[data-chip]");
   // a tap anywhere else puts the three-dot menu away
   if (!t) { closeMenus(); return }
   if (t.dataset.close != null) return closeSheet();
   if (t.dataset.act === "out") return signOut();
+  if (t.dataset.chip) {
+    const [i, v] = t.dataset.chip.split("|"); pick[i] = pick[i] === v ? "" : v;
+    return render();
+  }
   if (t.dataset.tab) {
     tab = t.dataset.tab;
     for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed", b.dataset.tab === tab ? "true" : "false");
