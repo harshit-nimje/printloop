@@ -262,6 +262,23 @@ test("share to PrintLoop: manifest, worker and hand-off agree", () => {
   assert.match(read("pages/app.js"), /await startDraft\(new File\(\[blob\], name/, "the shared file never becomes a print");
 });
 
+test("the run bar is three slots on one line, and .big's full width cannot crush them", () => {
+  // 8.1.1 — `.big` is width:100% with flex-shrink:0, which is right in a column and wrong three to a line: the first
+  // version of this bar put them in a bare flex row and the shop slot overflowed off the edge while "Send to PC" was
+  // crushed to a sliver of vertical letters. The slots name their own widths in the sheet; nothing sets flex inline.
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  const app = read("pages/app.js"), css = read("pages/app.css");
+  assert.match(app, /h\("div", \{ class: "rbar" \}/, "the run bar is not the three-slot row");
+  assert.match(app, /class: "big pc"/, "no Send to PC slot");
+  assert.match(app, /class: "big ghost pay"/, "no Pay for Xerox slot");
+  assert.match(app, /class: "big shop"/, "no shop slot");
+  assert.match(css, /\.rbar\{display:flex/, "the row has no layout");
+  assert.match(css, /\.rbar>\.big\{width:auto;flex-shrink:1\}/, ".big keeps its full width inside the run bar");
+  assert.match(css, /\.rbar>\.big\.shop\{flex:0 0 \d+px/, "the shop slot has no fixed width");
+  const row = app.slice(app.indexOf('class: "rbar"'), app.indexOf('class: "rbar"') + 900);
+  assert.ok(!/style: "flex:/.test(row), "a slot sets its own flex inline again");
+});
+
 test("the feed folds old prints away, and the bar can send again", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const app = read("pages/app.js");

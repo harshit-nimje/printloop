@@ -2153,10 +2153,10 @@ function runV() {
     h("div", { class: "bar" },
       // 8.1.1 — three slots, in the order a run is actually worked: send the bytes to the PC, pay the counter, or hand
       // the whole thing to the shop. The shop is the widest because it is the only one that opens a bill.
-      h("div", { style: "display:flex;gap:6px;min-width:0" },
-        h("button", { class: "big", style: "flex:1 1 auto;min-width:0", "data-act": live ? "resend" : "share", disabled: !paper || finishing }, live ? "Send again" : "Send to PC"),
-        h("button", { class: "big ghost", style: "flex:0 0 auto;padding:0 12px;font-size:14px", "data-act": "xpay", disabled: !(xb > 0) }, "Pay for Xerox"),
-        h("button", { class: "big", style: "flex:0 0 76px;width:76px;padding:0;display:grid;place-items:center", "data-act": "runshop", "aria-label": "Send the run to the shop", title: "Send the run to the shop \u2014 pay on UPI first", disabled: finishing || !J.some(shopOk) }, SHOPICO)),
+      h("div", { class: "rbar" },
+        h("button", { class: "big pc", "data-act": live ? "resend" : "share", disabled: !paper || finishing }, live ? "Send again" : "Send to PC"),
+        h("button", { class: "big ghost pay", "data-act": "xpay", disabled: !(xb > 0) }, "Pay for Xerox"),
+        h("button", { class: "big shop", "data-act": "runshop", "aria-label": "Send the run to the shop", title: "Send the run to the shop \u2014 pay on UPI first", disabled: finishing || !J.some(shopOk) }, SHOPICO)),
       finishing
         ? h("div", { class: "slide busy", role: "status", "aria-live": "polite" },
             h("span", { class: "slt" }, "Finishing\u2026"),
