@@ -465,7 +465,10 @@ test("prices are per sheet, four of them, and no runner fee exists anywhere", ()
   // the cap SQL must price the same way as the app, sides and all, or the two disagree at the edge
   const priceSql = readFileSync(new URL("../src/lib/price-sql.js", import.meta.url), "utf8");
   assert.match(priceSql, /export const SH = \(t\) => `\(CASE \$\{t\}\.two WHEN 1 THEN \(\$\{t\}\.pages\+1\)\/2 ELSE \$\{t\}\.pages END\)`/, "the cap SQL has no sheet count");
-  assert.match(priceSql, /export const CE = \(t\) =>\s*`\(COALESCE\(\$\{t\}\.pp, \$\{SH\(t\)\}\*\$\{PP\(t\)\}\)\*/, "the cap SQL still prices per page");
+  // 7.45.0 — a row that carries its own total (a cart order) is priced at that total; everything else is
+  // sheets × the per-sheet rate. Either way the cap never prices per page.
+  assert.match(priceSql, /COALESCE\(\$\{t\}\.pp, \$\{SH\(t\)\}\*\$\{PP\(t\)\}\)/, "the cap SQL still prices per page");
+  assert.match(priceSql, /CASE WHEN .*THEN \$\{t\}\.amt ELSE/, "a row that carries its own total is no longer priced at it");
   assert.ok(!/\$\{FEE\}/.test(priceSql), "the cap SQL still adds a fee");
   // a job carries the price it was posted at; the live rates only price rows from before that column
   assert.match(core, /export const ppOf = j => Number\.isFinite\(j\.pp\)/, "no frozen price on the row");
