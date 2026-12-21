@@ -96,10 +96,21 @@ export async function watchdog(env, now) {
 /* A claim is a loan. Every runner gets 30 minutes to finish; past that the job returns to the group
    instead of sitting locked. Printed jobs are never swept: the money owed has to stay with the runner. */
 export async function sweep(env, now, ctx) {
-  const rs = (await env.DB.prepare("SELECT id,gid,owner,runner,file,batch,vis FROM jobs WHERE status='taken' AND COALESCE(shop,'')='' AND lease IS NOT NULL AND lease < ? LIMIT 50").bind(now).all()).results;
+  /* 8.1.7 — one statement, not a SELECT plus up to fifty UPDATEs.
+     This runs from /api/state, which the whole class polls, so the old shape was up to 51 D1 round trips on a GET
+     every 20 s per isolate — whether or not a single claim had actually expired. The UPDATE re-checks the same three
+     conditions the loop did, so a claim renewed a moment ago is still not released: that compare-and-swap is now the
+     row's own WHERE clause, the one place it can be atomic. LIMIT survives as a subquery because SQLite's UPDATE
+     takes no LIMIT. The cheap indexed read first, because an UPDATE that matches nothing still takes D1's write lock
+     and this is a read path. */
+  const any = await env.DB.prepare("SELECT 1 FROM jobs WHERE status='taken' AND COALESCE(shop,'')='' AND lease IS NOT NULL AND lease < ? LIMIT 1").bind(now).first();
+  if (!any) return 0;
+  const rs = (await env.DB.prepare(
+    `UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL
+      WHERE id IN (SELECT id FROM jobs WHERE status='taken' AND COALESCE(shop,'')='' AND lease IS NOT NULL AND lease < ? LIMIT 50)
+        AND status='taken' AND COALESCE(shop,'')='' AND lease < ?
+      RETURNING id,gid,owner,runner,file,batch,vis`).bind(now, now).all()).results;
   for (const j of rs) {
-    const r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL WHERE id=? AND status='taken' AND COALESCE(shop,'')='' AND lease<?").bind(j.id, now).run();
-    if (!r.meta.changes) continue;
     const ev = { k: "expired", id: j.id, file: j.file, owner: j.owner, runner: j.runner, actor: j.runner, ...aud(j) };
     try { ctx.waitUntil(hubPing(env, j.gid, ev)) } catch { }
     ctx.waitUntil(pushEvent(env, ev));

@@ -75,8 +75,12 @@ export async function deskRoutes(c) {
       if (k === "shop-printed" && j.runner && !runs.has(j.runner)) runs.set(j.runner, { gid: j.gid, id: j.id, owner: j.owner, file: j.file });
     }
     // the runner hears once, and only when the last file of the run is printed
+    // 8.1.7 — one query for every runner in the batch; this asked D1 once per runner, in a loop, inside the request.
+    const still = runs.size
+      ? new Set((await env.DB.prepare(`SELECT DISTINCT runner FROM jobs WHERE runner IN (${[...runs.keys()].map(() => "?").join(",")}) AND shop='paid'`).bind(...runs.keys()).all()).results.map(x => x.runner))
+      : new Set();
     for (const [runner, r] of runs) {
-      if (await env.DB.prepare("SELECT 1 FROM jobs WHERE runner=? AND shop='paid' LIMIT 1").bind(runner).first()) continue;
+      if (still.has(runner)) continue;
       c.ping(r.gid, { k: "shop-ready", id: r.id, owner: r.owner, runner, actor: "", file: r.file });
     }
     tellDesk(c);

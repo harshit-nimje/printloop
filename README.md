@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.6-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.7-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,35 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.1.7
+
+## What's new in 8.1.7
+
+**"I sent the run to the shop, the bar didn't move, then it said server busy."** 8.1.6 fixed the common half of the
+migration cost; this is the rest of that path.
+
+- **The run bar waited for a second round trip to be told what it had just been told.** `send()` fired
+  `/api/shop/run` and then waited for a full `/api/state` before repainting, so the bar stayed collapsed for as long as
+  the feed took — and looked dead when the feed failed. That is the "nothing happens" half of the report. The shop now
+  moves the bar on the server's own answer (`sent: n`) and lets the refresh reconcile behind it.
+- **One DDL hiccup could still 500 the feed.** 8.1.6 stopped a *duplicate column* from re-sending the ALTER on every
+  request. What was left is the cold-isolate case: the first request to wake an isolate is the one that sends it, and
+  if D1 answers with a lock or a lost connection instead of "duplicate column", `ready()` re-throws and the request
+  500s. It was also asymmetric — `/api/state` guarded `seen` with `.catch` and left `vis` bare, and `vis` is the one
+  that throws. There is an `ensure()` now for the request path: log and carry on. A missing column still fails loudly
+  in the query behind it, which is a better error than this one. `ready()` stays the version a write waits on.
+- **The lease sweep was up to 51 round trips on a GET.** It runs from `/api/state`, which the whole class polls: one
+  SELECT, then one UPDATE per expired claim, up to fifty. Now one indexed read decides whether there is anything to
+  do, and a single `UPDATE … RETURNING` does all of it — the compare-and-swap moved into the row's own WHERE, where
+  it can be atomic. A quiet poll costs one read; a busy one costs two statements instead of fifty-one. The read comes
+  first because an UPDATE that matches nothing still takes D1's write lock, and this is a read path.
+
+Two N+1s on the same paths: `/api/shop/help` asked D1 for one audience per file, one after another inside the request
+(twenty-five files was twenty-five waits before it answered), and the desk's `announce()` asked once per runner. Both
+are one query now.
+
+**Version.** 8.1.7; the cache key moves to `pl-v273`.
 
 ## What's new in 8.1.6
 

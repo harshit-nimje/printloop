@@ -2514,6 +2514,9 @@ const XEROX_UPI = "Q631060516@ybl";
    UPI app, and the four card states. It is built here, once, with the machinery it needs. */
 const shop = createShop({
   h, api, toast, open, close, refresh, pl, T, billed, amtOf, amountRow, upiPay,
+  // 8.1.7 — `paint` is the app's own repaint: the shop moves the bar when the server says yes, instead of waiting
+  // for a /api/state round trip to tell it something it was just told.
+  paint: () => sync(),
   // 8.1.1 — `me` joins the getters: the runner's card is only the runner's, and the shop cannot ask who is looking
   // any other way.
   state: { jobs: () => jobs, sheetOpen: () => sh.open, pay: () => pay, setPay: v => { pay = v }, me: () => me },

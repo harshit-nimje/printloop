@@ -11,7 +11,7 @@
 // comes from core.js. A shop that quoted its own numbers would drift from the desk's within a release.
 import { pickupCode } from "./core.js";
 
-export function createShop({ h, api, toast, open, close, refresh, pl, T, billed, amtOf, amountRow, upiPay, state }) {
+export function createShop({ h, api, toast, open, close, refresh, paint, pl, T, billed, amtOf, amountRow, upiPay, state }) {
   // state: { jobs: () => jobs, sheetOpen: () => sh.open, pay: () => pay, setPay: v => pay = v }
   const PEND = "pl-shop-pend";
   const PEND_MS = 45 * 60000;   // long enough for a UPI app, its OTP and a phone call; short enough to expire
@@ -113,8 +113,18 @@ export function createShop({ h, api, toast, open, close, refresh, pl, T, billed,
     if (!p) return;
     const run = !!p.ids, n = run ? p.ids.length : 1;
     try {
-      if (run) await api("/api/shop/run", { method: "POST", json: {} });
-      else await api("/api/shop/send", { method: "POST", json: { id: p.id } });
+      if (run) {
+        await api("/api/shop/run", { method: "POST", json: {} });
+        /* 8.1.7 — the run bar moves here, on the answer, not after the round trip that follows it. `refresh()` is a
+           reconcile. Waiting for it left the bar collapsed for as long as /api/state took, and looking dead when it
+           failed — which is exactly "I sent it and nothing happened, then I reloaded and it said the server was
+           busy". The rows are already the server's: it just answered `sent: n`. */
+        for (const j of state.jobs()) if ((p.ids || []).includes(j.id) && !j.shop) j.shop = "paid";
+      } else {
+        await api("/api/shop/send", { method: "POST", json: { id: p.id } });
+        const j = state.jobs().find(x => x.id === p.id); if (j && !j.shop) j.shop = "paid";
+      }
+      paint();   // the bar, the cards and the strip, now
       clear(); state.setPay(null); close();
       await refresh();
       toast(run ? `Sent \u00b7 the shop has ${pl(n, "file")}` : "Sent \u00b7 the shop has it");
