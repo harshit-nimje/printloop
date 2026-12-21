@@ -148,6 +148,14 @@ const closeMenus = () => { try { if (menuEl?.matches(":popover-open")) menuEl.hi
 const searchEl = el("input", { type: "search", id: "q", placeholder: "File, student or code", autocomplete: "off", spellcheck: "false", "aria-label": "Filter orders" });
 const query = () => searchEl.value.trim().toLowerCase();
 const matches = o => !query() || (o.file + " " + o.owner.name + " " + (o.gname || "") + " " + pickupCode(o.id)).toLowerCase().includes(query());
+// class filter. Group names are YEAR-BRANCH-DIV; the lists come from the server so they are edited in one place.
+const pick = ["", "", ""];
+let cls = { years: ["FE", "SE", "TE", "BE"], branches: ["COMP", "IT", "EXTC", "MECH", "AIDS"], divs: ["A", "B", "C", "D"] };
+call("/api/config").then(c => { if (c.years) { cls = c; if (tk) render() } }).catch(() => { });
+const inClass = name => { const p = String(name || "").split("-"); return pick.every((v, i) => !v || p[i] === v) };
+const chipRows = () => el("div", { class: "chiprows" }, ...[cls.years, cls.branches, cls.divs].map((list, i) =>
+  el("div", { class: "chiprow", role: "group", "aria-label": ["Year", "Branch", "Division"][i] }, ...list.map(v =>
+    el("button", { class: "fchip", "data-chip": i + "|" + v, "aria-pressed": pick[i] === v ? "true" : "false" }, v === "BE" ? "Fourth Year" : v)))));
 const inTab = o => tab === "all" || (tab === "new" ? o.state === "q" : tab === "paid" ? o.state === "paid" : o.state === "printed" || o.state === "collecting");
 
 /* One action per row.
@@ -238,7 +246,7 @@ function row(o) {
    A4, so they are never clubbed into one document. The key is the setting, and the header says what to put on the
    machine before the first page comes out. */
 function buckets(g) {
-  const rows = g.orders.filter(o => inTab(o) && matches(o)).map(o => ({ ...o, gname: g.name, gid: g.gid }));
+  const rows = g.orders.filter(o => inClass(g.name) && inTab(o) && matches(o)).map(o => ({ ...o, gname: g.name, gid: g.gid }));
   const map = new Map();
   for (const o of rows) {
     const k = printerOf(o);
@@ -279,7 +287,7 @@ function paint() {
   const host = $("#list"); if (!host) return;
   const blocks = (board?.groups || []).map(classBlock).filter(Boolean);
   host.replaceChildren(...(blocks.length ? blocks : [el("div", { class: "empty" },
-    board ? (query() || tab !== "all" ? "Nothing matches that." : "Nothing in the queue. Orders land here the moment a student sends a file.")
+    board ? (query() || tab !== "all" || pick.some(Boolean) ? "Nothing matches that." : "Nothing in the queue. Orders land here the moment a student sends a file.")
       : err ? "Can't reach the server. Trying again every 30 seconds." : "Loading\u2026")]));
 }
 
@@ -322,6 +330,7 @@ function render() {
       el("div", { class: "seg", role: "group", "aria-label": "Filter" },
         ...TABS.map(([k, l]) => el("button", { "data-tab": k, "aria-pressed": tab === k ? "true" : "false" }, l))),
       el("label", { class: "field" }, searchEl, el("kbd", null, "/"))),
+    chipRows(),
     el("div", { id: "list" }),
     // 7.24.1 — the board is newest-first and capped, so a full board is a cut, not a filter: say which end was cut.
     board?.truncated ? el("div", { class: "hint", role: "status" }, "Showing the newest 300 orders \u2014 older ones that were never collected are not on this list.") : null,
@@ -470,7 +479,7 @@ async function printBatch(gid, printer) {
   if (!g) return;
   const list = g.orders.map(o => ({ ...o, gname: g.name, gid: g.gid }))
     // the same filter the button counted: with a search on, "Print 1 file" used to print every paid file of the printer
-    .filter(o => o.state === "paid" && printerOf(o) === printer && inTab(o) && matches(o));
+    .filter(o => o.state === "paid" && printerOf(o) === printer && inClass(g.name) && inTab(o) && matches(o));
   if (!list.length) return toast("Nothing paid for " + printer + " yet");
   const key = gid + "|" + printer;
   busy = key; render();
@@ -498,11 +507,15 @@ async function printBatch(gid, printer) {
 
 // ---- wiring -----------------------------------------------------------------
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-print],[data-printone],[data-close],[data-menu],[data-mi]");
+  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-print],[data-printone],[data-close],[data-menu],[data-mi],[data-chip]");
   // a tap anywhere else puts the three-dot menu away
   if (!t) { closeMenus(); return }
   if (t.dataset.close != null) return closeSheet();
   if (t.dataset.act === "out") return signOut();
+  if (t.dataset.chip) {
+    const [i, v] = t.dataset.chip.split("|"); pick[i] = pick[i] === v ? "" : v;
+    return render();
+  }
   if (t.dataset.tab) {
     tab = t.dataset.tab;
     for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed", b.dataset.tab === tab ? "true" : "false");
