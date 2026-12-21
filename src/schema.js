@@ -31,6 +31,15 @@ const SELF = {
 };
 // per database: one isolate serves one D1, but a test process opens many
 const memo = new WeakMap();
+/* 8.1.7 — `ensure` is the version for the request path; `ready` stays the version a WRITE waits on.
+   8.1.6 stopped a duplicate column from re-sending the ALTER on every request, which was the common case. What is
+   left is the uncommon one: the first request to wake a cold isolate is the one that sends the ALTER, and if D1
+   answers that with anything but "duplicate column" — a lock, a lost connection, two isolates racing — `ready()`
+   re-throws and the request 500s. A pre-warm is not allowed to fail a request: if the column really is missing, the
+   query behind it says so in its own words, which is a better error than this one. So: log, carry on. */
+export function ensure(env, ...names) {
+  return Promise.all(names.map(n => ready(env, n).catch(e => { console.error("ready", n, e && e.message); return false })));
+}
 export function ready(env, name) {
   let done = memo.get(env.DB);
   if (!done) memo.set(env.DB, done = new Map());

@@ -1,7 +1,7 @@
 import { LIVE, PARTY, SEES, seesParams } from "../visibility.js";
 // The feed, the leaderboard, and "delete for me" — the three reads that decide what a phone sees.
 export async function stateRoutes(c) {
-  let { env, req, p, now, J, me, ctx, gid, T, VER, colMiss, cost, maySweep, meOut, paysOf, pj, ready, row, share, sweep, wantsOf } = c;
+  let { env, req, p, now, J, me, ctx, gid, T, VER, colMiss, cost, ensure, maySweep, meOut, paysOf, pj, ready, row, share, sweep, wantsOf } = c;
   if (p === "/api/hide" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
     const id = String(b.id || ""); if (!id) return J({ error: "Which print?" }, 400);
@@ -31,7 +31,9 @@ export async function stateRoutes(c) {
     if (maySweep(env)) try { await sweep(env, now, ctx) } catch (e) { console.error("sweep", e && e.message) }
     // 7.10.0 — the feed used to be nine D1 round trips one after another. The three reads that cannot fail on an
     // older database go out as ONE batch; the optional-table reads run beside each other, not behind each other.
-    await Promise.all([ready(env, "vis"), ready(env, "seen").catch(() => { })]);   // vis: before any query that reads j.vis
+    // 8.1.7 — ensure(), because "seen" was guarded with .catch and "vis" was not, and "vis" is the one that throws:
+    // one DDL hiccup on a cold isolate 500'd the feed itself. A missing column still fails loudly in the query below.
+    await ensure(env, "vis", "seen");   // vis: before any query that reads j.vis
     const [gR, msR, jsR] = await env.DB.batch([
       env.DB.prepare("SELECT * FROM groups WHERE id=?").bind(gid),
       env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid),

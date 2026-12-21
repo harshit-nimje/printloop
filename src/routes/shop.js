@@ -108,7 +108,12 @@ export async function shopRoutes(c) {
     if (!list.length) return J({ error: "Which file?" }, 400);
     const r = await env.DB.prepare(`UPDATE jobs SET shop='printed', lease=NULL WHERE id IN (${list.map(() => "?").join(",")}) AND runner=? AND status='taken' AND shop IN ('collected','collecting')`).bind(...list, me.id).run();
     if (!r.meta.changes) return J({ error: "That file is not waiting on you" }, 409);
-    if (me.gid) for (const id of list) c.ping(me.gid, { k: "shop-help", id, owner: me.id, actor: me.id, ...(await audOf(id)) });
+    // 8.1.7 — one query for the whole list. `await audOf(id)` inside the loop was a D1 round trip per file, one after
+    // another, inside the request: twenty-five files was twenty-five waits before this answered at all.
+    if (me.gid) {
+      const rows = (await env.DB.prepare(`SELECT id,owner,runner,batch,vis FROM jobs WHERE id IN (${list.map(() => "?").join(",")})`).bind(...list).all()).results || [];
+      for (const j of rows) c.ping(me.gid, { k: "shop-help", id: j.id, owner: j.owner, actor: me.id, ...aud(j) });
+    }
     tellDesk(); tellDeskHelp(c, r.meta.changes);
     return J({ ok: true, changed: r.meta.changes, shop: "printed" });
   }

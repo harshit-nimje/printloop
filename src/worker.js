@@ -3,7 +3,7 @@ import { ITEMS, L, T, KEEP, STUN } from "../pages/core.js";
 import { handleTodo } from "./todo.js";
 import { createJob, editJob, postingBlock, EDIT_WINDOW, actOn, attachRun, preload, pj, paysOf, row, share, cost, wantsOf } from "./jobs.js";
 import { looks } from "./sniff.js";
-import { ready } from "./schema.js";
+import { ready, ensure } from "./schema.js";
 import { overLimit } from "./limit.js";
 import { sha } from "./crypto.js";
 import { pushEvent, pushReady } from "./push.js";
@@ -108,7 +108,9 @@ export default {
     const pings = new Map();
     try {
       const p = url.pathname, ip = req.headers.get("cf-connecting-ip") || "0", now = Date.now();
-      if (p.startsWith("/api/")) await ready(env, "pp");   // 5.23's jobs.pp, added before anything reads it
+      // 8.1.7 — ensure(), not ready(): this runs on every /api/ request from every cold isolate, and a DDL failure
+      // here used to 500 whichever request happened to wake the isolate.
+      if (p.startsWith("/api/")) await ensure(env, "pp");   // 5.23's jobs.pp, added before anything reads it
       const hub = name => env.HUB.get(env.HUB.idFromName(name));
       // a socket only reaches a tab that is open; the push fan-out is what reaches a phone in a pocket.
       // Both hang off this one helper so no call site has to remember to do either.
@@ -152,7 +154,7 @@ export default {
         actOn, attachRun, batchOf, colMiss, cost, createJob, editJob, looks,
         paysOf, pj, postingBlock, preload, row, share, wantsOf,
         // bytes, and the two clocks a page runs on
-        delFile, fileStore, getFile, iceCache, maySweep, putFile, ready, sweep, ttl,
+        delFile, ensure, fileStore, getFile, iceCache, maySweep, putFile, ready, sweep, ttl,
         // sign-in: the Google doors, the handoffs and the Drive grant
         GOOGLE_AUTH, GOOGLE_ISS, GOOGLE_TOKEN, back, grantDel, grantGet, grantPut,
         handoffPut, handoffTake, meOut, pushReady, redirectUri, safeReturn, sendCode,
