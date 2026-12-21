@@ -3,6 +3,7 @@ import { createShop } from "./shopflow.js";
 import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, unit, sheets, rateOf, due, bucket, ice, kind, isOrder, left, stale, pushState, visible, pl } from "./core.js";
 import { h, mount, mountAll, list, fileIco, stepperV, swipeDown, buzz, hvOn, setHv } from "./ui.js";
 import { createFeed } from "./feed.js";
+import { LANG, LANGS, setLang } from "./i18n.js";
 import { createWrites } from "./opt.js";
 import { VER, vq } from "./version.js";
 import { createNet, ATTEMPTS } from "./net.js";
@@ -1631,6 +1632,8 @@ function profileV(d) {
       h("div", { class: "opts" },
         h("button", { class: "opt" + (cashPref() ? "" : " on"), "data-act": "paypref", "data-v": "" }, "UPI"),
         h("button", { class: "opt" + (cashPref() ? " on" : ""), "data-act": "paypref", "data-v": "1" }, "Cash"))),
+    h("div", { class: "pcard" }, h("h3", null, "Language"),
+      h("div", { class: "opts" }, ...LANGS.map(([v, l]) => h("button", { class: "opt" + (LANG === v ? " on" : ""), "data-act": "lang", "data-v": v }, l)))),
     // 6.3.1 — the colour seeds moved to Appearance, with the rest of the look
     // 6.2.4 — glass, theme and wallpaper are one page now, reached from this single row
     // 6.5.0 — the khatabook: who owes you and who you owe, one row per person. It sits above Appearance because
@@ -2950,6 +2953,7 @@ document.addEventListener("click", async e => {
   }
   // 7.0.0 — hand this print to the shop, and open the shop's UPI for it. Both answer on the tap: the card says
   // what happened, and the desk board is what actually moves the order on.
+  if (a === "lang") return setLang(t.dataset.v);
   if (a === "paypref") { try { localStorage.setItem("pl-cash", t.dataset.v) } catch (_) { } return renderProfile() }
   if (a === "shopcash") { if (t.disabled) return; t.disabled = true; await shop.send(id, true); t.disabled = false; return }
   if (a === "runshop") return runShop();
