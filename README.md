@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.4-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.5-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,38 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.1.5
+
+## What's new in 8.1.5
+
+**8.1.4 fixed the caches. This fixes the app's story about itself, which was the louder half of the report: "stale,
+reconnecting, server issues, offline mode".**
+
+Every one of those four was a sentence the app was printing wrongly.
+
+- **"Reconnecting…" was the socket, not the feed.** The header read `live ? "Live · N classmates" : online ?
+  "Reconnecting…" : "Offline"`, where `live` means the WebSocket is open. A 1.2 s backoff, a wifi handover, one dropped
+  frame — all of it printed "Reconnecting…", so a room that dropped for a minute read as an app that was down for a
+  minute while the feed underneath was current. It now reports what a student actually wants to know: **Offline** only
+  when the browser has no network, **Updating…** while a `/api/state` is in the air, **Live · N classmates** when the
+  server answered in the last 90 s, **Reconnecting…** only when it has not. It moves on the 15 s clock, not on the next
+  event.
+- **A server error was announced as being offline.** `boot()` caught every failure the same way, so a 500 became
+  "Offline · showing the saved copy" — a phone with four bars told it had no connection while the server was the one
+  having the problem. And that path then returned: no socket, no retry, and the "Saved copy · updating" strip stayed
+  up for the rest of the session even after the feed was current again. It now names the right cause, reconnects the
+  room, and asks again.
+- **A failed refresh was dropped in silence.** `refresh()` went through `run(..., true)`, which swallows the error, so
+  the feed stopped moving with nothing on screen to say so and the next attempt was up to 45 s away. It now retries on
+  a 1.5 s → 30 s backoff, so a server having a moment is a pause rather than a freeze.
+- **And 8.1.4's heartbeat was making it worse.** It hung up on a socket the room had not answered for 45 s — which,
+  if the keepalive is not answered, is a close every 45 s: onclose, backoff, reconnect, again. That is a reconnect
+  storm, and it is exactly what "lots of reconnecting" describes. `live` is only the flag that lets the 45 s poll run,
+  so a silent socket now downgrades `live` and is left alone; `onclose` still reconnects one that is really gone, and
+  ten minutes of total silence earns one fresh socket. A slow retry, never a storm.
+
+**Version.** 8.1.5; the cache key moves to `pl-v271`.
 
 ## What's new in 8.1.4
 

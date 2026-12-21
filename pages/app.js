@@ -21,6 +21,9 @@ const DL = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none",
 
 let staleVer = "";   // set when the worker reports a version this shell does not have
 let snapAt = 0;       // when the saved copy was last written (see refresh)
+// 8.1.5 — what the header reports. Not the socket's state: the one thing a student wants from that line is whether
+// the feed in front of them is current. freshAt is when /api/state last answered, inFlight is a request in the air.
+let freshAt = 0, inFlight = 0, fails = 0, ft = 0;
 let token = "", me = null, group = null, members = {}, pfps = {}, rolls = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, live = false, ctl = null, finishing = false, sd = null, slideRaf = 0, runs = [];
 const pend = {}, burstWas = {};   // the value the server last confirmed, per stepper, for the whole burst
 // demo.js is imported above, so __demo is already set here: a demo session lives in memory, never in storage
@@ -324,7 +327,17 @@ async function boot() {
     if (/profile/i.test(r.e.message)) { pf = {}; authProfile(); return true }
     // the network is gone, but this phone still has the last feed it saw: keep it, label it, and say so
     if (!saved) { const s = await savedP; if (s && s.d && s.d.me && Date.now() - s.ts < 864e5) { saved = s; applyState(s.d) } }
-    if (saved) { savedChip(true, saved.ts); toast("Offline \u00b7 showing the saved copy"); return true }
+    if (saved) {
+      savedChip(true, saved.ts);
+      /* 8.1.5 — a 500 used to be announced as "Offline · showing the saved copy", and then boot() returned: no
+         socket, no retry, and the strip stayed up even after the feed came back. A phone with a working connection
+         was told it was offline while the server was the one having the problem, which is the report this comes
+         from. Say which of the two it is, and then do something about it. */
+      const off = navigator.onLine === false || !r.e.status;
+      toast(off ? "Offline \u00b7 showing the saved copy" : "The server is busy \u00b7 showing the saved copy");
+      connect(); kick();
+      return true;
+    }
     // a 500 that survived the retry is a server that is busy, not a phone that is broken: say that, and never toast
     // the server's own wording (run(boot) would have put "Server error" on screen)
     if (r.e.status >= 500) { authRetry("The server is having a moment. Nothing is lost \u2014 try again."); return true }
@@ -335,7 +348,7 @@ async function boot() {
   // Without it the limits fall back to core.js's own and push is simply not offered.
   try { cfg = cfg || await cfgP || await api("/api/config") } catch (_) { }
   if (cfg) setLimits(cfg.limits);
-  applyState(r.d); stateCache.put(r.d); savedChip(false); connect(); askPush(true);
+  freshAt = Date.now(); fails = 0; applyState(r.d); stateCache.put(r.d); savedChip(false); connect(); askPush(true);
   // a QR from another device: open Share with the code already typed, then drop it from the URL. The key rides
   // in the fragment too, so a scanned link is end to end — a fragment is never sent to the server.
   const sm = /^#share=(\d{6})(?:&k=([\w-]+))?$/.exec(location.hash);
@@ -413,9 +426,22 @@ async function finishLogin(h) {
 async function refresh() {
   if (Object.keys(pend).length || holding()) return kick(); // local edits still waiting to be sent
   const s = ++seq; if (ctl) ctl.abort(); ctl = new AbortController();
-  const d = await run(() => api("/api/state", { signal: ctl.signal }), 0, true);
-  if (!d || s < applied) return;
+  let d = null, err = null;
+  inFlight++; metaTick();
+  try { d = await api("/api/state", { signal: ctl.signal }) } catch (e) { err = e }
+  inFlight--; metaTick();
+  if (!d || s < applied) {
+    /* 8.1.5 — a refresh that failed used to be dropped in silence: `run(..., true)` swallowed the error, so the feed
+       stopped moving and nothing on screen said so, and the next attempt was up to 45 s away. Ask again on a short
+       backoff instead: a server having a moment becomes a two-second pause, not a feed frozen until a reload. */
+    if (err) { clearTimeout(ft); fails++; ft = setTimeout(refresh, Math.min(30000, 1500 * 2 ** Math.min(fails, 5))) }
+    return;
+  }
+  clearTimeout(ft); fails = 0; freshAt = Date.now();
   applyState(d, s);
+  // 8.1.5 — the "Saved copy · updating" strip was cleared by boot() alone, so one failed open labelled a perfectly
+  // current feed as a stale copy for the rest of the session. Any server-sourced state ends it.
+  savedChip(false);
   // 8.1.4 — the saved copy is written here too, at most once every 30 s. boot() was the only writer, so a phone left
   // open all day kept the snapshot from its last cold open and "Saved copy from 4 h ago" was the literal truth. A
   // snapshot written on every socket burst would be a Cache Storage write per event; one every 30 s is not.
@@ -442,14 +468,25 @@ async function connect() {
   /* 8.1.4 — a socket that dies without a close frame leaves `live` true and the feed frozen. That happens constantly
      on a phone: a wifi/cellular handover, a carrier NAT that drops the mapping while the screen is off, a laptop that
      slept. Nothing fires onclose, so `live` stays true, the 45 s fallback poll is gated on !live, and the only other
-     refresh is the 5-minute reconcile — a feed from minutes ago, with no error to explain it. So ask every 20 s; if
-     the room has not answered for 45 s, hang up and let onclose reconnect. The room answers from its own keepalive
-     (setWebSocketAutoResponse in src/hub.js), so this costs no Durable Object wake-ups. */
+     refresh is the 5-minute reconcile — a feed from minutes ago, with no error to explain it. So ask every 20 s and
+     let the answer decide whether `live` is still true (8.1.5 changed the answer from "hang up" to "downgrade"; see
+     below). The room answers from its own keepalive (setWebSocketAutoResponse in src/hub.js), so this costs no
+     Durable Object wake-ups. */
   ws.onopen = () => {
     wsTries = 0; live = true; syncHead(); wsSeen = Date.now(); clearInterval(wsT);
     wsT = setInterval(() => {
       if (!ws) return clearInterval(wsT);
-      if (Date.now() - wsSeen > 45000) { try { ws.close() } catch (_) { } return }
+      const quiet = Date.now() - wsSeen;
+      /* 8.1.5 — do NOT hang up on silence. 8.1.4 did, and a room that does not answer the keepalive became a socket
+         closed every 45 s: onclose, backoff, reconnect, again. That is what "lots of reconnecting" was. `live` is
+         only the flag that lets the 45 s poll run, so downgrade it and leave the socket alone — the feed stays
+         current on the poll, and onclose still reconnects a socket that is really gone. Ten minutes of total silence
+         earns one fresh socket: a slow retry, never a storm. */
+      if (quiet > 45000) {
+        if (live) { live = false; syncHead() }
+        if (quiet > 600000) { try { ws.close() } catch (_) { } }
+        return;
+      }
       try { ws.send("pl-ping") } catch (_) { }
     }, 20000);
   };
@@ -861,6 +898,29 @@ function syncFeed() {
   syncSel();
   if (seenObs) for (const c of feedEl.querySelectorAll(".line1[data-jid]")) if (!seenSent.has(c.dataset.jid)) seenObs.observe(c);
 }
+/* 8.1.5 — what that line is allowed to say.
+   It used to be `live ? "Live · N classmates" : online ? "Reconnecting…" : "Offline"`, where `live` means the
+   WebSocket is open. So every dropped socket — a 1.2 s backoff, a handover, a heartbeat — printed "Reconnecting…",
+   and a room that was down for a minute read as an app that was down for a minute. The feed underneath was fine.
+   The honest question is not "is the socket open" but "is what I am looking at current", so:
+     offline          the browser says there is no network at all
+     Updating…        a /api/state is in the air right now
+     Live · N …       /api/state answered in the last 90 s, socket or no socket
+     Reconnecting…    it has not, and we are retrying
+   Only the last one is a complaint, and now it means something. */
+function metaText() {
+  const n = Object.keys(members).length;
+  if (!online) return "Offline";
+  if (inFlight) return "Updating\u2026";
+  if (freshAt && Date.now() - freshAt < 90000) return `Live \u00b7 ${n} classmates`;
+  return "Reconnecting\u2026";
+}
+// a text swap, not a re-render: syncHead() rebuilds the avatar, and this runs on a timer
+function metaTick() {
+  if (!me) return;
+  const el = $("#meta"); if (!el) return;
+  const t = metaText(); if (el.textContent !== t) el.textContent = t;
+}
 function syncHead() {
   if (!me) return;
   // 7.29.0 — the header circle was always the initial: it set textContent and never asked for a picture, so the one
@@ -869,7 +929,7 @@ function syncHead() {
   const havAt = me.pfpAt || 0;
   mount(hav, havAt ? h("img", { class: "avimg", src: API + "/api/pfp/" + me.id + "?v=" + havAt, alt: "", decoding: "async" }) : (me.name[0] || "?"));
   $("#gname").textContent = group?.name || "";
-  $("#meta").textContent = live ? `Live \u00b7 ${Object.keys(members).length} classmates` : online ? "Reconnecting\u2026" : "Offline";
+  metaTick();
   const n = myRun().length, o = jobs.filter(j => j.status === "open" && j.owner !== me.id).length;
   runPill.className = "rlab" + (n ? " on" : "");
   syncPin();
@@ -3276,7 +3336,7 @@ document.addEventListener("visibilitychange", () => {
 });
 setInterval(() => { if (me && !document.hidden && !sh.open && !pay && !live) refresh() }, 45000);   // the socket carries every change; this is the fallback
 setInterval(() => { if (me && !document.hidden && live) refresh() }, 300000);   // and a slow reconciliation, so a dropped event cannot leave a stale feed
-setInterval(() => { if (me && !document.hidden) syncPin() }, 15000); // the pill's countdown and its Start button follow the clock, not the next refresh
+setInterval(() => { if (me && !document.hidden) { syncPin(); metaTick() } }, 15000); // the pill's countdown and its Start button follow the clock, not the next refresh
 try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { type: "module", updateViaCache: "none" }).catch(() => { }) } catch (_) { } // private mode can throw here; never take the app down with it
 // 8.1.4 — updateViaCache:"none" is the other half of the stuck-shell bug. A module worker's own imports are fetched
 // through the HTTP cache by default (updateViaCache:"imports"), and the import that matters is version.js — the file
