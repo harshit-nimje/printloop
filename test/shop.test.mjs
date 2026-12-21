@@ -279,12 +279,19 @@ test("the card and the worker read one table: every shop state has a card, and n
   // the regex above reads bare keys; the table's empty state is written `""`, and it must stay: it is what makes a
   // print with no shop value a print and not a shop order
   assert.match(table, /^\s*"": \[/m, "the table keeps its empty entry: a print with no shop value is not a shop order");
-  const card = app.slice(app.indexOf("const CARD = {"), app.indexOf("const card ="));
+  // 8.1.1 — there are two dispatchers now: the owner's CARD (a print nobody carried) and RUNNER (a file a runner
+  // took to the counter, which has its own "printed -> I'm here -> collected" life). The owner's map still must not
+  // invent a "collected": that row is settled and falls through to the normal card.
+  const cardAt = app.indexOf("const CARD = {");
+  const card = app.slice(cardAt, app.indexOf("\n  };", cardAt));   // the map's own body, not the comment below it
+  const runnerCard = app.slice(app.indexOf("const RUNNER = {"), app.indexOf("const card ="));
   for (const st of states) {
     if (!st) continue;                                     // "" is not a shop order
     assert.match(card, new RegExp("\\n\\s{2,6}" + st + ": "), `no card for shop state "${st}"`);
     assert.ok(!/"collected"|collected:/.test(card), "a settled order has a card of its own");
   }
+  // the runner's map covers the states a runner row can be in, including the one that hands the paper back
+  for (const st of ["paid", "printed", "collecting", "collected"]) assert.match(runnerCard, new RegExp("\\n\\s{2,6}" + st + ": "), `no runner card for shop state "${st}"`);
   // and the worker derives its WHERE from the same function, rather than restating the states
   const desk = read("src/routes/desk.js");
   assert.match(desk, /shopFrom\(to\)/, "the mark route restates the transitions instead of reading the table");

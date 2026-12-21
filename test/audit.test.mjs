@@ -124,8 +124,9 @@ test("a run of only your own prints can still pay the xerox", () => {
   const run = app.slice(i, i + 8000);
   // the button is the machine's bill (xb), not the collect total (sum). Your own copies are nothing to collect
   // and they were exactly the reason the button was disabled on the one bill you actually had to pay.
-  assert.match(run, /: xb > 0\s*\n\s*\? h\("button", \{ class: "big ghost", "data-act": "xpay" \}/, "the pay button is gated on the collect total");
-  assert.match(run, /live && xb > 0/, "the live branch is gated on the collect total");
+  // 8.1.1 — one bar of three: (Send to PC)(Pay for Xerox)(shop). The pay button is always there and disabled on the
+  // machine's bill, which is still the rule this test exists for.
+  assert.match(run, /"data-act": "xpay", disabled: !\(xb > 0\)/, "the pay button is gated on the collect total");
   assert.doesNotMatch(run, /sum > 0/, "a run of only your own prints cannot reach the xerox bill");
   // and the collect side stays what it was: your own copies are not money anyone owes you
   assert.match(run, /h\("span", null, "To collect"\), h\("b", null, "Rs " \+ sum\)/, "the collect line moved");
@@ -273,7 +274,8 @@ test("the feed folds old prints away, and the bar can send again", () => {
   // the second send starts from nothing: the old socket, the claimed code and the sent list all go
   assert.match(app, /if \(a === "resend"\)/, "no Send again action");
   assert.match(app, /drop = null; pairC = null;\s*\n\s*await refresh\(\);/, "Send again does not drop the live pairing");
-  assert.match(app, /live\s*\? h\("button", \{ class: "big ghost", "data-act": "resend"/, "the bar does not offer Send again while live");
+  // 8.1.1 — the left slot of the bar is the PC one, and it becomes "Send again" while a pairing is live
+  assert.match(app, /"data-act": live \? "resend" : "share"/, "the bar does not offer Send again while live");
   // and a person is reminded what is waiting on them each time they walk into the chat
   assert.match(app, /nudgeT = setTimeout\(nudge, 450\)/, "the chat entry does not nudge");
   assert.match(app, /function nudge\(\)/, "no nudge at all");
