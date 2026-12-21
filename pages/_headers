@@ -41,3 +41,28 @@
 # an avatar changes whenever the person changes it, and the URL carries ?v=<stamp>, so a short cache is enough
 /api/pfp/*
   Cache-Control: public, max-age=604800
+
+# 8.1.4 — the files that decide which build is live must not be answered from a browser cache.
+#
+# The shell is cache-first under a cache name that comes from version.js (C = V in sw.js), so the whole update story
+# rests on one thing: the browser must actually see the new sw.js, and that worker must actually see the new
+# version.js. `updateViaCache: "none"` on the registration covers the second half (see pages/app.js); these cover the
+# first. Without them a phone that had opened the app once could keep serving the build it installed that day — reload
+# after reload, on a perfect connection — because nothing it asked for ever left the HTTP cache.
+#
+# `no-cache` means revalidate, not "do not store": the file is still cached and still cheap, it just cannot be used
+# without asking. `no-store` here would cost a full download on every open for no benefit.
+/sw.js
+  Cache-Control: no-cache
+
+/version.js
+  Cache-Control: no-cache
+
+/assets.js
+  Cache-Control: no-cache
+
+/
+  Cache-Control: no-cache
+
+/index.html
+  Cache-Control: no-cache

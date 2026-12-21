@@ -1,7 +1,15 @@
 // The live room: one Durable Object per class ("g:<gid>"), per shop pair ("d:<code>"), per share ("s:<code>") and
 // one for the desk ("g:desk"). It holds sockets and fans a message out; it stores nothing.
 export class Hub {
-  constructor(state) { this.s = state }
+  constructor(state) {
+    this.s = state;
+    /* 8.1.4 — the other half of the client's heartbeat (pages/app.js, ws.onopen). Set on the state, so the runtime
+       answers a "pl-ping" with "pl-pong" itself instead of waking the Durable Object: sixty phones asking every 20 s
+       costs nothing, and a phone whose socket died in a wifi/cellular handover now learns it in 45 s instead of never
+       hearing from a connection it thinks is open. Try/catch because a Node test harness has neither the pair nor
+       the method. */
+    try { state.setWebSocketAutoResponse(new WebSocketRequestResponsePair("pl-ping", "pl-pong")) } catch (_) { }
+  }
   async fetch(req) {
     const u = new URL(req.url);
     if (u.pathname === "/count") return new Response(String(this.s.getWebSockets("d").length)); // sockets in this room, PC included
