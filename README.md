@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.2-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.3-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,28 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.1.3
+
+**The run bar tells the runner where their files are, and stops pretending there is anything left to pay.**
+
+- **Two slots the same width, one circle.** Send to PC and Pay for Xerox share the row evenly; the shop is a circle —
+  48 × 48, because the bar forces a 48 px height and `border-radius:50%` on a wider slot draws an ellipse, which is
+  what the first cut looked like.
+- **Once every file is at the counter the bar becomes a status line.** The two left slots have nothing left to do, so
+  they collapse and a strip takes their space beside the circle — the circle never changes shape: *Job accepted by
+  Xerox* → *File printed at Xerox* → *Files handed over to you?* `max-width` transitions, so it grows instead of
+  appearing.
+- **"No" squeezes in from the right** on the last line, shortening the strip, in the app's red — it is the one thing
+  on that bar that is a complaint. It is the runner saying the paper never
+  reached them: the file goes back to `printed` — which is exactly where the desk board shows it again — and the
+  counter's screen is told in words, not just by a row reappearing.
+- **The slide is only a finish once the paper is in hand.** While the counter still has it the bar reads *Waiting for
+  the counter* and neither the drag nor Enter can end the run.
+- `.no` was already the step number in the run list, so the new button is `.deny` — a name collision made the first
+  build of it absolutely positioned in the corner.
+
+**Version.** 8.1.3; the cache key moves to `pl-v269`.
 
 ## What's new in 8.1.2
 

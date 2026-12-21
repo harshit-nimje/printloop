@@ -2109,13 +2109,20 @@ function runShop() {
 // a run the shop has already printed cannot be withdrawn: the paper exists, so the only way out is to collect it and
 // finish. "paid" is the last state where nothing has been printed yet.
 const shopLocked = J => J.some(j => j.shop && j.shop !== "paid");
+// 8.1.3 — where the whole run stands at the counter. The bar only collapses into one strip when every file is at the
+// shop: with a file still in hand there is still something to send to the PC.
+const SHOP_RANK = { paid: 1, printed: 2, collecting: 3, collected: 4 };
+const shopAt = J => J.length && J.every(j => j.shop) ? Math.min(...J.map(j => SHOP_RANK[j.shop] || 0)) : 0;
+const shopLabel = at => at >= 4 ? "Files handed over to you?" : at >= 2 ? "File printed at Xerox" : at ? "Job accepted by Xerox" : "";
+// the slide is a finish, and there is nothing to finish while the counter still has the paper
+const shopWaiting = J => J.length > 0 && J.every(j => j.shop) && !J.some(j => j.shop === "collected");
 const shopText = j => j.shop === "paid" ? "At the shop"
   : j.shop === "printed" ? "Printed \u00b7 collect at the counter"
   : j.shop === "collecting" ? "At the counter \u00b7 hand over the sheets"
   : j.shop === "collected" ? "Collected \u00b7 hand the sheets back, then finish"
   : "";
 function runV() {
-  const J = myRun(), pg = J.reduce((a, j) => a + (isOrder(j) ? 0 : j.pages * T(j)), 0), sum = J.reduce((a, j) => a + cost(j), 0), xb = J.reduce((a, j) => a + billed(j), 0), live = codeCovers(J), paper = J.some(j => !isOrder(j));
+  const J = myRun(), pg = J.reduce((a, j) => a + (isOrder(j) ? 0 : j.pages * T(j)), 0), sum = J.reduce((a, j) => a + cost(j), 0), xb = J.reduce((a, j) => a + billed(j), 0), live = codeCovers(J), paper = J.some(j => !isOrder(j)), at = shopAt(J), locked = shopWaiting(J);
   return [
     h("header", { class: "top" },
       h("button", { class: "ib", "data-act": "back", "aria-label": "Back" }, BACK),
@@ -2153,10 +2160,16 @@ function runV() {
     h("div", { class: "bar" },
       // 8.1.1 — three slots, in the order a run is actually worked: send the bytes to the PC, pay the counter, or hand
       // the whole thing to the shop. The shop is the widest because it is the only one that opens a bill.
-      h("div", { class: "rbar" },
+      h("div", { class: "rbar" + (at ? " sent" : "") + (at >= 4 ? " got" : "") },
         h("button", { class: "big pc", "data-act": live ? "resend" : "share", disabled: !paper || finishing }, live ? "Send again" : "Send to PC"),
         h("button", { class: "big ghost pay", "data-act": "xpay", disabled: !(xb > 0) }, "Pay for Xerox"),
-        h("button", { class: "big shop", "data-act": "runshop", "aria-label": "Send the run to the shop", title: "Send the run to the shop \u2014 pay on UPI first", disabled: finishing || !J.some(shopOk) }, SHOPICO)),
+        // once every file is at the counter this stops being a button and becomes the runner's status strip: the same
+        // node, grown over the two slots above, so the change is a morph rather than a swap
+        h("button", { class: "big shop", "data-act": "runshop", "aria-label": "Send the run to the shop", title: at ? null : "Send the run to the shop \u2014 pay on UPI first", disabled: finishing || !!at || !J.some(shopOk) }, SHOPICO),
+        // 8.1.4 — the status lives beside the circle, not inside it: a circle that grows into a pill with an icon in
+        // the middle reads as an oval. The strip takes the two slots' space; the circle stays a circle.
+        h("div", { class: "stat", role: "status", "aria-live": "polite" }, h("span", { class: "slabel" }, shopLabel(at))),
+        h("button", { class: "big ghost deny danger", "data-act": "shophelp", tabindex: at >= 4 ? null : -1, "aria-hidden": at >= 4 ? null : "true" }, "No")),
       finishing
         ? h("div", { class: "slide busy", role: "status", "aria-live": "polite" },
             h("span", { class: "slt" }, "Finishing\u2026"),
@@ -2164,10 +2177,10 @@ function runV() {
         // 6.5.0 — the label is centred on the whole bar, not pushed off it by the knob, and the arrow is one
         // thick chevron instead of the \u2192 glyph (which sat off-centre in its own circle). --p is the drag as a
         // 0..1 number: it moves the knob and it widens the fill, so the bar fills from the left under the finger.
-        : h("div", { class: "slide", id: "sl", role: "group", "aria-label": "Finish job", style: "--p:0" },
+        : h("div", { class: "slide" + (locked ? " lock" : ""), id: "sl", role: "group", "aria-label": "Finish job", "aria-disabled": locked ? "true" : null, style: "--p:0" },
             h("span", { class: "sfill", "aria-hidden": "true" }),
-            h("span", { class: "slt" }, "Slide to finish job"),
-            h("span", { class: "slt slt-on", "aria-hidden": "true" }, "Slide to finish job"),
+            h("span", { class: "slt" }, locked ? "Waiting for the counter" : "Slide to finish job"),
+            h("span", { class: "slt slt-on", "aria-hidden": "true" }, locked ? "Waiting for the counter" : "Slide to finish job"),
             h("button", { class: "knob", id: "kn", "aria-label": "Finish job. Press Enter, or slide" },
               h("svg", { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 3.2, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" },
                 h("path", { d: "M9 5.5l6.5 6.5L9 18.5" })))),
@@ -2966,6 +2979,16 @@ document.addEventListener("click", async e => {
   if (a === "shopyes") { if (t.disabled) return; t.disabled = true; await shop.send(id); t.disabled = false; return }
   if (a === "shopno") return shop.notYet();
   if (a === "shophere") return void shop.here(id);
+  // 8.1.3 — "No" on "Files handed over to you?": the paper never reached the runner, so the order goes back to "on the
+  // counter" — which is where the desk board shows it again — and the counter is told to sort it out.
+  if (a === "shophelp") {
+    const ids = myRun().filter(j => j.shop === "collected" || j.shop === "collecting").map(j => j.id);
+    if (!ids.length) return toast("Nothing to ask the counter about");
+    if (t.disabled) return; t.disabled = true;
+    const d = await opt(() => ids.forEach(i => { const j = jobs.find(x => x.id === i); if (j) j.shop = "printed" }), () => api("/api/shop/help", { method: "POST", json: { ids } }), "Couldn\u2019t reach the counter");
+    t.disabled = false;
+    return d ? toast("The counter has been told \u00b7 your files are still there") : null;
+  }
   if (a === "share") {
     // a live pairing is only reusable when it already covers the whole run. A job taken after sending was
     // never sent, and finishing the run still marks every taken job printed — so send again instead.
@@ -3034,6 +3057,7 @@ document.addEventListener("click", async e => {
 // slide-to-finish (accidental taps can't end a run); Enter/Space on the knob is the keyboard path
 async function finishRun() {
   if (finishing) return;
+  if (shopWaiting(myRun())) return toast("The counter still has your files");
   const ids = myRun().map(x => x.id);
   if (!ids.length) return;
   finishing = true; syncRun();                       // the bar says "Finishing" on the tap, not on the reply

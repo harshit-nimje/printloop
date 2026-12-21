@@ -268,15 +268,34 @@ test("the run bar is three slots on one line, and .big's full width cannot crush
   // crushed to a sliver of vertical letters. The slots name their own widths in the sheet; nothing sets flex inline.
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const app = read("pages/app.js"), css = read("pages/app.css");
-  assert.match(app, /h\("div", \{ class: "rbar" \}/, "the run bar is not the three-slot row");
+  assert.match(app, /h\("div", \{ class: "rbar" \+/, "the run bar is not the three-slot row");
   assert.match(app, /class: "big pc"/, "no Send to PC slot");
   assert.match(app, /class: "big ghost pay"/, "no Pay for Xerox slot");
   assert.match(app, /class: "big shop"/, "no shop slot");
   assert.match(css, /\.rbar\{display:flex/, "the row has no layout");
-  assert.match(css, /\.rbar>\.big\{width:auto;flex-shrink:1\}/, ".big keeps its full width inside the run bar");
-  assert.match(css, /\.rbar>\.big\.shop\{flex:0 0 \d+px/, "the shop slot has no fixed width");
-  const row = app.slice(app.indexOf('class: "rbar"'), app.indexOf('class: "rbar"') + 900);
+  assert.match(css, /\.rbar>\.big\{width:auto;flex-shrink:1/, ".big keeps its full width inside the run bar");
+  // a circle is as wide as it is tall: the bar forces height 48, so a wider slot with 50% radius draws an ellipse
+  assert.match(css, /\.rbar>\.big\.shop\{flex:0 0 48px;width:48px/, "the shop slot is not a 48 x 48 circle");
+  assert.match(css, /\.bar \.big\{height:48px/, "the bar's height moved: the circle's width has to follow it");
+  const row = app.slice(app.indexOf('class: "rbar"'), app.indexOf('class: "rbar"') + 1800);
   assert.ok(!/style: "flex:/.test(row), "a slot sets its own flex inline again");
+  // 8.1.3 — the two text slots share the row evenly, and the shop is a circle rather than a pill
+  assert.match(css, /\.rbar>\.big\.pc,\.rbar>\.big\.pay\{flex:1 1 0;/, "Send to PC and Pay for Xerox are not the same width");
+  assert.match(css, /\.rbar>\.big\.shop\{[^}]*border-radius:50%/, "the shop slot is not a circle");
+  // once every file is at the counter the two left slots collapse and the shop becomes the status strip
+  assert.match(css, /\.rbar\.sent>\.pc,\.rbar\.sent>\.pay\{flex-basis:0;max-width:0/, "the left slots do not collapse at the shop");
+  assert.match(css, /\.rbar\.sent>\.stat\{flex:1 1 auto/, "the status strip does not grow into the row");
+  assert.ok(!/\.rbar\.sent>\.shop\{flex:1 1 auto/.test(css), "the shop circle grows into a pill again");
+  assert.match(app, /shopLabel\(at\)/, "the strip has no status text");
+  for (const line of ["Job accepted by Xerox", "File printed at Xerox", "Files handed over to you?"]) assert.ok(app.includes(line), `the strip never says "${line}"`);
+  // "No" is a class of its own: `.no` is the step number in the run list, and reusing it made this button absolute
+  assert.match(app, /class: "big ghost deny danger"/, "the No button is missing");
+  assert.match(css, /\.rbar\.got>\.deny\{max-width:/, "No has no squeeze-in state");
+  assert.match(app, /class: "big ghost deny danger"/, "No has no reddish accent");
+  assert.ok(!/\.rbar[^\n]*\.no\{/.test(css), "the No button is called .no again, which collides with the step number");
+  // and the slide is not a finish while the counter still has the paper
+  assert.match(app, /const shopWaiting = J =>/, "nothing holds the finish slide back");
+  assert.match(app, /if \(shopWaiting\(myRun\(\)\)\) return toast/, "the keyboard path can finish a run the shop still holds");
 });
 
 test("the feed folds old prints away, and the bar can send again", () => {

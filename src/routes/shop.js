@@ -3,7 +3,7 @@
 // 7.16.0 — these four routes lived in src/routes/desk.js, a module named for the counter and gated by a staff PIN,
 // next to the student calls that need a session instead. Two auth models in one scope is how a route ends up
 // guarded by the wrong one. They are here now: no staff key is read in this file, and `me` is the only identity.
-import { shopName, shopUpi, tellDesk as tell } from "./desk.js";
+import { shopName, shopUpi, tellDesk as tell, tellDeskHelp } from "./desk.js";
 import { LEASE_TAKE } from "../../pages/rules.js";
 import { aud } from "../visibility.js";
 
@@ -92,6 +92,22 @@ export async function shopRoutes(c) {
     if (me.gid) c.ping(me.gid, { k: "shop-here", id, owner: me.id, ...(await audOf(id)) });
     tellDesk();
     return J({ ok: true, shop: "collecting" });
+  }
+
+  // ---- student: "no, the paper never reached me" --------------------------------
+  // 8.1.3 — the runner's answer to "Files handed over to you?". The order goes back to the counter, where the desk
+  // board shows it again, and the counter is told. Nothing new to store: "printed" already means "on the counter, not
+  // in anyone's hands", so the row is its own message.
+  if (p === "/api/shop/help" && req.method === "POST") {
+    if (!me) return J({ error: "Please sign in" }, 401);
+    if (await limit("help:" + me.id, 10, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
+    const b = await req.json().catch(() => ({})), list = (Array.isArray(b.ids) ? b.ids : [b.id]).map(String).filter(Boolean).slice(0, 25);
+    if (!list.length) return J({ error: "Which file?" }, 400);
+    const r = await env.DB.prepare(`UPDATE jobs SET shop='printed', lease=NULL WHERE id IN (${list.map(() => "?").join(",")}) AND runner=? AND shop IN ('collected','collecting')`).bind(...list, me.id).run();
+    if (!r.meta.changes) return J({ error: "That file is not waiting on you" }, 409);
+    if (me.gid) for (const id of list) c.ping(me.gid, { k: "shop-help", id, owner: me.id, actor: me.id, ...(await audOf(id)) });
+    tellDesk(); tellDeskHelp(c, r.meta.changes);
+    return J({ ok: true, changed: r.meta.changes, shop: "printed" });
   }
 
   // ---- student: "I paid" — the reference the desk checks its own phone against ----
