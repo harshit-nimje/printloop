@@ -3,7 +3,8 @@
 // The class feed (POST /api/jobs) and a To-Do automation (src/todo.js) both come through here, so a second
 // caller cannot skip a cap the first one enforces. Before this, an automation had no active-jobs cap, no
 // hourly limit and no Rs 200 check, and could put forty prints in the feed in one minute.
-import { bill, cost as costOf, unit as unitOf, L } from "../pages/core.js";
+import { bill, cost as costOf, fronted, unit as unitOf, L } from "../pages/core.js";
+import { rnd } from "./crypto.js";
 import { check, LEASE_TAKE, OVER } from "../pages/rules.js";
 import { CE } from "./lib/price-sql.js";
 import { putFile, delFile } from "./files.js";
@@ -23,8 +24,6 @@ export async function postingBlock(env, me, limit) {
   if (n >= MAX_ACTIVE) return { error: "Too many active jobs", status: 429, why: "active" };
   return null;
 }
-const hex = n => [...crypto.getRandomValues(new Uint8Array(n))].map(b => b.toString(16).padStart(2, "0")).join("");
-
 // returns { id, cost } or { error, status, why } — `why` is a short code the To-Do UI can translate
 export async function createJob(env, me, o) {
   // the INSERT below names these, and the cron path (src/todo.js) never passes through /api/ — so the job owns them
@@ -42,7 +41,7 @@ export async function createJob(env, me, o) {
   const blocked = await postingBlock(env, me, o.limit);
   if (blocked) return blocked;
 
-  const id = o.id || hex(6);
+  const id = o.id || rnd(6);
   if (o.buf) await putFile(env, id, o.buf, o.ttl, o.type);
   await env.DB.prepare("INSERT INTO jobs(id,gid,owner,file,pages,due,colour,two,copies,note,status,hasfile,created,batch,vis,pp,size,unverified) VALUES(?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?,?,?,?)")
     .bind(id, o.gid, me.id, o.name, pages, o.due, colour ? 1 : 0, o.two ? 1 : 0, copies, String(o.note || "").slice(0, 120), o.buf ? 1 : 0, o.now, o.batch || null, o.vis || null, pp, size, o.unverified ? 1 : 0).run();
@@ -161,11 +160,15 @@ export async function actOn(env, gid, me, id, act, b, pre) {
     // nothing is owed either way. The cap still counts the paper.
     // cap + claim in one statement: two runners can't both slip under Rs 200
     await ready(env, "size");   // the cap SQL prices an A3 sheet, and this is the query that reads it
-    r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=?,lease=? WHERE id=? AND gid=? AND status='open' AND COALESCE(shop,'')='' AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(COALESCE(t.amt, ${CE("t")})),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
+    r = await env.DB.prepare(`UPDATE jobs SET status='taken',runner=?,lease=? WHERE id=? AND gid=? AND status='open' AND COALESCE(shop,'')='' AND copies=? AND COALESCE(wants,'{}')=? AND ? <= ${CAP} - (SELECT COALESCE(SUM(${CE("t")}),0) FROM jobs t WHERE t.runner=? AND t.status='taken')`)
       // 7.24.1 — the row is priced as the taker's: at this moment `j.runner` is still null, so `cost(j)` billed the
       // taker for their own +1 copies — paper they hand the xerox, which the SQL side of this same comparison takes
-      // out (CEW). Two halves of one rule disagreeing by exactly those copies. Price it with the taker as runner.
-      .bind(me.id, Date.now() + LEASE_TAKE, id, gid, j.copies, j.wants || "{}", cost({ ...j, runner: me.id }), me.id).run();
+      // out (CEW). Two halves of one rule disagreeing by exactly those copies.
+      // 7.45.0 — and it is `fronted()`, not `cost()`: the cap is paper at the counter, `cost()` is the money that
+      // moves between classmates and is 0 when you carry your own print, so ten of your own prints walked past the
+      // Rs 200 here while the sum beside it counted all ten. `CE()` prices `amt` itself now, so the COALESCE that
+      // used to sit around it here is gone: one rule, both halves.
+      .bind(me.id, Date.now() + LEASE_TAKE, id, gid, j.copies, j.wants || "{}", fronted(row(j), me.id), me.id).run();
     if (!r.meta.changes) {
       const now2 = await env.DB.prepare("SELECT status FROM jobs WHERE id=?").bind(id).first();
       return { error: now2?.status === "open" ? `Run cap is Rs ${CAP}` : "Someone already took it", code: 409 };

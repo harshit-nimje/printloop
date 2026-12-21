@@ -107,6 +107,13 @@ export const cost = j => isShop(j) ? (j.runner === j.owner ? 0 : j.amt) : payers
 // there is no runner fee any more — carrying a print earns nothing, it just settles your own copies at the
 // machine. cost() is the money that changes hands between classmates and it is 0 when you carry your own.
 export const billed = j => isShop(j) ? j.amt : ppOf(j) * T(j);
+// 7.45.0 — what one row puts on the runner's tab at the counter: a cart order's own total, else every copy on
+// the row at its sheet rate, minus the runner's own +1 copies (they settle those at the machine, not with
+// themselves). This is the number the Rs CAP is about. `cost()` is the money that moves between classmates and it
+// is 0 when you carry your own print — which is why the take route used to price a self-carried print at nothing
+// while the SQL sum beside it priced the same row in full, so ten of your own prints walked past the cap.
+// src/lib/price-sql.js's CE() is this rule in SQL, and test/price.test.mjs runs the two against each other.
+export const fronted = (j, runner) => isShop(j) ? j.amt : ppOf(j) * Math.max(0, T(j) - ((runner && j.wants && j.wants[runner]) || 0));
 const M = 60000;
 export const due = (j, now = Date.now()) => { const d = j.due - now; if (d < 0) return ["Overdue", "urgent"]; if (d < 60 * M) return ["Due in " + Math.max(1, Math.round(d / M)) + "m", "urgent"]; if (d < 864e5) return ["Due in " + Math.round(d / 36e5) + "h", "due"]; if (d < 2 * 864e5) return ["Due tomorrow", "due"]; return ["Due in " + Math.round(d / 864e5) + "d", "due"] };
 // minutes left on a runner's claim, or null when the job is not on a clock

@@ -25,5 +25,11 @@ export const PP = (t) =>
   `((CASE ${t}.colour WHEN 1 THEN (CASE ${t}.two WHEN 1 THEN ${RC2} ELSE ${RC} END) ELSE (CASE ${t}.two WHEN 1 THEN ${RB2} ELSE ${RB} END) END) * (CASE ${t}.size WHEN 'A3' THEN 2 ELSE 1 END))`;
 
 /* A posted job carries its own price (`pp`); the live rates only price rows that predate the column. */
+/* 7.45.0 — a row that carries its own total (`amt`) is priced at that total: a cart order is one price for the whole
+   cart, whatever one sheet of paper costs, and core.js's `isShop`/`billed`/`fronted` take the same branch. `amt` on
+   a settled print is the total that was paid, not a price, so that branch is only for a row that is not paid yet or
+   is a cart. Without it the desk board read Rs 3 for a Rs 60 order and "Handed over" wrote that 3 back over the
+   amount the student paid. */
+export const OWNS = (t) => `(${t}.amt IS NOT NULL AND (${t}.status<>'paid' OR ${t}.file='Shop order'))`;
 export const CE = (t) =>
-  `(COALESCE(${t}.pp, ${SH(t)}*${PP(t)})*(${t}.copies+COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${t}.wants)),0)-${CEW(t)}))`;
+  `(CASE WHEN ${OWNS(t)} THEN ${t}.amt ELSE (COALESCE(${t}.pp, ${SH(t)}*${PP(t)})*(${t}.copies+COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${t}.wants)),0)-${CEW(t)})) END)`;
