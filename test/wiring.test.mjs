@@ -85,7 +85,7 @@ test("the due picker covers every hour the server accepts, and the run window is
   const stops = /const DUE_STOPS = \[([^\]]+)\]/.exec(app);
   assert.ok(stops, "the due slider lost its stops");
   const hours = stops[1].split(",").map(n => +n.trim());
-  assert.deepEqual(hours, [1, 2, 3, 6, 12, 24, 48, 72], "the stops are not the progressive ones");
+  assert.deepEqual(hours, [0.5, 1, 2, 3, 6, 12, 24, 48, 72], "the stops are not the progressive ones");
   assert.ok(Math.max(...hours) <= 72, "a stop is past the server's 72-hour cap");
   // 7.33.0 — the picker is the opacity slider's control now, not a native range: one puck, eight stops, and the
   // same pointer-capture gesture layer. The stops above are what this test is really about, and they are unchanged.

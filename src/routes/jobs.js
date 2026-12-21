@@ -21,7 +21,7 @@ export async function jobRoutes(c) {
     const f = await req.formData(), file = f.get("file");
     const meta = (() => { try { return JSON.parse(f.get("meta") || "{}") || {} } catch { return null } })();
     if (!meta || typeof meta !== "object") return J({ error: "Bad request" }, 400);
-    const id = rnd(6), due = now + Math.min(72, Math.max(1, +meta.dueH || 4)) * 36e5;
+    const id = rnd(6), due = now + Math.min(72, Math.max(0.5, +meta.dueH || 4)) * 36e5;
     // for the whole class (no batch) or for your own batch only
     const batch = meta.batch == null || meta.batch === "" ? null : batchOf(meta.batch);
     if (meta.batch != null && meta.batch !== "" && (!batch || batch !== me.batch)) return J({ error: me.batch ? "You can post to your own batch or the whole class" : "Pick your batch in your profile first" }, 400);
@@ -103,7 +103,7 @@ export async function jobRoutes(c) {
     const real = countPages(src.value, src.type), counted = real != null;
     // 6.19.3 — only a deadline the body actually names moves. A full form sends `dueH` every time, and rebasing
     // it on `now` pushed a one-hour print out to a full hour from the edit, nine minutes at a time.
-    const due = meta.dueH == null ? null : now + Math.min(72, Math.max(1, +meta.dueH || 4)) * 36e5;
+    const due = meta.dueH == null ? null : now + Math.min(72, Math.max(0.5, +meta.dueH || 4)) * 36e5;
     // both rules at once: the size column must exist for an A3 edit, and an edit may not price a PDF below
     // the pages it actually holds (a 40-page file edited down to 1 used to undercharge the runner)
     await ready(env, "edited"); await ready(env, "size");

@@ -746,7 +746,7 @@ function upStart(d) {
   const u = { id: "u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), pct: 0, done: false, wait: 0, try: 0, real: "",
     // the same deadline arithmetic the server does, so the block is in the bucket its card will land in
     j: { file: d.file, pages: d.pages, copies: d.copies, colour: !!d.colour, two: !!d.two, note: d.note || "",
-      due: Date.now() + Math.min(72, Math.max(1, +d.due || 4)) * 36e5 } };
+      due: Date.now() + Math.min(72, Math.max(0.5, +d.due || 4)) * 36e5 } };
   u.at = Date.now();
   ups.set(u.id, u); syncFeed();
   // the block is where the print went: bring it into view rather than scrolling the feed to the end
@@ -985,8 +985,8 @@ function addSheet() {
      with a 3 pm lab could not say 2 hours, and one with a Monday deadline could not say three days. Eight sticky
      stops on a range: the picker now covers the whole range the server accepts, and it reads in the unit the person
      thinks in — hours while it is close, days once it is not. */
-  const DUE_STOPS = [1, 2, 3, 6, 12, 24, 48, 72];
-  const dueWord = h => h < 24 ? pl(h, "hour") : pl(Math.round(h / 24), "day");
+  const DUE_STOPS = [0.5, 1, 2, 3, 6, 12, 24, 48, 72];
+  const dueWord = h => h < 1 ? "30 minutes" : h < 24 ? pl(h, "hour") : pl(Math.round(h / 24), "day");
   const dueIdx = () => { const i = DUE_STOPS.indexOf(+d.due); return i < 0 ? DUE_STOPS.reduce((b, v, k) => Math.abs(v - d.due) < Math.abs(DUE_STOPS[b] - d.due) ? k : b, 0) : i };
   /* 7.22.0 — a filled track, eight divider ticks that grow as the thumb reaches them, and no axis row underneath:
      the readout above already says the number, so the labels were twenty pixels of repetition. */
@@ -2636,7 +2636,7 @@ document.addEventListener("click", async e => {
     const j = jobs.find(x => x.id === id); if (!j) return;
     // the sheet's due chips are 1/4/24 hours, so the print's own deadline maps back to the nearest of them
     const hrs = Math.max(1, Math.round((j.due - Date.now()) / 36e5));
-    draft = { editId: id, file: j.file, fileObj: null, pages: j.pages, due: hrs <= 2 ? 1 : hrs <= 12 ? 4 : 24, colour: !!j.colour, two: !!j.two, size: j.size || null, copies: j.copies, note: j.note || "", busy: false, counting: false, run: "", batch: j.batch ?? null, vis: j.vis ?? null };
+    draft = { editId: id, file: j.file, fileObj: null, pages: j.pages, due: j.due - Date.now() <= 18e5 ? 0.5 : hrs <= 2 ? 1 : hrs <= 12 ? 4 : 24, colour: !!j.colour, two: !!j.two, size: j.size || null, copies: j.copies, note: j.note || "", busy: false, counting: false, run: "", batch: j.batch ?? null, vis: j.vis ?? null };
     close(); return addSheet();
   }
   if (a === "sel1") return selStart(id);
@@ -3103,7 +3103,7 @@ document.addEventListener("keydown", e => {
    the gesture layer's whole job is to turn a finger position into one of eight indices; everything that changes when
    the index changes lives in setDue, which the keyboard path shares. */
 function setDue(i) {
-  const DUE_STOPS = [1, 2, 3, 6, 12, 24, 48, 72], n = DUE_STOPS.length - 1;
+  const DUE_STOPS = [0.5, 1, 2, 3, 6, 12, 24, 48, 72], n = DUE_STOPS.length - 1;
   i = Math.max(0, Math.min(n, i | 0));
   const h2 = DUE_STOPS[i], box = $("#duesld");
   draft.due = h2;
