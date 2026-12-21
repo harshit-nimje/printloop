@@ -6,19 +6,29 @@ import { V } from "./version.js";
 import { CORE, REST } from "./assets.js";
 const C = V;
 
+// 8.1.4 — the saved copy app.js keeps (SCACHE in pages/app.js). It is NOT the shell: activate's cleanup below used
+// to delete every cache whose name was not the shell or the share, so every deploy threw away the one feed a phone
+// could still read offline. Named here so the cleanup can spare it, and so the two files agree on one string.
+const STATE = "pl-state";
+
+// 8.1.4 — the precache reads past the HTTP cache. `c.add(u)` is `fetch(u)` with the default cache mode, so a worker
+// installing after a deploy could store the previous build's bytes under the new cache name — the one thing the
+// cache name exists to prevent. `cache: "reload"` makes every precached file come from the network.
+const fresh = u => new Request(u, { cache: "reload" });
+
 self.addEventListener("install", e => e.waitUntil(
   // one file at a time: addAll() rejects as a unit, so a single 404 used to leave the whole shell empty and the
   // app blank offline. A missing file now costs that file and nothing else.
-  caches.open(C).then(c => Promise.all(CORE.map(u => c.add(u).catch(() => { })))).then(() => self.skipWaiting())));
+  caches.open(C).then(c => Promise.all(CORE.map(u => c.add(fresh(u)).catch(() => { })))).then(() => self.skipWaiting())));
 
 self.addEventListener("activate", e => e.waitUntil((async () => {
   const keys = await caches.keys();
-  await Promise.all(keys.filter(x => x !== C && x !== SHARE).map(x => caches.delete(x)));
+  await Promise.all(keys.filter(x => x !== C && x !== SHARE && x !== STATE).map(x => caches.delete(x)));
   // the optional modules follow the shell, not the other way round: warmed here, after the app is interactive
   // on Data Saver or 2G they are not warmed at all: each is fetched (and then cached) the first time it is opened
   const net = self.navigator?.connection;
   if (!net?.saveData && !/2g/.test(net?.effectiveType || ""))
-    await caches.open(C).then(c => Promise.all(REST.map(u => c.add(u).catch(() => { }))));
+    await caches.open(C).then(c => Promise.all(REST.map(u => c.add(fresh(u)).catch(() => { }))));
   // a share the app was never opened to collect (a redirect that died, a sign-in that took too long) must not
   // sit in the cache for ever
   try {
@@ -72,7 +82,12 @@ self.addEventListener("fetch", e => {
     // the network gets 2.5 s, then the shell opens from cache. A dying 2G connection used to hold a white
     // screen for as long as the fetch took to fail, which on the college wifi is not a short time.
     // only a good answer is worth keeping: a 500 page from Pages used to become the offline shell
-    const net = fetch(r).then(x => { if (x.ok) { const y = x.clone(); caches.open(C).then(c => c.put(key(r), y)) } return x });
+    const net = fetch(r);
+    // 8.1.4 — the write is handed to waitUntil instead of floating. It used to run as `caches.open(C).then(put)`
+    // with nothing holding the worker alive, so whenever the cached shell won the race below the worker settled,
+    // Chrome stopped it, and the put died with it: the cached index.html then stayed at whichever release first
+    // installed it, for ever. That is a shell that reloads to the same old page no matter how often you reload.
+    e.waitUntil(net.then(x => { if (!x.ok) return; return caches.open(C).then(c => c.put(key(r), x.clone())) }).catch(() => { }));
     const slow = new Promise(res => setTimeout(() => res(hit(r).then(c => c || caches.match("index.html")).catch(() => null)), 2500));
     e.respondWith(Promise.race([net, slow]).then(x => x || net).catch(() => caches.match("index.html")));
     return;
@@ -86,14 +101,17 @@ self.addEventListener("fetch", e => {
       const c = await caches.open(C);
       const got = !v || v === V ? await c.match(key(r)) : null;
       if (got) return got;
-      try { const x = await fetch(r); if (x.ok) c.put(key(r), x.clone()); return x } catch (err) { const old = await hit(r); if (old) return old; throw err }
+      try { const x = await fetch(r); if (x.ok) { const y = x.clone(); e.waitUntil(c.put(key(r), y).catch(() => { })) } return x } catch (err) { const old = await hit(r); if (old) return old; throw err }
     })());
     return;
   }
   // everything else: answer from cache instantly, refresh in the background
   e.respondWith(hit(r).then(got => {
-    const net = fetch(r).then(x => { if (x.ok) { const y = x.clone(); caches.open(C).then(c => c.put(key(r), y)) } return x }).catch(() => got);
-    return got || net;
+    const net = fetch(r);
+    // 8.1.4 — same as the navigation branch: the refresh is kept alive by waitUntil, not left floating on a worker
+    // that is about to be stopped. A cached file that never gets refreshed is a file this app never updates.
+    e.waitUntil(net.then(x => { if (!x.ok) return; return caches.open(C).then(c => c.put(key(r), x.clone())) }).catch(() => { }));
+    return got || net.catch(() => got);
   }));
 });
 

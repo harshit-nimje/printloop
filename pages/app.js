@@ -20,6 +20,7 @@ const EYE = h("svg", { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none"
 const DL = h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }, h("path", { d: "M12 4v11M7 10l5 5 5-5M5 20h14" }));
 
 let staleVer = "";   // set when the worker reports a version this shell does not have
+let snapAt = 0;       // when the saved copy was last written (see refresh)
 let token = "", me = null, group = null, members = {}, pfps = {}, rolls = {}, jobs = [], cut = false, cfg = null, ws = null, picks = new Set(), draft = null, pf = {}, flash = "", timer = 0, drop = null, pairC = null, scanCtl = null, sending = false, seq = 0, applied = 0, rt = 0, pay = null, online = true, live = false, ctl = null, finishing = false, sd = null, slideRaf = 0, runs = [];
 const pend = {}, burstWas = {};   // the value the server last confirmed, per stepper, for the whole burst
 // demo.js is imported above, so __demo is already set here: a demo session lives in memory, never in storage
@@ -415,6 +416,10 @@ async function refresh() {
   const d = await run(() => api("/api/state", { signal: ctl.signal }), 0, true);
   if (!d || s < applied) return;
   applyState(d, s);
+  // 8.1.4 — the saved copy is written here too, at most once every 30 s. boot() was the only writer, so a phone left
+  // open all day kept the snapshot from its last cold open and "Saved copy from 4 h ago" was the literal truth. A
+  // snapshot written on every socket burst would be a Cache Storage write per event; one every 30 s is not.
+  if (Date.now() - snapAt > 30000) { snapAt = Date.now(); stateCache.put(d) }
   // 6.20.0 — the other half of the deploy guard. A half-finished deploy, or a tab left open across one, is a new
   // worker in front of an old shell; the shell can see that in `ver` and fix itself on the next chance it gets.
   if (d.ver && d.ver !== VER && staleVer !== d.ver) { staleVer = d.ver; toast("New version ready \u00b7 it will update when you come back") }
@@ -423,6 +428,7 @@ const kick = () => { clearTimeout(rt); rt = setTimeout(refresh, 260) };
 // one socket at a time: an "online" event or a retry timer landing while a ticket is in flight used to open a
 // second one, and every event then toasted twice
 let wsBusy = false;
+let wsT = 0, wsSeen = 0;   // the keepalive's interval, and when this socket last proved it was alive
 async function connect() {
   if (ws || wsBusy || !token) return;
   wsBusy = true;
@@ -433,9 +439,27 @@ async function connect() {
   if (ws) return;
   if (token !== who) return connect();   // signed out, or in as someone else, while the ticket was coming: that ticket is theirs
   ws = new WebSocket(WSB + "/ws/g?t=" + encodeURIComponent(t));
-  ws.onopen = () => { wsTries = 0; live = true; syncHead() };
-  ws.onmessage = e => { let ev; try { ev = JSON.parse(e.data) } catch (_) { return } kick(); notify(ev) };
-  ws.onclose = () => { ws = null; live = false; syncHead(); if (token) setTimeout(connect, backoff()) };
+  /* 8.1.4 — a socket that dies without a close frame leaves `live` true and the feed frozen. That happens constantly
+     on a phone: a wifi/cellular handover, a carrier NAT that drops the mapping while the screen is off, a laptop that
+     slept. Nothing fires onclose, so `live` stays true, the 45 s fallback poll is gated on !live, and the only other
+     refresh is the 5-minute reconcile — a feed from minutes ago, with no error to explain it. So ask every 20 s; if
+     the room has not answered for 45 s, hang up and let onclose reconnect. The room answers from its own keepalive
+     (setWebSocketAutoResponse in src/hub.js), so this costs no Durable Object wake-ups. */
+  ws.onopen = () => {
+    wsTries = 0; live = true; syncHead(); wsSeen = Date.now(); clearInterval(wsT);
+    wsT = setInterval(() => {
+      if (!ws) return clearInterval(wsT);
+      if (Date.now() - wsSeen > 45000) { try { ws.close() } catch (_) { } return }
+      try { ws.send("pl-ping") } catch (_) { }
+    }, 20000);
+  };
+  ws.onmessage = e => {
+    wsSeen = Date.now();
+    if (e.data === "pl-pong") return;   // the room's keepalive, not an event: nothing to refresh for
+    let ev; try { ev = JSON.parse(e.data) } catch (_) { return }
+    kick(); notify(ev);
+  };
+  ws.onclose = () => { clearInterval(wsT); ws = null; live = false; syncHead(); if (token) setTimeout(connect, backoff()) };
   ws.onerror = () => { };
 }
 // a phone in a pocket with no signal used to retry every ~2 s all day: back off to 30 s and stay there
@@ -3253,7 +3277,11 @@ document.addEventListener("visibilitychange", () => {
 setInterval(() => { if (me && !document.hidden && !sh.open && !pay && !live) refresh() }, 45000);   // the socket carries every change; this is the fallback
 setInterval(() => { if (me && !document.hidden && live) refresh() }, 300000);   // and a slow reconciliation, so a dropped event cannot leave a stale feed
 setInterval(() => { if (me && !document.hidden) syncPin() }, 15000); // the pill's countdown and its Start button follow the clock, not the next refresh
-try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { type: "module" }).catch(() => { }) } catch (_) { } // private mode can throw here; never take the app down with it
+try { if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { type: "module", updateViaCache: "none" }).catch(() => { }) } catch (_) { } // private mode can throw here; never take the app down with it
+// 8.1.4 — updateViaCache:"none" is the other half of the stuck-shell bug. A module worker's own imports are fetched
+// through the HTTP cache by default (updateViaCache:"imports"), and the import that matters is version.js — the file
+// that says which cache this release owns. A new sw.js that read an old version.js installed itself under the old
+// cache name, precached into it, and left the shell cache-first on the previous build for ever.
 // a notification tapped while the app is already open: the worker focuses this window and names the print.
 // Nothing listened for that message until now, so the tap did nothing at all.
 try { navigator.serviceWorker?.addEventListener("message", e => { const d = e.data || {}; if (d.t === "open" && d.id && jobs.some(j => j.id === d.id)) { setPage("chat"); menuSheet(d.id) } }) } catch (_) { }

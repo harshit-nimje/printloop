@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.3-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.4-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,37 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.1.4
+
+## What's new in 8.1.4
+
+**The app stops showing you yesterday. Four ways a phone could be held on an old build or an old feed, all closed.**
+
+- **The worker could install under the old cache name.** A module service worker fetches its own imports through the
+  HTTP cache by default, and the import that matters is `version.js` — the file that says which cache this release
+  owns. A new `sw.js` reading an old `version.js` precached the new files into the old cache and left the shell
+  cache-first on the previous build. Fixed at both ends: the registration is `updateViaCache: "none"`, and
+  `pages/_headers` now marks `/sw.js`, `/version.js`, `/assets.js` and the shell HTML `no-cache` (revalidate, not
+  "do not store" — still cached, still cheap, just cannot be used without asking).
+- **The precache stored whatever the HTTP cache handed it.** `c.add(u)` is `fetch(u)` in the default cache mode, so a
+  worker could fill a brand-new cache with the previous release's bytes — the one thing the cache name exists to
+  prevent. Both precache passes now go through `new Request(u, { cache: "reload" })`.
+- **The cached shell's own refresh was a promise nobody waited for.** `caches.open(C).then(c => c.put(...))` ran
+  outside `respondWith` and outside `waitUntil`, so when the cached shell won the 2.5 s race the worker settled,
+  Chrome stopped it, and the write died. The cached `index.html` then stayed at whichever release first installed it
+  — reload after reload, on a perfect connection. Every cache write is now inside `e.waitUntil`.
+- **A socket that died without a close frame kept the feed frozen.** `live` gates the 45 s fallback poll and only
+  `onclose` clears it. A wifi/cellular handover, a carrier NAT idle timeout or a phone asleep never sends a close
+  frame: the app sat on a connection that was gone, refreshed once every 5 minutes, and showed a feed from minutes
+  ago with nothing on screen to explain it. The client now sends `pl-ping` every 20 s and hangs up after 45 s of
+  silence; the room answers from `setWebSocketAutoResponse`, so sixty phones pinging costs no Durable Object wake-ups.
+- **And the saved copy is no longer deleted by a deploy or hours out of date.** `activate` deletes every cache that is
+  not this release's, which included `pl-state` — the one feed a phone can still read on a dead line. The share cache
+  got that guard in 6.17.0; this one was forgotten. `refresh()` also writes it now, at most once every 30 s, so
+  "Saved copy from 4 h ago" stops being the literal truth.
+
+**Version.** 8.1.4; the cache key moves to `pl-v270`.
 
 ## What's new in 8.1.3
 

@@ -87,7 +87,7 @@ test("the service worker caches under the cache key, and imports it rather than 
   assert.match(sw, /const C = V;/, "sw.js caches under something other than V");
   assert.doesNotMatch(sw, /const C = "pl-v\d+"/, "sw.js has a second copy of the cache key");
   // and it is registered as a module worker, or those imports are a syntax error at runtime
-  assert.match(read("pages/app.js"), /register\("sw\.js", \{ type: "module" \}\)/, "the service worker is registered as a classic script");
+  assert.match(read("pages/app.js"), /register\("sw\.js", \{ type: "module", updateViaCache: "none" \}\)/, "the service worker is registered as a classic script, or with imports a cache can answer");
 });
 
 test("every script and stylesheet tag in index.html carries the cache key", () => {
@@ -154,4 +154,54 @@ test("the precache stores bare names, and the worker matches them by path", () =
   const sw = read("pages/sw.js");
   assert.match(sw, /ignoreSearch: true/, "a ?v= request would miss the precached bare name");
   assert.match(sw, /c\.put\(key\(r\)/, "cache writes are not normalised to the path, so the two names never meet");
+});
+
+/* ---------- 8.1.4: a release that cannot be held back by a cache ---------- */
+
+test("a new worker reads the new version.js, and the precache reads past the HTTP cache", () => {
+  // The stuck shell. `C = V` only keeps an old build unreachable if the new worker actually reads the new version.js
+  // and actually stores the new bytes. Both were assumptions: a module worker's own imports come from the HTTP cache
+  // unless updateViaCache says otherwise, and `c.add()` / `fetch()` use the default cache mode too. A worker that
+  // installed under the OLD cache name then left the shell cache-first on the previous build — reload after reload,
+  // on a perfect connection.
+  const app = read("pages/app.js"), sw = read("pages/sw.js"), hd = read("pages/_headers");
+  assert.match(app, /register\("sw\.js", \{ type: "module", updateViaCache: "none" \}\)/, "the worker's imports are still served from the HTTP cache");
+  for (const f of ["sw.js", "version.js", "assets.js"])
+    assert.match(hd, new RegExp(`^/${f.replace(".", "\\.")}\n  Cache-Control: no-cache`, "m"), `_headers lets a browser answer /${f} from its own cache`);
+  assert.match(sw, /new Request\(u, \{ cache: "reload" \}\)/, "the precache still stores whatever the HTTP cache hands it");
+  assert.equal((sw.match(/c\.add\(fresh\(u\)\)/g) || []).length, 2, "one of the two precache passes does not go to the network");
+});
+
+test("a cache write is never a floating promise the worker can be stopped under", () => {
+  // The navigation refresh ran as `caches.open(C).then(c => c.put(...))` with nothing holding the worker alive. When
+  // the cached shell won the 2.5 s race, respondWith settled, Chrome stopped the worker, and the put died with it:
+  // the cached index.html stayed at whichever release first installed it, for ever. waitUntil is what keeps the
+  // worker alive for a write that outlives the response.
+  const sw = read("pages/sw.js");
+  assert.ok(!/caches\.open\(C\)\.then\(c => c\.put\(key\(r\), y\)\)/.test(sw), "a cache write is back on a promise nothing waits for");
+  assert.equal((sw.match(/e\.waitUntil\(net\.then\(x => \{ if \(!x\.ok\) return; return caches\.open\(C\)\.then\(c => c\.put\(key\(r\), x\.clone\(\)\)\) \}\)/g) || []).length, 2, "a background refresh is not kept alive");
+  assert.match(sw, /e\.waitUntil\(c\.put\(key\(r\), y\)\.catch/, "the code and stylesheet refresh is not kept alive");
+});
+
+test("a deploy does not delete the saved copy, and the saved copy is not hours old", () => {
+  // activate deletes every cache that is not this release's — which included "pl-state", the one feed a phone can
+  // still read on a dead line, so every deploy threw it away. The share cache got this guard in 6.17.0 and the state
+  // cache was forgotten. And boot() was the only writer of it, so a phone left open all day showed the snapshot from
+  // its last cold open: "Saved copy from 4 h ago" was the literal truth.
+  const sw = read("pages/sw.js"), app = read("pages/app.js");
+  assert.match(sw, /const STATE = "pl-state"/, "sw.js does not know the saved copy's cache by name");
+  assert.match(sw, /x !== C && x !== SHARE && x !== STATE/, "the activate cleanup deletes the saved copy");
+  assert.match(app, /const SCACHE = "pl-state"/, "app.js renamed its cache without renaming sw.js's guard");
+  assert.match(app, /if \(Date\.now\(\) - snapAt > 30000\) \{ snapAt = Date\.now\(\); stateCache\.put\(d\) \}/, "refresh() does not keep the saved copy current");
+});
+
+test("a socket that dies without a close frame is noticed", () => {
+  // `live` gates the 45 s fallback poll and only onclose clears it. A wifi/cellular handover, a carrier NAT idle
+  // timeout or a phone asleep never sends a close frame, so the app sat on a connection that was gone, refreshed
+  // once every 5 minutes, and showed a feed from minutes ago with nothing on screen to explain it.
+  const app = read("pages/app.js"), hub = read("src/hub.js");
+  assert.match(app, /ws\.send\("pl-ping"\)/, "the client never asks whether its socket is alive");
+  assert.match(app, /Date\.now\(\) - wsSeen > 45000/, "nothing gives up on a silent socket");
+  assert.match(app, /if \(e\.data === "pl-pong"\) return;/, "the keepalive would be parsed as an event");
+  assert.match(hub, /setWebSocketAutoResponse\(new WebSocketRequestResponsePair\("pl-ping", "pl-pong"\)\)/, "the room does not answer the keepalive, so every ping wakes the Durable Object");
 });
