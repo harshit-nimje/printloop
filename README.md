@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.7-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.8-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,36 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.1.8
+
+## What's new in 8.1.8
+
+**Five things, five small ones.**
+
+- **"Needed by" reaches three days again.** The picker has nine stops and the gesture layer counted eight intervals —
+  `N = 7`, hardcoded, while the stop list lived twice (once in the sheet, once in `setDue`). The thumb stopped at
+  index 7, which is 48 h, so the last dot was unreachable by drag, by `End`, and by a tap on the far end of the track.
+  One list at module scope now, and the count is derived from it.
+- **The lens's bend fades instead of cutting.** `backdrop-filter` is not interpolable — the displacement map is a
+  `url()`, so the whole list is discrete — which means the lens could only ever switch its refraction on and off. Let
+  go of the puck and `.moving` dropped, the lens fell back behind the tabs, and the icons it had been bending snapped
+  crisp in one frame. The bend lives on the puck's own child layer now, and `opacity` on that layer *is* animatable: a
+  faded layer contributes no backdrop, so the same pixels cross-fade out over 0.45 s. `.moving` is held for the length
+  of the fade, so the lens stays above the icons while it lets go of them and the drop itself is invisible.
+- **The dock is open on the tools page.** The floating dock is z-index 2 and the tools panel was 3, so the panel's own
+  background painted over the glass and the dock read as a solid bar. Every other page is a sibling with no z-index,
+  which is why only this one was covered. It is 1 now, and its list stops where the glass starts.
+- **A payment is two statements, not one.** `pays[u]` was the payer's word and it erased the debt from both sides the
+  moment it was written — the runner's "to collect" dropped, the payer's "to pay" dropped, and the only record that
+  the money might not have arrived was a `pay_log` nobody opens. Now: the payer taps *Pay with UPI*, is asked whether
+  it went through, and that is a **claim**; the runner opens the same row and taps **Yes, received**. Only then does it
+  leave both ledgers. A half-confirmed row is possible and honest, because `r` is stamped per payer. Two new buckets
+  in `totals()` (`claimC`, `claimP`) keep claims out of the totals while keeping them on screen.
+- **"Print again" is one row.** It listed every kept print, which pushed "Needed by" off the sheet on a small phone —
+  and the second-newest print is not what anyone means by "print again".
+
+**Version.** 8.1.8; the cache key moves to `pl-v274`.
 
 ## What's new in 8.1.7
 

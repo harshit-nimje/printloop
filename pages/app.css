@@ -650,7 +650,10 @@ html,body{touch-action:pan-x pan-y;-webkit-text-size-adjust:100%;text-size-adjus
 .srow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto}
 .sstep{width:76px;height:36px;border-radius:99px}
 /* Tools is a page now, not an overlay: sits above the nav, no slide, no back button */
-#app #tools.panel{left:0;right:0;bottom:var(--navh);width:auto;border-left:0;box-shadow:none;transform:none;z-index:3;visibility:hidden}
+/* 8.1.8 — z-index 1, not 3. The floating dock is 2, so on the tools page the panel's own background painted OVER
+   the dock and the glass had nothing behind it: the dock read as a solid bar instead of an open one. Every other
+   page is a sibling with no z-index, which is why only this one was covered. */
+#app #tools.panel{left:0;right:0;bottom:var(--navh);width:auto;border-left:0;box-shadow:none;transform:none;z-index:1;visibility:hidden}
 #app[data-page=tools] #tools.panel{visibility:visible}
 /* leaving Tools must not hold its panel over the next page: visibility is part of the panel's own
    transition, so it stayed on top for 260 ms while the incoming page animated underneath it — a cut,
