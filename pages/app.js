@@ -2024,15 +2024,7 @@ const lens = (() => {
   const still = () => liteOn() || matchMedia("(prefers-reduced-motion: reduce)").matches;
   const write = () => bar.style.setProperty("--x", pos.toFixed(2) + "px");
   // .moving lifts the lens over the icons and labels, so its backdrop-filter can bend them (glass.css)
-  /* 8.1.8 — `.moving` comes off after the bend has faded, not with the spring. It is also what keeps the lens above
-     the tabs, and a lens that drops behind them mid-fade has nothing left to fade: the icons snapped from refracted
-     to crisp in one frame. 480 ms is the ::after transition in glass.css plus a frame. */
-  let offT = 0;
-  const moving = on => {
-    clearTimeout(offT);
-    if (on) bar.classList.add("moving");
-    else offT = setTimeout(() => bar.classList.remove("moving"), 480);
-  };
+  const moving = on => bar.classList.toggle("moving", on);
   const stop = () => { if (raf) { cancelAnimationFrame(raf); raf = 0 } moving(false) };
   const step = t => {
     const dt = Math.min(0.032, (t - last) / 1000) || 0.016;
