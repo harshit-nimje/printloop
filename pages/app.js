@@ -1627,6 +1627,10 @@ function profileV(d) {
       me.roll ? h("div", { class: "sub", style: "margin-bottom:8px" }, "Your roll number is set once and cannot be changed.") : null,
       nameLock() ? h("div", { class: "sub", style: "margin-bottom:8px" }, nameLock()) : null,
       h("button", { class: "big", style: "margin-top:2px", "data-act": "saveprofile" }, "Save")),
+    h("div", { class: "pcard" }, h("h3", null, "Payment method"),
+      h("div", { class: "opts" },
+        h("button", { class: "opt" + (cashPref() ? "" : " on"), "data-act": "paypref", "data-v": "" }, "UPI"),
+        h("button", { class: "opt" + (cashPref() ? " on" : ""), "data-act": "paypref", "data-v": "1" }, "Cash"))),
     // 6.3.1 — the colour seeds moved to Appearance, with the rest of the look
     // 6.2.4 — glass, theme and wallpaper are one page now, reached from this single row
     // 6.5.0 — the khatabook: who owes you and who you owe, one row per person. It sits above Appearance because
@@ -2416,9 +2420,10 @@ const XEROX_UPI = "Q631060516@ybl";
    UPI app, and the four card states. It is built here, once, with the machinery it needs. */
 const shop = createShop({
   h, api, toast, open, close, refresh, pl, T, billed, amtOf, amountRow, upiPay,
-  state: { jobs: () => jobs, sheetOpen: () => sh.open, pay: () => pay, setPay: v => { pay = v } },
+  state: { cash: () => cashPref(), jobs: () => jobs, sheetOpen: () => sh.open, pay: () => pay, setPay: v => { pay = v } },
 });
 
+const cashPref = () => ls("pl-cash") === "1";
 function openPay(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
   // never open checkout on a job you carry: there is nobody to pay but the xerox, and that is the run's
@@ -2428,6 +2433,7 @@ function openPay(id) {
   pay = { kind: "classmate", id, step: "pick", mode: "", b, amtx: String(b.total), tn: "PrintLoop", file: j.file, pages: j.pages, who: nm(j.runner), upi: j.upi || "", left: false, busy: false, t: 0 };
   payEl.dataset.step = "pick";
   renderPay(); showPay();
+  if (cashPref()) { pay.mode = "cash"; return payStep("cash") }
   setTimeout(() => payEl.querySelector(".ib")?.focus(), 60);
 }
 const payStep = s => { pay.step = s; payEl.dataset.step = s; setTimeout(() => payEl.querySelector(`.bar[data-s="${s}"] .big:not([disabled])`)?.focus(), 60) };
@@ -2944,9 +2950,12 @@ document.addEventListener("click", async e => {
   }
   // 7.0.0 — hand this print to the shop, and open the shop's UPI for it. Both answer on the tap: the card says
   // what happened, and the desk board is what actually moves the order on.
+  if (a === "paypref") { try { localStorage.setItem("pl-cash", t.dataset.v) } catch (_) { } return renderProfile() }
+  if (a === "shopcash") { if (t.disabled) return; t.disabled = true; await shop.send(id, true); t.disabled = false; return }
   if (a === "runshop") return runShop();
   if (a === "toshop") {
     const j = jobs.find(x => x.id === id); if (!j) return;
+    if (cashPref()) return shop.start(id);
     let info;
     try { info = await api("/api/shop/info") } catch (e) { return toast(e.message || "Couldn\u2019t reach the shop") }
     if (!info || !info.upi) return toast("No shop UPI is set up yet");

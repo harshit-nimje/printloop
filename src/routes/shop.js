@@ -47,11 +47,13 @@ export async function shopRoutes(c) {
     // rewriting the bytes costs a full copy against the 1,000-writes-a-day KV allowance. Measured from `due`, not
     // `created`: a one-hour print sent the same day has three days left, which a shut weekend can still outlast.
     if ((j.due || 0) + c.KEEP - now < 2 * 864e5) await c.putFile(env, id, f.value, 7 * 86400, f.type);
-    const r = await env.DB.prepare("UPDATE jobs SET shop='paid', status='open', runner=NULL, sent=0, lease=NULL, run_id=NULL WHERE id=? AND owner=? AND (status='open' OR (status='taken' AND runner=?)) AND COALESCE(shop,'')=''").bind(id, me.id, me.id).run();
+    // cash is unproven money: the order is born unpaid and the desk's "Payment in" releases it
+    const state = b.cash === true ? "q" : "paid";
+    const r = await env.DB.prepare("UPDATE jobs SET shop=?, status='open', runner=NULL, sent=0, lease=NULL, run_id=NULL WHERE id=? AND owner=? AND (status='open' OR (status='taken' AND runner=?)) AND COALESCE(shop,'')=''").bind(state, id, me.id, me.id).run();
     if (!r.meta.changes) return J({ error: "It moved. Pull to refresh." }, 409);
     c.ping(me.gid, { k: "shop-send", id, owner: me.id, file: j.file, ...aud(j) });
     tellDesk();
-    return J({ ok: true, shop: "paid", upi: shopUpi(env), name: shopName(env) });
+    return J({ ok: true, shop: state, upi: shopUpi(env), name: shopName(env) });
   }
 
   // ---- student: I am at the counter -------------------------------------------------
