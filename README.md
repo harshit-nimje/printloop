@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-7.44.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-7.45.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,22 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 7.45.0
+
+**The Rs 200 cap now counts the paper you carry for yourself, and the cap SQL prices a row that carries its own total.**
+
+- **Ten of your own prints walked past the cap.** `take` priced the job in hand with `cost()` — the money that moves
+  between classmates, which is 0 when you carry your own print — while the same statement summed the jobs already
+  taken with `CE()`, which prices paper. So carrying your own prints was free against the cap until the next take
+  counted them all: a Rs 200 run could front Rs 500 at the xerox. One function now prices both halves:
+  `fronted()` in `pages/core.js`, mirrored by `CE()` in `src/lib/price-sql.js`.
+- **A cart order is priced at its cart total in SQL too.** `CE()` read pages × rate, so a Rs 60 order of stationery
+  was Rs 3 to anything that priced the row in SQL — the desk board's amount and its takings total. It is now the
+  same branch `billed()`/`fronted()` take, so the two cannot disagree about a row that carries an `amt`.
+- **`src/jobs.js` had a second copy of `rnd()`** under the name `hex`. It is gone.
+
+**Version.** 7.45.0; the cache key moves to `pl-v263`.
 
 ## What's new in 7.44.0
 
