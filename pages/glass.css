@@ -90,12 +90,23 @@ html.lg-svg .dock .pill.main.pl-glass,html.lg-svg .cartbar.pl-glass{
    its optics live here now instead of in a separate .pl-glass.pl-lens rule. The doubled class is deliberate: it is
    what lets this beat the generic pane rule above without an !important. */
 html.lg-svg .navpill .ind.pl-glass.pl-glass{
-  background-color:rgba(255,255,255,.04);
+  background-color:rgba(255,255,255,.04)}
+/* 8.1.8 — the bend lives on a child layer, so it can FADE.
+   `backdrop-filter` is not interpolable (the displacement map is a url(), so the whole list is discrete), which
+   means the lens could only ever switch its refraction on and off. Letting go of the puck dropped `.moving`, the
+   lens fell back behind the tabs, and the icons it had been bending snapped crisp in one frame — the chop.
+   `opacity` on the layer that carries the filter IS animatable, and a faded layer contributes no backdrop, so the
+   same pixels now cross-fade out over 0.45 s while the lens is still above them. */
+html.lg-svg .navpill .ind.pl-glass.pl-glass::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
   -webkit-backdrop-filter:blur(.8px) var(--pl-f) saturate(1.8) brightness(1.08);
-  backdrop-filter:blur(.8px) var(--pl-f) saturate(1.8) brightness(1.08)}
+  backdrop-filter:blur(.8px) var(--pl-f) saturate(1.8) brightness(1.08);
+  opacity:0;transition:opacity .45s var(--ease)}
 /* in flight or under a finger it rides OVER the tabs: backdrop-filter only bends what is painted beneath it.
-   At rest it drops back under, so the active icon and label stay crisp. */
+   At rest it drops back under, so the active icon and label stay crisp — and it drops only once the bend has
+   faded (app.js holds `.moving` for the length of the fade), so the drop itself is invisible. */
 html.lg-svg .navpill.drag .ind.pl-glass,html.lg-svg .navpill.moving .ind.pl-glass{z-index:2;pointer-events:none}
+html.lg-svg .navpill.drag .ind.pl-glass::after,html.lg-svg .navpill.moving .ind.pl-glass::after{opacity:1}
 /* the engine could not start (old Chromium, blocked filter): one 6px blur on the same panes, nothing else */
 html.lg-fb .navpill,html.lg-fb .dock .runpair,html.lg-fb .dock .pill.main,html.lg-fb .cartbar,html.lg-fb #app>.top .ib{
   -webkit-backdrop-filter:blur(6px) saturate(1.4);
@@ -132,6 +143,8 @@ html.lg .pgbody{padding-bottom:calc(var(--navh) + 24px)}
 html.lg #pgshop .pgbody{padding-bottom:calc(var(--navh) + 96px)}
 html.lg .profbody{padding-bottom:calc(var(--navh) + 24px)}
 html.lg #pgtodo .dock{bottom:var(--navh)}
+/* 8.1.8 — the tools panel is under the floating dock now, so its list has to stop where the glass starts */
+html.lg #tools #runbody{padding-bottom:calc(var(--navh) + 84px)}
 html.lg #pgtodo .fab{bottom:calc(var(--navh) + 22px)}
 
 /* ---------- tab bar: a lens that slides between tabs ---------- */
@@ -294,7 +307,7 @@ html.lg-lite.lg-svg .pl-glass.pl-glass{
 /* 7.32.0 — the puck's own rule carries a doubled class, so it outranked this tier the moment the lens got its optics
    folded into it: a lite phone went back to paying for a blur it was promised it would not. Six classes here, five
    there, and the tier wins again — a lite lens keeps the saturation and drops the blur, which is what it always did. */
-html.lg-lite.lg-svg .navpill .ind.pl-glass.pl-glass{
+html.lg-lite.lg-svg .navpill .ind.pl-glass.pl-glass::after{
   -webkit-backdrop-filter:saturate(1.6) brightness(1.06);backdrop-filter:saturate(1.6) brightness(1.06)}
 
 /* ---------- 6.14.1 shop, on glass ----------

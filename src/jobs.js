@@ -159,7 +159,7 @@ export async function actOn(env, gid, me, id, act, b, pre) {
   const at = j.shop || "";
   const handed = at === "collected";
   const ditch = act === "release" && at === "paid" && j.runner === me.id;
-  const open = !at || ditch || (handed && (act === "printed" || act === "paid"));
+  const open = !at || ditch || act === "received" || (handed && (act === "printed" || act === "paid"));
   if (!open) return { error: at === "paid" ? "That print is at the shop" : "The shop has printed this. Collect it and finish the run.", code: 409 };
   const ev = { k: act, id, file: j.file, owner: j.owner, runner: j.runner, actor: me.id, ...aud(j, me.id) };
   let r;
@@ -227,6 +227,16 @@ export async function actOn(env, gid, me, id, act, b, pre) {
       if (all) { await delFile(env, id); await payLog(env, id, "", "settled", total, "all", Date.now()) }
       ev.amt = ps[me.id].a; ev.mode = ps[me.id].m;
     } else return { error: "Someone else paid at the same time. Refresh.", code: 409 };
+  } else if (act === "received") {
+    /* 8.1.8 — the payer's word is a claim; this is the other half of it. The runner says the money arrived, and only
+       then does the row leave the ledger. `r` is stamped on each payer's own claim, so a row where two people paid
+       and one transfer has landed can be half-confirmed, which is the truth rather than a rounding. */
+    const ps = JSON.parse(j.pays || "{}");
+    let n = 0;
+    for (const u of Object.keys(ps)) if (u !== "_done" && ps[u] && !ps[u].r) { ps[u].r = Date.now(); n++ }
+    if (!n) return { error: "Nothing to confirm on this one", code: 409 };
+    r = await env.DB.prepare("UPDATE jobs SET pays=? WHERE id=? AND runner=? AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), id, me.id, j.pays || "{}").run();
+    ev.k = "received";
   } else if (act === "copies") {
     const n = Math.min(50, Math.max(1, b.n | 0));
     // the cap is checked at posting too, but more copies or +1s later can push a print past what any runner may front

@@ -229,7 +229,7 @@ export async function jobRoutes(c) {
     try { rows = (await env.DB.prepare("SELECT uid,act,amt,mode,ts FROM pay_log WHERE jid=? ORDER BY ts").bind(m[1]).all()).results || [] } catch { }
     return J({ log: rows });
   }
-  if ((m = p.match(/^\/api\/jobs\/(\w+)\/(take|release|printed|paid|copies|wants)$/)) && req.method === "POST") {
+  if ((m = p.match(/^\/api\/jobs\/(\w+)\/(take|release|printed|paid|received|copies|wants)$/)) && req.method === "POST") {
     const [, id, act] = m, b = await req.json().catch(() => ({}));
     const r = await actOn(env, gid, me, id, act, b);
     if (r.error) return J({ error: r.error }, r.code || 400);

@@ -1064,6 +1064,10 @@ function paperV(d) {
         h("button", { class: "paperopt" + (v === cur ? " on" : ""), type: "button", role: "option",
           "aria-selected": String(v === cur), "data-act": "paperset", "data-v": v }, l))) : null);
 }
+/* 8.1.8 — one list, at module scope. It lived twice (addSheet's copy and setDue's copy) and the gesture layer
+   hardcoded N = 7 for nine stops: the thumb stopped at index 7, which is 48 h, so the last dot — 72 h, three
+   days — was unreachable by drag, by End, and by a tap on the far end of the track. The count is derived now. */
+const DUE_STOPS = [0.5, 1, 2, 3, 6, 12, 24, 48, 72];
 function addSheet() {
   const d = draft;
   if (!d) return;
@@ -1072,7 +1076,6 @@ function addSheet() {
      with a 3 pm lab could not say 2 hours, and one with a Monday deadline could not say three days. Eight sticky
      stops on a range: the picker now covers the whole range the server accepts, and it reads in the unit the person
      thinks in — hours while it is close, days once it is not. */
-  const DUE_STOPS = [0.5, 1, 2, 3, 6, 12, 24, 48, 72];
   const dueWord = h => h < 1 ? "30 minutes" : h < 24 ? pl(h, "hour") : pl(Math.round(h / 24), "day");
   const dueIdx = () => { const i = DUE_STOPS.indexOf(+d.due); return i < 0 ? DUE_STOPS.reduce((b, v, k) => Math.abs(v - d.due) < Math.abs(DUE_STOPS[b] - d.due) ? k : b, 0) : i };
   /* 7.22.0 — a filled track, eight divider ticks that grow as the thumb reaches them, and no axis row underneath:
@@ -1117,7 +1120,9 @@ function addSheet() {
     !d.editId && !d.file && again.length ? [
       h("div", { class: "lbl aglbl" }, "Print again",
         h("button", { class: "againx", "data-act": "againclear", "aria-label": "Forget the prints kept on this phone" }, "Clear")),
-      h("div", { class: "again" }, ...again.map((r, i) =>
+      // 8.1.8 — the shelf is one row: the latest print. A list of five pushed "Needed by" off the sheet on a
+      // small phone, and the second-newest print is not what anyone means by "print again".
+      h("div", { class: "again" }, ...again.slice(0, 1).map((r, i) =>
         h("button", { class: "agchip", "data-act": "again", "data-i": String(i), "aria-label": "Print " + r.name + " again" },
           fileIco(r.name),
           h("span", { class: "agname" }, r.name),
@@ -1658,7 +1663,9 @@ function renderAppearance() {
 /* ---------- Ledger: the khatabook ----------
    The arithmetic and the two views live in pages/ledger.js. What stays here is the page it hangs on, the tab it
    was left on, and the taps: this file owns the shell, not the sum. */
-const led = createLedger({ h, mountAll, av: avV, name: nm, back: BACK, open: v => open(v), upi: p => upiUrl(p, UPI_INTENT) });
+// 8.1.8 — the ledger's two halves of a payment need the network: the runner confirms what landed, the payer
+// records a claim. `close` and `refresh` come with it so a confirmation lands on the same screen it was made on.
+const led = createLedger({ h, mountAll, av: avV, name: nm, back: BACK, open: v => open(v), close, api, refresh, toast, upi: p => upiUrl(p, UPI_INTENT) });
 /* 6.5.2 — the shell can be older than the code. A navigation gets the network for 2.5 s and then the cached
    index.html (sw.js), while app.js and app.css always come from the network — so a slow first load after a deploy
    hands the new code an old page. With no #pgledger in the document, renderLedger() found nothing, returned, and
@@ -1673,7 +1680,7 @@ const ledgerHost = () => {
   return el;
 };
 const renderLedger = () => mountAll(ledgerHost(), led.view(jobs, me.id));
-const ledPerson = (u, on) => led.person(u, on, jobs, me.id);
+const ledPerson = (u, on, claim) => led.person(u, on, jobs, me.id, claim);
 function profileV(d) {
   const st = d?.stats;
   if (cf.batch === undefined) cf = { batch: me.batch || null };
@@ -2017,7 +2024,15 @@ const lens = (() => {
   const still = () => liteOn() || matchMedia("(prefers-reduced-motion: reduce)").matches;
   const write = () => bar.style.setProperty("--x", pos.toFixed(2) + "px");
   // .moving lifts the lens over the icons and labels, so its backdrop-filter can bend them (glass.css)
-  const moving = on => bar.classList.toggle("moving", on);
+  /* 8.1.8 — `.moving` comes off after the bend has faded, not with the spring. It is also what keeps the lens above
+     the tabs, and a lens that drops behind them mid-fade has nothing left to fade: the icons snapped from refracted
+     to crisp in one frame. 480 ms is the ::after transition in glass.css plus a frame. */
+  let offT = 0;
+  const moving = on => {
+    clearTimeout(offT);
+    if (on) bar.classList.add("moving");
+    else offT = setTimeout(() => bar.classList.remove("moving"), 480);
+  };
   const stop = () => { if (raf) { cancelAnimationFrame(raf); raf = 0 } moving(false) };
   const step = t => {
     const dt = Math.min(0.032, (t - last) / 1000) || 0.016;
@@ -2818,7 +2833,7 @@ document.addEventListener("click", async e => {
   if (a === "ledger") return setPage("ledger");
   if (a === "ledback") return void (popLayer("sub") || setPage("profile"));
   if (a === "ledtab") { led.tab = t.dataset.v; return renderLedger() }
-  if (a === "ledopen") return ledPerson(t.dataset.id, t.dataset.on === "1");
+  if (a === "ledopen") return ledPerson(t.dataset.id, t.dataset.on === "1", t.dataset.claim === "1");
   if (a === "appback") return void (popLayer("sub") || setPage("profile"));
   if (a === "pushtgl") {
     const was = pushNow() === "on";
@@ -3213,7 +3228,7 @@ document.addEventListener("keydown", e => {
    the gesture layer's whole job is to turn a finger position into one of eight indices; everything that changes when
    the index changes lives in setDue, which the keyboard path shares. */
 function setDue(i) {
-  const DUE_STOPS = [0.5, 1, 2, 3, 6, 12, 24, 48, 72], n = DUE_STOPS.length - 1;
+  const n = DUE_STOPS.length - 1;
   i = Math.max(0, Math.min(n, i | 0));
   const h2 = DUE_STOPS[i], box = $("#duesld");
   draft.due = h2;
@@ -3233,7 +3248,7 @@ function setDue(i) {
   if (i !== dueWas) { dueWas = i; buzz(15) }
 }
 (() => {
-  const N = 7, PAD = 11;   // PAD = half the puck, so the first and last stop sit inside the ends
+  const N = DUE_STOPS.length - 1, PAD = 11;   // PAD = half the puck, so the first and last stop sit inside the ends
   let id = null, el = null;
   const at = e => {
     const b = el.getBoundingClientRect();

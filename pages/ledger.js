@@ -17,35 +17,57 @@ import { bill, payers, party, pl, T } from "./core.js";
 
 export function totals(jobs, meId) {
   const coll = new Map(), pay = new Map(), soonC = new Map(), soonP = new Map();
+  /* 8.1.8 — a claim is not a settlement.
+     `pays[u]` is the payer's word, and until now it erased the debt from both sides the moment it was written: the
+     runner's "to collect" dropped, the payer's "to pay" dropped, and the only record that money might not have
+     arrived was a pay_log nobody opens. Now the payer's claim parks the row in its own bucket — `claimC` for the
+     runner, `claimP` for the payer — and only the runner's confirmation (`pays[u].r`) clears it. */
+  const claimC = new Map(), claimP = new Map();
   const add = (m, u, j, amt) => {
     const e = m.get(u) || { u, total: 0, jobs: [] };
     e.total += amt; e.jobs.push({ j, amt }); m.set(u, e);
   };
   for (const j of jobs) {
     const carried = j.runner === meId, done = j.status === "printed";
-    // to collect: every payer on a print I fronted, minus whoever has already settled
+    // to collect: every payer on a print I fronted, minus whoever I have confirmed
     if (carried) for (const u of payers(j)) {
-      if (u === meId || j.pays?.[u]) continue;
-      const amt = bill(j, u).total;
-      if (amt) add(done ? coll : soonC, u, j, amt);
+      if (u === meId) continue;
+      const p = j.pays?.[u], amt = bill(j, u).total;
+      if (!amt) continue;
+      if (!p) add(done ? coll : soonC, u, j, amt);
+      else if (!p.r) add(claimC, u, j, amt);
     }
     // to pay: my share of a print somebody else carried, owed to whoever carried it
-    if (!carried && party(j, meId) && !j.pays?.[meId] && j.runner) {
-      const amt = bill(j, meId).total;
-      if (amt) add(done ? pay : soonP, j.runner, j, amt);
+    if (!carried && party(j, meId) && j.runner) {
+      const p = j.pays?.[meId], amt = bill(j, meId).total;
+      if (!amt) continue;
+      if (!p) add(done ? pay : soonP, j.runner, j, amt);
+      else if (!p.r) add(claimP, j.runner, j, amt);
     }
   }
   const tot = m => [...m.values()].reduce((a, e) => a + e.total, 0);
-  return { coll, pay, soonC, soonP, cTotal: tot(coll), pTotal: tot(pay), cSoon: tot(soonC), pSoon: tot(soonP) };
+  return { coll, pay, soonC, soonP, claimC, claimP, cTotal: tot(coll), pTotal: tot(pay),
+    cSoon: tot(soonC), pSoon: tot(soonP), cClaim: tot(claimC), pClaim: tot(claimP) };
 }
-export function createLedger({ h, mountAll, av, name, back, open, upi: upiLink }) {
+export function createLedger({ h, mountAll, av, name, back, open, close, api, refresh, toast, upi: upiLink }) {
   let tab = "collect";
   const money = n => "Rs " + n;
 
   function view(jobs, meId) {
     const L = totals(jobs, meId), on = tab !== "pay", money = n => "Rs " + n;
     const map = on ? L.coll : L.pay, total = on ? L.cTotal : L.pTotal, soon = on ? L.cSoon : L.pSoon;
+    const claimed = on ? L.claimC : L.claimP;
     const rows = [...map.values()].sort((a, b) => b.total - a.total);
+    const claims = [...claimed.values()].sort((a, b) => b.total - a.total);
+    const row = (e, claim) => h("button", { class: "ledrow" + (claim ? " claim" : ""), "data-act": "ledopen", "data-id": e.u, "data-on": on ? "1" : "0", "data-claim": claim ? "1" : "0" },
+      av(e.u, "sm"),
+      h("div", { class: "grow" },
+        h("div", { class: "ledname" }, name(e.u)),
+        h("div", { class: "sub" }, `${e.jobs.length} print${e.jobs.length === 1 ? "" : "s"} \u00b7 ${claim
+          ? (on ? "says they paid \u00b7 confirm" : "you paid \u00b7 waiting on them")
+          : (on ? "owes you" : "you owe")}`)),
+      h("b", { class: "ledamt" }, money(e.total)),
+      h("span", { class: "chev", "aria-hidden": "true" }, "\u203a"));
     const tabBtn = (v, label, amt) => h("button", { class: "ledtab" + ((v === "collect") === on ? " on" : ""), role: "tab",
       "aria-selected": String((v === "collect") === on), "data-act": "ledtab", "data-v": v },
       h("span", null, label), h("b", null, money(amt)));
@@ -61,20 +83,19 @@ export function createLedger({ h, mountAll, av, name, back, open, upi: upiLink }
           h("span", null, rows.length
             ? (on ? `from ${rows.length} classmate${rows.length === 1 ? "" : "s"}` : `to ${rows.length} classmate${rows.length === 1 ? "" : "s"}`)
             : (on ? "nobody owes you" : "nothing to pay"))),
-        ...rows.map(e => h("button", { class: "ledrow", "data-act": "ledopen", "data-id": e.u, "data-on": on ? "1" : "0" },
-          av(e.u, "sm"),
-          h("div", { class: "grow" },
-            h("div", { class: "ledname" }, name(e.u)),
-            h("div", { class: "sub" }, `${e.jobs.length} print${e.jobs.length === 1 ? "" : "s"} \u00b7 ${on ? "owes you" : "you owe"}`)),
-          h("b", { class: "ledamt" }, money(e.total)),
-          h("span", { class: "chev", "aria-hidden": "true" }, "\u203a"))),
+        ...rows.map(e => row(e, false)),
+        claims.length ? h("div", { class: "ledfoot" }, on
+          ? `${money(L.cClaim)} they say they have paid \u00b7 open it and confirm when it lands`
+          : `${money(L.pClaim)} sent \u00b7 the row clears when they confirm they got it`) : null,
+        ...claims.map(e => row(e, true)),
         soon ? h("div", { class: "ledfoot" }, `${money(soon)} ${on ? "more to collect" : "more to pay"} once ${on ? "your" : "their"} run is finished.`) : null,
         h("div", { class: "ledfoot" }, "Money moves between you and them on UPI, in your own app. PrintLoop never holds it.")),
     ];
   }
 
-  function person(u, on, jobs, meId) {
-    const e = totals(jobs, meId)[on ? "coll" : "pay"].get(u); if (!e) return;
+  function person(u, on, jobs, meId, claim) {
+    const T = totals(jobs, meId);
+    const e = (claim ? (on ? T.claimC : T.claimP) : (on ? T.coll : T.pay)).get(u); if (!e) return;
     const who = name(u), money = n => "Rs " + n, side = on ? u : meId;
     const how = j => (bill(j, side).ls || []).map(l => l.d ? `${l.t} \u00b7 ${l.d}` : l.t).join(" \u00b7 ");
     /* 6.6.0 — pay the person, not the print: one link for the whole debt, for the amount on the rows above. The
@@ -93,21 +114,64 @@ export function createLedger({ h, mountAll, av, name, back, open, upi: upiLink }
       h("div", { class: "sub", style: "margin-top:12px;line-height:1.5" }, on
         ? `That is what the xerox charged, split by who printed what. ${who} pays you on UPI, in their own app.`
         : `The lines above are what the machine charged for your share. Paying opens your UPI app with the amount filled in \u2014 nothing is sent from PrintLoop.`),
-      // to collect: one way out. to pay: the way out and the way to actually pay it, in the row the sheet uses
+      /* 8.1.8 — the two halves of a payment, each on the screen of the person who owns it.
+         The payer says it went out; the runner says it came in; only then does the row leave both ledgers. */
       on
-        ? h("button", { class: "big", style: "margin-top:14px", "data-act": "close" }, "Done")
-        : h("div", { class: "two", style: "margin-top:14px" },
-          upi
-            ? h("a", { class: "big", rel: "noopener", href: upiLink({ upi, who, b: { total: e.total }, amtx: String(e.total), tn: `PrintLoop \u00b7 ${e.jobs.length} print${e.jobs.length === 1 ? "" : "s"}` }) }, `Pay ${money(e.total)} with UPI`)
-            // no UPI id on any of the prints: say so instead of opening an intent with an empty payee
-            : h("button", { class: "big", disabled: true, title: `${who} has not added a UPI ID` }, "No UPI ID to pay"),
-          h("button", { class: "big ghost narrow", "data-act": "close" }, "Done")),
+        ? (claim
+          // the runner's half: a claim, and the one tap that turns it into a settled row
+          ? h("div", { class: "two", style: "margin-top:14px" },
+            h("button", { class: "big", onclick: () => receive(e.jobs) }, "Yes, received"),
+            h("button", { class: "big ghost narrow", "data-act": "close" }, "Not yet"))
+          : h("button", { class: "big", style: "margin-top:14px", "data-act": "close" }, "Done"))
+        : (claim
+          // the payer's half, already claimed: nothing to do but wait, and say so plainly
+          ? h("div", { class: "two", style: "margin-top:14px" },
+            h("div", { class: "sub", style: "flex:1" }, `Waiting for ${who} to confirm they got it. The row clears then.`),
+            h("button", { class: "big ghost narrow", "data-act": "close" }, "Done"))
+          : h("div", { class: "two", style: "margin-top:14px" },
+            upi
+              // tapping the link leaves for the UPI app; the sheet behind it is already asking the next question
+              ? h("a", { class: "big", rel: "noopener", href: upiLink({ upi, who, b: { total: e.total }, amtx: String(e.total), tn: `PrintLoop \u00b7 ${e.jobs.length} print${e.jobs.length === 1 ? "" : "s"}` }),
+                  onclick: () => setTimeout(() => askPaid(u, jobs, meId), 80) }, `Pay ${money(e.total)} with UPI`)
+              // no UPI id on any of the prints: say so instead of opening an intent with an empty payee
+              : h("button", { class: "big", disabled: true, title: `${who} has not added a UPI ID` }, "No UPI ID to pay"),
+            h("button", { class: "big ghost narrow", "data-act": "close" }, "Done"))),
     ]);
   }
 
 
+  /* 8.1.8 — the runner confirms what landed. One request per row, because a row is the unit the server can
+     compare-and-swap; the sheet's person is only how the ledger groups them. */
+  async function receive(list) {
+    let n = 0;
+    for (const { j } of list) { try { await api(`/api/jobs/${j.id}/received`, { method: "POST", json: {} }); n++ } catch (_) { } }
+    close(); await refresh();
+    toast(n ? `Confirmed \u00b7 ${pl(n, "print")} settled` : "Nothing to confirm");
+  }
+  /* and the payer's half. Nothing is recorded until they say it went through — the UPI app is where the money
+     moves, and a tap here is only a claim. */
+  function askPaid(u, jobs, meId) {
+    const e = totals(jobs, meId).pay.get(u); if (!e) return;
+    const who = name(u), money = n => "Rs " + n;
+    open([
+      h("h2", null, "Did the payment go through?"),
+      h("div", { class: "sub" }, `${money(e.total)} to ${who}. Nothing is recorded until you say so.`),
+      h("div", { class: "two", style: "margin-top:14px" },
+        h("button", { class: "big", onclick: () => claimPaid(e.jobs, meId) }, "Yes, I paid"),
+        h("button", { class: "big ghost narrow", "data-act": "close" }, "Not yet")),
+      h("div", { class: "sub", style: "margin-top:12px" }, `${who} still has to confirm it arrived before it leaves the ledger.`),
+    ]);
+  }
+  async function claimPaid(list, meId) {
+    const mine = list.filter(({ j }) => !j.pays?.[meId]);
+    let n = 0;
+    for (const { j } of mine) { try { await api(`/api/jobs/${j.id}/paid`, { method: "POST", json: { mode: "upi" } }); n++ } catch (_) { } }
+    close(); await refresh();
+    toast(n ? `Sent \u00b7 ${pl(n, "print")} marked paid` : "Already marked");
+  }
+
   return {
-    totals, view, person,
+    totals, view, person, askPaid,
     get tab() { return tab },
     set tab(v) { tab = v === "pay" ? "pay" : "collect" },
   };

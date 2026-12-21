@@ -52,7 +52,8 @@ export const shopFrom = to => Object.keys(SHOP).filter(k => k && SHOP[k].include
 export const printerOf = o => (o.colour ? "Colour" : "Black & white") + " \u00b7 " + (o.size || "A4");
 
 // Who an act belongs to. `party` is decided further down, in the worker, because it is a question about money.
-const BY = { take: "anyone", release: "runner", printed: "runner", paid: "party", copies: "owner", wants: "classmate" };
+// 8.1.8 — `received` is the runner's half of a payment: the payer claims, the runner confirms.
+const BY = { take: "anyone", release: "runner", printed: "runner", paid: "party", received: "runner", copies: "owner", wants: "classmate" };
 
 // check(job, act, meId) -> null when the act is allowed, or { error, code } in the server's own words.
 // The messages are the ones the worker already sent, so a client that asks first says the same thing.
@@ -70,6 +71,10 @@ export function check(job, act, meId) {
       return job.status === "printed" ? null : { error: "Nothing to pay on this one", code: 409 };
     case "copies":
       return job.status === "open" && job.owner === meId ? null : { error: "That job changed. Refresh.", code: 409 };
+    case "received":
+      // the money can only arrive on a row that has been printed; whether there is anything left to confirm is
+      // the worker's question, because a row can be half-acknowledged and only it can see the claims
+      return job.status === "printed" || job.status === "paid" ? null : { error: "Nothing to confirm yet", code: 409 };
     default: // wants
       // compare-and-swap in the worker: two classmates tapping + at the same moment both land
       return job.status === "open" && job.owner !== meId ? null : { error: "That job changed", code: 409 };

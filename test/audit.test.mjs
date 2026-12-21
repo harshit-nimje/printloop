@@ -661,15 +661,24 @@ test("the tab lens is a ball on a spring, one page owner, and cheap where it mus
   // own rule, and the numbers were retuned (a wider, softer lip and a quieter fringe). The pins follow the shape.
   assert.match(js, /const LENS = \{ thickness: 28, bevel: 18/, "the lens has no optics of its own");
   assert.match(js, /el\.__plVar = el\.matches\("\.navpill \.ind"\) \? "lens" : ""/, "the lens is not painted with the lens variant");
-  assert.match(css, /html\.lg-svg \.navpill \.ind\.pl-glass\.pl-glass\{[^}]*backdrop-filter:[^}]*var\(--pl-f\)/, "the puck has no optics of its own");
+  // 8.1.8 — the optics sit on the puck's own child layer. `backdrop-filter` is not interpolable (the map is a url(),
+  // so the whole list is discrete), so a lens that carried it directly could only switch its bend on and off — which
+  // is the chop on release. `opacity` on the layer that carries it IS animatable, and a faded layer contributes no
+  // backdrop, so the same pixels cross-fade. The puck still has optics of its own; they are one level down.
+  assert.match(css, /html\.lg-svg \.navpill \.ind\.pl-glass\.pl-glass::after\{[^}]*backdrop-filter:[^}]*var\(--pl-f\)/, "the puck has no optics of its own");
+  assert.match(css, /opacity:0;transition:opacity \.45s/, "the puck's bend cannot fade, so a release cuts it");
+  assert.match(css, /html\.lg-svg \.navpill\.drag \.ind\.pl-glass::after,html\.lg-svg \.navpill\.moving \.ind\.pl-glass::after\{opacity:1\}/, "the bend is never switched on");
   // it rides over the tabs while it moves — a backdrop-filter can only bend what is painted beneath it — and drops
   // back under at rest so the active label stays crisp. Pointer events stay with the tabs either way.
-  assert.match(app, /const moving = on => bar\.classList\.toggle\("moving", on\)/, "the puck never says it is in flight");
+  // 8.1.8 — and it says it for 480 ms longer than the spring, because `.moving` is also what keeps the lens above
+  // the tabs: dropping it with the spring hid the fade behind the icons it was supposed to be fading off.
+  assert.match(app, /const moving = on => \{\s*\n\s*clearTimeout\(offT\);/, "the puck never says it is in flight");
+  assert.match(app, /else offT = setTimeout\(\(\) => bar\.classList\.remove\("moving"\), 480\)/, "the puck drops back under the tabs before its bend has faded");
   assert.match(app, /const run = \(\) => \{ moving\(true\);/, "the glide does not lift the puck over the tabs");
   assert.match(app, /pos = target; vel = 0; write\(\); raf = 0; moving\(false\); return/, "the puck never settles back under the tabs");
   assert.match(css, /html\.lg-svg \.navpill\.drag \.ind\.pl-glass,html\.lg-svg \.navpill\.moving \.ind\.pl-glass\{z-index:2;pointer-events:none\}/, "the puck does not ride over the tabs");
   // and the lite tier still wins for the puck: its own rule carries a doubled class, so the override needs six
-  assert.match(css, /html\.lg-lite\.lg-svg \.navpill \.ind\.pl-glass\.pl-glass\{/, "a lite phone pays for the puck's blur again");
+  assert.match(css, /html\.lg-lite\.lg-svg \.navpill \.ind\.pl-glass\.pl-glass::after\{/, "a lite phone pays for the puck's blur again");
   // and the cheap tier that is left (the scroll tier was removed in 5.29: it read as a render glitch)
   assert.match(js, /classList\.toggle\("lg-lite", lite\)/, "a lite phone is not marked");
   assert.match(js, /const LIST = lite \? SEL\.filter/, "a lite phone still pays for the header buttons");
@@ -840,7 +849,11 @@ test("the ledger is one row per person, and both sides add up", () => {
   assert.match(led, /export function totals\(jobs, meId\)/, "there is no ledger");
   // a khatabook: the row is the person, not the print — three prints from one classmate are one debt
   assert.match(led, /const e = m\.get\(u\) \|\| \{ u, total: 0, jobs: \[\] \}/, "the ledger keys rows by print, not by person");
-  assert.match(led, /if \(u === meId \|\| j\.pays\?\.\[u\]\) continue/, "the ledger counts money that has already been paid");
+  // 8.1.8 — a claim is not a settlement. The payer's word parks the row in its own bucket until the runner
+  // confirms it arrived; only `pays[u].r` is money that has moved.
+  assert.match(led, /if \(u === meId\) continue;/, "the ledger stopped skipping the runner's own row");
+  assert.match(led, /if \(!p\) add\(done \? coll : soonC, u, j, amt\);\s*\n\s*else if \(!p\.r\) add\(claimC, u, j, amt\);/, "a payer's claim settles the row without the runner confirming it");
+  assert.match(led, /else if \(!p\.r\) add\(claimP, j\.runner, j, amt\);/, "the payer's own claim is not held open");
   // money that has not moved yet is out of the total and said underneath, not folded in
   assert.match(led, /add\(done \? coll : soonC, u, j, amt\)/, "a print still in a run is counted as collectable");
   assert.match(led, /add\(done \? pay : soonP, j\.runner, j, amt\)/, "a print still in a run is counted as owed");
@@ -929,7 +942,7 @@ test("a debt cannot be hidden, and the price is never the client's", { skip }, a
 test("the ledger pays the person, for the amount the server priced", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
   const app = read("pages/app.js"), led = read("pages/ledger.js");
-  const i = led.indexOf("function person("), fn = led.slice(i, i + 3000);
+  const i = led.indexOf("function person("), fn = led.slice(i, i + 4200);
   assert.ok(i > 0, "led.person is gone");
   // two buttons on the to-pay side: the way out, and the way to actually pay it
   assert.match(fn, /h\("div", \{ class: "two", style: "margin-top:14px" \}/, "the pay row is not a pair");
@@ -942,8 +955,11 @@ test("the ledger pays the person, for the amount the server priced", () => {
   assert.match(app, /upi: p => upiUrl\(p, UPI_INTENT\)/, "the pay link is not a UPI intent");
   // no upi id means no link: an intent with an empty payee opens an app on a broken screen
   assert.match(fn, /"No UPI ID to pay"/, "an empty payee is still offered");
-  // the collect side keeps one button
-  assert.match(fn, /on\s*\n\s*\? h\("button", \{ class: "big", style: "margin-top:14px", "data-act": "close" \}, "Done"\)/, "the collect side grew a pay button");
+  // 8.1.8 — the collect side has two states now: a row still owed has one way out, a claim has the one tap that
+  // settles it. Neither of them can pay anybody.
+  assert.match(fn, /h\("button", \{ class: "big", onclick: \(\) => receive\(e\.jobs\) \}, "Yes, received"\)/, "the runner cannot confirm a payment");
+  assert.match(fn, /"data-act": "close" \}, "Not yet"\)/, "a claim cannot be left alone");
+  assert.ok(!/upiLink/.test(fn.slice(fn.indexOf("on\n        ? ("), fn.indexOf("on\n        ? (") + 400)), "the collect side grew a pay link");
 });
 
 test("Lite and Liquid Glass cannot both be on", () => {
