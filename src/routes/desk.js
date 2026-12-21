@@ -63,17 +63,18 @@ export async function deskRoutes(c) {
   // after a desk step moved rows: tell each print's own audience (src/visibility.js), then the other desk screens
   const announce = async (list, k) => {
     const rows = (await env.DB.prepare(`SELECT id, gid, owner, runner, file, batch, vis, COALESCE(shop,'') shop FROM jobs WHERE id IN (${list.map(() => "?").join(",")})`).bind(...list).all()).results;
-    const told = new Set();
+    const runs = new Map();   // runner -> one row, for the single "collect your run" notice
     for (const j of rows) {
-      let ev = k;
-      // a run is one batch: the runner hears once, when its last file is printed; owners are not asked to collect
-      if (k === "shop-printed" && j.runner) {
-        if (told.has(j.runner) || await env.DB.prepare("SELECT 1 FROM jobs WHERE runner=? AND shop='paid' LIMIT 1").bind(j.runner).first()) continue;
-        told.add(j.runner); ev = "shop-ready";
-      }
-      // owners of a run print hear the usual "collect it from your runner"
-      if (k === "shop-collected" && j.runner) ev = "printed";
+      // 8.1.1 — every file of a run is announced. The batch used to be silent for every row but the runner's own, so
+      // the class and the owners of the other four files never heard that their paper existed.
+      const ev = k === "shop-collected" && j.runner ? "printed" : k;
       c.ping(j.gid, { k: ev, id: j.id, owner: j.owner, runner: j.runner, actor: ev === "printed" ? j.runner : "", file: j.file, ...aud(j) });
+      if (k === "shop-printed" && j.runner && !runs.has(j.runner)) runs.set(j.runner, { gid: j.gid, id: j.id, owner: j.owner, file: j.file });
+    }
+    // the runner hears once, and only when the last file of the run is printed
+    for (const [runner, r] of runs) {
+      if (await env.DB.prepare("SELECT 1 FROM jobs WHERE runner=? AND shop='paid' LIMIT 1").bind(runner).first()) continue;
+      c.ping(r.gid, { k: "shop-ready", id: r.id, owner: r.owner, runner, actor: "", file: r.file });
     }
     tellDesk(c);
   };
@@ -286,11 +287,13 @@ export async function deskRoutes(c) {
     const move = (set, who) => env.DB.prepare(`UPDATE jobs SET ${set} WHERE id IN (${q}) AND shop IN (${from.map(() => "?").join(",")})${who}`).bind(...list, ...from);
     let r;
     if (to === "collected") {
-      // a runner's file goes back to the run as "printed" so classmates can pay; their own, with no +1s, is settled
-      const own = "owner=runner AND COALESCE(wants,'{}')='{}'";
+      // 8.1.1 — a runner's file is not settled here. The paper is in the runner's hands, not the class's yet: the
+      // row stays 'taken' at shop='collected' and the runner's swipe to finish is what turns it into 'printed' (so
+      // classmates can pay) or settles it (their own print, nobody to collect from). A print nobody carried is still
+      // settled at the window, as it always was.
       const res = await env.DB.batch([
         move(SETS.collected, " AND runner IS NULL"),
-        move(`shop='collected', status=CASE WHEN ${own} THEN 'paid' ELSE 'printed' END, hasfile=CASE WHEN ${own} THEN 0 ELSE hasfile END, amt=CASE WHEN ${own} THEN ${CE("jobs")} ELSE NULL END, pays=CASE WHEN ${own} THEN json_object('_done', ${Number(now)}) ELSE pays END, lease=NULL`, " AND runner IS NOT NULL"),
+        move("shop='collected', lease=NULL", " AND runner IS NOT NULL"),
       ]);
       r = { meta: { changes: res[0].meta.changes + res[1].meta.changes } };
     } else r = await move(SETS[to], "").run();

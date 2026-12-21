@@ -150,11 +150,17 @@ export async function actOn(env, gid, me, id, act, b, pre) {
   // who may act, and on which status — pages/rules.js, the same table the client paints from
   const no = check(j, act, me.id);
   if (no) return no;
-  // a print at the shop is the shop's: its price was fixed when the student paid, and every runner-flow act (+copies,
-  // +1 from a classmate, release, printed, paid) would move the amount or the status under the counter's feet
-  const handed = j.shop === "collected" && j.status === "printed"; // runner collected it: normal money flow
-  const ditch = act === "release" && !!j.shop && j.runner === me.id;
-  if (j.shop && !handed && !ditch) return { error: "That print is at the shop", code: 409 };
+  // a print at the shop is the shop's: its price was fixed when the student paid, and most runner-flow acts (+copies,
+  // +1 from a classmate, release, printed, paid) would move the amount or the status under the counter's feet.
+  // 8.1.1 — two exceptions, and they are the whole of a run at the counter:
+  //   shop='paid'      the runner may still ditch it — the shop has not made paper yet, so nothing is lost.
+  //   shop='collected' the paper is in the runner's hands; their swipe to finish is the act that settles it. The
+  //                    desk's hand-over deliberately leaves the row 'taken' so this is the only thing left to do.
+  const at = j.shop || "";
+  const handed = at === "collected";
+  const ditch = act === "release" && at === "paid" && j.runner === me.id;
+  const open = !at || ditch || (handed && (act === "printed" || act === "paid"));
+  if (!open) return { error: at === "paid" ? "That print is at the shop" : "The shop has printed this. Collect it and finish the run.", code: 409 };
   const ev = { k: act, id, file: j.file, owner: j.owner, runner: j.runner, actor: me.id, ...aud(j, me.id) };
   let r;
   if (act === "take") {
