@@ -211,13 +211,11 @@ test("a file that cannot be fetched is skipped, and the rest of the batch still 
   assert.match(r.failed[0].error, /410 gone/);
 });
 
-test("the desk's print toast offers the way back when nothing came out", async () => {
-  // 7.28.0 — "printed" is stamped before the paper exists, and the way back lived behind the dots menu, which is not
-  // where anyone looks with a jammed printer and a student waiting. `printed -> paid` is a step pages/rules.js allows.
+test("the desk asks before marking anything printed", async () => {
+  // the browser cannot tell a cancelled print dialog from a finished one, so only a "Yes" moves the row
   const src = (await import("node:fs")).readFileSync(new URL("../pages/desk.js", import.meta.url), "utf8");
-  assert.match(src, /async function mark\(list, to, note, act\)/, "mark() no longer forwards an action to the toast");
-  assert.match(src, /\{ label: "Nothing came out", fn: \(\) => mark\(\[o\.id\], "paid", "Back in the queue/, "printing one order offers no way back");
-  assert.match(src, /\{ label: "Nothing came out", fn: \(\) => mark\(sent, "paid", "Back in the queue/, "a batch offers no way back");
+  assert.equal((src.match(/confirmPrinted\(/g) || []).length, 3, "both print paths must ask");
+  assert.equal((src.match(/mark\(\w+, "printed"/g) || []).length, 1, "something marks printed without asking");
 });
 
 test("a print already at the counter can still go back to the queue", { skip }, async () => {

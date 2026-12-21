@@ -192,7 +192,7 @@ function menuItems(o) {
   if (o.state === "printed" || o.state === "collecting") {
     items.push({ t: "Print again", act: "printone", id: o.id });
     // 7.16.0 — a cancelled batch, or a jam: back to the queue instead of claiming paper that is not there
-    items.push({ t: "Not printed \u00b7 back to the queue", act: "requeue", id: o.id, danger: true });
+    items.push({ t: "Not printed?", act: "requeue", id: o.id, danger: true });
   }
   if (o.state === "q") items.push({ t: "Send back to the class", act: "cancel", id: o.id, danger: true });
   items.push({ t: "Open the file", act: "open", id: o.id });
@@ -456,13 +456,21 @@ async function printOne(o) {
     });
     if (!merged) return nothingToPrint(failed);
     printPdf(new Blob([bytes], { type: "application/pdf" }));
-    // 7.15.0 — no confirm sheet. The shopkeeper pressed Print; the row moves. A jam is a reprint from the dots.
-    // 7.28.0 — the dots are not where anyone looks with a jammed printer and a student waiting, so the toast carries
-    // the way back for the six seconds it is on screen. `printed \u2192 paid` is a step pages/rules.js already allows.
-    await mark([o.id], "printed", "Sent to the printer", { label: "Nothing came out", fn: () => mark([o.id], "paid", "Back in the queue \u00b7 not printed") });
+    if (o.state === "paid") confirmPrinted([o.id], o.file);
   } catch (e) { toast(e.message) }
   // finally: an early return (nothing to print) used to leave `busy` set, and a busy desk skips every reload
   finally { busy = ""; render() }
+}
+
+// the browser never says whether the print dialog was cancelled, so ask. Closing this leaves the rows unprinted.
+function confirmPrinted(list, what) {
+  const no = el("button", { class: "b quiet" }, "No, cancelled"), yes = el("button", { class: "b" }, "Yes, printed");
+  no.onclick = () => closeSheet();
+  yes.onclick = () => { closeSheet(); mark(list, "printed", "Printed \u00b7 on the counter") };
+  showSheet(el("div", { class: "sheet" },
+    el("h2", null, "Did it print?"),
+    el("div", { class: "sub" }, what),
+    el("div", { class: "row2" }, no, yes)));
 }
 
 // a batch that could not read anything must say so instead of sending a cover sheet to the printer
@@ -496,11 +504,8 @@ async function printBatch(gid, printer) {
     if (!merged) return nothingToPrint(failed);
     if (failed.length) toast(pl(failed.length, "file") + " skipped \u2014 " + failed[0].file);
     printPdf(new Blob([bytes], { type: "application/pdf" }));
-    // one handshake: the batch goes to the printer and its rows move with it
     const sent = list.filter(o => !failed.some(f => f.id === o.id)).map(o => o.id);
-    await mark(sent, "printed",
-      pl(merged, "file") + " sent to the printer \u00b7 batch " + code,
-      { label: "Nothing came out", fn: () => mark(sent, "paid", "Back in the queue \u00b7 not printed") });
+    confirmPrinted(sent, pl(merged, "file") + " \u00b7 batch " + code);
   } catch (e) { toast(e.message) }
   finally { busy = ""; render() }
 }
