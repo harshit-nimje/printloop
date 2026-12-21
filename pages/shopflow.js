@@ -40,7 +40,7 @@ export function createShop({ h, api, toast, open, close, refresh, pl, T, billed,
     collecting: (j, mine, id) => [h("span", { class: "status" }, "At the counter \u00b7 show code "),
       h("b", { class: "pcode" }, pickupCode(id))],
   };
-  const card = (j, mine, id) => (CARD[j.shop] ? CARD[j.shop](j, mine, id) : null);
+  const card = (j, mine, id) => (j.status !== "taken" && !j.runner && CARD[j.shop] ? CARD[j.shop](j, mine, id) : null);
 
   /* The sheet. The student pays first and the file is sent on their word, so the bill, the editable amount and the
      UPI link are the whole screen. */
@@ -69,11 +69,6 @@ export function createShop({ h, api, toast, open, close, refresh, pl, T, billed,
   async function start(id) {
     const j = state.jobs().find(x => x.id === id);
     if (!j) return;
-    if (state.cash()) return open([
-      h("h2", null, "Send to the shop"),
-      h("div", { class: "sub" }, `${j.file} \u00b7 pay Rs ${billed(j)} in cash at the counter. It prints once they take it.`),
-      h("button", { class: "big", style: "margin-top:16px", "data-act": "shopcash", "data-id": id }, "Send, pay cash"),
-    ]);
     let info;
     try { info = await api("/api/shop/info") } catch (e) { return toast(e.message || "Couldn\u2019t reach the shop") }
     if (!info || !info.upi) return toast("The shop has no UPI set up yet");

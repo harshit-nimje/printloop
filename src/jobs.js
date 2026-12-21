@@ -152,7 +152,9 @@ export async function actOn(env, gid, me, id, act, b, pre) {
   if (no) return no;
   // a print at the shop is the shop's: its price was fixed when the student paid, and every runner-flow act (+copies,
   // +1 from a classmate, release, printed, paid) would move the amount or the status under the counter's feet
-  if (j.shop) return { error: "That print is at the shop", code: 409 };
+  const handed = j.shop === "collected" && j.status === "printed"; // runner collected it: normal money flow
+  const ditch = act === "release" && !!j.shop && j.runner === me.id;
+  if (j.shop && !handed && !ditch) return { error: "That print is at the shop", code: 409 };
   const ev = { k: act, id, file: j.file, owner: j.owner, runner: j.runner, actor: me.id, ...aud(j, me.id) };
   let r;
   if (act === "take") {
@@ -175,7 +177,7 @@ export async function actOn(env, gid, me, id, act, b, pre) {
     }
     ev.runner = me.id;
   } else if (act === "release") {
-    r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run(); ev.k = "cancel";
+    r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL,shop='' WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run(); ev.k = ditch ? "ditched" : "cancel";
   } else if (act === "printed") {
     // printed jobs keep no clock: the owner may collect hours later, and reopening would lose the money owed
     r = await env.DB.prepare("UPDATE jobs SET status='printed',lease=NULL WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run();

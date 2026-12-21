@@ -9,6 +9,7 @@
 // one document per printer: colour and A3 cannot come out of the same run as black-and-white A4, so they are never
 // clubbed. The cover sheet carries the setting the operator has to put on the machine.
 import { pickupCode, sheetsOf, money, pl } from "./core.js";
+import { tr, LANG, LANGS, setLang } from "./i18n.js";
 import { mergeBatch, printerOf, batchCode } from "./desk-pdf.js";
 
 const API = (globalThis.PL && globalThis.PL.API) || "";
@@ -20,7 +21,7 @@ const el = (t, a = {}, ...k) => {
   const n = document.createElement(t);
   // attrs may be null: a wrapper element with no attributes is written el("div", null, …) all over this file
   for (const [k2, v] of Object.entries(a || {})) if (v != null && v !== false) n.setAttribute(k2, v);
-  for (const c of k.flat()) if (c != null) n.append(c.nodeType ? c : document.createTextNode(String(c)));
+  for (const c of k.flat()) if (c != null) n.append(c.nodeType ? c : document.createTextNode(tr(String(c))));
   return n;
 };
 const spec = o => [
@@ -152,10 +153,11 @@ const matches = o => !query() || (o.file + " " + o.owner.name + " " + (o.gname |
 const pick = ["", "", ""];
 let cls = { years: ["FE", "SE", "TE", "BE"], branches: ["COMP", "IT", "EXTC", "MECH", "AIDS"], divs: ["A", "B", "C", "D"] };
 call("/api/config").then(c => { if (c.years) { cls = c; if (tk) render() } }).catch(() => { });
-const inClass = name => { const p = String(name || "").split("-"); return pick.every((v, i) => !v || p[i] === v) };
+const inClass = name => { const p = String(name || "").split(/\s*[·-]\s*/); return pick.every((v, i) => !v || p[i] === v) };
 const chipRows = () => el("div", { class: "chiprows" }, ...[cls.years, cls.branches, cls.divs].map((list, i) =>
-  el("div", { class: "chiprow", role: "group", "aria-label": ["Year", "Branch", "Division"][i] }, ...list.map(v =>
-    el("button", { class: "fchip", "data-chip": i + "|" + v, "aria-pressed": pick[i] === v ? "true" : "false" }, v === "BE" ? "Fourth Year" : v)))));
+  el("div", { class: "chiprow", role: "group", "aria-label": ["Year", "Branch", "Division"][i] },
+    el("span", { class: "chiplabel" }, ["Year", "Branch", "Div"][i]), ...list.map(v =>
+      el("button", { class: "fchip", "data-chip": i + "|" + v, "aria-pressed": pick[i] === v ? "true" : "false" }, v)))));
 const inTab = o => tab === "all" || (tab === "new" ? o.state === "q" : tab === "paid" ? o.state === "paid" : o.state === "printed" || o.state === "collecting");
 
 /* One action per row.
@@ -188,7 +190,7 @@ const NEXT = {
    light-dismissed by the browser. It springs open from the corner of the button it came from. */
 function menuItems(o) {
   const items = [];
-  if (o.state === "paid") items.push({ t: "Payment didn't arrive \u00b7 send it back", act: "dispute", id: o.id, danger: true });
+  if (o.state === "paid" && !o.runner) items.push({ t: "Payment didn't arrive \u00b7 send it back", act: "dispute", id: o.id, danger: true });
   if (o.state === "printed" || o.state === "collecting") {
     items.push({ t: "Print again", act: "printone", id: o.id });
     // 7.16.0 — a cancelled batch, or a jam: back to the queue instead of claiming paper that is not there
@@ -224,8 +226,9 @@ function row(o) {
   const act = [];
   if (next) {
     const props = next.print ? { "data-printone": o.id } : { "data-mark": next.mark, "data-id": o.id };
-    act.push(el("button", { class: "go-btn", "aria-label": next.label + " \u2014 " + o.file, title: next.label, ...props },
-      ico(next.k), el("span", null, next.label)));
+    const wait = next.print && busy === o.id;
+    act.push(el("button", { class: "go-btn" + (wait ? " wait" : ""), disabled: next.print && busy ? "" : null, "aria-busy": wait ? "true" : null, "aria-label": next.label + " \u2014 " + o.file, title: next.label, ...props },
+      wait ? el("span", { class: "spin" }) : ico(next.k), el("span", null, wait ? "Preparing\u2026" : next.label)));
   }
   act.push(icon("dots", "More \u2014 " + o.file, { "data-menu": o.id, "aria-expanded": "false" }));
   return el("div", { class: "row", "data-s": o.state },
@@ -233,12 +236,14 @@ function row(o) {
       el("div", { class: "file" }, o.file),
       el("div", { class: "spec" }, spec(o), " \u00b7 ", pl(sheetsOf(o), "sheet")),
       el("div", { class: "who" }, (o.owner.name || "Student") + (o.owner.batch ? " \u00b7 batch " + o.owner.batch : "") + " \u00b7 " + o.gname),
+      o.runner ? el("div", { class: "who" }, "Run \u00b7 " + o.runner + " pays at counter") : null,
+      o.state === "paid" && o.by ? el("div", { class: "ref" + (o.by < Date.now() ? " late" : "") }, o.by < Date.now() ? "Late" : Math.ceil((o.by - Date.now()) / 60000) + "m left") : null,
       o.note ? el("div", { class: "who" }, "\u201c" + o.note + "\u201d") : null,
       o.utr ? el("div", { class: "ref" }, "UPI " + o.utr + (o.dup ? " \u00b7 also on another order" : ""))
-        : (o.state === "paid" ? el("div", { class: "ref warn" }, "no UPI reference \u2014 check your phone") : null)),
+        : (o.state === "paid" && !o.runner ? el("div", { class: "ref warn" }, "no UPI reference \u2014 check your phone") : null)),
     el("div", { class: "code", title: "The code the student reads out" }, pickupCode(o.id)),
     el("div", { class: "amount" }, money(o.amount)),
-    el("div", { class: "state" }, stateWord(o.state)),
+    el("div", { class: "state" }, o.runner && o.state === "paid" ? "Queued" : stateWord(o.state)),
     el("div", { class: "acts" }, ...act));
 }
 
@@ -276,8 +281,8 @@ function classBlock(g) {
           el("span", { class: "meta" }, pl(b.list.length, "file") + " \u00b7 " + paid.length + " paid"),
           el("div", { class: "go" },
             // the same violet, the same printer, as the row's own button: one action, one look
-            el("button", { class: "go-btn", "data-print": key, disabled: busy || !paid.length ? "" : null },
-              ico("print"), el("span", null, busy === key ? "Merging\u2026" : paid.length ? "Print " + pl(paid.length, "file") : "Nothing paid")))),
+            el("button", { class: "go-btn" + (busy === key ? " wait" : ""), "data-print": key, disabled: busy || !paid.length ? "" : null },
+              busy === key ? el("span", { class: "spin" }) : ico("print"), el("span", null, busy === key ? "Preparing\u2026" : paid.length ? "Print " + pl(paid.length, "file") : "Nothing paid")))),
         el("div", { class: "list" }, ...b.list.map(row)));
     }));
 }
@@ -305,13 +310,13 @@ function render() {
       el("div", { class: "stats" },
         el("div", { class: "tile p" }, el("span", null, "Paid \u00b7 to print"), el("b", null, st.paid)),
         el("div", { class: "tile r" }, el("span", null, "On the counter"), el("b", null, st.printed)),
-        el("div", { class: "tile h" }, el("span", null, "At the window"), el("b", null, st.here || 0)),
         el("div", { class: "tile" }, el("span", null, "Paid in"), el("b", null, money(st.money)), el("i", null, pl(st.sheets, "sheet")))),
       el("div", { class: "spacer" }),
       el("div", { class: "status" + (err || !wsLive ? " off" : "") }, el("i"), err ? "no connection" : wsLive ? "live" : "reconnecting"),
       el("div", { class: "sep" }),
       el("div", { class: "clock", id: "clock" }, clock()),
       el("div", { class: "sep" }),
+      el("div", { class: "seg" }, ...LANGS.map(([v, l]) => el("button", { "data-lang": v, "aria-pressed": LANG === v ? "true" : "false" }, l))),
       el("button", { class: "txt", "data-act": "out" }, "Sign out")),
     err ? el("div", { class: "err", role: "alert" }, err) : null,
     // 7.36.0 — the class's prints on their way here in someone's bag. None of it is paid to the shop, so it is not
@@ -323,9 +328,7 @@ function render() {
         el("span", { class: "inc-n" }, pl(board.incoming.n, "print") + " \u00b7 " + pl(board.incoming.sheets, "sheet")),
         el("span", { class: "inc-when" }, board.incoming.late
           ? pl(board.incoming.late, "print") + " already late"
-          : "next " + at(board.incoming.next))),
-      el("div", { class: "inc-chips" }, ...board.incoming.printers.map(p =>
-        el("span", { class: "inc-chip" }, el("b", null, p.printer), pl(p.files, "file") + " \u00b7 " + pl(p.sheets, "sheet"))))) : null,
+          : "next " + at(board.incoming.next)))) : null,
     el("div", { class: "toolbar" },
       el("div", { class: "seg", role: "group", "aria-label": "Filter" },
         ...TABS.map(([k, l]) => el("button", { "data-tab": k, "aria-pressed": tab === k ? "true" : "false" }, l))),
@@ -352,7 +355,7 @@ async function load() {
     // the same board, again: repaint nothing. Most polls on a quiet morning are this.
     const same = board && d.stamp && d.stamp === board.stamp && !err;
     board = d; err = "";
-    if (same) { const c = $("#clock"); if (c) c.textContent = clock(); return }
+    if (same) { const c = $("#clock"); if (c) c.textContent = clock(); paint(); return }
   } catch (e) { if (my !== loadSeq) return; err = e.message }
   render();
 }
@@ -424,15 +427,17 @@ function closeSheet() {
    hidden iframe and that frame calls print(). A window.open() after an await is a blocked pop-up; an iframe that
    has already loaded is not, and the print dialog opens on its own. */
 function printPdf(blob) {
+  let ready; const opened = new Promise(r => { ready = r; setTimeout(r, 15000) });
   const url = URL.createObjectURL(blob), fr = document.createElement("iframe");
   fr.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden";
   fr.src = url;
   // the PDF viewer needs a beat after load, or the dialog opens on a blank page
-  fr.onload = () => setTimeout(() => { try { fr.contentWindow.focus(); fr.contentWindow.print() } catch (_) { } }, 700);
+  fr.onload = () => setTimeout(() => { try { fr.contentWindow.focus(); fr.contentWindow.print() } catch (_) { } ready() }, 700);
   document.body.append(fr);
   // 7.16.0 — the frame and its blob used to live for two minutes. They are done when the dialog closes.
   fr.contentWindow?.addEventListener?.("afterprint", () => setTimeout(() => { fr.remove(); URL.revokeObjectURL(url) }, 1500), { once: true });
   setTimeout(() => { fr.remove(); URL.revokeObjectURL(url) }, 120000);   // and never longer than that
+  return opened;
 }
 
 // ---- the batch: one document, one print ---------------------
@@ -455,7 +460,7 @@ async function printOne(o) {
       getBytes: fileOf, withCover: false,
     });
     if (!merged) return nothingToPrint(failed);
-    printPdf(new Blob([bytes], { type: "application/pdf" }));
+    await printPdf(new Blob([bytes], { type: "application/pdf" }));
     if (o.state === "paid") confirmPrinted([o.id], o.file);
   } catch (e) { toast(e.message) }
   // finally: an early return (nothing to print) used to leave `busy` set, and a busy desk skips every reload
@@ -503,7 +508,7 @@ async function printBatch(gid, printer) {
     // 7.6.0 — a batch that merged nothing used to print the cover sheet and look like a bill. It stops here.
     if (!merged) return nothingToPrint(failed);
     if (failed.length) toast(pl(failed.length, "file") + " skipped \u2014 " + failed[0].file);
-    printPdf(new Blob([bytes], { type: "application/pdf" }));
+    await printPdf(new Blob([bytes], { type: "application/pdf" }));
     const sent = list.filter(o => !failed.some(f => f.id === o.id)).map(o => o.id);
     confirmPrinted(sent, pl(merged, "file") + " \u00b7 batch " + code);
   } catch (e) { toast(e.message) }
@@ -512,11 +517,12 @@ async function printBatch(gid, printer) {
 
 // ---- wiring -----------------------------------------------------------------
 document.addEventListener("click", async e => {
-  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-print],[data-printone],[data-close],[data-menu],[data-mi],[data-chip]");
+  const t = e.target.closest("[data-act],[data-tab],[data-mark],[data-print],[data-printone],[data-close],[data-menu],[data-mi],[data-chip],[data-lang]");
   // a tap anywhere else puts the three-dot menu away
   if (!t) { closeMenus(); return }
   if (t.dataset.close != null) return closeSheet();
   if (t.dataset.act === "out") return signOut();
+  if (t.dataset.lang) return setLang(t.dataset.lang);
   if (t.dataset.chip) {
     const [i, v] = t.dataset.chip.split("|"); pick[i] = pick[i] === v ? "" : v;
     return render();

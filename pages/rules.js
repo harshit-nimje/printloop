@@ -84,7 +84,7 @@ export function apply(job, act, meId, now = Date.now()) {
   if (no) return no;
   const j = { ...job };
   if (act === "take") { j.status = "taken"; j.runner = meId; j.lease = now + LEASE_TAKE }
-  else if (act === "release") { j.status = "open"; j.runner = null; j.sent = false; j.lease = null }
+  else if (act === "release") { j.status = "open"; j.runner = null; j.sent = false; j.lease = null; j.shop = "" }
   else { j.status = "printed"; j.lease = null }
   return { job: j };
 }

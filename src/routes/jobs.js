@@ -1,3 +1,4 @@
+import { tellDesk } from "./desk.js";
 import { rnd } from "../crypto.js";
 import { countPages } from "../pdf.js";
 import { SEES, aud, sees, seesParams } from "../visibility.js";
@@ -178,7 +179,7 @@ export async function jobRoutes(c) {
     for (const id of ids) {
       const r = await actOn(env, gid, me, id, act, {}, rows.get(id));
       if (r.error) failed.push({ id, error: r.error });
-      else { done.push(id); if (r.ev) ping(gid, r.ev) }
+      else { done.push(id); if (r.ev) ping(gid, r.ev); if (r.ev?.k === "ditched") tellDesk(c) }
     }
     return J({ done, failed });
   }
@@ -231,7 +232,7 @@ export async function jobRoutes(c) {
     const [, id, act] = m, b = await req.json().catch(() => ({}));
     const r = await actOn(env, gid, me, id, act, b);
     if (r.error) return J({ error: r.error }, r.code || 400);
-    if (r.ev) ping(gid, r.ev);
+    if (r.ev) { ping(gid, r.ev); if (r.ev.k === "ditched") tellDesk(c); }
     return J({ ok: true });
   }
   return null;
