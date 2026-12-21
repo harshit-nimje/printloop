@@ -4,6 +4,7 @@
 // next to the student calls that need a session instead. Two auth models in one scope is how a route ends up
 // guarded by the wrong one. They are here now: no staff key is read in this file, and `me` is the only identity.
 import { shopName, shopUpi, tellDesk as tell } from "./desk.js";
+import { LEASE_TAKE } from "../../pages/rules.js";
 import { aud } from "../visibility.js";
 
 export async function shopRoutes(c) {
@@ -49,11 +50,23 @@ export async function shopRoutes(c) {
     if ((j.due || 0) + c.KEEP - now < 2 * 864e5) await c.putFile(env, id, f.value, 7 * 86400, f.type);
     // cash is unproven money: the order is born unpaid and the desk's "Payment in" releases it
     const state = b.cash === true ? "q" : "paid";
-    const r = await env.DB.prepare("UPDATE jobs SET shop=?, status='open', runner=NULL, sent=0, lease=NULL, run_id=NULL WHERE id=? AND owner=? AND (status='open' OR (status='taken' AND runner=?)) AND COALESCE(shop,'')=''").bind(state, id, me.id, me.id).run();
+    const r = await env.DB.prepare("UPDATE jobs SET shop=?, status='open', runner=NULL, sent=0, lease=?, run_id=NULL WHERE id=? AND owner=? AND (status='open' OR (status='taken' AND runner=?)) AND COALESCE(shop,'')=''").bind(state, now + LEASE_TAKE, id, me.id, me.id).run();
     if (!r.meta.changes) return J({ error: "It moved. Pull to refresh." }, 409);
     c.ping(me.gid, { k: "shop-send", id, owner: me.id, file: j.file, ...aud(j) });
     tellDesk();
     return J({ ok: true, shop: state, upi: shopUpi(env), name: shopName(env) });
+  }
+
+  // the runner hands every claimed file over at once; the 30-minute clock (lease) is now the shop's
+  if (p === "/api/shop/run" && req.method === "POST") {
+    if (!me?.gid) return J({ error: "Please sign in" }, 401);
+    if (!shopUpi(env)) return J({ error: "No shop is set up on this deployment (SHOP_UPI)." }, 503);
+    if (await limit("shop:" + me.id, 30, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
+    const rows = (await env.DB.prepare("UPDATE jobs SET shop='paid', lease=? WHERE gid=? AND runner=? AND status='taken' AND hasfile=1 AND COALESCE(shop,'')='' RETURNING id, owner, runner, file, batch, vis").bind(now + LEASE_TAKE, me.gid, me.id).all()).results;
+    if (!rows.length) return J({ error: "Nothing to send" }, 409);
+    for (const j of rows) c.ping(me.gid, { k: "shop-send", id: j.id, owner: j.owner, file: j.file, actor: me.id, ...aud(j) });
+    tellDesk();
+    return J({ ok: true, sent: rows.length });
   }
 
   // ---- student: I am at the counter -------------------------------------------------

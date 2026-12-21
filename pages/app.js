@@ -3,7 +3,6 @@ import { createShop } from "./shopflow.js";
 import { L, setLimits, API, WSB, clamp, T, cost, billed, bill, payers, unit, sheets, rateOf, due, bucket, ice, kind, isOrder, left, stale, pushState, visible, pl } from "./core.js";
 import { h, mount, mountAll, list, fileIco, stepperV, swipeDown, buzz, hvOn, setHv } from "./ui.js";
 import { createFeed } from "./feed.js";
-import { LANG, LANGS, setLang } from "./i18n.js";
 import { createWrites } from "./opt.js";
 import { VER, vq } from "./version.js";
 import { createNet, ATTEMPTS } from "./net.js";
@@ -452,6 +451,9 @@ function notify(ev) {
     "shop-dispute": `Payment not received for ${ev.file} \u00b7 send it to the shop again`, "shop-here": "" }[ev.k] || "");
   if (ev.k === "removed" && ev.owner === me.id) t = `Removed: ${ev.file} (3 days overdue)`;
   if (ev.runner === me.id && ev.k === "paid") t = `${a} paid Rs ${ev.amt} ${ev.mode === "cash" ? "in cash" : "by UPI"} \u00b7 ${ev.file}`;
+  if (ev.k === "shop-ready" && ev.runner === me.id) t = "Run printed \u00b7 collect all files, then payment";
+  if (ev.k === "ditched" && (ev.owner === me.id || plus)) t = `${a} ditched the run \u00b7 ${ev.file} is back in the queue`;
+  if (ev.k === "shop-undone" && (ev.owner === me.id || ev.runner === me.id)) t = `Hand-over undone \u00b7 ${ev.file}`;
   if (t) { toast(t); flash = ev.id; sync() }
 }
 
@@ -1628,12 +1630,6 @@ function profileV(d) {
       me.roll ? h("div", { class: "sub", style: "margin-bottom:8px" }, "Your roll number is set once and cannot be changed.") : null,
       nameLock() ? h("div", { class: "sub", style: "margin-bottom:8px" }, nameLock()) : null,
       h("button", { class: "big", style: "margin-top:2px", "data-act": "saveprofile" }, "Save")),
-    h("div", { class: "pcard" }, h("h3", null, "Payment method"),
-      h("div", { class: "opts" },
-        h("button", { class: "opt" + (cashPref() ? "" : " on"), "data-act": "paypref", "data-v": "" }, "UPI"),
-        h("button", { class: "opt" + (cashPref() ? " on" : ""), "data-act": "paypref", "data-v": "1" }, "Cash"))),
-    h("div", { class: "pcard" }, h("h3", null, "Language"),
-      h("div", { class: "opts" }, ...LANGS.map(([v, l]) => h("button", { class: "opt" + (LANG === v ? " on" : ""), "data-act": "lang", "data-v": v }, l)))),
     // 6.3.1 — the colour seeds moved to Appearance, with the rest of the look
     // 6.2.4 — glass, theme and wallpaper are one page now, reached from this single row
     // 6.5.0 — the khatabook: who owes you and who you owe, one row per person. It sits above Appearance because
@@ -2101,14 +2097,13 @@ const showPay = () => { payEl.classList.add("on"); pushLayer("pay", () => { pay 
 const hidePay = () => { clearTimeout(pay?.t); if (!popLayer("pay")) { pay = null; payEl.classList.remove("on") } };
 
 /* ---------- run page ---------- */
-// only your own print with nobody joined: the counter's hand-over settles the row, which would wipe what classmates owe
-const shopOk = j => j.owner === me.id && !isOrder(j) && j.hasfile && !j.shop && !Object.keys(j.wants || {}).length;
+const shopOk = j => !isOrder(j) && j.hasfile && !j.shop;
 const SHOPICO = h("svg", { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: "M4 10v10h16V10M3 9l2-5h14l2 5a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0zM10 20v-5h4v5" }));
 function runShop() {
-  const L2 = myRun().filter(shopOk);
-  if (!L2.length) return toast("Only your own prints (no +1s) can go straight to the shop");
-  open([h("h2", null, "Send to the shop"), h("div", { class: "sub" }, "One print at a time."),
-    ...L2.map(j => h("button", { class: "big ghost", style: "margin-top:8px", "data-act": "toshop", "data-id": j.id }, j.file + " \u00b7 Rs " + billed(j)))]);
+  const n = myRun().filter(shopOk).length;
+  if (!n) return toast("Nothing left to send");
+  open([h("h2", null, "Send to the shop"), h("div", { class: "sub" }, `All ${pl(n, "file")} in your run. Pay at the counter on collection.`),
+    h("button", { class: "big", style: "margin-top:16px", "data-act": "shopall" }, "Send all")]);
 }
 function runV() {
   const J = myRun(), pg = J.reduce((a, j) => a + (isOrder(j) ? 0 : j.pages * T(j)), 0), sum = J.reduce((a, j) => a + cost(j), 0), xb = J.reduce((a, j) => a + billed(j), 0), live = codeCovers(J), paper = J.some(j => !isOrder(j));
@@ -2136,6 +2131,7 @@ function runV() {
             // cost() zero and the card said "Rs 0" for a Rs 20 order
             h("b", null, isOrder(j) ? "Rs " + billed(j) : `${j.pages * T(j)} pg`)),
           feed.chips(j),
+          j.shop && j.shop !== "collected" ? h("div", { class: "sub" }, j.shop === "paid" ? "At the shop" : "Printed \u00b7 collect at the counter") : null,
           payers(j).length
             ? h("div", { class: "sub" }, "Collect \u00b7 " + payers(j).map(u => `${u === me.id ? "You" : nm(u)} Rs ${bill(j, u).total}`).join(" \u00b7 "))
             : h("div", { class: "sub" }, j.owner === me.id ? `Yours \u00b7 Rs ${billed(j)} at the xerox, nothing to collect` : "Nothing to collect"),
@@ -2423,10 +2419,9 @@ const XEROX_UPI = "Q631060516@ybl";
    UPI app, and the four card states. It is built here, once, with the machinery it needs. */
 const shop = createShop({
   h, api, toast, open, close, refresh, pl, T, billed, amtOf, amountRow, upiPay,
-  state: { cash: () => cashPref(), jobs: () => jobs, sheetOpen: () => sh.open, pay: () => pay, setPay: v => { pay = v } },
+  state: { jobs: () => jobs, sheetOpen: () => sh.open, pay: () => pay, setPay: v => { pay = v } },
 });
 
-const cashPref = () => ls("pl-cash") === "1";
 function openPay(id) {
   const j = jobs.find(x => x.id === id); if (!j) return;
   // never open checkout on a job you carry: there is nobody to pay but the xerox, and that is the run's
@@ -2436,7 +2431,6 @@ function openPay(id) {
   pay = { kind: "classmate", id, step: "pick", mode: "", b, amtx: String(b.total), tn: "PrintLoop", file: j.file, pages: j.pages, who: nm(j.runner), upi: j.upi || "", left: false, busy: false, t: 0 };
   payEl.dataset.step = "pick";
   renderPay(); showPay();
-  if (cashPref()) { pay.mode = "cash"; return payStep("cash") }
   setTimeout(() => payEl.querySelector(".ib")?.focus(), 60);
 }
 const payStep = s => { pay.step = s; payEl.dataset.step = s; setTimeout(() => payEl.querySelector(`.bar[data-s="${s}"] .big:not([disabled])`)?.focus(), 60) };
@@ -2953,13 +2947,14 @@ document.addEventListener("click", async e => {
   }
   // 7.0.0 — hand this print to the shop, and open the shop's UPI for it. Both answer on the tap: the card says
   // what happened, and the desk board is what actually moves the order on.
-  if (a === "lang") return setLang(t.dataset.v);
-  if (a === "paypref") { try { localStorage.setItem("pl-cash", t.dataset.v) } catch (_) { } return renderProfile() }
-  if (a === "shopcash") { if (t.disabled) return; t.disabled = true; await shop.send(id, true); t.disabled = false; return }
+  if (a === "shopall") {
+    if (t.disabled) return; t.disabled = true;
+    try { await api("/api/shop/run", { method: "POST", json: {} }); close(); await refresh(); toast("Sent to the shop") } catch (e) { t.disabled = false; toast(e.message) }
+    return;
+  }
   if (a === "runshop") return runShop();
   if (a === "toshop") {
     const j = jobs.find(x => x.id === id); if (!j) return;
-    if (cashPref()) return shop.start(id);
     let info;
     try { info = await api("/api/shop/info") } catch (e) { return toast(e.message || "Couldn\u2019t reach the shop") }
     if (!info || !info.upi) return toast("No shop UPI is set up yet");

@@ -23,8 +23,8 @@
 // staff token: a PIN login, a random bearer key in KV, twelve hours.
 import { CE } from "../lib/price-sql.js";
 import { sha, rnd } from "../crypto.js";
-import { sheets } from "../../pages/core.js";
-import { shopFrom, printerOf } from "../../pages/rules.js";
+import { sheets, fronted } from "../../pages/core.js";
+import { shopFrom, printerOf, LEASE_TAKE } from "../../pages/rules.js";
 import { aud } from "../visibility.js";
 
 const TOK = "d:";                     // KV prefix for a staff key
@@ -44,7 +44,7 @@ const ids = b => (Array.isArray(b && b.ids) ? b.ids : []).filter(x => typeof x =
 // one row shape for the board and for the student's own card: the job, its price, who sent it, where it is
 // CE() prices a row by its table name, so this one stays `jobs` — no alias, and every column carries it
 const ROW = `jobs.id, jobs.gid, jobs.owner, jobs.file, jobs.pages, jobs.copies, jobs.colour, jobs.two, jobs.size,
-  jobs.note, jobs.created, jobs.shop, jobs.utr, ${CE("jobs")} AS amount,
+  jobs.note, jobs.created, jobs.runner, jobs.wants, jobs.pp, jobs.lease, jobs.amt, ru.name AS rname, jobs.shop, jobs.utr, ${CE("jobs")} AS amount,
   jobs.copies + COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(jobs.wants)),0) AS total,
   u.name AS oname, u.batch AS obatch, u.sec AS osec, g.name AS gname`;
 
@@ -62,8 +62,19 @@ export async function deskRoutes(c) {
   const bearer = (req.headers.get("authorization") || "").replace(/^Bearer /, "");
   // after a desk step moved rows: tell each print's own audience (src/visibility.js), then the other desk screens
   const announce = async (list, k) => {
-    const rows = (await env.DB.prepare(`SELECT id, gid, owner, runner, file, batch, vis FROM jobs WHERE id IN (${list.map(() => "?").join(",")})`).bind(...list).all()).results;
-    for (const j of rows) c.ping(j.gid, { k, id: j.id, owner: j.owner, file: j.file, ...aud(j) });
+    const rows = (await env.DB.prepare(`SELECT id, gid, owner, runner, file, batch, vis, COALESCE(shop,'') shop FROM jobs WHERE id IN (${list.map(() => "?").join(",")})`).bind(...list).all()).results;
+    const told = new Set();
+    for (const j of rows) {
+      let ev = k;
+      // a run is one batch: the runner hears once, when its last file is printed; owners are not asked to collect
+      if (k === "shop-printed" && j.runner) {
+        if (told.has(j.runner) || await env.DB.prepare("SELECT 1 FROM jobs WHERE runner=? AND shop='paid' LIMIT 1").bind(j.runner).first()) continue;
+        told.add(j.runner); ev = "shop-ready";
+      }
+      // owners of a run print hear the usual "collect it from your runner"
+      if (k === "shop-collected" && j.runner) ev = "printed";
+      c.ping(j.gid, { k: ev, id: j.id, owner: j.owner, runner: j.runner, actor: ev === "printed" ? j.runner : "", file: j.file, ...aud(j) });
+    }
     tellDesk(c);
   };
   const staff = async () => {
@@ -114,7 +125,7 @@ export async function deskRoutes(c) {
   if (p === "/api/desk/board" && req.method === "GET") {
     if (!(await staff())) return J({ error: "Sign in at the desk" }, 401);
     const rs = (await env.DB.prepare(
-      `SELECT ${ROW} FROM jobs LEFT JOIN users u ON u.id=jobs.owner LEFT JOIN groups g ON g.id=jobs.gid
+      `SELECT ${ROW} FROM jobs LEFT JOIN users u ON u.id=jobs.owner LEFT JOIN groups g ON g.id=jobs.gid LEFT JOIN users ru ON ru.id=jobs.runner
         WHERE COALESCE(jobs.shop,'') NOT IN ('','collected') ORDER BY jobs.created DESC LIMIT 300`).all()).results;
     // grouped the way the shop thinks: one class, one batch, one stack of paper
     const by = new Map();
@@ -124,7 +135,9 @@ export async function deskRoutes(c) {
       by.get(k).orders.push({
         // the owner paid for the classmates' +1 copies too (CE prices them), so the counter prints them too
         id: o.id, file: o.file, pages: o.pages, copies: o.total, colour: !!o.colour, two: !!o.two,
-        size: o.size || "A4", amount: o.amount, state: o.shop, at: o.created, note: o.note || "",
+        size: o.size || "A4", runner: o.runner ? o.rname || "Runner" : "", by: o.lease,
+        // a runner pays the shop for the paper, not the between-classmates figure
+        amount: o.runner ? fronted({ ...o, colour: !!o.colour, two: !!o.two, wants: JSON.parse(o.wants || "{}") }, o.runner) : o.amount, state: o.shop, at: o.created, note: o.note || "",
         utr: o.utr || "", owner: { name: o.oname || "Student", batch: o.obatch, sec: o.osec },
       });
     }
@@ -182,7 +195,7 @@ export async function deskRoutes(c) {
         printed: all.filter(o => o.state === "printed" || o.state === "collecting").length,
         here: all.filter(o => o.state === "collecting").length,
         sheets: all.filter(o => o.state !== "q").reduce((s, o) => s + (o.two ? Math.ceil(o.pages / 2) : o.pages) * o.copies, 0),
-        money: all.filter(o => o.state !== "q").reduce((s, o) => s + o.amount, 0),
+        money: all.filter(o => o.state !== "q" && !o.runner).reduce((s, o) => s + o.amount, 0),
       },
       groups: [...by.values()],
     });
@@ -226,8 +239,8 @@ export async function deskRoutes(c) {
     const b = await req.json().catch(() => ({})), list = ids(b);
     if (!list.length) return J({ error: "No orders picked" }, 400);
     const q = list.map(() => "?").join(",");
-    const r = await env.DB.prepare(`UPDATE jobs SET shop='printed', status='open', amt=NULL, hasfile=1
-      WHERE id IN (${q}) AND shop='collected'`).bind(...list).run();
+    const r = await env.DB.prepare(`UPDATE jobs SET shop='printed', status=CASE WHEN runner IS NULL THEN 'open' ELSE 'taken' END, pays=CASE WHEN runner IS NULL THEN pays ELSE NULL END, amt=NULL, hasfile=1
+      WHERE id IN (${q}) AND shop='collected' AND (runner IS NULL OR COALESCE(json_remove(COALESCE(pays,'{}'),'$._done'),'{}')='{}')`).bind(...list).run();
     if (r.meta.changes) await announce(list, "shop-undone");
     return J({ ok: true, changed: r.meta.changes });
   }
@@ -242,8 +255,8 @@ export async function deskRoutes(c) {
     if (!list.length) return J({ error: "No orders picked" }, 400);
     const q = list.map(() => "?").join(",");
     const from = shopFrom("dispute");
-    const r = await env.DB.prepare(`UPDATE jobs SET shop='', utr=NULL WHERE id IN (${q}) AND shop IN (${from.map(() => "?").join(",")})`)
-      .bind(...list, ...from).run();
+    const r = await env.DB.prepare(`UPDATE jobs SET shop='', utr=NULL, lease=CASE WHEN runner IS NULL THEN NULL ELSE ? END WHERE id IN (${q}) AND shop IN (${from.map(() => "?").join(",")})`)
+      .bind(now + LEASE_TAKE, ...list, ...from).run();
     if (r.meta.changes) await announce(list, "shop-dispute");
     return J({ ok: true, changed: r.meta.changes });
   }
@@ -270,8 +283,17 @@ export async function deskRoutes(c) {
     const from = shopFrom(to);
     if (!from.length) return J({ error: "That step is not in the table" }, 400);
     const ev = EV[to];
-    const r = await env.DB.prepare(`UPDATE jobs SET ${SETS[to]} WHERE id IN (${q}) AND shop IN (${from.map(() => "?").join(",")})`)
-      .bind(...list, ...from).run();
+    const move = (set, who) => env.DB.prepare(`UPDATE jobs SET ${set} WHERE id IN (${q}) AND shop IN (${from.map(() => "?").join(",")})${who}`).bind(...list, ...from);
+    let r;
+    if (to === "collected") {
+      // a runner's file goes back to the run as "printed" so classmates can pay; their own, with no +1s, is settled
+      const own = "owner=runner AND COALESCE(wants,'{}')='{}'";
+      const res = await env.DB.batch([
+        move(SETS.collected, " AND runner IS NULL"),
+        move(`shop='collected', status=CASE WHEN ${own} THEN 'paid' ELSE 'printed' END, hasfile=CASE WHEN ${own} THEN 0 ELSE hasfile END, amt=CASE WHEN ${own} THEN ${CE("jobs")} ELSE NULL END, pays=CASE WHEN ${own} THEN json_object('_done', ${Number(now)}) ELSE pays END, lease=NULL`, " AND runner IS NOT NULL"),
+      ]);
+      r = { meta: { changes: res[0].meta.changes + res[1].meta.changes } };
+    } else r = await move(SETS[to], "").run();
     if (ev && r.meta.changes) await announce(list, ev);
     return J({ ok: true, changed: r.meta.changes, to });
   }

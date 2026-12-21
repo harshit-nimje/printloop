@@ -122,6 +122,8 @@ const TITLES = {
   // the shop flow: a student who paid and walked away has to hear these two with the app closed
   "shop-printed": "Printed at the shop",
   "shop-dispute": "The shop didn't get your payment",
+  "shop-ready": "Run printed · collect it",
+  ditched: "Runner ditched",
 };
 
 export async function pushEvent(env, ev) {
@@ -131,7 +133,7 @@ export async function pushEvent(env, ev) {
     let wants = {};
     try { wants = JSON.parse(j?.wants || "{}") } catch { }
     // payment news goes to the runner; every other event is news for the owner and whoever is riding along
-    const ids = (ev.k === "paid" ? [ev.runner || j?.runner] : [ev.owner || j?.owner, ...Object.keys(wants)])
+    const ids = (ev.k === "paid" || ev.k === "shop-ready" ? [ev.runner || j?.runner] : [ev.owner || j?.owner, ...Object.keys(wants)])
       .filter(u => u && u !== ev.actor); // never wake the person who just did it
     if (!ids.length) return 0;
     // the actor is looked up too: "Riya accepted notes.pdf" beats "Someone accepted notes.pdf"
@@ -150,6 +152,8 @@ export async function pushEvent(env, ev) {
       removed: `${file} was removed · not renewed for 3 days`,
       paid: `${who} paid Rs ${ev.amt ?? ""}${ev.mode === "cash" ? " in cash" : ""} · ${file}`,
       "shop-printed": `${file} is on the counter · collect it`,
+      "shop-ready": "All your run's files are printed · collect them, then collect payment",
+      ditched: `${who} ditched the run · ${file} is back in the queue`,
       "shop-dispute": `No payment arrived for ${file} · pay and send it again`,
     }[ev.k];
     return await pushTo(env, ids, { k: ev.k, id: ev.id, title: TITLES[ev.k], body: String(body).slice(0, 180), url: "./" });

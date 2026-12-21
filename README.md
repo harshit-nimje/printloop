@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.0.0-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.0-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,17 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.1.0
+
+**A run goes to the shop as one batch.**
+
+- **Send all.** The shop gets every file, has 30 minutes, and the runner is told once when all are printed.
+- **Cancel run** withdraws files from the shop and tells owners.
+- **Desk:** class chips and Undo work, print buttons show a loader, Hindi/Marathi live here only.
+- **Removed:** payment method and language settings in the student app.
+
+**Version.** 8.1.0; the cache key moves to `pl-v266`.
 
 ## What's new in 8.0.0
 

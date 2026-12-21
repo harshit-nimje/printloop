@@ -96,9 +96,9 @@ export async function watchdog(env, now) {
 /* A claim is a loan. Every runner gets 30 minutes to finish; past that the job returns to the group
    instead of sitting locked. Printed jobs are never swept: the money owed has to stay with the runner. */
 export async function sweep(env, now, ctx) {
-  const rs = (await env.DB.prepare("SELECT id,gid,owner,runner,file,batch,vis FROM jobs WHERE status='taken' AND lease IS NOT NULL AND lease < ? LIMIT 50").bind(now).all()).results;
+  const rs = (await env.DB.prepare("SELECT id,gid,owner,runner,file,batch,vis FROM jobs WHERE status='taken' AND COALESCE(shop,'')='' AND lease IS NOT NULL AND lease < ? LIMIT 50").bind(now).all()).results;
   for (const j of rs) {
-    const r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL WHERE id=? AND status='taken' AND lease<?").bind(j.id, now).run();
+    const r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL WHERE id=? AND status='taken' AND COALESCE(shop,'')='' AND lease<?").bind(j.id, now).run();
     if (!r.meta.changes) continue;
     const ev = { k: "expired", id: j.id, file: j.file, owner: j.owner, runner: j.runner, actor: j.runner, ...aud(j) };
     try { ctx.waitUntil(hubPing(env, j.gid, ev)) } catch { }
