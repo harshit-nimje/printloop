@@ -237,3 +237,12 @@ test("a print already at the counter can still go back to the queue", { skip }, 
   assert.equal(back.changed, 1, "the requeue matched nothing from the window");
   assert.equal(api.db.prepare("SELECT shop FROM jobs WHERE id=?").get(id).shop, "paid");
 });
+
+test("a runner's own claimed print goes straight to the shop, and cash waits for the desk", { skip }, async () => {
+  const api = await load(), t = await signup(api, "a@student.sfit.ac.in");
+  const id = await post(api, t, "run.pdf");
+  await req(api, api.ctx, "/api/jobs/" + id + "/take", { method: "POST", token: t });
+  const r = await json(await req(api, api.ctx, "/api/shop/send", { method: "POST", token: t, body: { id, cash: true } }));
+  assert.equal(r.status, 200);
+  assert.equal(r.shop, "q");
+});
