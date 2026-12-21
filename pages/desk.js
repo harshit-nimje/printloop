@@ -294,17 +294,18 @@ function render() {
     el("div", { class: "top" },
       el("div", { class: "brand" }, board?.name || "Shop desk", el("small", null, "PrintLoop \u00b7 counter")),
       el("div", { class: "spacer" }),
+      el("div", { class: "stats" },
+        el("div", { class: "tile p" }, el("span", null, "Paid \u00b7 to print"), el("b", null, st.paid)),
+        el("div", { class: "tile r" }, el("span", null, "On the counter"), el("b", null, st.printed)),
+        el("div", { class: "tile h" }, el("span", null, "At the window"), el("b", null, st.here || 0)),
+        el("div", { class: "tile" }, el("span", null, "Paid in"), el("b", null, money(st.money)), el("i", null, pl(st.sheets, "sheet")))),
+      el("div", { class: "spacer" }),
       el("div", { class: "status" + (err || !wsLive ? " off" : "") }, el("i"), err ? "no connection" : wsLive ? "live" : "reconnecting"),
       el("div", { class: "sep" }),
       el("div", { class: "clock", id: "clock" }, clock()),
       el("div", { class: "sep" }),
       el("button", { class: "txt", "data-act": "out" }, "Sign out")),
     err ? el("div", { class: "err", role: "alert" }, err) : null,
-    el("div", { class: "stats" },
-      el("div", { class: "tile p" }, el("span", null, "Paid \u00b7 to print"), el("b", null, st.paid)),
-      el("div", { class: "tile r" }, el("span", null, "On the counter"), el("b", null, st.printed)),
-      el("div", { class: "tile h" }, el("span", null, "At the window"), el("b", null, st.here || 0)),
-      el("div", { class: "tile" }, el("span", null, "Paid in"), el("b", null, money(st.money)), el("i", null, pl(st.sheets, "sheet")))),
     // 7.36.0 — the class's prints on their way here in someone's bag. None of it is paid to the shop, so it is not
     // an order and never joins the list below: it is the counter's day in paper, and the point of it is that the
     // twenty-eight-page job can go on the machine before the runner walks in.
