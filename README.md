@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.10-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.11-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,42 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.1.11
+
+**Tap to send is gone, and there is a tour of the app that points at the real buttons.**
+
+- **The tap is deleted, not hidden.** `pages/nfcmod.js`, the whole `android/` Gradle project, its
+  `.github/workflows/android.yml`, its release APK, its setting, its three intents and its five tests are gone —
+  about 700 lines and a second build system for one gesture. The QR on Share does the same job and needs nothing
+  installed: the phone next to you scans it, or types the six digits. `nfcLink()` became `shareLink()`, because the
+  QR is the only reader left and a function named after a deleted feature is the first thing to mislead the next
+  reader. The Share screen's "Or let them tap your phone" row and the "the module is not installed" line under it
+  went with it, and so did the paint-time rule that disarmed a stale tag — a rule about a tag that no longer exists
+  is a `ReferenceError` on every paint, which is how the removal first showed itself here.
+- **A tour of the app, separate from the welcome film.** The film says what PrintLoop is; the tour walks the two
+  flows a new student actually gets wrong — a print that goes round the class, and a print that goes to the counter.
+  Eight steps: the feed, Add a print, Announce a run, the run pill, then a real tap through to Shop, the one bill
+  paid on the shop's UPI, the counter's four states, and the four digits the desk asks for.
+- **It is the same engine the demo walkthrough already used.** `pages/coach.js` was a spotlight walk that only ever
+  ran on `?demo&coach`, against fake data. It now takes its step list as an argument, so the demo walk is unchanged
+  and the app tour is a second list — same ring, same hand, same card, same skip. Nothing was rebuilt.
+- **Read-only, and it says so.** Every step rings a real element or switches a tab; it posts nothing, carries
+  nothing and pays nothing. A tour that created a print to demonstrate a print would leave a job in the class feed
+  every time somebody replayed it. It writes one flag.
+- **Twice-reachable, once-automatic.** It runs by itself on the first signed-in open after the welcome film (both
+  flags are `localStorage` and both are the person's: finishing the tour marks the tour, never the film), and
+  Profile ▸ The tour ▸ **Walk through the app ▸ Start** replays it. Starting it from Profile comes home to the feed
+  first — a step whose target is missing is skipped by design, and from Profile every target was missing.
+- **A page that has only just been asked for is waited for.** A step's element is given ten beats before it is
+  called missing: tapping through to Shop skipped the whole counter flow when the page had not painted yet.
+
+**Tests.** 449 pass, 0 fail. `test/share-nfc.test.mjs` became `test/share-link.test.mjs` — the intent, the
+preference key and the Android-only row went with the module, and what is left is the link and the parser that reads
+it back off a scan. `test/audit.test.mjs` now counts the two walks separately and fails if the app tour grows past
+ten steps, gains a step that creates something, or marks the welcome film as seen.
+
+**Version.** 8.1.11; the cache key moves to `pl-v277`.
 
 ## What's new in 8.1.10
 
@@ -454,14 +490,6 @@ smoothness rather than a saving.
 - **The receiving half got its own channel.** `dc` was doing double duty: on a real pair it is the incoming channel
   for the receiver and the outgoing one for the sender, so one page could not be both. `rdc` holds the receiving
   end's channel and the receiver's two replies — the ack and the abort — go back the way they came.
-- **The "installed" flag is gone, because both versions of it lied.** "The tab did not navigate, so the app
-  launched" is false when Chrome silently ignores an intent — a download click was enough to make the row say
-  installed — and a remembered flag outlives an uninstall. A web page cannot see another app, so the row no longer
-  pretends to: one switch, one Get, and a line that says plainly that a tap doing nothing means it is not there.
-- **NFC off now says so.** The module cannot present a tag with NFC disabled and the phone gives no other sign, so
-  arming with NFC off raises a toast pointing at Settings; the install sheet has the same step, and it tells you
-  how to confirm the install (Settings ▸ Apps ▸ PrintLoop) since there is no icon to look for.
-
 - **It cannot be pinched any more.** `user-scalable=no` plus `touch-action: pan-x pan-y` on the shell: a page that
   zooms under two fingers is a page that looks like a tab, and the double-tap zoom on the controls is gone with it.
   Panning is untouched — every drag in the app is pan-x or pan-y. `desk.html` keeps its zoom: that one is a browser
@@ -491,13 +519,8 @@ smoothness rather than a saving.
 
 ## What's new in 7.38.1
 
-**The check button works, and the repo loses 700 lines of changelog from its front page.**
+**The repo loses 700 lines of changelog from its front page.**
 
-- **"Already installed? Check" never repainted.** It fired the probe, the probe marked the module installed, and
-  nothing redrew the card — so the row only changed after a full reload, and every press looked like it had done
-  nothing but start the download again. The probe takes a callback now and the card redraws in place.
-- **The card moved out of `pages/app.js`.** Its markup, its copy and its three taps live in `pages/nfcmod.js`, so
-  app.js places one call and asks one function; a feature no longer grows the file every other screen also lives in.
 - **README is a front page again.** 35 release sections had accumulated under the screenshots — every release since
   7.15.1 — while `CHANGELOG.md` says in its own first line that it holds everything before the latest. They are back
   where that line says they go: README 808 lines → 98, one section.
@@ -507,21 +530,9 @@ smoothness rather than a saving.
 
 ## What's new in 7.38.0
 
-**Tap to send is a setting, and the app stops offering settings that cannot work on your phone.**
-
-- **The tap is installable from the app.** Profile ▸ **Tap to send** shows the module, a 0.8 MB download from a
-  GitHub release, and switches the Share screen's tap button on once it is there. No store, no file manager, no
-  "find the APK": one button, and the release URL is fixed, so it is always the newest build.
-- **The module has no icon and no screen.** It is not the old WebView wrapper: no launcher activity, no WebView, no
-  INTERNET, no camera. It holds one share link and answers a reader. Nothing appears in the app drawer because
-  there is nothing to open — the page drives it with three intents (`on`, `off`, `ping`).
-- **Arming is a button, not a setting.** Chrome will not launch another app without a tap behind it, so the tag is
-  armed from the Share screen and stops with the session. The setting only decides whether that button is offered.
-- **The receiver needs nothing installed.** A tap on a phone with the PWA opens the app and joins from the link's
-  fragment, because Chrome's WebAPK already declares the tag filters for the site's scope. Only the sender needs
-  native code, and the old in-app reader — with its ISO-DEP reader and its permission dance — is deleted.
-- **Settings that cannot work on iOS are not shown.** Tap to send is the one setting on that page an iPhone can
-  never honour: no iOS app may emulate a tag, only read one. The row is absent there instead of present and dead.
+**Tap to send shipped in this release, and was removed in 8.1.11.** The notes are gone with the feature: it was an
+Android module that let the sender's phone emulate an NFC tag, it needed its own APK, a GitHub release and a
+Profile setting, and the QR on the Share screen does the same job with nothing to install.
 
 **Version.** 7.38.0; the cache key moves to `pl-v254`.
 
