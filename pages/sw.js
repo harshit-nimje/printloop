@@ -76,7 +76,8 @@ self.addEventListener("fetch", e => {
     })());
     return;
   }
-  if (r.method !== "GET" || u.origin !== location.origin) return;
+  // self-host serves the API from this origin too: a reply there is one person's data, never an app file
+  if (r.method !== "GET" || u.origin !== location.origin || /^\/(api|ws)\//.test(u.pathname)) return;
   // a navigation must be fresh when the network is there, and must still open offline
   if (r.mode === "navigate") {
     // the network gets 2.5 s, then the shell opens from cache. A dying 2G connection used to hold a white
@@ -87,7 +88,8 @@ self.addEventListener("fetch", e => {
     // with nothing holding the worker alive, so whenever the cached shell won the race below the worker settled,
     // Chrome stopped it, and the put died with it: the cached index.html then stayed at whichever release first
     // installed it, for ever. That is a shell that reloads to the same old page no matter how often you reload.
-    e.waitUntil(net.then(x => { if (!x.ok) return; return caches.open(C).then(c => c.put(key(r), x.clone())) }).catch(() => { }));
+    // cloned before the cache opens: by then the page has read the body, and a used body cannot be cloned
+    e.waitUntil(net.then(x => { if (!x.ok) return; const y = x.clone(); return caches.open(C).then(c => c.put(key(r), y)) }).catch(() => { }));
     const slow = new Promise(res => setTimeout(() => res(hit(r).then(c => c || caches.match("index.html")).catch(() => null)), 2500));
     e.respondWith(Promise.race([net, slow]).then(x => x || net).catch(() => caches.match("index.html")));
     return;
@@ -110,7 +112,7 @@ self.addEventListener("fetch", e => {
     const net = fetch(r);
     // 8.1.4 — same as the navigation branch: the refresh is kept alive by waitUntil, not left floating on a worker
     // that is about to be stopped. A cached file that never gets refreshed is a file this app never updates.
-    e.waitUntil(net.then(x => { if (!x.ok) return; return caches.open(C).then(c => c.put(key(r), x.clone())) }).catch(() => { }));
+    e.waitUntil(net.then(x => { if (!x.ok) return; const y = x.clone(); return caches.open(C).then(c => c.put(key(r), y)) }).catch(() => { }));
     return got || net.catch(() => got);
   }));
 });

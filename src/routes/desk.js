@@ -68,7 +68,9 @@ export async function deskRoutes(c) {
   // ---- who is at this keyboard -------------------------------------------------
   const bearer = (req.headers.get("authorization") || "").replace(/^Bearer /, "");
   // after a desk step moved rows: tell each print's own audience (src/visibility.js), then the other desk screens
-  const announce = async (list, k) => {
+  // `moved` is what the UPDATE returned, not what the desk asked for: a row that did not move is not news
+  const announce = async (moved, k) => {
+    const list = moved.map(x => x.id);
     const rows = (await env.DB.prepare(`SELECT id, gid, owner, runner, file, batch, vis, COALESCE(shop,'') shop FROM jobs WHERE id IN (${list.map(() => "?").join(",")})`).bind(...list).all()).results;
     const runs = new Map();   // runner -> one row, for the single "collect your run" notice
     for (const j of rows) {
@@ -158,7 +160,7 @@ export async function deskRoutes(c) {
     // reference on more than one order (one payment cannot have bought two prints) is flagged on both rows
     const refs = [...new Set(all.map(o => o.utr).filter(Boolean))];
     if (refs.length) {
-      const n = new Map((await env.DB.prepare(`SELECT utr, COUNT(*) n FROM jobs WHERE COALESCE(shop,'')<>'' AND utr IN (${refs.map(() => "?").join(",")}) GROUP BY utr`).bind(...refs).all()).results.map(r => [r.utr, r.n]));
+      const n = new Map((await env.DB.prepare(`SELECT utr, COUNT(*) n FROM jobs WHERE COALESCE(shop,'')<>'' AND utr IN (SELECT value FROM json_each(?)) GROUP BY utr`).bind(JSON.stringify(refs)).all()).results.map(r => [r.utr, r.n]));
       for (const o of all) o.dup = !!o.utr && n.get(o.utr) > 1;
     }
     // 7.36.0 — what is walking in with a runner. The board only ever showed shop orders, so the counter could not
@@ -232,7 +234,7 @@ export async function deskRoutes(c) {
       headers: {
         "content-type": f.type || "application/pdf",
         "content-disposition": `inline; filename="${String(row.file || id).replace(/[^\w.\-]/g, "_")}"`,
-        "cache-control": "no-store",
+        "cache-control": "no-store", "x-content-type-options": "nosniff",
         // 7.3.3 — every other reply on this route goes through J(), which carries CORS. This one did not, and a
         // cross-origin fetch of a PDF with no `access-control-allow-origin` is not a 4xx the caller can read: the
         // browser refuses the body outright and the desk saw "NetworkError when attempting to fetch resource".
@@ -251,10 +253,11 @@ export async function deskRoutes(c) {
     const b = await req.json().catch(() => ({})), list = ids(b);
     if (!list.length) return J({ error: "No orders picked" }, 400);
     const q = list.map(() => "?").join(",");
-    const r = await env.DB.prepare(`UPDATE jobs SET shop='printed', status=CASE WHEN runner IS NULL THEN 'open' ELSE 'taken' END, pays=CASE WHEN runner IS NULL THEN pays ELSE NULL END, amt=NULL, hasfile=1
-      WHERE id IN (${q}) AND shop='collected' AND (runner IS NULL OR COALESCE(json_remove(COALESCE(pays,'{}'),'$._done'),'{}')='{}')`).bind(...list).run();
-    if (r.meta.changes) await announce(list, "shop-undone");
-    return J({ ok: true, changed: r.meta.changes });
+    // a runner's own print is settled by their swipe, and its file is deleted then: nothing left to put back
+    const moved = (await env.DB.prepare(`UPDATE jobs SET shop='printed', status=CASE WHEN runner IS NULL THEN 'open' ELSE 'taken' END, pays=CASE WHEN runner IS NULL THEN pays ELSE NULL END, amt=NULL, hasfile=1
+      WHERE id IN (${q}) AND shop='collected' AND (runner IS NULL OR (status<>'paid' AND COALESCE(pays,'{}') IN ('','{}'))) RETURNING id`).bind(...list).all()).results;
+    if (moved.length) await announce(moved, "shop-undone");
+    return J({ ok: true, changed: moved.length });
   }
 
   // ---- desk: the money did not arrive ------------------------------------------
@@ -267,10 +270,10 @@ export async function deskRoutes(c) {
     if (!list.length) return J({ error: "No orders picked" }, 400);
     const q = list.map(() => "?").join(",");
     const from = shopFrom("dispute");
-    const r = await env.DB.prepare(`UPDATE jobs SET shop='', utr=NULL, lease=CASE WHEN runner IS NULL THEN NULL ELSE ? END WHERE id IN (${q}) AND shop IN (${from.map(() => "?").join(",")})`)
-      .bind(now + LEASE_TAKE, ...list, ...from).run();
-    if (r.meta.changes) await announce(list, "shop-dispute");
-    return J({ ok: true, changed: r.meta.changes });
+    const moved = (await env.DB.prepare(`UPDATE jobs SET shop='', utr=NULL, lease=CASE WHEN runner IS NULL THEN NULL ELSE ? END WHERE id IN (${q}) AND shop IN (${from.map(() => "?").join(",")}) RETURNING id`)
+      .bind(now + LEASE_TAKE, ...list, ...from).all()).results;
+    if (moved.length) await announce(moved, "shop-dispute");
+    return J({ ok: true, changed: moved.length });
   }
 
   // ---- desk: move an order along ----------------------------------------------
@@ -295,8 +298,8 @@ export async function deskRoutes(c) {
     const from = shopFrom(to);
     if (!from.length) return J({ error: "That step is not in the table" }, 400);
     const ev = EV[to];
-    const move = (set, who) => env.DB.prepare(`UPDATE jobs SET ${set} WHERE id IN (${q}) AND shop IN (${from.map(() => "?").join(",")})${who}`).bind(...list, ...from);
-    let r;
+    const move = (set, who) => env.DB.prepare(`UPDATE jobs SET ${set} WHERE id IN (${q}) AND shop IN (${from.map(() => "?").join(",")})${who} RETURNING id`).bind(...list, ...from);
+    let moved;
     if (to === "collected") {
       // 8.1.1 — a runner's file is not settled here. The paper is in the runner's hands, not the class's yet: the
       // row stays 'taken' at shop='collected' and the runner's swipe to finish is what turns it into 'printed' (so
@@ -306,10 +309,10 @@ export async function deskRoutes(c) {
         move(SETS.collected, " AND runner IS NULL"),
         move("shop='collected', lease=NULL", " AND runner IS NOT NULL"),
       ]);
-      r = { meta: { changes: res[0].meta.changes + res[1].meta.changes } };
-    } else r = await move(SETS[to], "").run();
-    if (ev && r.meta.changes) await announce(list, ev);
-    return J({ ok: true, changed: r.meta.changes, to });
+      moved = res.flatMap(x => x.results);
+    } else moved = (await move(SETS[to], "").all()).results;
+    if (ev && moved.length) await announce(moved, ev);
+    return J({ ok: true, changed: moved.length, to });
   }
 
 

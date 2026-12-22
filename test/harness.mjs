@@ -24,7 +24,7 @@ export function makeEnv({ devOtp = "1", google = false } = {}) {
   const stmt = sql => {
     if (/;\s*\S/.test(sql.trim())) throw new Error("D1 takes one statement per prepare: " + sql.slice(0, 60));
     const s = { args: [] };
-    s.bind = (...a) => { s.args = a.length === 1 && Array.isArray(a[0]) ? a[0] : a; return s };
+    s.bind = (...a) => { s.args = a.length === 1 && Array.isArray(a[0]) ? a[0] : a; if (s.args.length > 100) throw new Error("D1_ERROR: too many SQL variables"); return s };   // D1 stops at 100 per query; SQLite does not
     s.first = async () => db.prepare(sql).get(...bind(s.args)) ?? null;
     s.all = async () => ({ results: db.prepare(sql).all(...bind(s.args)), success: true });
     s.run = async () => { const r = db.prepare(sql).run(...bind(s.args)); return { success: true, meta: { changes: r.changes, last_row_id: r.lastInsertRowid } } };
@@ -36,7 +36,7 @@ export function makeEnv({ devOtp = "1", google = false } = {}) {
     ALLOW_ORIGIN: "https://printloop.pages.dev",
     DEV_OTP: devOtp,
     DEV_OTP_HOST: "api.test",   // the one host the harness is allowed to read a login code on
-    DB: { prepare: stmt, batch: async list => Promise.all(list.map(x => /^\s*(SELECT|WITH)/i.test(x._sql) ? x.all() : x.run())) },   // D1 answers a SELECT in a batch with its rows
+    DB: { prepare: stmt, batch: async list => Promise.all(list.map(x => /^\s*(SELECT|WITH)|\bRETURNING\b/i.test(x._sql) ? x.all() : x.run())) },   // D1 answers a SELECT or a RETURNING in a batch with its rows
     FILES: {
       async put(k, v, o = {}) { kv.set(k, { v, meta: o.metadata, exp: o.expirationTtl ? Date.now() + o.expirationTtl * 1000 : 0 }) },
       async get(k) { const e = kv.get(k); return e && (!e.exp || e.exp > Date.now()) ? e.v : null },

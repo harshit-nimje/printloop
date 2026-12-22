@@ -103,14 +103,17 @@ export async function sweep(env, now, ctx) {
      row's own WHERE clause, the one place it can be atomic. LIMIT survives as a subquery because SQLite's UPDATE
      takes no LIMIT. The cheap indexed read first, because an UPDATE that matches nothing still takes D1's write lock
      and this is a read path. */
-  const any = await env.DB.prepare("SELECT 1 FROM jobs WHERE status='taken' AND COALESCE(shop,'')='' AND lease IS NOT NULL AND lease < ? LIMIT 1").bind(now).first();
-  if (!any) return 0;
+  // It reads the runner too: RETURNING gives the row after the update, where the runner is already NULL.
+  const late = (await env.DB.prepare("SELECT id,runner FROM jobs WHERE status='taken' AND COALESCE(shop,'')='' AND lease IS NOT NULL AND lease < ? LIMIT 50").bind(now).all()).results;
+  if (!late.length) return 0;
+  const had = new Map(late.map(x => [x.id, x.runner]));
   const rs = (await env.DB.prepare(
     `UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL
-      WHERE id IN (SELECT id FROM jobs WHERE status='taken' AND COALESCE(shop,'')='' AND lease IS NOT NULL AND lease < ? LIMIT 50)
+      WHERE id IN (SELECT value FROM json_each(?))
         AND status='taken' AND COALESCE(shop,'')='' AND lease < ?
-      RETURNING id,gid,owner,runner,file,batch,vis`).bind(now, now).all()).results;
-  for (const j of rs) {
+      RETURNING id,gid,owner,file,batch,vis`).bind(JSON.stringify([...had.keys()]), now).all()).results;
+  for (const x of rs) {
+    const j = { ...x, runner: had.get(x.id) };
     const ev = { k: "expired", id: j.id, file: j.file, owner: j.owner, runner: j.runner, actor: j.runner, ...aud(j) };
     try { ctx.waitUntil(hubPing(env, j.gid, ev)) } catch { }
     ctx.waitUntil(pushEvent(env, ev));

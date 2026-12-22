@@ -65,7 +65,7 @@ export async function pushTo(env, uids, msg) {
   if (!pushReady(env) || !who.length) return 0;
   let subs = [];
   try {
-    subs = (await env.DB.prepare(`SELECT endpoint,p256dh,auth,fails FROM push_sub WHERE uid IN (${who.map(() => "?").join(",")})`).bind(...who).all()).results || [];
+    subs = (await env.DB.prepare(`SELECT endpoint,p256dh,auth,fails FROM push_sub WHERE uid IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(who)).all()).results || [];
   } catch { return 0 } // table not migrated yet: no notifications, nothing broken
   if (!subs.length) return 0;
   let safe = msg;
@@ -139,7 +139,7 @@ export async function pushEvent(env, ev) {
     // the actor is looked up too: "Riya accepted notes.pdf" beats "Someone accepted notes.pdf"
     const names = {}, look = [...new Set([...ids, ev.actor].filter(Boolean))];
     try {
-      const rs = (await env.DB.prepare(`SELECT id,name,email FROM users WHERE id IN (${look.map(() => "?").join(",")})`).bind(...look).all()).results || [];
+      const rs = (await env.DB.prepare(`SELECT id,name,email FROM users WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(look)).all()).results || [];
       for (const u of rs) names[u.id] = u.name || String(u.email || "").split("@")[0] || "Someone";
     } catch { }
     const who = names[ev.actor] || "Someone", file = String(ev.file || "your file").slice(0, 80);

@@ -22,7 +22,9 @@ export async function jobRoutes(c) {
     // 6.8.0 — formData() reads the whole body into memory first, so the size check below only ever saw a file
     // the Worker had already loaded. A 100 MB post was a 1102 before it was a 400.
     if (+(req.headers.get("content-length") || 0) > MAXFILE + 65536) return J({ error: "Pick a file under 20 MB" }, 413);
-    const f = await req.formData(), file = f.get("file");
+    const f = await req.formData().catch(() => null);
+    if (!f) return J({ error: "Bad request" }, 400);
+    const file = f.get("file");
     const meta = (() => { try { return JSON.parse(f.get("meta") || "{}") || {} } catch { return null } })();
     if (!meta || typeof meta !== "object") return J({ error: "Bad request" }, 400);
     const id = rnd(6), due = now + Math.min(72, Math.max(0.5, +meta.dueH || 4)) * 36e5;
@@ -33,7 +35,7 @@ export async function jobRoutes(c) {
     // list the page renders — the browser never sends an amount
     if (meta.kind === "order") {
       const picked = (Array.isArray(meta.items) ? meta.items : []).slice(0, 20)
-        .map(i => ({ it: ITEMS.find(x => x.id === String(i.id)), qty: Math.min(L.maxCopies, Math.max(0, i.qty | 0)) }))
+        .map(i => ({ it: ITEMS.find(x => x.id === String(i?.id)), qty: Math.min(L.maxCopies, Math.max(0, i?.qty | 0)) }))
         .filter(i => i.it && i.qty > 0);
       if (!picked.length) return J({ error: "Your cart is empty" }, 400);
       const amt = picked.reduce((s, i) => s + i.it.price * i.qty, 0);
@@ -91,7 +93,8 @@ export async function jobRoutes(c) {
     if (own.status !== "open") return J({ error: "Someone already took this print. Ask them to release it first." }, 409);
     if (now - (own.created || 0) > EDIT_WINDOW) return J({ error: "A print can only be edited in the first 10 minutes." }, 409);
     const multipart = /multipart\/form-data/i.test(req.headers.get("content-type") || "");
-    const f = multipart ? await req.formData() : null;
+    const f = multipart ? await req.formData().catch(() => null) : null;
+    if (multipart && !f) return J({ error: "Bad request" }, 400);
     const meta = f ? (() => { try { return JSON.parse(f.get("meta") || "{}") || {} } catch { return null } })() : await req.json().catch(() => ({}));
     if (!meta || typeof meta !== "object") return J({ error: "Bad request" }, 400);
     const file = f ? f.get("file") : null;
@@ -117,6 +120,8 @@ export async function jobRoutes(c) {
       // Every edit used to write 0 here, so fixing a typo in the note cleared "count not verified" off a .docx.
       unverified: buf ? !counted : (counted ? false : null) });
     if (r.error) return J({ error: r.error }, r.status);
+    // a later deadline keeps the stored file as long as the print: its clock was set from the old one
+    if (!buf && src.value && due > own.due) await putFile(env, ed[1], src.value, ttl(due, now), src.type);
     return J({ id: r.id, cost: r.cost });
   }
   if ((m = p.match(/^\/api\/jobs\/(\w+)\/file$/))) {

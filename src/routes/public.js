@@ -193,6 +193,8 @@ export async function publicRoutes(c) {
     // a whole class arrives behind one campus NAT, so the tight limit is per address and the IP
     // budget only exists to stop a single machine walking through the domain
     if (await limit("otp:" + ip, 300, 3600000)) return J({ error: "Too many codes from this network. Try later." }, 429, { "retry-after": "600" });
+    // three codes per address, counted before the lookup: counted after it, only a registered address was ever refused
+    if (await limit("otpe:" + e, 3, 600000)) return J({ error: "Too many codes. Try again in 10 minutes." }, 429);
     // only addresses we already know get an email: made-up names on the college domain would
     // otherwise burn the senders' daily quota and the Gmail sender's reputation
     // a Google-linked account can use a code too: the code proves the inbox, and that is one account, two doors
@@ -231,6 +233,7 @@ export async function publicRoutes(c) {
     if (!(await env.DB.prepare("UPDATE otps SET tries=tries+1 WHERE rowid=? AND tries<5").bind(o.r).run()).meta.changes) return no("Code expired. Ask for a new one.");
     if (o.hash !== await sha(String(b.code || "") + ":" + e)) return no("Wrong code");
     await env.DB.prepare("DELETE FROM otps WHERE email=?").bind(e).run();
+    await env.DB.prepare("DELETE FROM rl WHERE k=?").bind("otpe:" + e).run();   // signed in: the next sign-in starts fresh
     await env.DB.prepare("INSERT OR IGNORE INTO users(id,email,created) VALUES(?,?,?)").bind(rnd(8), e, now).run();
     const u = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(e).first();
     const t = rnd(32);
@@ -252,7 +255,9 @@ export async function publicRoutes(c) {
     if (!me) return J({ error: "Please sign in" }, 401);
     if (!pushReady(env)) return J({ error: "Notifications are not set up" }, 503);
     const b = await req.json().catch(() => ({})), k = b.keys || {}, endpoint = String(b.endpoint || "");
-    if (!/^https:\/\//.test(endpoint) || endpoint.length > 800 || !k.p256dh || !k.auth) return J({ error: "Bad subscription" }, 400);
+    // a push service is a public host name; an IP, localhost or a bare name would aim this server at its own network
+    const host = /^https:\/\//.test(endpoint) && URL.canParse(endpoint) ? new URL(endpoint).hostname : "";
+    if (!/^[\w-]+(\.[\w-]+)*\.[a-z][a-z0-9-]*$/.test(host) || /\.(local|localhost|internal)$/.test(host) || endpoint.length > 800 || !k.p256dh || !k.auth) return J({ error: "Bad subscription" }, 400);
     if (await limit("ps:" + me.id, 40, 3600000)) return J({ error: "Too many devices. Try again later." }, 429);
     // an un-migrated database must answer, not 500: the secrets are set but migrate-v3.7.sql has not run
     try { await env.DB.prepare("INSERT OR REPLACE INTO push_sub(uid,endpoint,p256dh,auth,created,fails) VALUES(?,?,?,?,?,0)").bind(me.id, endpoint, String(k.p256dh), String(k.auth), now).run() }
@@ -296,18 +301,18 @@ export async function publicRoutes(c) {
   }
   if (p === "/ws/d") {
     const code = url.searchParams.get("code") || "", role = url.searchParams.get("role");
-    // 7.12.0 — the code row is read first and the two counters only when the guess is wrong. They exist to slow
-    // guessing down; reading them on every *successful* pairing put two D1 round trips in front of the socket the
-    // student is already waiting on, for a check that can only fail.
-    const d = await env.DB.prepare("SELECT * FROM drops WHERE code=? AND exp>?").bind(code, now).first();
+    // read beside the code row, so a pairing still waits for one round trip (7.12.0), and checked before the answer:
+    // checked only on a wrong guess, a spent budget still let the right guess in, which is no budget at all.
+    // Wrong guesses count against the code that was typed, with a wider budget for the IP: a college shares one NAT.
+    const [d, tried, triedIp] = await Promise.all([
+      env.DB.prepare("SELECT * FROM drops WHERE code=? AND exp>?").bind(code, now).first(),
+      recent("wsd:" + code, 300000), recent("wsdi:" + ip, 300000)]);
+    if (tried >= 12 || triedIp >= 60) return J({ error: "Too many tries. Wait 5 minutes." }, 429);
     // exactly two roles, and both are checked here: the runner's phone (signed in, owns the drop) and
     // the shop PC (no account). The PC's code is on a public screen, so it is not a secret: only the
     // first PC socket gets in, and a PC that reconnects reserves a fresh code (shop.js roll()).
     const bad = !d || (role !== "phone" && role !== "pc") || (role === "phone" && (!me || me.id !== d.uid)) || (role === "pc" && d.used >= 1);
     if (bad) {
-      // wrong guesses are counted against the code that was typed, not against the IP: a whole college shares one
-      // NAT, so an IP budget here would lock every runner out over one mistyped digit
-      if (await recent("wsd:" + code, 300000) >= 12 || await recent("wsdi:" + ip, 300000) >= 60) return J({ error: "Too many tries. Wait 5 minutes." }, 429);
       await limit("wsd:" + code, 12, 300000); await limit("wsdi:" + ip, 60, 300000);
       return J({ error: d?.used >= 1 ? "Code already used" : "Invalid or expired code" }, 400);
     }
@@ -336,6 +341,8 @@ export async function publicRoutes(c) {
   }
   if (p === "/api/share" && req.method === "GET") {
     const c0 = url.searchParams.get("code") || "";
+    // a spent budget refuses the right guess too, or the budget only hides the misses
+    if (await recent("shq:" + ip, 3600000) >= 120) return J({ error: "Too many tries. Wait a few minutes." }, 429);
     const d = /^\d{6}$/.test(c0) ? await env.DB.prepare("SELECT code FROM shares WHERE code=? AND exp>? AND used<?").bind(c0, now, SHARE_JOINS).first() : null;
     // a miss is a guess, and guessing is what the budget is for; a hit is somebody joining a room
     if (!d && await limit("shq:" + ip, 120, 3600000)) return J({ error: "Too many tries. Wait a few minutes." }, 429);

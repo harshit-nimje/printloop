@@ -950,7 +950,7 @@ test("the ledger pays the person, for the amount the server priced", () => {
   assert.match(fn, /"No UPI ID to pay"/, "an empty payee is still offered");
   // 8.1.8 — the collect side has two states now: a row still owed has one way out, a claim has the one tap that
   // settles it. Neither of them can pay anybody.
-  assert.match(fn, /h\("button", \{ class: "big", onclick: \(\) => receive\(e\.jobs\) \}, "Yes, received"\)/, "the runner cannot confirm a payment");
+  assert.match(fn, /h\("button", \{ class: "big", onclick: \(\) => receive\(u, e\.jobs\) \}, "Yes, received"\)/, "the runner cannot confirm a payment");
   assert.match(fn, /"data-act": "close" \}, "Not yet"\)/, "a claim cannot be left alone");
   assert.ok(!/upiLink/.test(fn.slice(fn.indexOf("on\n        ? ("), fn.indexOf("on\n        ? (") + 400)), "the collect side grew a pay link");
 });

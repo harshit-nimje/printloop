@@ -149,6 +149,7 @@ export async function handleTodo(req, env, user) {
     // POST /api/todo/files/:id/stage?until=ms (raw bytes): a Drive file about to be posted to the group.
     // The cron can't reach anyone's Drive, so the browser leaves a copy here until the post is done.
     if (M === 'POST' && path[2] === 'stage' && f.src === 'gdrive') {
+      if (+(req.headers.get('content-length') || 0) > LIM.file) return err('too-big', 413);   // before the body is in memory
       const bytes = await req.arrayBuffer();
       if (!bytes.byteLength) return err('empty');
       if (bytes.byteLength > LIM.file) return err('too-big', 413);
@@ -285,6 +286,9 @@ export async function runDueRules(env, limit = 40) {
     `SELECT r.*, u.gid AS ugid FROM todo_items r JOIN users u ON u.id=r.uid
      WHERE r.kind='rule' AND r.done=0 AND r.due<=? ORDER BY r.due LIMIT ?`).bind(now(), limit).all();
   let n = 0;
-  for (const r of rows.results || []) { await fireRule(env, { id: r.uid, gid: r.ugid }, r); n++; }
+  for (const r of rows.results || []) {
+    // each rule fails on its own: one that throws used to stop every rule behind it, every minute
+    try { await fireRule(env, { id: r.uid, gid: r.ugid }, r); n++; } catch (e) { console.error('rule', r.id, e && e.message); }
+  }
   return n;
 }

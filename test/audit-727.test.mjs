@@ -62,7 +62,7 @@ test("an edit keeps 'count not verified' on a file the server cannot read", { sk
   // a new PDF the server can count clears it
   const fd = new FormData();
   fd.append("meta", JSON.stringify({ file: "essay.pdf" }));
-  fd.append("file", new Blob([PDF()], { type: "application/pdf" }), "essay.pdf");
+  fd.append("file", new Blob(["%PDF-1.4\n/Type /Page\n%\0"], { type: "application/pdf" }), "essay.pdf");
   assert.equal((await json(await req(api, api.ctx, "/api/jobs/" + id, { method: "PATCH", token: a, body: fd, raw: true }))).status, 200);
   assert.equal(flag(), 0, "a counted PDF stayed unverified");
 });

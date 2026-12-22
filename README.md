@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.10-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.12-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,30 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.1.12
+
+**The December audit: orders and payments, the 100-parameter limit, and tighter checks around sign-in and sharing.**
+
+- **A shop cart stays a cart.** It can no longer be edited into a print at the cart's price, and a +1 or an extra
+  copy no longer bills each person the full cart.
+- **Confirming one payer confirms one payer.** "Yes, received" used to settle every claim on the print.
+- **A print that has just gone to the shop is not overwritten** by an edit, a release or a "printed" that read the
+  row a moment earlier, and the desk's undo leaves a settled print alone.
+- **More than 100 rows is not an error.** D1 refuses a query with more than 100 bound parameters, which stopped the
+  hourly cleanup, the desk board, a large run and class notifications. Those lists travel as one JSON parameter now.
+- **A PDF whose pages cannot be seen is "not verified"**, instead of being counted as checked.
+- **One failing automation no longer holds back the ones behind it.**
+- **Deadlines.** Editing a print leaves a deadline nobody moved alone, and a later one keeps the file for longer.
+- **Events say what happened.** "Expired" names the runner again, and the desk announces only prints that moved.
+- **Bad input is a 400, not a 500**, and an oversized To-Do upload is refused before it is read.
+- **Privacy and limits.** Stricter limits on codes, stricter checks on push addresses, no API replies in the
+  self-host cache, and signing out removes the phone's notifications and its "print again" files.
+
+**Tests.** `test/audit-812.test.mjs` is new: 21 tests, each failing on 8.1.10. The test database now refuses more than
+100 bound parameters, as D1 does.
+
+**Version.** 8.1.12; the cache key moves to `pl-v278`. 8.1.11 is not on `main`: it was merged into the 8.1.10 branch.
 
 ## What's new in 8.1.10
 

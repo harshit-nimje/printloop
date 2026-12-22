@@ -120,7 +120,7 @@ export function createLedger({ h, mountAll, av, name, back, open, close, api, re
         ? (claim
           // the runner's half: a claim, and the one tap that turns it into a settled row
           ? h("div", { class: "two", style: "margin-top:14px" },
-            h("button", { class: "big", onclick: () => receive(e.jobs) }, "Yes, received"),
+            h("button", { class: "big", onclick: () => receive(u, e.jobs) }, "Yes, received"),
             h("button", { class: "big ghost narrow", "data-act": "close" }, "Not yet"))
           : h("button", { class: "big", style: "margin-top:14px", "data-act": "close" }, "Done"))
         : (claim
@@ -142,9 +142,9 @@ export function createLedger({ h, mountAll, av, name, back, open, close, api, re
 
   /* 8.1.8 — the runner confirms what landed. One request per row, because a row is the unit the server can
      compare-and-swap; the sheet's person is only how the ledger groups them. */
-  async function receive(list) {
+  async function receive(u, list) {
     let n = 0;
-    for (const { j } of list) { try { await api(`/api/jobs/${j.id}/received`, { method: "POST", json: {} }); n++ } catch (_) { } }
+    for (const { j } of list) { try { await api(`/api/jobs/${j.id}/received`, { method: "POST", json: { u } }); n++ } catch (_) { } }
     close(); await refresh();
     toast(n ? `Confirmed \u00b7 ${pl(n, "print")} settled` : "Nothing to confirm");
   }
