@@ -22,7 +22,6 @@ import { WSB, ice } from "./core.js";
 import { h, mountAll, fileIco } from "./ui.js";
 import qrcode from "./qr.js";
 import { startScan } from "./scan.js";
-import { nfcDevice, nfcWanted, arm as nfcArm, disarm as nfcDisarm } from "./nfcmod.js";
 import { aura, warmAura } from "./aura.js";
 
 const qrImg = text => { const q = qrcode(0, "M"); q.addData(text); q.make(); return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(q.createSvgTag({ cellSize: 6, margin: 2, scalable: true })) };
@@ -171,8 +170,9 @@ export const parseScan = text => {
   return m ? { code: m[1], key: m[2] || "" } : null;
 };
 
-// 7.37.0 — the same link the QR carries, so a tap and a scan are one handshake and cannot drift apart.
-export const nfcLink = (base, code, key) => `${base}#share=${code}${key ? "&k=" + key : ""}`;
+// 7.37.0 — one string for the handshake the QR carries and the link a phone opens, so the two cannot drift apart.
+// 8.1.11 — it was `nfcLink`, after a tap-to-send module that no longer exists: the QR was the only reader left.
+export const shareLink = (base, code, key) => `${base}#share=${code}${key ? "&k=" + key : ""}`;
 
 export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
   warmAura();   // bake the NameDrop wave while the page is idle, so the first touch plays the real thing
@@ -195,12 +195,12 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
   let relayAt = 0, nudgeT = 0;          // when the relay took over, and the "still trying" nudge
   let tick = 0, paintT = 0, gen = 0;   // gen: bumped by stop(), so an await that outlived its session can tell
 
-  // a tag that answers with a dead session is worse than no tag at all: one rule, checked on every paint.
   // The NameDrop moment hangs off the same funnel: a session that comes up plays it once, and no repaint after that.
+  // 8.1.11 — the line that disarmed a stale NFC tag lived here too; the tag and its module are gone, and a rule
+  // about a tag that no longer exists is a ReferenceError on every paint.
   let auraDone = false;
   const draw = () => {
     try {
-      if (tapOn && !(mode === "send" && code && (phase === "wait" || phase === "live") && Date.now() < exp)) tapOff();
       if (phase === "live" && !auraDone) { auraDone = true; aura(); }
       mountAll(root, view());
     } catch (_) { }
@@ -208,22 +208,6 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
   const paint = (now = false) => { if (now) { clearTimeout(paintT); paintT = 0; return draw() } if (paintT) return; paintT = setTimeout(() => { paintT = 0; draw() }, 110) };
   const say = (t, o = {}) => { msg = t || ""; if (o.tone !== undefined) tone = o.tone; if (o.phase) phase = o.phase; paint(true) };
   const enc = () => !!key;
-
-  /* ---------- tap to send: the headless module in android/ (pages/nfcmod.js holds its half) ----------
-     Arming is a button and never a side effect: Chrome will not launch another app without a tap, so a setting can
-     only decide whether the button is offered. Once armed, the tag carries this session's link and nothing else. */
-  let tapOn = false;
-  const tapCan = () => nfcDevice() && nfcWanted();   // the setting is the page's; whether the module is there is not knowable here
-  function tapArm() {
-    if (!tapCan() || !code) return;
-    tapOn = nfcArm(nfcLink(location.origin + location.pathname, code, keyText), exp);
-    draw();
-  }
-  function tapOff() {
-    if (!tapOn) return;
-    tapOn = false;
-    try { nfcDisarm() } catch (_) { }
-  }
 
   function stop() {
     dead = true; aborted = true; gen++; clearInterval(tick); clearTimeout(paintT); clearTimeout(relayT); clearTimeout(retryT); clearTimeout(syncT); clearTimeout(nudgeT);
@@ -233,7 +217,6 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
     try { dc?.close() } catch (_) { } try { pc?.close() } catch (_) { } try { ws?.close() } catch (_) { }
     try { loopPeer?.close() } catch (_) { } loopPeer = null; rdc = null; loop = false;
     try { scanH?.stop?.() } catch (_) { }
-    tapOff();   // leaving the flow is a stop: nothing of ours may stay readable on the back of the phone
     auraDone = false;   // the next session gets its own moment
     dc = pc = ws = null; cur = null; scanH = null; scanOn = false;
     for (const g of got) if (g.url) URL.revokeObjectURL(g.url);
@@ -721,15 +704,11 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
               h("div", { class: "zen-eyebrow" }, live ? "Keep both screens awake" : "Read it out, or let them scan"),
               h("div", { class: "zen-code" }, ...[...code].map((c, i) => h("span", { style: `animation-delay:${i * 45}ms` }, c))),
               h("div", { class: "zen-rule" }, h("i", { style: `width:${live ? 0 : left}%` })),
-              h("div", { class: "zen-qr" }, h("img", { src: qrImg(nfcLink(location.origin + location.pathname, code, keyText)), width: 128, height: 128, alt: "Code " + code })),
+              h("div", { class: "zen-qr" }, h("img", { src: qrImg(shareLink(location.origin + location.pathname, code, keyText)), width: 128, height: 128, alt: "Code " + code })),
               h("div", { class: "zen-row" },
                 h("button", { class: "zen-chip", "data-act": "shcopy" }, I.copy, copied ? "Copied" : "Copy code"),
                 h("span", { class: "zen-meta" }, live ? "live" : Date.now() < exp ? `expires in ${clock(exp)}` : "expired")),
               status(),
-              tapCan() ? h("button", { class: "big ghost", style: "margin-top:10px", "data-act": "shtap" },
-                tapOn ? "Tap is on" : "Or let them tap your phone") : null,
-              tapCan() && !tapOn ? h("div", { class: "zen-meta", style: "max-width:34ch;margin:8px auto 0" },
-                "Nothing happens? The module is not installed \u2014 Profile \u25b8 Tap to send.") : null,
               transport()),
 
         out.length
@@ -823,7 +802,6 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
     if (act === "shscan") return openScan();
     if (act === "shscanx") return closeScan();
     if (act === "shcopy") return copyCode();
-    if (act === "shtap") return tapArm();
     if (act === "shcancel") { aborted = true; try { dc?.send(JSON.stringify({ t: "abort" })) } catch (_) { } try { dc?.close() } catch (_) { } say("Stopped \u00b7 nothing else was sent", { tone: "warn" }); return draw() }
     if (act === "shagain") { reset(); return draw() }
     if (act === "shsaveall") return saveAll();
