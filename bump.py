@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""bump.py <version> <body-file>  — run scripts/bump.mjs, then replace the skeleton changelog it inserted."""
+"""bump.py <version> <body-file>  — run scripts/bump.mjs, replace the skeleton changelog it inserted, then
+regenerate the in-app release notes from the README."""
 import re, subprocess, sys, pathlib
 
 ver = sys.argv[1]
@@ -31,3 +32,11 @@ j = len(s) if nxt < 0 else nxt + 1
 s = s[:i] + head + "\n" + body + "\n\n" + s[j:]
 md.write_text(s)
 print(f"README section for {ver} written ({len(body)} chars)")
+
+# 8.1.14 — pages/changelog.js is the sheet the app draws when the version line in Profile is held. It is generated
+# from the README section just written, so a release that skips this leaves the sheet showing the previous one, and
+# test/changelog.test.mjs fails the build. Run it here rather than in CI: the deploy runs tests, not a build.
+r = subprocess.run(["node", "scripts/changelog.mjs"], capture_output=True, text=True)
+print(r.stdout.strip() or r.stderr.strip())
+if r.returncode:
+    sys.exit("scripts/changelog.mjs failed — the app's release notes are stale")
