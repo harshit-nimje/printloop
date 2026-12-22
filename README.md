@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.13-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.14-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,33 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.1.14
+
+**Holding the version line in Profile now shows the release notes, and PrintLoop Pro is gone.**
+
+- **The hidden door opens something worth opening.** Since 6.2.3 a 600 ms hold on the version number at the bottom
+  of Profile opened "PrintLoop Pro": Rs 99 a month for a badge and some confetti, a paywall that said in as many
+  words that it charged nothing. It was funny once. The same hold now opens **What's new** — the newest six
+  releases, the installed one marked, written in the words each release was written in.
+- **The notes are generated from the README, so they cannot lie.** `scripts/changelog.mjs` turns README.md's
+  "What's new in X" sections into `pages/changelog.js`, and `test/changelog.test.mjs` fails the moment the committed
+  copy stops matching the README. `bump.py` runs it as part of every release, so a bump that forgets it fails its own
+  test instead of shipping a sheet that shows the previous release.
+- **It is one file and no network.** The notes are a static module in the app shell, like `core.js`: the sheet opens
+  on a dead line, which is where somebody reads release notes.
+- **The Pro joke is deleted, not hidden.** `openPro`, `proPay`, the `pl-pro` key, the PRO badge, the confetti and its
+  keyframes are gone. The version line is now a `role="button"` with a label, and **Enter or Space** opens the same
+  sheet — a long-press was never reachable from a keyboard.
+- **A bullet is a bullet.** The README hard-wraps at 120 columns, so most entries span two or three lines; the parser
+  joins them back into one block, keeps `**bold**` and `` `code` `` as the only inline markup, and drops the
+  `**Version.**` line, which is build detail and not news.
+
+**Tests.** `test/changelog.test.mjs` is new: seven tests over the generated file, the parser's wrapping rule, an
+empty section that must not be published, and the door itself. `test/audit.test.mjs` loses the Pro test, which the
+new file replaces and widens.
+
+**Version.** 8.1.14; the cache key moves to `pl-v280`.
 
 ## What's new in 8.1.13
 
