@@ -632,7 +632,23 @@ test("the first-run tour is wired, themed by the app, and namespaced", () => {
   assert.ok(/phone never shows a code/i.test(co), "the coach no longer says where the code lives");
   // concept B: four screens that show the app (post, carry, shop PC, sign-in); the walkthrough stays at five steps
   assert.ok((ob.match(/^  \{(\n| end: 1)/gm) || []).length === 4, "the story is no longer four screens");
-  assert.ok((co.match(/^  \{ (sel|do|end)/gm) || []).length <= 6, "the walkthrough grew past six steps");
+  // 8.1.11 — coach.js holds two walks now: the demo's, unchanged, and the app tour's. Both stay bounded, and the
+  // app tour is its own list rather than six more steps bolted onto the demo one — a step list that grows because
+  // a second feature was appended to it is how a walkthrough becomes a slideshow nobody finishes.
+  const demo = co.slice(co.indexOf("const DEMO = ["), co.indexOf("const APP = ["));
+  const appSteps = co.slice(co.indexOf("const APP = ["), co.indexOf("export function start("));
+  const steps = src => (src.match(/^  \{ (sel|do|end)/gm) || []).length;
+  assert.ok(steps(demo) > 0 && steps(demo) <= 6, "the demo walkthrough grew past six steps");
+  assert.ok(steps(appSteps) > 0 && steps(appSteps) <= 10, "the app tour grew past ten steps");
+  // the app tour is read-only: it may switch a tab, never post, carry or pay
+  assert.ok(!/\bdo:/.test(appSteps) && !/gate:/.test(appSteps), "a step of the app tour creates something real");
+  assert.match(co, /export const appTour = /, "the app tour is not exported for app.js to start");
+  assert.match(co, /if \(o\.mark\) \{ localStorage\.setItem\(o\.mark, "1"\)/, "finishing the app tour would mark the welcome film as seen");
+  // and it is reachable from Profile and once after the film, not only on the first day
+  assert.match(app, /"data-act": "guide"/, "Profile has no row that starts the app tour");
+  assert.match(app, /if \(a === "guide"\) return guide\(\)/, "the Profile row is not wired to the app tour");
+  assert.match(app, /if \(!localStorage\.getItem\("pl_ob_done"\) \|\| localStorage\.getItem\("pl_tour_done"\)\) return;/, "the app tour does not wait for the welcome film, or has no once-only flag");
+  assert.match(app, /m\.appTour\(\{ onDone: \(\) => setPage\("chat"\) \}\)/, "the app tour does not hand back to the feed");
   // retakeable from Profile, not only on the first day
   assert.match(app, /"data-act": "tour"/, "Profile has no row that reruns the tour");
   assert.match(app, /if \(a === "tour"\) return tour\(true, true\)/, "the Profile row is not wired to a forced tour");
