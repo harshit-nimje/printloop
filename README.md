@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.12-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.13-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,42 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.1.13
+
+**Tap to send is gone, and there is a tour of the app that points at the real buttons.**
+
+- **The tap is deleted, not hidden.** `pages/nfcmod.js`, the whole `android/` Gradle project, its
+  `.github/workflows/android.yml`, its release APK, its setting, its three intents and its five tests are gone —
+  about 700 lines and a second build system for one gesture. The QR on Share does the same job and needs nothing
+  installed: the phone next to you scans it, or types the six digits. `nfcLink()` became `shareLink()`, because the
+  QR is the only reader left and a function named after a deleted feature is the first thing to mislead the next
+  reader. The Share screen's "Or let them tap your phone" row and the "the module is not installed" line under it
+  went with it, and so did the paint-time rule that disarmed a stale tag — a rule about a tag that no longer exists
+  is a `ReferenceError` on every paint, which is how the removal first showed itself here.
+- **A tour of the app, separate from the welcome film.** The film says what PrintLoop is; the tour walks the two
+  flows a new student actually gets wrong — a print that goes round the class, and a print that goes to the counter.
+  Eight steps: the feed, Add a print, Announce a run, the run pill, then a real tap through to Shop, the one bill
+  paid on the shop's UPI, the counter's four states, and the four digits the desk asks for.
+- **It is the same engine the demo walkthrough already used.** `pages/coach.js` was a spotlight walk that only ever
+  ran on `?demo&coach`, against fake data. It now takes its step list as an argument, so the demo walk is unchanged
+  and the app tour is a second list — same ring, same hand, same card, same skip. Nothing was rebuilt.
+- **Read-only, and it says so.** Every step rings a real element or switches a tab; it posts nothing, carries
+  nothing and pays nothing. A tour that created a print to demonstrate a print would leave a job in the class feed
+  every time somebody replayed it. It writes one flag.
+- **Twice-reachable, once-automatic.** It runs by itself on the first signed-in open after the welcome film (both
+  flags are `localStorage` and both are the person's: finishing the tour marks the tour, never the film), and
+  Profile ▸ The tour ▸ **Walk through the app ▸ Start** replays it. Starting it from Profile comes home to the feed
+  first — a step whose target is missing is skipped by design, and from Profile every target was missing.
+- **A page that has only just been asked for is waited for.** A step's element is given ten beats before it is
+  called missing: tapping through to Shop skipped the whole counter flow when the page had not painted yet.
+
+**Tests.** 449 pass, 0 fail. `test/share-nfc.test.mjs` became `test/share-link.test.mjs` — the intent, the
+preference key and the Android-only row went with the module, and what is left is the link and the parser that reads
+it back off a scan. `test/audit.test.mjs` now counts the two walks separately and fails if the app tour grows past
+ten steps, gains a step that creates something, or marks the welcome film as seen.
+
+**Version.** 8.1.13; the cache key moves to `pl-v279`.
 
 ## What's new in 8.1.12
 
