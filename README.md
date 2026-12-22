@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.9-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.10-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -42,7 +42,40 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
 
-## What's new in 8.1.9
+## What's new in 8.1.10
+
+**The daily scan. Four ways one bad row took a screen down, and the release note that was written twice.**
+
+- **An edit body that is not a number no longer writes NULL into `copies`.** `editJob` clamped with
+  `Math.min(50, Math.max(1, o.copies))`, and `Math.max(1, "abc")` is `NaN`; SQLite binds `NaN` as `NULL`, and from
+  that moment `T()`, `billed()` and `fronted()` on the row are `NaN`. A cap check that can never fail (`NaN > 200` is
+  false) and a card that reads "Rs NaN". The post route has always coerced with `| 0`; the edit now does too.
+- **One row whose `wants` is not JSON no longer takes the class feed and the counter's board with it.** SQLite's
+  `json_each()` raises "malformed JSON" for the *statement*, not for the row, and `wants` is read that way in
+  `PARTY` (every `/api/state`), in the desk board's own total, and in `CE()`. All of them are now guarded by the
+  `json_valid` check `src/cron.js` already used for `pays` — one spelling, in `src/lib/price-sql.js`'s `WANTS`.
+  `pays` is guarded in the state query too. The desk's own `JSON.parse(o.wants)` is now `wantsOf()`, which cannot throw.
+- **The three limits have one source.** `/api/config` published `maxCopies: 50, maxWants: 20, maxPages: 500` as
+  literals, and `src/routes/jobs.js` and `src/jobs.js` clamped against three more. Raising `maxCopies` in
+  `pages/core.js` moved the shop page's clamp and nothing else: the grid allowed 60 and the server kept 50. They all
+  read `L` now.
+- **`rateOf` does not divide by zero.** A row with no page count divided by zero sheets and the bill line read
+  "0 sheets × Rs NaN".
+- **The changelog is written once.** `bump.py` wrote the body file's own `## What's new in X` heading back under the
+  heading it had just inserted, so 8.1.4, 8.1.7, 8.1.8 and 8.1.9 each appeared twice on the repo's front page. The
+  heading is stripped from the body, a second heading for the same release is refused instead of silently added, and
+  the oldest section no longer raises `ValueError` for having nothing after it. `test/version.test.mjs` now asserts
+  that no release is announced twice and that none is a bare heading — the test that passed all four times looked at
+  the first heading, matched it, and moved on.
+- **`pages/version.js` says what the bump actually does.** It named `sw.js` (which imports `V` and must not be
+  rewritten) and carried `pl-v169` as its own example.
+
+**Tests.** 457 pass, 0 fail. `test/backend-8110.test.mjs` is new: it patches a print with `"abc"`, `{}`, `[]`, `"2e"`
+and `null` as `copies` and asserts an integer comes back; it moves `L.maxCopies` to 60 and asks both `/api/config`
+and the post route what they think; and it writes `{not json` into a row's `wants` and opens the desk board and the
+class feed. All three fail on 8.1.9 and pass here.
+
+**Version.** 8.1.10; the cache key moves to `pl-v276`.
 
 ## What's new in 8.1.9
 
@@ -62,8 +95,6 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 
 **Version.** 8.1.9; the cache key moves to `pl-v275`. It has to move: the shell is cache-first under that key, so a
 fixed `app.css` that kept `pl-v274` would never reach a device that already had 8.1.8.
-
-## What's new in 8.1.8
 
 ## What's new in 8.1.8
 
@@ -92,8 +123,6 @@ fixed `app.css` that kept `pl-v274` would never reach a device that already had 
   and the second-newest print is not what anyone means by "print again".
 
 **Version.** 8.1.8; the cache key moves to `pl-v274`.
-
-## What's new in 8.1.7
 
 ## What's new in 8.1.7
 
@@ -176,8 +205,6 @@ Every one of those four was a sentence the app was printing wrongly.
   ten minutes of total silence earns one fresh socket. A slow retry, never a storm.
 
 **Version.** 8.1.5; the cache key moves to `pl-v271`.
-
-## What's new in 8.1.4
 
 ## What's new in 8.1.4
 
