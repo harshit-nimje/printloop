@@ -87,7 +87,10 @@ test("no release is announced twice, and no release is a bare heading", () => {
 test("no file hardcodes a cache key except the four that own it", () => {
   // 7.17.0 — boot.js carried `glass.css?v=pl-v162`, a key from release 6.x, in a string no test could see. With the
   // shell cache-first, a stale key is not a stale file, it is a file fetched from the network every time, for ever.
-  const OWN = ["pages/version.js", "pages/index.html", "pages/desk.html", "test/version.test.mjs", "scripts/bump.mjs"];
+  // 8.1.14 — pages/changelog.js is generated from README.md and quotes old cache keys inside the release notes
+  // ("boot.js carried `glass.css?v=pl-v162`"). It is not a hand-written literal that can go stale: it is a copy of
+  // the README, and test/changelog.test.mjs fails the moment the copy stops matching the source.
+  const OWN = ["pages/version.js", "pages/index.html", "pages/desk.html", "test/version.test.mjs", "scripts/bump.mjs", "pages/changelog.js"];
   const files = [...glob("pages", ""), ...glob("src", ""), ...glob("scripts", ""), ...glob("test", "")]
     .filter(f => /\.(?:js|mjs|html)$/.test(f) && !OWN.includes(f));
   for (const f of files) {
