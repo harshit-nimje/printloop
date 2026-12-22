@@ -9,7 +9,6 @@ import { createNet, ATTEMPTS } from "./net.js";
 import { apply } from "./rules.js";
 import { createLedger } from "./ledger.js";
 import { recents, remember, forgetAll } from "./recents.js";
-import { tapCard, tapAct } from "./nfcmod.js";
 if (/[?&]demo/.test(location.search)) await import(vq("./demo.js")); // fake backend, see demo.js
 
 const $ = s => document.querySelector(s);
@@ -390,6 +389,30 @@ async function coach() {
     m.start({ onDone: () => location.replace(location.pathname) });
   } catch (_) { location.replace(location.pathname) }
 }
+/* 8.1.11 — the app tour: the same rings and the same hand, on the student's own screens instead of a practice
+   class. Two flows only, because they are the two a new student gets wrong — a print that goes round the class,
+   and a print that goes to the counter. Every step is read-only or a tab switch: it writes one flag and posts
+   nothing, so a tour can never leave a print in the feed to explain what a print is. */
+let guiding = 0;
+async function guide() {
+  if (guiding) return;                       // the row can be tapped twice while the module is still loading
+  guiding = 1;
+  try {
+    // 8.1.11 — the walk rings elements that live on the feed page, and Profile's row is on Profile: starting there
+    // skipped every step, because a step whose target is missing is skipped by design. Come home first.
+    if ((document.getElementById("app") || {}).dataset?.page !== "chat") await setPage("chat");
+    const m = await import(vq("./coach.js"));
+    m.appTour({ onDone: () => setPage("chat") });
+  } catch (_) { } finally { guiding = 0 }
+}
+// once, on the first signed-in open after the welcome film. Both flags are localStorage and both are the person's:
+// finishing the tour says this phone has seen the tour, never that it has seen the film.
+function guideOnce() {
+  try {
+    if (!localStorage.getItem("pl_ob_done") || localStorage.getItem("pl_tour_done")) return;
+  } catch (_) { return }
+  guide();
+}
 async function start() {
   if (!cfg) cfg = await run(() => api("/api/config"), 0, true);
   if (!cfg) {
@@ -411,6 +434,9 @@ async function start() {
   painted = true; reveal();
   if (/[?&]onboarding\b/.test(location.search)) tour(true);   // signed in: ?onboarding is a look-around
   if (window.__demo && /[?&]coach\b/.test(location.search)) coach();   // the walkthrough: the real app, fake class
+  // 8.1.11 — and the app tour, once, after the welcome film has been watched. Not on a demo run and not over the
+  // film itself: two walkthroughs at once is one too many.
+  if (!window.__demo && !/[?&]onboarding\b/.test(location.search)) guideOnce();
 }
 // Google sends the browser back with a one-time code in the hash; swap it for a session and wipe the URL
 async function finishLogin(h) {
@@ -1740,13 +1766,14 @@ function profileV(d) {
     h("button", { class: "pcard pnav", "data-act": "appearance" },
       h("div", { class: "grow" }, h("h3", null, "Appearance"), h("div", { class: "sub" }, "Light or dark, Liquid Glass, and the wallpaper")),
       h("span", { class: "chev", "aria-hidden": "true" }, "\u203a")),
-    tapCard(),
     // the tour, on demand: it is the only place the whole product is explained in one go
     h("div", { class: "pcard" }, h("h3", null, "The tour"),
-      h("div", { class: "prow" }, h("span", null, "Show me around again"),
-        h("button", { class: "act ghost", "data-act": "tour" }, "Retake")),
+      h("div", { class: "prow" }, h("span", null, "Walk through the app"),
+        h("button", { class: "act ghost", "data-act": "guide" }, "Start")),
       h("div", { class: "sub", style: "margin-top:8px;line-height:1.5" },
-        "Posting a file, taking a run, the shop PC and paying the runner \u2014 the screens from your first day.")),
+        "Eight steps over the two flows that trip people up: posting a print and carrying a run, then handing it to the counter and collecting it. It rings the real buttons, and nothing is posted."),
+      h("div", { class: "prow" }, h("span", null, "The welcome film"),
+        h("button", { class: "act ghost", "data-act": "tour" }, "Retake"))),
     h("button", { class: "big ghost", "data-act": "logout" }, "Sign out"),
     // the version the server is actually running, not one written into the page: they used to disagree
     // 6.2.3 — hold this line for half a second: PrintLoop Pro, the subscription that charges nothing
@@ -2803,6 +2830,7 @@ document.addEventListener("click", async e => {
   if (a === "lite") return setLite(t.getAttribute("aria-checked") !== "true");
   if (a === "hr") return setHr(t.getAttribute("aria-checked") !== "true");   // 7.35.0 — the card is always offered, so the switch always acts
   if (a === "tour") return tour(true, true);   // forced: this device has already seen it, and asked again
+  if (a === "guide") return guide();           // the app tour: the two flows, on the real screens
   if (a === "amoled") { document.documentElement.classList.toggle("amoled", !!t.dataset.v); try { t.dataset.v ? localStorage.setItem("pl-amoled", "1") : localStorage.removeItem("pl-amoled") } catch (_) { } tint(); renderProfile(); renderAppearance(); return }
   if (a === "seed") { document.documentElement.style.setProperty("--seed", t.dataset.v); try { localStorage.setItem("pl-seed", t.dataset.v) } catch (_) { } tint(); renderProfile(); renderAppearance(); return }
   if (a === "otp" || a === "otp2") {
@@ -2843,8 +2871,6 @@ document.addEventListener("click", async e => {
     profD = null; await renderProfile();          // re-read, so the switch shows the state the browser reports
     return toast(ok ? (was ? "Notifications off" : "Notifications on") : (was ? "Couldn\u2019t turn them off" : "Notifications were not allowed"));
   }
-  // 7.38.0 — tap to send owns its own three taps (pages/nfcmod.js); this dispatcher only has to ask
-  if (tapAct(a, renderProfile, open)) return;
   if (a === "board") return openBoard();
   if (a === "logout") return logout();
   if (a === "nav") return setPage(t.dataset.p);
