@@ -52,7 +52,7 @@ test("the sweep is one statement, and it never releases a file the shop has", { 
   ins.run("d", "g", "o", "open.pdf", 9e12, "open", null, null, 0, "");      // not a claim at all
   const n = await sweep(env, Date.now(), ctx());
   assert.equal(n, 1, `the sweep released ${n} rows, not 1`);
-  const row = id => db.prepare("SELECT status,runner,lease,shop FROM jobs WHERE id=?").get(id);
+  const row = id => ({ ...db.prepare("SELECT status,runner,lease,shop FROM jobs WHERE id=?").get(id) });   // node:sqlite rows have no prototype
   assert.deepEqual(row("a"), { status: "open", runner: null, lease: null, shop: "" }, "an expired claim was not released");
   assert.deepEqual(row("b"), { status: "taken", runner: "r", lease: 1, shop: "paid" }, "the sweep released a file that is at the counter");
   assert.deepEqual(row("c"), { status: "taken", runner: "r", lease: 9e12, shop: "" }, "the sweep released a claim that was renewed");

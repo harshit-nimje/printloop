@@ -4,7 +4,7 @@ export async function stateRoutes(c) {
   let { env, req, p, now, J, me, ctx, gid, T, VER, colMiss, cost, ensure, maySweep, meOut, paysOf, pj, ready, row, share, sweep, wantsOf } = c;
   if (p === "/api/hide" && req.method === "POST") {
     const b = await req.json().catch(() => ({}));
-    const id = String(b.id || ""); if (!id) return J({ error: "Which print?" }, 400);
+    const id = String(b.id || ""); if (!/^\w{1,40}$/.test(id)) return J({ error: "Which print?" }, 400);   // it is stored on the user row
     // 6.6.0 — a debt is not yours to file away. "Delete for me" is a filter on one window, and the ledger
     // reads that same state: hiding a printed print you still owe money on would take it out of your own
     // book and out of the reminder that asks for it. The price and who owes it are the server's to say, so

@@ -78,7 +78,8 @@ export async function sweepJobs(env, where, args, limit = 200) {
   const ids = rows.map(r => r.id);
   await env.DB.batch([
     ...stmts(env, rows),
-    env.DB.prepare(`DELETE FROM jobs WHERE id IN (${ids.map(() => "?").join(",")})`).bind(...ids),
+    // one JSON parameter, not one per row: D1 refuses a query with more than 100, and 200 due rows failed every hour
+    env.DB.prepare("DELETE FROM jobs WHERE id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(ids)),
   ]);
   return ids.length;
 }

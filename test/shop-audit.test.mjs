@@ -171,7 +171,7 @@ test("the shop's printed and not-received events reach the owner's phone, not on
     run: async () => ({}),
   }) }) };
   for (const k of ["shop-printed", "shop-dispute"]) await pushEvent(env, { k, id: "j1", owner: "u1", file: "notes.pdf" });
-  assert.deepEqual(asked, [["u1"], ["u1"]]);
+  assert.deepEqual(asked, [['["u1"]'], ['["u1"]']]);
 });
 
 test("a batch fetches its files four at a time, and still merges in the list's order", { skip: lib ? false : "npm i -D pdf-lib" }, async () => {

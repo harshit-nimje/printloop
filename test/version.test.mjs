@@ -194,8 +194,9 @@ test("a cache write is never a floating promise the worker can be stopped under"
   // the cached index.html stayed at whichever release first installed it, for ever. waitUntil is what keeps the
   // worker alive for a write that outlives the response.
   const sw = read("pages/sw.js");
-  assert.ok(!/caches\.open\(C\)\.then\(c => c\.put\(key\(r\), y\)\)/.test(sw), "a cache write is back on a promise nothing waits for");
-  assert.equal((sw.match(/e\.waitUntil\(net\.then\(x => \{ if \(!x\.ok\) return; return caches\.open\(C\)\.then\(c => c\.put\(key\(r\), x\.clone\(\)\)\) \}\)/g) || []).length, 2, "a background refresh is not kept alive");
+  assert.equal((sw.match(/caches\.open\(C\)\.then\(c => c\.put\(/g) || []).length, 2, "a cache write is back on a promise nothing waits for");
+  // and the copy is taken before the cache opens: a body the page has already read cannot be cloned
+  assert.equal((sw.match(/e\.waitUntil\(net\.then\(x => \{ if \(!x\.ok\) return; const y = x\.clone\(\); return caches\.open\(C\)\.then\(c => c\.put\(key\(r\), y\)\) \}\)/g) || []).length, 2, "a background refresh is not kept alive");
   assert.match(sw, /e\.waitUntil\(c\.put\(key\(r\), y\)\.catch/, "the code and stylesheet refresh is not kept alive");
 });
 

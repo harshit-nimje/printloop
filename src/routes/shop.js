@@ -106,16 +106,14 @@ export async function shopRoutes(c) {
     if (await limit("help:" + me.id, 10, 600000)) return J({ error: "Too many tries. Wait ten minutes." }, 429);
     const b = await req.json().catch(() => ({})), list = (Array.isArray(b.ids) ? b.ids : [b.id]).map(String).filter(Boolean).slice(0, 25);
     if (!list.length) return J({ error: "Which file?" }, 400);
-    const r = await env.DB.prepare(`UPDATE jobs SET shop='printed', lease=NULL WHERE id IN (${list.map(() => "?").join(",")}) AND runner=? AND status='taken' AND shop IN ('collected','collecting')`).bind(...list, me.id).run();
-    if (!r.meta.changes) return J({ error: "That file is not waiting on you" }, 409);
-    // 8.1.7 — one query for the whole list. `await audOf(id)` inside the loop was a D1 round trip per file, one after
-    // another, inside the request: twenty-five files was twenty-five waits before this answered at all.
+    const rows = (await env.DB.prepare(`UPDATE jobs SET shop='printed', lease=NULL WHERE id IN (${list.map(() => "?").join(",")}) AND runner=? AND status='taken' AND shop IN ('collected','collecting') RETURNING id,owner,runner,batch,vis`).bind(...list, me.id).all()).results;
+    if (!rows.length) return J({ error: "That file is not waiting on you" }, 409);
+    // only the rows that moved are announced, and the UPDATE already returned them
     if (me.gid) {
-      const rows = (await env.DB.prepare(`SELECT id,owner,runner,batch,vis FROM jobs WHERE id IN (${list.map(() => "?").join(",")})`).bind(...list).all()).results || [];
       for (const j of rows) c.ping(me.gid, { k: "shop-help", id: j.id, owner: j.owner, actor: me.id, ...aud(j) });
     }
-    tellDesk(); tellDeskHelp(c, r.meta.changes);
-    return J({ ok: true, changed: r.meta.changes, shop: "printed" });
+    tellDesk(); tellDeskHelp(c, rows.length);
+    return J({ ok: true, changed: rows.length, shop: "printed" });
   }
 
   // ---- student: "I paid" — the reference the desk checks its own phone against ----

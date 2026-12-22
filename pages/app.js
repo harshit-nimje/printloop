@@ -291,7 +291,16 @@ function skeletonFeed() {
 function logout() {
   // the one API call that stays off net.js: it is the sign-out, and net.js signs out on a 401 — routing this
   // through it would be circular. Fire and forget: a logout that fails still ends the session on this device.
-  if (token) fetch(API + "/api/logout", { method: "POST", headers: { Authorization: "Bearer " + token } }).catch(() => { });
+  // The push address goes first, while the session can still remove it, or this phone keeps ringing for them.
+  const auth = { Authorization: "Bearer " + token };
+  if (token) (async () => {
+    try {
+      const sub = await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription();
+      if (sub) { await fetch(API + "/api/push/sub", { method: "DELETE", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => { }); await sub.unsubscribe() }
+    } catch (_) { }
+    fetch(API + "/api/logout", { method: "POST", headers: auth }).catch(() => { });
+  })();
+  again = []; forgetAll();   // the "print again" shelf holds this student's own files
   try { localStorage.removeItem("pl-token"); Object.keys(localStorage).filter(k => k.startsWith("pl_todo_cache") || k.startsWith("pl_gd")).forEach(k => localStorage.removeItem(k)) } catch (_) { } // a shared phone keeps no one's To-Do, and no one's Drive grant
   ctl?.abort(); clearTimeout(rt); applied = ++seq;   // a refresh still in the air must not repaint the feed we are signing out of
   token = ""; me = null; online = true; live = false; pairC = null; stopScan(); stateCache.drop();   // the saved copy is one person's feed
@@ -2738,9 +2747,9 @@ document.addEventListener("click", async e => {
   if (a === "dl") return saveJob(id);
   if (a === "edit1") {
     const j = jobs.find(x => x.id === id); if (!j) return;
-    // the sheet's due chips are 1/4/24 hours, so the print's own deadline maps back to the nearest of them
-    const hrs = Math.max(1, Math.round((j.due - Date.now()) / 36e5));
-    draft = { editId: id, file: j.file, fileObj: null, pages: j.pages, due: j.due - Date.now() <= 18e5 ? 0.5 : hrs <= 2 ? 1 : hrs <= 12 ? 4 : 24, colour: !!j.colour, two: !!j.two, size: j.size || null, copies: j.copies, note: j.note || "", busy: false, counting: false, run: "", batch: j.batch ?? null, vis: j.vis ?? null };
+    // the slider opens on the stop nearest the print's own deadline; due0 remembers it, so a deadline nobody moved is not sent
+    const hrs = (j.due - Date.now()) / 36e5, due0 = DUE_STOPS.reduce((b, v) => Math.abs(v - hrs) < Math.abs(b - hrs) ? v : b);
+    draft = { editId: id, file: j.file, fileObj: null, pages: j.pages, due: due0, due0, colour: !!j.colour, two: !!j.two, size: j.size || null, copies: j.copies, note: j.note || "", busy: false, counting: false, run: "", batch: j.batch ?? null, vis: j.vis ?? null };
     close(); return addSheet();
   }
   if (a === "sel1") return selStart(id);
@@ -2985,7 +2994,7 @@ document.addEventListener("click", async e => {
     mine.note = $("#nt").value.trim();
     const fd = new FormData();
     // a run and a batch are not part of an edit: the print already sits where it sits
-    fd.append("meta", JSON.stringify({ file: mine.file, pages: mine.pages, dueH: mine.due, colour: mine.colour, two: mine.two, size: mine.size || "", copies: mine.copies, note: mine.note, ...(ed ? {} : { run: mine.vis === "self" ? "" : (mine.run || ""), batch: mine.vis === "self" ? "" : (mine.batch ?? ""), vis: mine.vis || "" }) }));
+    fd.append("meta", JSON.stringify({ file: mine.file, pages: mine.pages, ...(ed && mine.due === mine.due0 ? {} : { dueH: mine.due }), colour: mine.colour, two: mine.two, size: mine.size || "", copies: mine.copies, note: mine.note, ...(ed ? {} : { run: mine.vis === "self" ? "" : (mine.run || ""), batch: mine.vis === "self" ? "" : (mine.batch ?? ""), vis: mine.vis || "" }) }));
     if (mine.fileObj) fd.append("file", mine.fileObj);
     // an edit moves the card first and puts it back if the server refuses, like every other tap in the app
     if (ed) {

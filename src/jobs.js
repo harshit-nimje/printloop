@@ -3,7 +3,7 @@
 // The class feed (POST /api/jobs) and a To-Do automation (src/todo.js) both come through here, so a second
 // caller cannot skip a cap the first one enforces. Before this, an automation had no active-jobs cap, no
 // hourly limit and no Rs 200 check, and could put forty prints in the feed in one minute.
-import { bill, cost as costOf, fronted, unit as unitOf, L } from "../pages/core.js";
+import { bill, cost as costOf, fronted, isOrder, unit as unitOf, L } from "../pages/core.js";
 import { rnd } from "./crypto.js";
 import { check, LEASE_TAKE, OVER } from "../pages/rules.js";
 import { CE } from "./lib/price-sql.js";
@@ -63,6 +63,8 @@ export async function editJob(env, me, o) {
   if (!j) return { error: "Not found", status: 404 };
   if (j.owner !== me.id) return { error: "Only the owner can edit a print", status: 403, why: "owner" };
   if (j.status !== "open") return { error: "Someone already took this print. Ask them to release it first.", status: 409, why: "taken" };
+  // a cart keeps the price it was posted at (amt): editing a file into it would put any print out at the cart's price
+  if (j.amt && isOrder(j)) return { error: "A shop order cannot be edited. Withdraw it and send it again.", status: 409, why: "order" };
   if (o.now - (j.created || 0) > EDIT_WINDOW) return { error: "A print can only be edited in the first 10 minutes.", status: 409, why: "window" };
   // 6.8.0 — a classmate who joined this print agreed to a price. Editing the pages afterwards repriced their +1
   // with no say in it: a one-page print at Rs 5 became a twenty-page print at Rs 50, still carrying their name.
@@ -89,7 +91,7 @@ export async function editJob(env, me, o) {
   // 7.27.0 — the riders check above is a read; the write carries it. A classmate who tapped +1 between the two used
   // to be repriced anyway, which is the exact thing the check exists to stop. And the bytes go in only once the row
   // is ours: a new file written first landed under a runner who took the print in that same gap.
-  const ok = await env.DB.prepare("UPDATE jobs SET file=?,pages=?,colour=?,two=?,copies=?,note=?,due=?,hasfile=?,edited=?,pp=?,size=?,unverified=? WHERE id=? AND status='open' AND COALESCE(wants,'{}')=?")
+  const ok = await env.DB.prepare("UPDATE jobs SET file=?,pages=?,colour=?,two=?,copies=?,note=?,due=?,hasfile=?,edited=?,pp=?,size=?,unverified=? WHERE id=? AND status='open' AND COALESCE(shop,'')='' AND COALESCE(wants,'{}')=?")
     .bind(o.name || j.file, pages, colour ? 1 : 0, two ? 1 : 0, copies, o.note == null ? j.note : String(o.note).slice(0, 120), o.due ?? j.due, o.buf ? 1 : j.hasfile, o.now, pp, size, o.unverified == null ? (j.unverified ? 1 : 0) : (o.unverified ? 1 : 0), j.id, j.wants || "{}").run();
   if (!ok.meta.changes) return { error: "That print changed while you were editing. Refresh and try again.", status: 409, why: "changed" };
   // a new file replaces the old one in place: same key, so every reader (preview, the shop PC) gets the new bytes
@@ -146,7 +148,7 @@ async function payLog(env, jid, uid, act, amt, mode, ts) {
 // one read for a whole run: taking 25 prints used to be 25 SELECTs, 25 ensures and 25 UPDATEs, serialised
 export async function preload(env, gid, ids) {
   if (!ids.length) return new Map();
-  const rows = (await env.DB.prepare(`SELECT * FROM jobs WHERE gid=? AND id IN (${ids.map(() => "?").join(",")})`).bind(gid, ...ids).all()).results || [];
+  const rows = (await env.DB.prepare("SELECT * FROM jobs WHERE gid=? AND id IN (SELECT value FROM json_each(?))").bind(gid, JSON.stringify(ids)).all()).results || [];
   return new Map(rows.map(r => [r.id, r]));
 }
 export async function actOn(env, gid, me, id, act, b, pre) {
@@ -169,6 +171,8 @@ export async function actOn(env, gid, me, id, act, b, pre) {
   const ditch = act === "release" && at === "paid" && j.runner === me.id;
   const open = !at || ditch || act === "received" || (handed && (act === "printed" || act === "paid"));
   if (!open) return { error: at === "paid" ? "That print is at the shop" : "The shop has printed this. Collect it and finish the run.", code: 409 };
+  // a cart is one price for the whole thing: a +1 or a second copy would bill each person the full cart
+  if ((act === "wants" || act === "copies") && j.amt && isOrder(j)) return { error: "A shop order is bought whole", code: 409 };
   const ev = { k: act, id, file: j.file, owner: j.owner, runner: j.runner, actor: me.id, ...aud(j, me.id) };
   let r;
   if (act === "take") {
@@ -191,13 +195,13 @@ export async function actOn(env, gid, me, id, act, b, pre) {
     }
     ev.runner = me.id;
   } else if (act === "release") {
-    r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL,shop='' WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run(); ev.k = ditch ? "ditched" : "cancel";
+    r = await env.DB.prepare("UPDATE jobs SET status='open',runner=NULL,sent=0,lease=NULL,shop='' WHERE id=? AND runner=? AND status='taken' AND COALESCE(shop,'')=?").bind(id, me.id, at).run(); ev.k = ditch ? "ditched" : "cancel";
     // 8.1.6 — a run is prepaid (8.1.1), so a ditched file is money the shop holds for paper it never made. The row
     // goes back to the feed and leaves the board, so pay_log is the only place that still says it was paid for.
     if (ditch && r.meta.changes) await payLog(env, id, me.id, "ditched", fronted(row(j), me.id), "shop", Date.now());
   } else if (act === "printed") {
     // printed jobs keep no clock: the owner may collect hours later, and reopening would lose the money owed
-    r = await env.DB.prepare("UPDATE jobs SET status='printed',lease=NULL WHERE id=? AND runner=? AND status='taken'").bind(id, me.id).run();
+    r = await env.DB.prepare("UPDATE jobs SET status='printed',lease=NULL WHERE id=? AND runner=? AND status='taken' AND COALESCE(shop,'')=?").bind(id, me.id, at).run();
     // carrying your own print finishes it: there is no one to collect from, so it must not sit in the feed
     // waiting for a payment that can never happen. If classmates joined, it stays printed and they pay you.
     if (r.meta.changes && !payersOf(j).length) {
@@ -241,7 +245,8 @@ export async function actOn(env, gid, me, id, act, b, pre) {
        and one transfer has landed can be half-confirmed, which is the truth rather than a rounding. */
     const ps = psOf(j.pays);
     let n = 0;
-    for (const u of Object.keys(ps)) if (u !== "_done" && ps[u] && !ps[u].r) { ps[u].r = Date.now(); n++ }
+    // `u` names whose money landed; an older client sends none and confirms every claim on the row, as it always did
+    for (const u of Object.keys(ps)) if (u !== "_done" && (b.u == null || u === b.u) && ps[u] && !ps[u].r) { ps[u].r = Date.now(); n++ }
     if (!n) return { error: "Nothing to confirm on this one", code: 409 };
     r = await env.DB.prepare("UPDATE jobs SET pays=? WHERE id=? AND runner=? AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), id, me.id, j.pays || "{}").run();
     ev.k = "received";
@@ -249,7 +254,7 @@ export async function actOn(env, gid, me, id, act, b, pre) {
     const n = Math.min(L.maxCopies, Math.max(1, b.n | 0));
     // the cap is checked at posting too, but more copies or +1s later can push a print past what any runner may front
     if (n > j.copies && cost({ ...j, copies: n }) > CAP) return { error: OVER, code: 409 };
-    r = await env.DB.prepare("UPDATE jobs SET copies=? WHERE id=? AND owner=? AND status='open'").bind(n, id, me.id).run();
+    r = await env.DB.prepare("UPDATE jobs SET copies=? WHERE id=? AND owner=? AND status='open' AND COALESCE(shop,'')=''").bind(n, id, me.id).run();
   } else { // wants: compare-and-swap so two classmates tapping + at the same moment both land
     for (let i = 0; i < 4; i++) {
       const cur = await env.DB.prepare("SELECT wants,copies FROM jobs WHERE id=?").bind(id).first();
@@ -257,7 +262,7 @@ export async function actOn(env, gid, me, id, act, b, pre) {
       const raw = cur.wants || "{}", w = wantsOf(cur), v = Math.min(L.maxWants, Math.max(0, b.n | 0)), had = w[me.id] || 0;
       if (v) w[me.id] = v; else delete w[me.id];
       if (v > had && cost({ ...j, copies: cur.copies, wants: JSON.stringify(w) }) > CAP) return { error: OVER, code: 409 };
-      r = await env.DB.prepare("UPDATE jobs SET wants=? WHERE id=? AND status='open' AND COALESCE(wants,'{}')=?").bind(JSON.stringify(w), id, raw).run();
+      r = await env.DB.prepare("UPDATE jobs SET wants=? WHERE id=? AND status='open' AND COALESCE(shop,'')='' AND COALESCE(wants,'{}')=?").bind(JSON.stringify(w), id, raw).run();
       if (r.meta.changes) { ev.k = "wants"; break }
       if (i === 3) return { error: "Busy, try again", code: 409 };
     }
