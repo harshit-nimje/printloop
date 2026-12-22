@@ -1,19 +1,28 @@
-/* PrintLoop coach — a guiding hand on the real app (5.30).
+/* PrintLoop coach — a guiding hand on the real app (5.30, and the app tour in 8.1.11).
    ---------------------------------------------------------------------------------------------
-   Runs only on `?demo&coach`: demo.js has already swapped the backend for fake data held in memory, so every
-   button this points at is the real one and nothing a person taps is saved or sent anywhere.
+   One engine, two scripts:
+
+     `?demo&coach`  the walk through a fake class (pages/demo.js has swapped the backend for data held in
+                    memory), ending at sign-in.
+     the app tour   Profile ▸ The tour, and once by itself after the welcome film. Same rings, same hand,
+                    same card — pointed at a signed-in student's own screens instead of a practice class.
 
    HOW IT WORKS. Each step finds a real element by selector, rings it, and parks a hand under it. A step either
    waits for the real tap (`tap`: the ring lets the tap through) or is read-only (the ring catches stray taps so a
    sheet does not open under the card) and moves on with Next. A step whose element is not on screen is skipped
-   rather than pointing at nothing, so a changed layout shortens the walk instead of breaking it.
+   rather than pointing at nothing, so a changed layout shortens the walk instead of breaking it — but it is given
+   ten beats first, because a page that has only just been asked for mounts a moment later.
 
    WHY NO STEPS INSIDE SHEETS. #sheet is a modal <dialog>: it sits in the top layer and makes everything outside
    it inert, which would kill this card's buttons. The walk stays on pages; the Add-a-print step describes the
    sheet instead of opening it.
 
+   NOTHING IS POSTED. The app tour's steps are read-only or a tab switch, and the only thing it writes is one flag
+   saying this phone has seen it. A tour that created a real print in the class feed to demonstrate a print would
+   be a bug report waiting to happen.
+
    FACTS. Every line below is checked against the README's flow. Pairing at the shop PC is left to the Shop tab:
-   the PC shows the QR and six digits, the phone scans or types them, the phone never shows a code.                                           */
+   the PC shows the QR and six digits, the phone scans or types them, the phone never shows a code.                        */
 
 const css = `
 .plco{position:fixed;inset:0;z-index:950;pointer-events:none;font:500 15px/1.35 "Instrument Sans",system-ui,sans-serif;color:var(--ink,#14171C)}
@@ -54,7 +63,7 @@ const HAND = '<svg viewBox="0 0 24 24" fill="currentColor" stroke="#14171C" stro
             happened. `gate(before, now)` reads the counts app.js publishes on pl:state, so a step can
             only advance on an outcome (a print posted, a run announced, a job taken), never on a tap.
    A step whose element is missing is skipped, so a changed layout shortens the walk instead of breaking it. */
-const STEPS = [
+const DEMO = [
   { sel: "#feed", t: "A practice class", x: "Fake classmates and prints, nothing is saved. This is your class chat: every print a classmate posts lands here. Do what each card asks." },
 
   { sel: '[data-act="add"]', do: "Post a print of your own", t: "Post a print",
@@ -73,11 +82,34 @@ const STEPS = [
     x: "Tap Pay on the print you carried: your UPI app opens, or choose cash. The money goes to the person, never through PrintLoop.",
     gate: (a, b) => b.paid > a.paid },
 
-  { end: 1, t: "That is the whole loop", x: "Post, carry, pay. The Shop, Tools, Share and To-Do tabs are there when you want them. Next: sign up with your college account." },
+  { end: 1, endLabel: "Sign up", t: "That is the whole loop", x: "Post, carry, pay. The Shop, Tools, Share and To-Do tabs are there when you want them. Next: sign up with your college account." },
+];
+
+/* The app tour. Read-only, plus one tab switch it does with you. Two flows, because they are the two a new
+   student gets wrong: a print that goes round the class, and a print that goes to the counter. A step with no
+   `sel` is a card in the middle of the screen — used where the thing being explained is a state the screen only
+   shows when there is data (the counter's four states), so the walk does not vanish for a student with no prints. */
+const APP = [
+  { sel: "#feed", t: "Your class feed", x: "Every print your class posts lands here: the file, the pages, the copies, and what it costs. Open a card for the full detail, or tap +1 to ride along on somebody else\u2019s print." },
+
+  { sel: '[data-act="add"]', t: "Posting a print", x: "Add a print: pick a file, then set the pages, the copies, one side or two, colour, A3 and the deadline. The price on that sheet is the price the runner pays \u2014 it is worked out before you post, and a print can only be edited in its first ten minutes." },
+
+  { sel: '[data-act="runnew"]', t: "Going to the xerox", x: "Announce a run before you leave. Classmates attach their prints to it, you carry them in one trip, and you front the money at the counter \u2014 everybody pays you back from their own phone, never through PrintLoop." },
+
+  { sel: "#runpill", t: "Your run lives here", x: "This pill is the run you announced. Open it to take a classmate\u2019s print, mark the ones you have printed, and see who has paid you. The count beside it is how many are still waiting." },
+
+  { sel: '[data-act="nav"][data-p="shop"]', tap: 1, t: "The other way: the shop", x: "PrintLoop\u2019s counter does the printing for you. Tap Shop and the tour comes with you." },
+
+  { sel: "#pgshop", t: "One bill, paid before the paper", x: "Two things live on this page: the stationery list you can order, and the counter. From any print \u2014 or from your whole run at once \u2014 the shop button opens one bill. You pay it on the shop\u2019s own UPI, then confirm it on the same screen." },
+
+  { t: "Then the paper", x: "The counter prints it and marks the print \u201cprinted\u201d. You tap I\u2019m here when you are at the window, and the card shows four digits \u2014 the desk types those before it hands the sheets over. Nobody has to recognise anybody." },
+
+  { end: 1, endLabel: "Done", t: "That is the whole app", x: "Post and carry, or send it to the shop. The QR on Share hands a file to the phone next to you, and Profile \u25b8 The tour brings you back here whenever you want." },
 ];
 
 export function start(o = {}) {
   if ($(".plco")) return false;
+  const STEPS = o.steps || DEMO;
   const style = document.createElement("style"); style.textContent = css; document.head.append(style);
   const root = document.createElement("div"); root.className = "plco"; root.setAttribute("role", "region"); root.setAttribute("aria-label", "PrintLoop walkthrough");
   const ring = document.createElement("div"); ring.className = "rg";
@@ -85,7 +117,7 @@ export function start(o = {}) {
   const card = document.createElement("div"); card.className = "cd"; card.setAttribute("aria-live", "polite");
   root.append(ring, hand, card); document.body.append(root);
 
-  let i = -1, target = null, dead = false, tapOff = null, gateOff = null;
+  let i = -1, target = null, dead = false, tapOff = null, gateOff = null, waitT = 0, waitN = 0;
 
   // what the app holds right now. The page comes from the DOM, not the state event: switching tabs does
   // not have to change the data, and a step that asks someone to visit Shop must notice the visit.
@@ -94,9 +126,14 @@ export function start(o = {}) {
 
   function finish(skipped) {
     if (dead) return; dead = true;
-    try { localStorage.setItem("pl_ob_done", "1"); localStorage.removeItem("pl_ob_at") } catch (_) { }
+    // 8.1.11 — the walk is not the welcome film. Finishing it says this phone has seen the tour, not that it has
+    // seen onboarding: marking pl_ob_done here would let the tour skip the film on a device that never watched it.
+    try {
+      if (o.mark) { localStorage.setItem(o.mark, "1"); if (o.clear) localStorage.removeItem(o.clear) }
+      else { localStorage.setItem("pl_ob_done", "1"); localStorage.removeItem("pl_ob_at") }
+    } catch (_) { }
     document.removeEventListener("keydown", key, true);
-    clearInterval(poll); root.remove(); style.remove();
+    clearInterval(poll); clearTimeout(waitT); root.remove(); style.remove();
     if (tapOff) { tapOff(); tapOff = null }   // the step's own click listener and gate timer outlived the walk
     removeEventListener("resize", place); removeEventListener("scroll", place, true);
     if (o.onDone) o.onDone(skipped);
@@ -124,12 +161,21 @@ export function start(o = {}) {
   addEventListener("resize", place); addEventListener("scroll", place, true);
 
   function show(n, dir = 1) {
+    if (dead) return;
+    clearTimeout(waitT);
     if (tapOff) { tapOff(); tapOff = null }
     i = n;
-    while (STEPS[i] && STEPS[i].sel && !vis($(STEPS[i].sel))) i += dir;   // a missing element is skipped, not pointed at
-    if (i < 0) i = 0;
-    if (i >= STEPS.length) return finish(false);
     const s = STEPS[i];
+    if (!s) return finish(false);
+    // A page the previous step asked for mounts a beat later, so a missing target is waited for before it is
+    // called missing: ten beats, a quarter second apart. Without this the Shop step skipped the whole counter
+    // flow on a fast tap, because the page it had just opened had not painted yet.
+    if (s.sel && !vis($(s.sel))) {
+      if (waitN++ < 10) { waitT = setTimeout(() => show(i, dir), 250); return }
+      waitN = 0;
+      return show(i + dir, dir);   // a missing element shortens the walk instead of pointing at nothing
+    }
+    waitN = 0;
     target = s.sel ? $(s.sel) : null;
     if (target && s.sel === "#feed") target.scrollIntoView?.({ block: "nearest" });
     // a gated step must let the tap through: the ring only catches taps on read-only steps
@@ -144,7 +190,7 @@ export function start(o = {}) {
     const sk = document.createElement("button"); sk.className = "sk"; sk.type = "button"; sk.textContent = s.end ? "" : "Skip";
     sk.onclick = () => finish(true);
     const go = document.createElement("button"); go.className = "go"; go.type = "button";
-    go.textContent = s.end ? "Sign up" : s.gate ? "Waiting\u2026" : s.tap ? "Show me" : i === 0 ? "Let’s go" : "Next";
+    go.textContent = s.end ? (s.endLabel || "Sign up") : s.gate ? "Waiting\u2026" : s.tap ? "Show me" : i === 0 ? "Let’s go" : "Next";
     go.onclick = () => {
       if (s.end) return finish(false);
       if (go.disabled) return;
@@ -189,3 +235,6 @@ export function start(o = {}) {
   show(0);
   return true;
 }
+
+/* The app tour, as app.js asks for it: the steps, and the flag that says this phone has seen it. */
+export const appTour = o => start({ ...o, steps: APP, mark: "pl_tour_done" });

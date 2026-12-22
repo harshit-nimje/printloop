@@ -139,36 +139,6 @@ npx wrangler secret put TURN_KEY_TOKEN
 Without those two secrets the app falls back to STUN (`stun.cloudflare.com`, `stun.l.google.com`) and the
 Share page says "the direct link failed" when a relay was needed. That message is the signal to set them.
 
-## Tap to share (Android)
-
-A headless module in `android/` lets the sender's phone emulate an NFC tag; the receiver needs nothing installed.
-Settings ▸ **Tap to send** installs it from a GitHub release, and the Share screen then offers a tap next to the code.
-
-- **One link, two carriers.** `nfcLink()` builds `#share=<code>&k=<key>` — the string the QR already carries. The key
-  stays in the fragment, so a tap is end to end for the same reason a scan is.
-- **The page arms it, on a tap.** Chrome will not launch another app without a user gesture, so the tag is armed by
-  the button on the Share screen, never by the setting alone. The setting decides whether that button is offered.
-- **The page never claims the module is installed.** It cannot see another app, and the two things that looked
-  like a check both lied — a tab that does not navigate is not proof of a launch, and a remembered flag outlives an
-  uninstall. One switch, one Get, and copy that says a silent tap means it is not there.
-- **NFC off is the module's one visible moment.** With NFC disabled a phone presents nothing and the other phone
-  just waits, so arming raises a toast pointing at Settings ▸ Connected devices ▸ NFC.
-- **One session at a time.** The module holds one URL with its expiry and answers "not found" otherwise, so a phone
-  in a pocket serves nothing. It stops when the transfer starts, is stopped, the code expires, or the page is left.
-- **Host-checked at both ends.** The page sends only our own link; the module refuses any other host, and any link
-  whose code has already expired.
-- **The moment it connects.** With Liquid Glass on, a session that comes up plays a NameDrop (~1.5 s): a white-hot bloom
-  at the contact point, then a swell that crosses the WHOLE screen, bending, brightening and refracting what is under
-  it with a caustic behind the crest. It is one stationary pane whose displacement field changes frame to frame
-  (`pages/aura-wave.js`, painted with the glass engine's own optics via `sheet()` in `pages/glass.js`), baked when Share
-  opens. If a touch beats the bake, the older two-band version plays once. Lite mode, a browser without
-  backdrop-filter and `prefers-reduced-motion` skip it: there is no material to move.
-- **The receiver is just the browser.** Chrome's WebAPK declares `NDEF_DISCOVERED` filters for the site's scope, so a
-  tap on a phone with the PWA installed opens the app and the page joins from the fragment.
-
-iOS cannot run any of this: no iOS app may emulate a tag, only read one, which is why the setting does not appear
-there at all.
-
 ## Trying it on one phone
 
 `?demo` adds a fourth tile to the Share screen: **Try it on this phone**. It mints a code, opens two peer
@@ -208,7 +178,7 @@ to them.
 ## Checking it
 
 ```bash
-node --test test/share.test.mjs test/share-nfc.test.mjs
+node --test test/share.test.mjs test/share-link.test.mjs
 ```
 
 Seven tests on the server side, and three on the link a tap carries: that it is the QR's own string, that a session
