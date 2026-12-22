@@ -5,6 +5,9 @@ import { h, mount, mountAll, list, fileIco, stepperV, swipeDown, buzz, hvOn, set
 import { createFeed } from "./feed.js";
 import { createWrites } from "./opt.js";
 import { VER, vq } from "./version.js";
+// 8.1.14 — the release notes, generated from README.md by scripts/changelog.mjs. Static, like core.js: it inherits
+// app.js's own URL, so it is precached with the shell and the sheet opens on a dead line.
+import { CHANGELOG } from "./changelog.js";
 import { createNet, ATTEMPTS } from "./net.js";
 import { apply } from "./rules.js";
 import { createLedger } from "./ledger.js";
@@ -1776,8 +1779,10 @@ function profileV(d) {
         h("button", { class: "act ghost", "data-act": "tour" }, "Retake"))),
     h("button", { class: "big ghost", "data-act": "logout" }, "Sign out"),
     // the version the server is actually running, not one written into the page: they used to disagree
-    // 6.2.3 — hold this line for half a second: PrintLoop Pro, the subscription that charges nothing
-    h("div", { class: "pver", id: "pver" }, "PrintLoop " + (cfg?.ver || ""), proOn() ? h("span", { class: "probadge" }, "PRO") : null));
+    // 6.2.3 — hold this line for half a second: the release notes (8.1.14; it was a joke paywall before that).
+    // role/tabindex so the same thing is reachable from a keyboard, which a long-press never is.
+    h("div", { class: "pver", id: "pver", role: "button", tabindex: "0",
+      "aria-label": `PrintLoop ${cfg?.ver || VER} \u2014 hold, or press Enter, for what\u2019s new` }, "PrintLoop " + (cfg?.ver || VER)));
   return [
     h("header", { class: "top" },
       h("button", { class: "ib", "data-act": "profback", "aria-label": "Back" }, BACK),
@@ -1785,53 +1790,44 @@ function profileV(d) {
     body,
   ];
 }
-/* ---------- PrintLoop Pro: a joke, and a hidden one ----------
-   6.2.3 — hold the version number in Profile for half a second and a subscription paywall opens: Rs 99 a month
-   for a badge and some confetti. Nothing is charged, no card is asked for, no UPI link is built and no money
-   path is touched — the app's one rule is that money never touches the server, so a fake payment must not look
-   like it does either. The wallpapers stay free, and the sheet says so in as many words. */
-const proOn = () => ls("pl-pro") === "1";
-function openPro() {
+/* ---------- What's new: held from the version line in Profile ----------
+   8.1.14 — this used to be PrintLoop Pro, a hidden joke paywall: hold the version number for 600 ms and a
+   Rs 99-a-month subscription opened for a badge and some confetti, and said in as many words that it charged
+   nothing. The hold is the only door this page has that nobody needs, so it should open the thing people
+   actually go looking for at the bottom of a settings screen: what changed, in the words the release was
+   written in. The data is pages/changelog.js, generated from README.md and kept honest by
+   test/changelog.test.mjs, so the sheet cannot drift from the notes it claims to show. */
+// Bold and inline code, in one pass: a markdown library is 40 kB to draw eleven bullets. Code spans are matched
+// first, so an example like `**bold**` in a release note is shown as the four characters it is, not made bold.
+const inline = s => String(s).split(/(``[^`]+``|`[^`]+`|\*\*[^*]+\*\*)/g).filter(Boolean).map(part =>
+  part.startsWith("``") ? h("code", null, part.slice(2, -2).trim())
+    : part.startsWith("`") ? h("code", null, part.slice(1, -1))
+      : part.startsWith("**") ? h("b", null, part.slice(2, -2))
+        : part);
+function openChangelog() {
   buzz(25);
   open([
-    h("h2", null, "PrintLoop Pro"),
-    h("div", { class: "sub" }, "Rs 99 a month \u00b7 cancel anytime, there is nothing to cancel"),
-    h("div", { class: "bill" },
-      h("div", { class: "lbl", style: "margin:0 0 4px" }, "What Pro gives you"),
-      ...[["A PRO badge next to your name", "the whole point"],
-        ["Wallpapers", "already free \u2014 they stay free"],
-        ["Priority in the queue", "there is no queue"],
-        ["No ads", "there never were any"]].map(([t, d]) =>
-        h("div", { class: "bl" }, h("span", null, t, h("small", null, d)), h("b", null, "\u2713")))),
-    h("div", { class: "two" },
-      h("button", { class: "big", "data-act": "propay" }, "Pay Rs 99"),
-      h("button", { class: "big ghost narrow", "data-act": "pronot" }, "It\u2019s free")),
-    h("div", { class: "sub center", style: "margin-top:10px;line-height:1.5" },
-      "This is a joke. Nothing is charged, no card is asked for, and PrintLoop never touches money."),
+    h("h2", null, "What\u2019s new"),
+    h("div", { class: "sub" }, `PrintLoop ${VER} \u00b7 the last ${CHANGELOG.length} release${CHANGELOG.length === 1 ? "" : "s"}`),
+    // the installed release is open; the rest are one line each until they are asked for. Six releases of notes is
+    // 5,000 px of prose, and a sheet that opens halfway down its own history is not a sheet anybody reads.
+    h("div", { class: "pcl" }, ...CHANGELOG.map((r, i) => {
+      const blocks = r.blocks.map(b => b.li !== undefined
+        ? h("div", { class: "li" }, inline(b.li))
+        : h("p", null, inline(b.p)));
+      const head = h("b", { class: "ver" }, r.v);
+      return i
+        ? h("details", { class: "rel old" }, h("summary", null, head), ...blocks)
+        : h("section", { class: "rel" }, h("div", { class: "vrow" }, head, h("span", { class: "now" }, "installed")), ...blocks);
+    })),
+    h("div", { class: "sub center", style: "margin-top:12px;line-height:1.5" },
+      "Every release since 1.0 is in CHANGELOG.md on GitHub."),
+    h("button", { class: "big ghost", "data-act": "close" }, "Close"),
   ]);
+  sh.scrollTop = 0;   // the dialog keeps its scroll across openings; the notes start at the newest release
 }
-function proPay() {
-  try { localStorage.setItem("pl-pro", "1") } catch (_) { }
-  close(); confetti(); renderProfile();
-  toast("PrintLoop Pro \u00b7 nothing was charged");
-}
-// 26 pieces, gone in under two seconds, and nothing at all under prefers-reduced-motion. Plain DOM, not h():
-// this is a burst that appends itself and removes itself, not part of any rendered tree.
-const CONF = ["#2447F5", "#F5B60A", "#0FA36B", "#B93A08", "#6C86FF"];
-function confetti() {
-  if (liteOn() || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const box = document.createElement("div");
-  box.className = "confetti"; box.setAttribute("aria-hidden", "true");
-  for (let i = 0; i < 26; i++) {
-    const b = document.createElement("i");
-    b.setAttribute("style", `--c:${CONF[i % CONF.length]};--x:${Math.round(Math.random() * 100)}%;` +
-      `--t:${(Math.random() * .5 + .7).toFixed(2)}s;--d:${(Math.random() * .45).toFixed(2)}s;--r:${Math.round(Math.random() * 360)}deg`);
-    box.appendChild(b);
-  }
-  $("#app").appendChild(box);
-  setTimeout(() => box.remove(), 2000);
-}
-// the hidden door: a 600 ms hold on the version line, cancelled by any travel (a scroll is not a hold)
+// the hidden door: a 600 ms hold on the version line, cancelled by any travel (a scroll is not a hold). Enter or
+// Space when it has focus does the same thing, because a long-press is not reachable from a keyboard.
 (() => {
   let t = 0, x = 0, y = 0;
   const cancel = () => { clearTimeout(t); t = 0 };
@@ -1839,10 +1835,15 @@ function confetti() {
     if (!e.target.closest?.("#pver")) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     x = e.clientX; y = e.clientY; cancel();
-    t = setTimeout(() => { cancel(); openPro() }, 600);
+    t = setTimeout(() => { cancel(); openChangelog() }, 600);
   }, { passive: true });
   document.addEventListener("pointermove", e => { if (t && (Math.abs(e.clientX - x) > 10 || Math.abs(e.clientY - y) > 10)) cancel() }, { passive: true });
   ["pointerup", "pointercancel"].forEach(ev => document.addEventListener(ev, cancel, { passive: true }));
+  document.addEventListener("keydown", e => {
+    if (!e.target.closest?.("#pver")) return;
+    if (e.key !== "Enter" && e.key !== " ") return;
+    e.preventDefault(); openChangelog();
+  });
 })();
 
 async function renderProfile() {
@@ -2824,8 +2825,6 @@ document.addEventListener("click", async e => {
     try { localStorage.setItem("pl-t", v) } catch (_) { }
     tint(); themeName(); glassRefresh(); renderAppearance(); return;
   }
-  if (a === "propay") return proPay();
-  if (a === "pronot") return close();
   if (a === "glass") return glassSet(t.getAttribute("aria-checked") !== "true");
   if (a === "lite") return setLite(t.getAttribute("aria-checked") !== "true");
   if (a === "hr") return setHr(t.getAttribute("aria-checked") !== "true");   // 7.35.0 — the card is always offered, so the switch always acts

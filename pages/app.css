@@ -182,11 +182,30 @@ button.pbody:active{opacity:.7}
 /* profile page */
 .profbody{flex:1;overflow:auto;padding:12px 16px calc(26px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px}
 .pver{text-align:center;color:var(--muted);font-size:11.5px;letter-spacing:.03em;padding:6px 0 2px;font-variant-numeric:tabular-nums}
-/* 6.2.3 — PrintLoop Pro: the badge, and the confetti, which is the whole of what you bought */
-.probadge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:99px;background:var(--accent);color:var(--on);font-size:10px;font-weight:700;letter-spacing:.06em;vertical-align:1px}
-.confetti{position:absolute;inset:0;z-index:60;pointer-events:none;overflow:hidden}
-.confetti i{position:absolute;top:-14px;left:var(--x);width:7px;height:11px;border-radius:2px;background:var(--c);transform:rotate(var(--r));animation:confFall var(--t) cubic-bezier(.3,.7,.6,1) var(--d) forwards}
-@keyframes confFall{to{transform:translateY(calc(100vh + 30px)) rotate(calc(var(--r) + 540deg));opacity:.85}}
+/* 8.1.14 — the version line is a door now: hold it (or press Enter) for the release notes. The Pro badge and the
+   confetti that used to live here went with the joke they belonged to. */
+.pver[role=button]{cursor:pointer;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+.pver:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:8px}
+/* the changelog sheet: the installed release first and open, the rest folded to one line each */
+.pcl{margin-top:14px;display:flex;flex-direction:column;gap:18px}
+.pcl .rel{display:flex;flex-direction:column;gap:7px}
+.pcl .rel.old{opacity:.72;gap:6px}
+.pcl .vrow{display:flex;align-items:center;gap:8px}
+.pcl .ver{font-size:13px;font-weight:700;letter-spacing:.02em;font-variant-numeric:tabular-nums;background:var(--chip);border-radius:8px;padding:3px 8px}
+.pcl .now{font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--accent)}
+/* a folded release: a native <details>, so it needs no script and answers a keyboard and a screen reader itself */
+.pcl details>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;padding:2px 0}
+.pcl details>summary::-webkit-details-marker{display:none}
+.pcl details>summary::after{content:"\203a";margin-left:auto;color:var(--muted);font-size:15px;line-height:1;rotate:90deg;transition:rotate .18s ease}
+.pcl details[open]>summary::after{rotate:-90deg}
+.pcl details>summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:8px}
+.pcl details[open]>summary{margin-bottom:4px}
+.pcl p{margin:0;font-size:13.5px;line-height:1.5;color:var(--ink)}
+.pcl .rel>p:first-of-type{color:var(--ink);font-size:14px}
+.pcl .li{position:relative;padding-left:14px;font-size:13.5px;line-height:1.5;color:var(--muted)}
+.pcl .li::before{content:"";position:absolute;left:3px;top:7px;width:5px;height:5px;border-radius:50%;background:var(--line)}
+.pcl .li b,.pcl p b{color:var(--ink);font-weight:650}
+.pcl code{font:inherit;font-size:12.5px;background:var(--chip);border-radius:5px;padding:1px 4px}
 .pcard{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:16px}
 .pcard>h3{margin:0 0 10px;font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
 .pstats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}

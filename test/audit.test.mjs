@@ -132,18 +132,8 @@ test("a run of only your own prints can still pay the xerox", () => {
   assert.match(run, /h\("span", null, "To collect"\), h\("b", null, "Rs " \+ sum\)/, "the collect line moved");
 });
 
-test("PrintLoop Pro is a joke, and it never reaches for a real payment", () => {
-  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
-  const app = read("pages/app.js");
-  const i = app.indexOf("function openPro()"), j = app.indexOf("// the hidden door", i);
-  assert.ok(i > 0 && j > i, "the Pro sheet is gone");
-  const pro = app.slice(i, j);
-  assert.match(pro, /This is a joke\. Nothing is charged/, "the joke does not say it is a joke");
-  assert.doesNotMatch(pro, /upiUrl|api\(|fetch\(|XEROX_UPI/, "the fake payment reaches for a real one");
-  assert.match(app, /if \(a === "propay"\) return proPay\(\);/, "the pay button goes nowhere");
-  assert.match(app, /id: "pver"/, "the version line has no handle to hold");
-  assert.match(app, /"#pver"/, "nothing listens for the hold");
-});
+// 8.1.14 — the hold on the version line used to open "PrintLoop Pro", a joke paywall. It opens the release notes
+// now, and the tests for that door live in test/changelog.test.mjs, next to the generated data it draws.
 
 test("one definition per layout primitive, and the sheet actions share a row", () => {
   const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
