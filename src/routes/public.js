@@ -1,4 +1,8 @@
 import { b64u, enc, num, rnd, sha, unb64uText } from "../crypto.js";
+// 8.1.10 — the limits this endpoint publishes are the ones the worker enforces, so they are read from core.js's `L`
+// rather than typed out again here. They were three literals; a rate change in core.js, or a fork that raises
+// maxCopies, left the page clamping at 50 against a server that had never heard of the new number.
+import { L } from "../../pages/core.js";
 // Everything that answers before anyone is signed in: config, avatars, health, the two sign-in doors, the shop
 // PC's pair codes and the two device-to-device rooms. One file because "above the sign-in wall" is a decision,
 // and the decision is only readable when the routes that make it sit together.
@@ -13,7 +17,7 @@ const claimsOf = tj => { try { return JSON.parse(unb64uText(tj.id_token.split(".
 
 export async function publicRoutes(c) {
   let { env, req, url, p, ip, now, J, limit, recent, hub, tk, wsTk, me, BATCHES, BRANCHES, CAP, DIVS, DOMAIN, GOOGLE_AUTH, GOOGLE_ISS, GOOGLE_TOKEN, MAXFILE, RB, RB2, RC, RC2, SESSION, SHARE_JOINS, STUN, VER, YEARS, back, fileStore, grantDel, grantGet, grantPut, handoffPut, handoffTake, iceCache, meOut, pushReady, redirectUri, safeReturn, sendCode } = c;
-  if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", google: env.GOOGLE_DRIVE_CLIENT_ID || env.GOOGLE_CLIENT_ID || null, branches: BRANCHES, years: YEARS, divs: DIVS, batches: BATCHES, push: pushReady(env) ? env.VAPID_PUBLIC : null, turn: !!(env.TURN_KEY_ID && env.TURN_KEY_TOKEN), limits: { RB, RB2, RC, RC2, CAP, maxCopies: 50, maxWants: 20, maxPages: 500, maxFile: MAXFILE } });
+  if (p === "/api/config") return J({ ver: VER, auth: env.GOOGLE_CLIENT_ID ? "google" : "otp", google: env.GOOGLE_DRIVE_CLIENT_ID || env.GOOGLE_CLIENT_ID || null, branches: BRANCHES, years: YEARS, divs: DIVS, batches: BATCHES, push: pushReady(env) ? env.VAPID_PUBLIC : null, turn: !!(env.TURN_KEY_ID && env.TURN_KEY_TOKEN), limits: { RB, RB2, RC, RC2, CAP, maxCopies: L.maxCopies, maxWants: L.maxWants, maxPages: L.maxPages, maxFile: MAXFILE } });
   // 6.3.3 — before the auth gate on purpose: an <img> cannot send a token
   if (p.startsWith("/api/pfp/") && req.method === "GET") {
     // an <img> cannot send the token, so this one is open: it is a 256px avatar, and the id is random
