@@ -68,6 +68,22 @@ test("the README badge and the newest changelog entry name the same release", ()
   assert.equal(newest, VER, "the newest changelog entry is not this release");
 });
 
+test("no release is announced twice, and no release is a bare heading", () => {
+  // 8.1.10 — `## What's new in 8.1.4` was immediately followed by `## What's new in 8.1.4` again, four releases
+  // running (8.1.4, 8.1.7, 8.1.8, 8.1.9), because bump.py wrote the body file's own heading back under the heading
+  // bump.mjs had inserted for it. Nothing noticed: this file read the first heading, matched it, and passed. The
+  // front page of the repo said the same thing twice, four times over. A release is announced once, with a body.
+  const md = read("README.md");
+  const heads = [...md.matchAll(/^## What's new in (\d+\.\d+\.\d+)$/gm)].map(m => m[1]);
+  const seen = new Set();
+  assert.deepEqual(heads.filter(v => seen.has(v) || !seen.add(v)), [], "a release is announced twice");
+  heads.forEach((v, i) => {
+    const a = md.indexOf(`## What's new in ${v}`);
+    const b = i + 1 < heads.length ? md.indexOf(`## What's new in ${heads[i + 1]}`, a) : md.length;
+    assert.match(md.slice(a, b), /\*\*/, `the ${v} section is a heading with nothing under it`);
+  });
+});
+
 test("no file hardcodes a cache key except the four that own it", () => {
   // 7.17.0 — boot.js carried `glass.css?v=pl-v162`, a key from release 6.x, in a string no test could see. With the
   // shell cache-first, a stale key is not a stale file, it is a file fetched from the network every time, for ever.

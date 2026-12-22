@@ -5,10 +5,12 @@
 // shop.js beside it is the failure this file exists to stop. `vq()` is the only way to name a module you
 // import lazily, so a new page cannot be added without a cache key.
 //
-// Bump both numbers together: `npm run bump` rewrites package.json, README.md, pages/index.html and sw.js.
+// Bump both numbers together: `npm run bump` (scripts/bump.mjs, or bump.py for the changelog too) rewrites this
+// file, package.json, README.md, pages/index.html and pages/desk.html. sw.js imports V, so there is nothing to
+// rewrite there, and a literal in it fails test/version.test.mjs.
 
-export const VER = "8.1.9";     // the release: package.json, src/worker.js, the README badge
-export const V = "pl-v275";      // the cache key: sw.js's cache name, every ?v= on a script tag or an import
+export const VER = "8.1.10";     // the release: package.json, src/worker.js, the README badge
+export const V = "pl-v276";      // the cache key: sw.js's cache name, every ?v= on a script tag or an import
 
-// vq("./tools.js") -> "./tools.js?v=pl-v169". A path that already carries a query keeps it.
+// vq("./tools.js") -> "./tools.js?v=" + V. A path that already carries a query keeps it.
 export const vq = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + V;

@@ -13,9 +13,16 @@ import { L } from "../../pages/core.js";
 // captured at load, exactly as src/worker.js captured them before this file existed: a rate change is a deploy
 const { RB, RB2, RC, RC2 } = L;
 
+/* A row's `wants` is JSON text, and it is written by an older build, a hand-run SQL fix or a half-finished migration
+   as often as by this one. SQLite's json_each() raises "malformed JSON" on anything else — not for that row, for the
+   whole statement — so one bad row was a 500 on the class feed and on the counter's board, which is the counter's
+   only view of the day. `json_valid` is the guard src/cron.js already uses for `pays`; this is the same guard, spelt
+   once, for every read of `wants`. */
+export const WANTS = (t) => `(CASE WHEN json_valid(${t}.wants) THEN ${t}.wants ELSE '{}' END)`;
+
 /* The runner's own +1 copies are money they hand the xerox, not a bill, so they come out of the sum — and out
    of the cap. */
-export const CEW = (t) => `COALESCE((SELECT CAST(value AS INTEGER) FROM json_each(${t}.wants) WHERE key=${t}.runner),0)`;
+export const CEW = (t) => `COALESCE((SELECT CAST(value AS INTEGER) FROM json_each(${WANTS(t)}) WHERE key=${t}.runner),0)`;
 
 /* (pages+1)/2 is integer ceil in SQLite, so a 9-page two-side job is 5 sheets — the same 5 the app shows. */
 export const SH = (t) => `(CASE ${t}.two WHEN 1 THEN (${t}.pages+1)/2 ELSE ${t}.pages END)`;
@@ -32,4 +39,4 @@ export const PP = (t) =>
    amount the student paid. */
 export const OWNS = (t) => `(${t}.amt IS NOT NULL AND (${t}.status<>'paid' OR ${t}.file='Shop order'))`;
 export const CE = (t) =>
-  `(CASE WHEN ${OWNS(t)} THEN ${t}.amt ELSE (COALESCE(${t}.pp, ${SH(t)}*${PP(t)})*(${t}.copies+COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${t}.wants)),0)-${CEW(t)})) END)`;
+  `(CASE WHEN ${OWNS(t)} THEN ${t}.amt ELSE (COALESCE(${t}.pp, ${SH(t)}*${PP(t)})*(${t}.copies+COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${WANTS(t)})),0)-${CEW(t)})) END)`;

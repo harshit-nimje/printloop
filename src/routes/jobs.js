@@ -1,6 +1,9 @@
 import { tellDesk } from "./desk.js";
 import { rnd } from "../crypto.js";
 import { countPages } from "../pdf.js";
+// 8.1.10 — the cart line and the page count are capped by the same numbers /api/config ships and pages/store.js
+// clamps to, so they come from core.js's `L` and not from a literal that can drift away from it.
+import { L } from "../../pages/core.js";
 import { SEES, aud, sees, seesParams } from "../visibility.js";
 // A print's whole life: posted, edited, claimed, renewed, released, printed, paid, and the batch and run routes
 // that do those in bulk. The cap and the claim are decided in one place — `actOn`, above.
@@ -30,7 +33,7 @@ export async function jobRoutes(c) {
     // list the page renders — the browser never sends an amount
     if (meta.kind === "order") {
       const picked = (Array.isArray(meta.items) ? meta.items : []).slice(0, 20)
-        .map(i => ({ it: ITEMS.find(x => x.id === String(i.id)), qty: Math.min(50, Math.max(0, i.qty | 0)) }))
+        .map(i => ({ it: ITEMS.find(x => x.id === String(i.id)), qty: Math.min(L.maxCopies, Math.max(0, i.qty | 0)) }))
         .filter(i => i.it && i.qty > 0);
       if (!picked.length) return J({ error: "Your cart is empty" }, 400);
       const amt = picked.reduce((s, i) => s + i.it.price * i.qty, 0);
@@ -51,7 +54,7 @@ export async function jobRoutes(c) {
     const { buf, name, type } = up;
     // never price below what the file holds (src/pdf.js says which files the server can count)
     const real = countPages(buf, type), counted = real != null;
-    const pages = Math.min(500, Math.max(1, meta.pages | 0, real || 0)), copies = Math.min(50, Math.max(1, meta.copies | 0));
+    const pages = Math.min(L.maxPages, Math.max(1, meta.pages | 0, real || 0)), copies = Math.min(L.maxCopies, Math.max(1, meta.copies | 0));
     // every cap a print has — the Rs 200 one, the hourly one, ten active — lives in createJob, so the
     // To-Do automations get exactly the same rules instead of none
     // only me: the print is real, it is priced, and nobody else ever sees it — not the feed, not a
