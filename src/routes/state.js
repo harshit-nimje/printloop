@@ -37,7 +37,7 @@ export async function stateRoutes(c) {
     const [gR, msR, jsR] = await env.DB.batch([
       env.DB.prepare("SELECT * FROM groups WHERE id=?").bind(gid),
       env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid),
-      env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND ((${LIVE}) OR j.status='printed' OR (j.status='paid' AND COALESCE(json_extract(j.pays,'$._done'),j.created)>?)) AND ${PARTY} AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, now - 864e5, me.id, me.id, me.id, ...seesParams(me)),
+      env.DB.prepare(`SELECT j.*,u.upi rupi FROM jobs j LEFT JOIN users u ON u.id=j.runner WHERE j.gid=? AND ((${LIVE}) OR j.status='printed' OR (j.status='paid' AND COALESCE(json_extract(CASE WHEN json_valid(j.pays) THEN j.pays ELSE '{}' END,'$._done'),j.created)>?)) AND ${PARTY} AND ${SEES} ORDER BY j.due LIMIT 301`).bind(gid, now - 7 * 864e5, now - 864e5, me.id, me.id, me.id, ...seesParams(me)),
     ]);
     const g = gR.results[0] || null, ms = msR, js = jsR;
     const [pfps, rolls, sn, runs] = await Promise.all([

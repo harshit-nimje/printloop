@@ -73,7 +73,11 @@ export async function editJob(env, me, o) {
 
   // 6.19.3 — merge, do not default. A partial edit (a retry, an older cached module, a script) used to turn a
   // five-copy colour two-side print into one copy black-and-white one-side, because every missing field fell to 0.
-  const pages = Math.min(500, Math.max(1, o.pages ?? j.pages)), copies = Math.min(50, Math.max(1, o.copies ?? j.copies));
+  // 8.1.10 — and a field that is neither a number nor missing used to fall to NaN: `Math.min(50, Math.max(1, "abc"))`
+  // is NaN, SQLite binds NaN as NULL, and from then on `T()`/`billed()`/`fronted()` on that row are NaN — a cap check
+  // that can never fail (NaN > 200 is false) and a card that reads "Rs NaN". The post route has always coerced with
+  // `| 0`; this one now does too, so the row keeps a number whatever the body holds.
+  const pages = Math.min(L.maxPages, Math.max(1, (o.pages ?? j.pages) | 0)), copies = Math.min(L.maxCopies, Math.max(1, (o.copies ?? j.copies) | 0));
   const colour = o.colour == null ? !!j.colour : !!o.colour, two = o.two == null ? !!j.two : !!o.two;
   const size = o.size == null ? (j.size === "A3" ? "A3" : null) : (o.size === "A3" ? "A3" : null);
   // what a runner would have to front for it now; there is nobody riding along, so it is the owner's own copies
@@ -105,6 +109,10 @@ export const cost = j => costOf(row(j));
 // `_done` is when the last payer paid. It travels inside the pays JSON so an existing
 // database needs no schema change; it is stripped before anything leaves the server.
 export const paysOf = r => { try { const p = JSON.parse(r.pays || "{}"), d = +p._done || null; delete p._done; return [p, d] } catch { return [{}, null] } };
+// the raw map, `_done` and all: the pay/take routes rewrite it, so they need the timestamp back in. Same guard as
+// paysOf, because the row is JSON text written by an older build, a hand-run SQL fix or a half-finished migration,
+// and one row that will not parse used to be a 500 on the pay button for the whole print.
+const psOf = raw => { try { const p = JSON.parse(raw || "{}"); return p && typeof p === "object" ? p : {} } catch { return {} } };
 // jobs.pp arrived in 5.23. The worker deploys on merge, the SQL is run by hand, and a missing column would fail
 // every insert and every take in between — so the worker adds it itself, once per isolate, and remembers.
 // `pj(row, meId)` — the second argument is the VIEWER'S USER ID, never the user object. Every call site passes an
@@ -193,14 +201,14 @@ export async function actOn(env, gid, me, id, act, b, pre) {
     // carrying your own print finishes it: there is no one to collect from, so it must not sit in the feed
     // waiting for a payment that can never happen. If classmates joined, it stays printed and they pay you.
     if (r.meta.changes && !payersOf(j).length) {
-      const ps = JSON.parse(j.pays || "{}"); ps._done = Date.now();
+      const ps = psOf(j.pays); ps._done = Date.now();
       const done = await env.DB.prepare("UPDATE jobs SET pays=?,status='paid',amt=?,hasfile=0 WHERE id=? AND status='printed'").bind(JSON.stringify(ps), cost(j), id).run();
       // 6.19.4 — every other settlement writes a pay_log row; this one did not, so the one print a runner carries
       // for themselves left no record of what it cost
       if (done.meta.changes) { await delFile(env, id); await payLog(env, id, me.id, "settled", cost(j), "self", ps._done) }
     }
   } else if (act === "paid") { // owner or a +1 classmate pays their own share; the amount is computed here, never taken from the client
-    const ws = wantsOf(j), raw = j.pays || "{}", ps = JSON.parse(raw);
+    const ws = wantsOf(j), raw = j.pays || "{}", ps = psOf(raw);
     // the runner is never a payer on a job they carry. An old client, or a tab opened before this fix, can
     // still send this: settle the job (everyone else has paid) instead of charging them for their own copies.
     if (me.id === j.runner) { // covers the runner carrying their own print too
@@ -231,14 +239,14 @@ export async function actOn(env, gid, me, id, act, b, pre) {
     /* 8.1.8 — the payer's word is a claim; this is the other half of it. The runner says the money arrived, and only
        then does the row leave the ledger. `r` is stamped on each payer's own claim, so a row where two people paid
        and one transfer has landed can be half-confirmed, which is the truth rather than a rounding. */
-    const ps = JSON.parse(j.pays || "{}");
+    const ps = psOf(j.pays);
     let n = 0;
     for (const u of Object.keys(ps)) if (u !== "_done" && ps[u] && !ps[u].r) { ps[u].r = Date.now(); n++ }
     if (!n) return { error: "Nothing to confirm on this one", code: 409 };
     r = await env.DB.prepare("UPDATE jobs SET pays=? WHERE id=? AND runner=? AND COALESCE(pays,'{}')=?").bind(JSON.stringify(ps), id, me.id, j.pays || "{}").run();
     ev.k = "received";
   } else if (act === "copies") {
-    const n = Math.min(50, Math.max(1, b.n | 0));
+    const n = Math.min(L.maxCopies, Math.max(1, b.n | 0));
     // the cap is checked at posting too, but more copies or +1s later can push a print past what any runner may front
     if (n > j.copies && cost({ ...j, copies: n }) > CAP) return { error: OVER, code: 409 };
     r = await env.DB.prepare("UPDATE jobs SET copies=? WHERE id=? AND owner=? AND status='open'").bind(n, id, me.id).run();
@@ -246,7 +254,7 @@ export async function actOn(env, gid, me, id, act, b, pre) {
     for (let i = 0; i < 4; i++) {
       const cur = await env.DB.prepare("SELECT wants,copies FROM jobs WHERE id=?").bind(id).first();
       if (!cur) return { error: "Not found", code: 404 };
-      const raw = cur.wants || "{}", w = JSON.parse(raw), v = Math.min(20, Math.max(0, b.n | 0)), had = w[me.id] || 0;
+      const raw = cur.wants || "{}", w = wantsOf(cur), v = Math.min(L.maxWants, Math.max(0, b.n | 0)), had = w[me.id] || 0;
       if (v) w[me.id] = v; else delete w[me.id];
       if (v > had && cost({ ...j, copies: cur.copies, wants: JSON.stringify(w) }) > CAP) return { error: OVER, code: 409 };
       r = await env.DB.prepare("UPDATE jobs SET wants=? WHERE id=? AND status='open' AND COALESCE(wants,'{}')=?").bind(JSON.stringify(w), id, raw).run();

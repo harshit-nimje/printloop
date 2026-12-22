@@ -21,9 +21,13 @@
 //
 // The desk is not a student, so these routes run before the class gate in src/worker.js and carry their own
 // staff token: a PIN login, a random bearer key in KV, twelve hours.
-import { CE } from "../lib/price-sql.js";
+import { CE, WANTS } from "../lib/price-sql.js";
 import { sha, rnd } from "../crypto.js";
 import { sheets, fronted } from "../../pages/core.js";
+// 8.1.10 — `wants` is JSON text written by an older build or a hand-run SQL fix as often as by this one, and
+// `JSON.parse` on it was a 500 for the whole board: one bad row and the counter's screen went blank. src/jobs.js
+// already has the guarded read; the desk uses that one instead of its own.
+import { wantsOf } from "../jobs.js";
 import { shopFrom, printerOf, LEASE_TAKE } from "../../pages/rules.js";
 import { aud } from "../visibility.js";
 
@@ -45,7 +49,7 @@ const ids = b => (Array.isArray(b && b.ids) ? b.ids : []).filter(x => typeof x =
 // CE() prices a row by its table name, so this one stays `jobs` — no alias, and every column carries it
 const ROW = `jobs.id, jobs.gid, jobs.owner, jobs.file, jobs.pages, jobs.copies, jobs.colour, jobs.two, jobs.size,
   jobs.note, jobs.created, jobs.runner, jobs.wants, jobs.pp, jobs.lease, jobs.amt, ru.name AS rname, jobs.shop, jobs.utr, ${CE("jobs")} AS amount,
-  jobs.copies + COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(jobs.wants)),0) AS total,
+  jobs.copies + COALESCE((SELECT SUM(CAST(value AS INTEGER)) FROM json_each(${WANTS("jobs")})),0) AS total,
   u.name AS oname, u.batch AS obatch, u.sec AS osec, g.name AS gname`;
 
 // every desk tab sees every change; c.ping() would also fire a web push, and a push to a student about their own
@@ -145,7 +149,7 @@ export async function deskRoutes(c) {
         id: o.id, file: o.file, pages: o.pages, copies: o.total, colour: !!o.colour, two: !!o.two,
         size: o.size || "A4", runner: o.runner ? o.rname || "Runner" : "", by: o.lease,
         // a runner pays the shop for the paper, not the between-classmates figure
-        amount: o.runner ? fronted({ ...o, colour: !!o.colour, two: !!o.two, wants: JSON.parse(o.wants || "{}") }, o.runner) : o.amount, state: o.shop, at: o.created, note: o.note || "",
+        amount: o.runner ? fronted({ ...o, colour: !!o.colour, two: !!o.two, wants: wantsOf(o) }, o.runner) : o.amount, state: o.shop, at: o.created, note: o.note || "",
         utr: o.utr || "", owner: { name: o.oname || "Student", batch: o.obatch, sec: o.osec },
       });
     }

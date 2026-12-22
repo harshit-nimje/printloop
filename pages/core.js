@@ -43,7 +43,9 @@ export const unit = j => sheets(j) * rate(j);
 // somebody already agreed to pay for keeps the number it was posted at, or two payers on one job would be
 // charged from two different price lists. Rows from before the column fall back to today's rates.
 export const ppOf = j => Number.isFinite(j.pp) && j.pp > 0 ? j.pp : unit(j);
-export const rateOf = j => Math.round(ppOf(j) / sheets(j));   // per sheet, for the label only
+// per sheet, for the label only. A row with no pages has no sheet to divide by — 0/0 is NaN, and the bill line
+// read "0 sheets × Rs NaN" on a row that had lost its page count.
+export const rateOf = j => { const sh = sheets(j); return sh ? Math.round(ppOf(j) / sh) : 0 };
 // Who owes the runner money: the owner, plus every classmate who asked for +1 copies. The runner is never
 // on this list — they are standing at the xerox, so their own extra copies are paid there and then, not to
 // themselves. Without this, carrying a job you had also asked a copy of meant paying your own UPI.
