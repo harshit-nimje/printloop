@@ -83,7 +83,7 @@ export function list(host, items) {
   let ref = host.firstChild;
   for (const it of items) {
     let n = have.get(it.k);
-    if (n) { have.delete(it.k); n = patch(n, it.v); n.dataset.k = it.k /* a tag change swaps the node: it must keep its key */ }
+    if (n) { have.delete(it.k); const was = n; n = patch(n, it.v); n.dataset.k = it.k /* a tag change swaps the node: it must keep its key */; if (was !== n && was === ref) ref = n.nextSibling; }
     else {
       n = mk(it.v); n.dataset.k = it.k;
       n.classList.add("in");

@@ -58,7 +58,10 @@ test("a cart order is priced at its cart total, not at one sheet of paper", { sk
   assert.equal(billed(r), 60);
   assert.equal(cost(r), 60);
   // and it stays its own total while it is queued, printed or collected
-  for (const shopState of ["q", "paid", "printed", "collecting"]) assert.equal(sqlCost({ ...r, status: "open" }), 60, shopState);
+  // 8.1.15 — the loop variable was only the message: every pass rebuilt the row with status "open", so the
+  // `status<>'paid'` arm of OWNS and the `file='Shop order'` arm were never exercised. A paid shop order is the
+  // one the 7.45.0 bug was about, and this test could not see it.
+  for (const status of ["open", "taken", "printed", "paid"]) assert.equal(sqlCost({ ...r, status }), 60, status);
 });
 
 test("a settled print is not re-priced from the total that was paid", { skip }, () => {

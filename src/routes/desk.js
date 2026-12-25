@@ -60,7 +60,7 @@ export const tellDesk = c => c.ctx.waitUntil(c.hub("g:desk").fetch("https://h/pi
 export const tellDeskHelp = (c, n) => c.ctx.waitUntil(c.hub("g:desk").fetch("https://h/ping", { method: "POST", body: JSON.stringify({ k: "shop-help", n: n || 1 }) }).catch(() => 0));
 
 export async function deskRoutes(c) {
-  const { env, req, p, now, J, limit, ip } = c;
+  const { env, req, p, now, J, limit, ip, delFile } = c;
   if (!(p.startsWith("/api/desk/") || p === "/ws/desk")) return null;
   // the column may not exist yet on a live database: the worker adds it before anything reads it
   await c.ready(env, "shop");
@@ -310,6 +310,12 @@ export async function deskRoutes(c) {
         move("shop='collected', lease=NULL", " AND runner IS NOT NULL"),
       ]);
       moved = res.flatMap(x => x.results);
+      // 8.1.15 — the row said hasfile=0 but the object stayed in the store, so the print could still be pulled by
+      // id after it had been handed over. The bytes go with the hand-over.
+      if (moved.length) {
+        const settled = (await env.DB.prepare(`SELECT id FROM jobs WHERE id IN (${q}) AND status='paid'`).bind(...list).all()).results;
+        for (const x of settled) await delFile(env, x.id);
+      }
     } else moved = (await move(SETS[to], "").all()).results;
     if (ev && moved.length) await announce(moved, ev);
     return J({ ok: true, changed: moved.length, to });

@@ -227,7 +227,9 @@ export async function publicRoutes(c) {
     // every way an attempt can fail counts towards the lockout, not only the wrong-hash one: the per-code
     // 5-try cap used to stop the counter at five, so ten failures in an hour never arrived
     const no = async (msg) => { await limit("vfe:" + e, 10, 3600000); return J({ error: msg }, 400) };
-    if (!o) return no("Code expired. Ask for a new one.");
+    // 8.1.15 — with no live code there is nothing to guess, and charging the lockout here let ten anonymous
+    // requests lock a classmate out of the email door for an hour without ever asking for a code.
+    if (!o) return J({ error: "Code expired. Ask for a new one." }, 400);
     // the attempt is spent first, in one statement that also checks the cap. Reading `tries`, comparing, and
     // incrementing afterwards let a parallel burst make far more than five guesses against one code.
     if (!(await env.DB.prepare("UPDATE otps SET tries=tries+1 WHERE rowid=? AND tries<5").bind(o.r).run()).meta.changes) return no("Code expired. Ask for a new one.");

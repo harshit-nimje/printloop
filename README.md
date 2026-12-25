@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.14-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.15-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,47 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.1.15
+
+**The file route stops serving what it should not, the leaderboard stops counting what it cannot see, and a green tick stops lying.**
+
+- **A printed print's file is only its parties'.** `GET /api/jobs/:id/file` asked `sees()` and nothing else, so a
+  classmate outside a printed print's party could still pull its bytes although `/api/state` had already hidden the
+  row from them. The route now asks the same `PARTY` predicate the feed does, and refuses a row whose `hasfile` is 0
+  — the hand-over at the desk said the file was gone while the object was still in the store.
+- **Handing an order over deletes the bytes.** `POST /api/desk/mark` with `collected` wrote `hasfile=0` and left the
+  object behind; it is deleted now, as the runner flow already did.
+- **The leaderboard hides a batch print from the other batches.** `/api/state` filtered with `SEES`; the
+  leaderboard's query did not, so a print posted for batch 1 still moved batch 2's numbers.
+- **Rate limits on the routes that had none.** `GET /api/jobs/:id/file` (up to 20 MB per call), the per-job action
+  routes and `POST /api/jobs/batch` were the writes left without a per-user budget, and each one is a D1 write plus a
+  socket fan-out to the class.
+- **Ten anonymous requests can no longer lock a classmate out.** `/api/verify` charged the per-address lockout when
+  there was no live code to guess, so a stranger could spend the ten charges and lock the address for an hour. A
+  failed attempt with nothing live is still a 400 and no longer a charge; wrong guesses against a live code still
+  lock, which is what the limit is for.
+- **A push outage no longer deletes a working device.** A 429 or a 5xx counted towards `DROP_AFTER`, so five minutes
+  of the push service's own trouble removed a live subscription. Only a refusal that will not change (a 4xx other
+  than 429) counts now; 404/410 still drops the row at once.
+- **Share stops reporting success for a file that did not arrive.** The sender's `done` frame wiped the warning the
+  receiver had just written, and both screens drew a green tick. The receiver compares what it got with the `meta`
+  count, the sender counts acks, and neither ticks over a missing file.
+- **The To-Do room's reminder toast could never appear.** It was gated on a class nothing adds; it is gated on the
+  room being on screen, the same check the 15-second tick already uses. The files selection bar no longer floats
+  over the Reminders tab, the "attach a file" chips no longer list a Drive link that can never be attached, and a
+  refused automation toggle rolls back instead of leaving a rule on that the server has switched off.
+- **The keyed list survives a tag change.** `list()` in `pages/ui.js` kept a reference to a node `patch()` had
+  replaced, and the next `insertBefore` threw `NotFoundError`.
+
+**Tests.** Eight vacuous or wrong tests are fixed: a loop whose variable was only the failure message
+(`price.test.mjs`), an assertion that compared a field with itself (`shop.test.mjs`), a pure function compared with
+itself (`shop-pdf.test.mjs`), a `data-act` guard blind to ternaries (`wiring.test.mjs`), a board test whose real
+assertion sat behind `if (row)` (`backend-8110.test.mjs`), two duplicated tests (`hardening.test.mjs`), the SQLite
+guard that only ran in CI (`engine.test.mjs`), and a "take is atomic" test that never had two requests in flight
+(`worker.test.mjs`). `test/audit-8115.test.mjs` is new: every backend test in it fails before its fix.
+
+**Version.** 8.1.15; the cache key moves to `pl-v281`.
 
 ## What's new in 8.1.14
 

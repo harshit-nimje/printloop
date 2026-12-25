@@ -4,7 +4,7 @@ import { countPages } from "../pdf.js";
 // 8.1.10 — the cart line and the page count are capped by the same numbers /api/config ships and pages/store.js
 // clamps to, so they come from core.js's `L` and not from a literal that can drift away from it.
 import { L } from "../../pages/core.js";
-import { SEES, aud, sees, seesParams } from "../visibility.js";
+import { PARTY, SEES, aud, seesParams } from "../visibility.js";
 // A print's whole life: posted, edited, claimed, renewed, released, printed, paid, and the batch and run routes
 // that do those in bulk. The cap and the claim are decided in one place — `actOn`, above.
 export async function jobRoutes(c) {
@@ -125,8 +125,15 @@ export async function jobRoutes(c) {
     return J({ id: r.id, cost: r.cost });
   }
   if ((m = p.match(/^\/api\/jobs\/(\w+)\/file$/))) {
-    const j = await env.DB.prepare("SELECT * FROM jobs WHERE id=? AND gid=?").bind(m[1], gid).first();
-    if (!j || !sees(j, me)) return J({ error: "Not found" }, 404);
+    // 8.1.15 — this route pulls up to 20 MB into memory per call and had no limit at all; the desk's twin got one
+    // in 7.15.2. 240 a minute is four sixty-file batches.
+    if (await limit("jf:" + me.id, 240, 60000)) return J({ error: "Too many file reads. Wait a minute." }, 429);
+    // 8.1.15 — two rows were served to people who must not have them: a printed print whose bytes are only its
+    // parties' business (PARTY is what /api/state filters by), and a settled one whose hasfile=0 said the file was
+    // gone while the object was still in the store.
+    const j = await env.DB.prepare(`SELECT j.* FROM jobs j WHERE j.id=? AND j.gid=? AND ${PARTY} AND ${SEES}`)
+      .bind(m[1], gid, me.id, me.id, me.id, ...seesParams(me)).first();
+    if (!j || !j.hasfile) return J({ error: "Not found" }, 404);
     const f = await getFile(env, j.id), value = f.value;
     if (!value) return J({ error: "File expired" }, 404);
     return new Response(value, { headers: { "content-type": f.type || "application/octet-stream", "content-length": String(value.byteLength), "content-disposition": "inline", "x-content-type-options": "nosniff", "cache-control": "private, max-age=120", ...cors } });
@@ -180,6 +187,9 @@ export async function jobRoutes(c) {
     return J({ seen, not });
   }
   if (p === "/api/jobs/batch" && req.method === "POST") {
+    // 8.1.15 — every accepted act is a D1 write plus a socket event to the whole class, and this route is up to 25
+    // of them: the same per-user budget as the single-act route below.
+    if (await limit("bat:" + me.id, 60, 60000)) return J({ error: "Slow down a little." }, 429);
     // 7.36.3 — same guard as /api/seen and src/routes/files.js: a non-array `ids` is nothing selected, never a 500
     const b = await req.json().catch(() => ({})), act = String(b.act || ""), ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).slice(0, 25).map(String))];
     if (!["take", "release", "printed"].includes(act)) return J({ error: "Unknown action" }, 400);
@@ -238,6 +248,9 @@ export async function jobRoutes(c) {
     return J({ log: rows });
   }
   if ((m = p.match(/^\/api\/jobs\/(\w+)\/(take|release|printed|paid|received|copies|wants)$/)) && req.method === "POST") {
+    // 8.1.15 — the create, edit and renew routes were limited and these were not, though each one writes D1 and
+    // rings every phone in the class. A wants ping is a CAS loop of up to four of those.
+    if (await limit("act:" + me.id, 240, 60000)) return J({ error: "Slow down a little." }, 429);
     const [, id, act] = m, b = await req.json().catch(() => ({}));
     const r = await actOn(env, gid, me, id, act, b);
     if (r.error) return J({ error: r.error }, r.code || 400);

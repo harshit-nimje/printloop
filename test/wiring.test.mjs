@@ -19,7 +19,15 @@ const src = [...pages, ...readdirSync(new URL("../pages/", import.meta.url))
 const HREF = new Set([]);
 
 const emitted = new Set();
-for (const f of src) for (const m of read(f).matchAll(/(?:"data-act":\s*|data-act=)"([a-zA-Z0-9]+)"/g)) emitted.add(m[1]);
+for (const f of src) {
+  const body = read(f);
+  for (const m of body.matchAll(/(?:"data-act":\s*|data-act=)"([a-zA-Z0-9]+)"/g)) emitted.add(m[1]);
+  // 8.1.15 — a data-act drawn through a ternary was invisible here: `live ? "resend" : "share"` and
+  // `many ? "pincycle" : null` are buttons too, and a handler deleted from one of them left this guard green.
+  for (const m of body.matchAll(/(?:"data-act":\s*|data-act=)[^,}]*?\?\s*"([a-zA-Z0-9]+)"\s*:\s*(?:"([a-zA-Z0-9]+)"|null)/g)) {
+    emitted.add(m[1]); if (m[2]) emitted.add(m[2]);
+  }
+}
 const handled = new Set();
 for (const f of pages) for (const m of read(f).matchAll(/(?:\ba|act|k) === "([a-zA-Z0-9]+)"/g)) handled.add(m[1]);
 

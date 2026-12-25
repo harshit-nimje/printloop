@@ -305,7 +305,14 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
         try { reply(JSON.stringify({ t: "ack", i: m.i })) } catch (_) { }
       }
       cur = null; paint(true);
-    } else if (m.t === "done") { phase = "done"; tone = "ok"; msg = ""; paint(true) }
+    } else if (m.t === "done") {
+      // 8.1.15 — the sender's `done` used to wipe the warning the `end` handler had just written, so a file that
+      // did not arrive whole was reported as a green tick. The count is what says whether anything is missing.
+      const short = want && got.length < want;
+      phase = "done"; tone = short ? "warn" : "ok";
+      msg = short ? `${want - got.length} of ${want} did not arrive \u00b7 ask them to send it again` : "";
+      paint(true)
+    }
   }
 
   /* ---------- the camera: scan the other device's QR instead of typing ---------- */
@@ -690,13 +697,16 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
     const live = phase === "live";
     const overall = pct(sentBytes(), outTotal() || 1);
     const left = Math.max(0, Math.min(100, Math.round((exp - Date.now()) / (15 * 60000) * 100)));
+    // 8.1.15 — a file the other phone never acked was still counted as sent. The ack sets f.state = "done", so the
+    // count of those is the only honest answer to "did it arrive".
+    const missed = done ? out.filter(f => f.state !== "done").length : 0;
 
     return [head(done ? "Sent" : live ? "Sending" : "Waiting for the other device"),
       h("div", { class: "pgbody share zen-stack" },
         done
           ? h("div", { class: "zen-stage" },
-              h("div", { class: "zen-tick" }, I.tick),
-              h("div", { style: "font-size:17px;font-weight:600;letter-spacing:-.01em" }, out.length === 1 ? "File sent" : `${out.length} files sent`),
+              missed ? null : h("div", { class: "zen-tick" }, I.tick),
+              h("div", { style: "font-size:17px;font-weight:600;letter-spacing:-.01em" }, missed ? `${missed} of ${out.length} did not reach the other phone` : out.length === 1 ? "File sent" : `${out.length} files sent`),
               h("div", { class: "zen-meta" }, `${size(outTotal())} \u00b7 ${relay ? "through the relay" : "straight across"}`),
               h("div", { class: "zen-meta", style: "max-width:30ch" }, cryptoNote()),
               relay ? h("div", { class: "zen-row" }, h("span", { class: "zen-chip" }, "Relayed \u00b7 slower")) : null)
@@ -749,11 +759,12 @@ export function mount(root, { api, toast, prefill, prefillKey, onShop }) {
         h("div", { class: "zen-acts" }, h("button", { class: "big ghost", "data-act": "shagain" }, "Back")))];
 
     const done = phase === "done";
+    const short = done && want && got.length < want;   // 8.1.15 — no tick over a file that did not arrive
     return [head(done ? "Received" : "Receiving"),
       h("div", { class: "pgbody share zen-stack" },
         h("div", { class: "zen-stage" },
-          done ? h("div", { class: "zen-tick" }, I.tick) : null,
-          done ? h("div", { style: "font-size:17px;font-weight:600;letter-spacing:-.01em" }, got.length === 1 ? "File received" : `${got.length} files received`) : null,
+          done && !short ? h("div", { class: "zen-tick" }, I.tick) : null,
+          done && !short ? h("div", { style: "font-size:17px;font-weight:600;letter-spacing:-.01em" }, got.length === 1 ? "File received" : `${got.length} files received`) : null,
           status(),
           transport(),
           h("div", { class: "zen-bar" }, h("i", { style: `width:${done ? 100 : recvPct()}%` })),

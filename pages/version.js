@@ -9,8 +9,8 @@
 // file, package.json, README.md, pages/index.html and pages/desk.html. sw.js imports V, so there is nothing to
 // rewrite there, and a literal in it fails test/version.test.mjs.
 
-export const VER = "8.1.14";     // the release: package.json, src/worker.js, the README badge
-export const V = "pl-v280";      // the cache key: sw.js's cache name, every ?v= on a script tag or an import
+export const VER = "8.1.15";     // the release: package.json, src/worker.js, the README badge
+export const V = "pl-v281";      // the cache key: sw.js's cache name, every ?v= on a script tag or an import
 
 // vq("./tools.js") -> "./tools.js?v=" + V. A path that already carries a query keeps it.
 export const vq = (p) => p + (p.includes("?") ? "&" : "?") + "v=" + V;

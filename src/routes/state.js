@@ -82,7 +82,9 @@ export async function stateRoutes(c) {
     // never learns the print exists — not the file, not the amount, not even the count
     // 6.19.4 — bounded. Thirty days of a busy class is a few hundred rows; a term of them, parsed in JS on
     // every open, is not. The tail is old enough that it cannot change a ranking anybody reads.
-    const js = (await env.DB.prepare("SELECT owner,runner,pages,copies,wants,pays,status FROM jobs WHERE gid=? AND created>? AND COALESCE(vis,'')<>'self' ORDER BY created DESC LIMIT 2000").bind(gid, since).all()).results;
+    // 8.1.15 — a batch print is its batch's business. /api/state hides it from the other batches with SEES; this
+    // query did not, so a print posted for batch 1 still moved batch 2's numbers.
+    const js = (await env.DB.prepare(`SELECT j.owner,j.runner,j.pages,j.copies,j.wants,j.pays,j.status FROM jobs j WHERE j.gid=? AND j.created>? AND COALESCE(j.vis,'')<>'self' AND ${SEES} ORDER BY j.created DESC LIMIT 2000`).bind(gid, since, ...seesParams(me)).all()).results;
     const ms = (await env.DB.prepare("SELECT id,name FROM users WHERE gid=?").bind(gid).all()).results;
     const st = new Map(ms.map(m => [m.id, { id: m.id, name: m.name || "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }]));
     const get = id => { if (!st.has(id)) st.set(id, { id, name: "Someone", sent: 0, sentPages: 0, carried: 0, carriedPages: 0, joined: 0, spent: 0, active: 0 }); return st.get(id) };

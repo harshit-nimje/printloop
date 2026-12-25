@@ -3,6 +3,7 @@
 // be skipped rather than taking the batch down with it.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { pickupCode, padFor } from "../pages/core.js";
 
 let lib = null;
@@ -110,5 +111,11 @@ test("the pickup code is four digits, stable, and not a constant", () => {
     seen.add(c);
   }
   assert.ok(seen.size >= 4, "too many ids share a code");
-  assert.equal(pickupCode("aBc123"), pickupCode("aBc123"), "the desk and the card must agree");
+  // 8.1.15 — the line that used to be here called pickupCode("aBc123") twice and compared the two answers: true
+  // by definition. The desk, the batch PDF and the student's card show the same code because all three import
+  // this function, so that is the claim: the number is pinned, and the three take it from core.js.
+  assert.equal(pickupCode("aBc123"), "3799");
+  const read = p => readFileSync(new URL("../" + p, import.meta.url), "utf8");
+  for (const f of ["pages/desk.js", "pages/desk-pdf.js", "pages/shopflow.js"])
+    assert.match(read(f), /import \{[^}]*\bpickupCode\b[^}]*\} from "\.\/core\.js"/, `${f} does not take pickupCode from core.js`);
 });

@@ -86,7 +86,10 @@ test("a `wants` column that will not parse does not take the counter's board dow
   const b = await json(await req(api, api.ctx, "/api/desk/board", { token: d.token }));
   assert.equal(b.status, 200, "the board answered " + b.status + " on one unparseable row: " + JSON.stringify(b).slice(0, 200));
   const row = (b.classes || b.groups || []).flatMap(g => g.orders || []).find(o => o.id === id);
-  if (row) assert.ok(Number.isFinite(row.amount), "the row is on the board with amount " + row.amount);
+  // 8.1.15 — this was `if (row) assert…`, so a board that dropped the row entirely passed as green. Losing an
+  // order off the counter's only screen is the failure, not the fix.
+  assert.ok(row, "the row left the counter's board");
+  assert.ok(Number.isFinite(row.amount), "the row is on the board with amount " + row.amount);
   // and the same row does not take the class feed with it: PARTY reads json_each(wants) on every /api/state
   const st = await json(await req(api, api.ctx, "/api/state", { token: a }));
   assert.equal(st.status, 200, "/api/state answered " + st.status + " on one unparseable row");

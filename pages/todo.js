@@ -411,7 +411,7 @@ function remSheet() {
   const dt = inp({ type: 'datetime-local', value: local(due) }); dt.oninput = () => (due = +new Date(dt.value));
   const files = S.files.filter(postable);
   const chips = h('div', { class: 'quick' });
-  const drawChips = () => chips.replaceChildren(...S.files.map((f) => h('button', { type: 'button', style: f.id === fileId ? 'background:var(--acc);color:var(--acc-ink)' : '', onclick: () => { fileId = fileId === f.id ? null : f.id; drawChips(); autoRow.hidden = !(fileId && postable(fileOf(fileId) || {}) && S.group); } }, f.name.length > 22 ? f.name.slice(0, 20) + '…' : f.name)));
+  const drawChips = () => chips.replaceChildren(...files.map((f) => h('button', { type: 'button', style: f.id === fileId ? 'background:var(--acc);color:var(--acc-ink)' : '', onclick: () => { fileId = fileId === f.id ? null : f.id; drawChips(); autoRow.hidden = !(fileId && postable(fileOf(fileId) || {}) && S.group); } }, f.name.length > 22 ? f.name.slice(0, 20) + '…' : f.name)));
   drawChips();
   const autoRow = h('div', { class: 'opt', hidden: true }, h('span', {}, 'Also post it to my class group', h('small', {}, 'Sent as a print job when the reminder fires')), sw(false, (v) => (auto = v)));
   const go = h('button', { class: 'btn', onclick: async () => {
@@ -423,7 +423,7 @@ function remSheet() {
     Notify.ask(); sh.close();
   } }, 'Set reminder');
   const sh = sheet('New reminder', fld('What', title), fld('When', dt), quickTimes((t) => { due = t; dt.value = local(t); }),
-    files.length || S.files.length ? h('div', { style: 'margin-top:16px' }, fld('Attach a file (optional)', chips), autoRow) : null, h('p', { style: 'margin:10px 0 6px;font-size:13px;color:var(--muted)' }, 'Rings even when PrintLoop is closed, if notifications are on. Posting a file to the group happens on time even when it\u2019s closed.'), go);
+    files.length ? h('div', { style: 'margin-top:16px' }, fld('Attach a file (optional)', chips), autoRow) : null, h('p', { style: 'margin:10px 0 6px;font-size:13px;color:var(--muted)' }, 'Rings even when PrintLoop is closed, if notifications are on. Posting a file to the group happens on time even when it\u2019s closed.'), go);
   title.addEventListener('keydown', (e) => e.key === 'Enter' && go.click());
 }
 const Notify = {
@@ -458,7 +458,7 @@ function drawRem() {
 }
 function tick() {
   const n = Date.now();
-  for (const r of of('reminder')) if (!r.done && !r.meta.fired && r.due <= n) { r.meta.fired = 1; put(r); Notify.show(r.title, 'Reminder'); if (root.classList.contains('open')) toast('⏰ ' + r.title); }
+  for (const r of of('reminder')) if (!r.done && !r.meta.fired && r.due <= n) { r.meta.fired = 1; put(r); Notify.show(r.title, 'Reminder'); if (root.offsetParent) toast('⏰ ' + r.title); }
   for (const r of of('rule')) if (!r.done && r.meta.on && r.due <= n && !tick.busy?.has(r.id)) {
     (tick.busy ||= new Set()).add(r.id);
     BE.fire(r.id).then((o) => { const c = byId(r.id) || r; c.done = 1; c.meta.state = o.state; c.meta.err = o.error || null; cache(); render(); if (o.state === 'sent') toast('Posted to your group'); })
@@ -537,6 +537,9 @@ function postSheet(f) {
 // one bar serves both tabs: same place, same shape, different verbs
 function drawTaskBar() {
   if (!els.selbar) return;
+  // 8.1.15 — nothing owned the bar on the reminders tab: a files selection left its bar floating over the list,
+  // with a Cancel that set S.selOn=false and never hid it. The tab that owns no bar puts it away.
+  if (S.tab === 'rem') { els.selbar.hidden = true; return; }
   if (S.tab !== 'tasks') return;
   const n = S.tSel.size;
   els.selbar.hidden = !S.tSelOn;
@@ -778,7 +781,7 @@ function drawAuto() {
       h('div', { class: 'line' }, h('span', { class: 'k' }, 'THEN'), h('span', {}, `Post “${f ? f.name : 'a deleted file'}” to my group`)),
       h('div', { class: 'm', style: 'margin:8px 0 0 52px' }, h('span', { class: 'chip' }, '×' + m.copies), h('span', { class: 'chip' }, m.colour ? 'Colour' : 'B&W'), m.two ? h('span', { class: 'chip' }, 'Two-sided') : null),
       h('div', { class: 'head' }, h('span', { class: 'dot ' + (st === 'sent' ? 'sent' : st === 'fail' ? 'fail' : m.on && !r.done ? 'wait' : '') }), h('span', { class: 'stt' }, label),
-        !r.done && sw(m.on, (v) => { m.on = v ? 1 : 0; cache(); q = q.then(() => BE.toggle(r.id, v)).catch(fail); render(); }),
+        !r.done && sw(m.on, (v) => { const was = m.on; m.on = v ? 1 : 0; cache(); render(); q = q.then(() => BE.toggle(r.id, v)).catch((e) => { m.on = was; cache(); render(); fail(e); }); }),
         h('button', { class: 'ibtn del', 'aria-label': 'Delete automation', onclick: () => drop(r.id) }, ic('trash', 18))));
   });
   els.autoEmpty.hidden = rules.length > 0;

@@ -101,6 +101,10 @@ export async function pushTo(env, uids, msg) {
       // 404/410 is the browser saying this device is gone (app uninstalled, site data cleared): forget it now
       if (r.status === 404 || r.status === 410) { await env.DB.prepare("DELETE FROM push_sub WHERE endpoint=?").bind(s.endpoint).run(); return 0 }
       console.error("push", r.status, s.endpoint.slice(0, 60), (await r.text().catch(() => "")).slice(0, 120));
+      // 8.1.15 — a busy push service is not a dead device. A 429 or a 5xx used to count towards DROP_AFTER, so five
+      // minutes of the push endpoint's own trouble deleted a working subscription and the student went silent
+      // until they subscribed again by hand.
+      if (r.status === 429 || r.status >= 500) return 0;
       await fail();
       return 0;
     } catch (e) { console.error("push", e && e.message); return 0 }

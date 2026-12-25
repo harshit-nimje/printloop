@@ -339,7 +339,9 @@ test("a post comes back with its own row, so the card is not a guess", { skip },
   assert.ok(r.job && r.job.id === r.id, "the reply carries no row");
   assert.equal(r.job.status, "open");
   assert.equal(r.job.pages, 3);
-  assert.equal(r.job.owner, r.id.split("-")[0] + "-id" === r.job.owner ? r.job.owner : r.job.owner, "owner is set");
+  // 8.1.15 — this compared r.job.owner with r.job.owner (both arms of the ternary were the same field), so it
+  // could never fail. The fixture signs in as a@student.sfit.ac.in, whose id is a-id.
+  assert.equal(r.job.owner, "a-id", "owner is set");
   assert.equal(r.job.shop, "", "a fresh post is not a shop order");
 });
 

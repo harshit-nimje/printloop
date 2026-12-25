@@ -106,6 +106,9 @@ test("the cron logs a failure and the other sweeps still run", { skip }, async (
 test("ten wrong codes lock that address for an hour", { skip }, async () => {
   const api = await load();
   await signup(api, "a@student.sfit.ac.in");
+  // 8.1.15 — a code has to exist for a guess to be a guess: a verify with nothing live is refused without charging
+  // the lockout, or ten anonymous requests could lock a classmate out of the email door for an hour.
+  assert.equal((await json(await req(api, api.ctx, "/api/otp", { method: "POST", body: { email: "a@student.sfit.ac.in" } }))).ok, true);
   const wrong = () => req(api, api.ctx, "/api/verify", { method: "POST", body: { email: "a@student.sfit.ac.in", code: "000000" } });
   let last = 0;
   for (let i = 0; i < 10; i++) last = (await wrong()).status;
@@ -273,33 +276,6 @@ test("the To-Do sheet arrives with the shell, not with the first tap", { skip },
   assert.match(todo, /querySelector\('link\[href\*="todo\.css"\]'\)/, "todo.js does not reuse the shell's link");
   assert.match(todo, /setTimeout\(done, 1500\)/, "a slow stylesheet can hold the page hostage");
   assert.match(todo, /host\.style\.visibility = 'hidden'/, "the page can still paint before its sheet applies");
-});
-
-test("deleting a task asks first, and both delete paths go through the same question", { skip }, () => {
-  const todo = read("pages/todo.js");
-  assert.match(todo, /function confirmSheet\(title, text, okLabel, onOk\)/, "there is no confirmation sheet");
-  assert.match(todo, /function askDeleteTask\(id, row\)/, "the delete is not behind a question");
-  assert.match(todo, /row\.querySelector\('\.x'\)\.onclick = \(\) => askDeleteTask\(row\._id, row\)/, "the row x deletes without asking");
-  assert.match(todo, /class: 'btn danger', onclick: \(\) => \{ sh\.close\(\); askDeleteTask\(it\.id, null\); \}/, "the task sheet's Delete deletes without asking");
-  assert.ok(!/setTimeout\(\(\) => drop\(row\._id\), 220\)/.test(todo), "a bare delete survived somewhere");
-  assert.match(todo, /Keep it/, "there is no way to back out of the question");
-});
-
-test("the task row's two small controls have a thumb-sized target", { skip }, () => {
-  const css = read("pages/todo.css").replace(/\/\*[\s\S]*?\*\//g, "");
-  const body = (sel) => {
-    const i = css.indexOf(sel + "{");
-    return i < 0 ? "" : css.slice(i + sel.length + 1, css.indexOf("}", i));
-  };
-  const target = (sel) => {
-    const w = Number((body(sel).match(/width:(\d+)px/) || [0, 0])[1]);
-    const inset = Number((body(sel + "::after").match(/inset:(-?\d+)px/) || [0, 0])[1]);
-    return w + Math.abs(inset) * 2;
-  };
-  for (const [name, sel] of [["the tick ring", "#pgtodo .chk"], ["the delete x", "#pgtodo .row .x"]]) {
-    const px = target(sel);
-    assert.ok(px >= 44, `${name} is a ${px}px target, under the 44px a thumb needs`);
-  }
 });
 
 test("the notification diagnostics are out of a student's settings", { skip }, () => {

@@ -152,10 +152,11 @@ test("take is atomic: no double-claim, and the Rs 200 cap holds", { skip }, asyn
   const b = await signup(api, "b@student.sfit.ac.in", { name: "Riya", upi: "riya@okbank", branch: "COMP", yr: "SE", sec: "A" });
   const { id } = await postJob(api, a, { pages: 10 });
 
-  const [x, y] = await Promise.all([
-    json(await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} })),
-    json(await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} })),
-  ]);
+  // 8.1.15 — the two `await req(...)` calls used to sit inside the array literal, so the second request only
+  // started after the first response had been read: the test proved "a later take is refused", which every
+  // check-then-act implementation also does. Both requests have to be in flight at once.
+  const [x, y] = await Promise.all([1, 2].map(async () =>
+    json(await req(api, api.ctx, `/api/jobs/${id}/take`, { method: "POST", token: b, body: {} }))));
   assert.equal([x, y].filter(r => r.status === 200).length, 1, "exactly one claim wins");
 
   // the SQL cap and the app's price must agree, wants and colour included: 108 + 90 = 198 fits, 108 + 95 doesn't
