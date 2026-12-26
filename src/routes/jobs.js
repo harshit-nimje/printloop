@@ -124,7 +124,7 @@ export async function jobRoutes(c) {
     if (!buf && src.value && due > own.due) await putFile(env, ed[1], src.value, ttl(due, now), src.type);
     return J({ id: r.id, cost: r.cost });
   }
-  if ((m = p.match(/^\/api\/jobs\/(\w+)\/file$/))) {
+  if ((m = p.match(/^\/api\/jobs\/(\w+)\/file$/)) && req.method === "GET") {   // 8.1.16 — any method used to be answered with the bytes
     // 8.1.15 — this route pulls up to 20 MB into memory per call and had no limit at all; the desk's twin got one
     // in 7.15.2. 240 a minute is four sixty-file batches.
     if (await limit("jf:" + me.id, 240, 60000)) return J({ error: "Too many file reads. Wait a minute." }, 429);

@@ -94,8 +94,10 @@ export function createLedger({ h, mountAll, av, name, back, open, close, api, re
   }
 
   function person(u, on, jobs, meId, claim) {
-    const T = totals(jobs, meId);
-    const e = (claim ? (on ? T.claimC : T.claimP) : (on ? T.coll : T.pay)).get(u); if (!e) return;
+    // 8.1.16 — this was `const T`, which shadowed the imported T() the fallback line below calls: a row with no
+    // bill lines would have thrown "T is not a function" instead of printing its page count.
+    const t = totals(jobs, meId);
+    const e = (claim ? (on ? t.claimC : t.claimP) : (on ? t.coll : t.pay)).get(u); if (!e) return;
     const who = name(u), money = n => "Rs " + n, side = on ? u : meId;
     const how = j => (bill(j, side).ls || []).map(l => l.d ? `${l.t} \u00b7 ${l.d}` : l.t).join(" \u00b7 ");
     /* 6.6.0 — pay the person, not the print: one link for the whole debt, for the amount on the rows above. The

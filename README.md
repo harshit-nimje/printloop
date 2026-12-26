@@ -4,7 +4,7 @@
 
 **One trip to the xerox shop, for the whole class.**
 
-![version](https://img.shields.io/badge/version-8.1.15-2447F5?style=flat-square)
+![version](https://img.shields.io/badge/version-8.1.16-2447F5?style=flat-square)
 ![tests](https://github.com/harshit-nimje/printloop/actions/workflows/deploy.yml/badge.svg)
 ![stack](https://img.shields.io/badge/Cloudflare-Workers%20%C2%B7%20D1%20%C2%B7%20KV%20%C2%B7%20DO-F38020?style=flat-square&logo=cloudflare&logoColor=white)
 ![frontend](https://img.shields.io/badge/frontend-no%20build%20step-5F6578?style=flat-square)
@@ -41,6 +41,28 @@ Want to run your own copy? It runs in Docker on any machine: [Host it yourself](
 <img src="docs/screens/story.png" width="200" alt="The first onboarding screen">&nbsp;
 <img src="docs/screens/tools.png" width="200" alt="The Tools tab">
 </div>
+
+## What's new in 8.1.16
+
+**Undo stops putting back a print whose file was deleted, the file route answers only a GET, and the ledger stops shadowing its own page counter.**
+
+- **A hand-over whose bytes are gone can no longer be undone onto the counter.** 8.1.15 deletes the object when
+  `POST /api/desk/mark` settles an order at the window, but `/api/desk/undo` still set `hasfile=1` on that row and
+  answered `changed: 1` — the desk toasted "Back on the counter" for a print that had no file and could never be
+  printed again. The undo now only takes a row a runner carried (its bytes go on the runner's own swipe, so they are
+  still there), and the desk says "That order can't be put back — its file is gone" when the server refuses.
+- **The ledger's person sheet shadowed the `T()` it calls.** `person()` declared `const T = totals(...)` over the
+  imported `T` from `core.js`, so the page-count fallback `pl(j.pages * T(j), "page")` would have called an object.
+  Every ledger row happens to carry a bill line, which is why it had never thrown; the local is `t` now.
+- **`/api/jobs/:id/file` answered any method.** The route matched on the path alone, so a `POST` or `DELETE` to it
+  returned the file. It is `GET` only now, like every other read.
+- **`/api/hide` named an id it had already dropped.** The reply returned the set before the 400-id cap was applied,
+  so hiding the 401st print told the client the first was still hidden while the row had let it go. The reply is the
+  list that was stored.
+
+**Tests.** `test/audit-8126.test.mjs` is new: four backend tests that fail before their fix, and one source test for
+the shadow. Two older undo tests (`test/shop.test.mjs`, `test/audit-727.test.mjs`) asserted the 8.1.15 regression as
+correct — they now assert the refusal, and the runner-carried undo has a behaviour test of its own.
 
 ## What's new in 8.1.15
 

@@ -403,8 +403,12 @@ async function handOver(o) {
   toast("Handed over \u00b7 " + (o.owner.name || "student"), {
     label: "Undo",
     fn: async () => {
-      try { await call("/api/desk/undo", { method: "POST", json: { ids: [o.id] } }); await load(); toast("Back on the counter") }
-      catch (e) { toast(e.message) }
+      try {
+        // 8.1.16 — the server refuses a print whose file went with the hand-over; say so instead of claiming it is back
+        const u = await call("/api/desk/undo", { method: "POST", json: { ids: [o.id] } });
+        await load();
+        toast(u.changed ? "Back on the counter" : "That order can't be put back \u2014 its file is gone");
+      } catch (e) { toast(e.message) }
     },
   });
 }

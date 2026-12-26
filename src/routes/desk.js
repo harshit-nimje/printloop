@@ -253,9 +253,13 @@ export async function deskRoutes(c) {
     const b = await req.json().catch(() => ({})), list = ids(b);
     if (!list.length) return J({ error: "No orders picked" }, 400);
     const q = list.map(() => "?").join(",");
-    // a runner's own print is settled by their swipe, and its file is deleted then: nothing left to put back
+    // 8.1.16 — a print nobody carried is settled at the window, and 8.1.15 deletes its bytes at the hand-over: there
+    // is nothing left to put back. The undo used to set hasfile=1 on such a row anyway, so the desk said "Back on
+    // the counter" for a print whose file was gone and could never be printed again. Only a runner's row — whose
+    // bytes go on the runner's own swipe, not here — still has a file to hand back. A runner's own print is settled
+    // by their swipe and its file is deleted then, so that one is out too.
     const moved = (await env.DB.prepare(`UPDATE jobs SET shop='printed', status=CASE WHEN runner IS NULL THEN 'open' ELSE 'taken' END, pays=CASE WHEN runner IS NULL THEN pays ELSE NULL END, amt=NULL, hasfile=1
-      WHERE id IN (${q}) AND shop='collected' AND (runner IS NULL OR (status<>'paid' AND COALESCE(pays,'{}') IN ('','{}'))) RETURNING id`).bind(...list).all()).results;
+      WHERE id IN (${q}) AND shop='collected' AND runner IS NOT NULL AND status<>'paid' AND COALESCE(pays,'{}') IN ('','{}') RETURNING id`).bind(...list).all()).results;
     if (moved.length) await announce(moved, "shop-undone");
     return J({ ok: true, changed: moved.length });
   }

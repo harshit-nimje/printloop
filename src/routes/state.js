@@ -19,10 +19,10 @@ export async function stateRoutes(c) {
     }
     const cur = new Set((me.hide || "").split(",").filter(Boolean));
     if (b.on === false) cur.delete(id); else cur.add(id);
-    const next = [...cur].slice(-400).join(",");   // a window, not a ledger: the oldest fall off
-    try { await env.DB.prepare("UPDATE users SET hide=? WHERE id=?").bind(next, me.id).run() }
+    const kept = [...cur].slice(-400);   // a window, not a ledger: the oldest fall off
+    try { await env.DB.prepare("UPDATE users SET hide=? WHERE id=?").bind(kept.join(","), me.id).run() }
     catch (e) { if (!colMiss(e)) throw e; return J({ error: "Not set up yet \u2014 the database migration has not run" }, 503) }
-    return J({ hide: [...cur] });
+    return J({ hide: kept });   // 8.1.16 — the stored list, not the list before the 400 cap: the reply used to name an id the row had already dropped
   }
   // 6.3.3 — the request flow is gone: a batch or a name change is applied here and now, once a month, and
   // nobody approves it. The changes table stays for the history it already holds; nothing writes to it.

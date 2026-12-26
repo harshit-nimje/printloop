@@ -317,16 +317,17 @@ test("a cancelled print goes back to the queue, and a mis-tap can be undone", { 
   assert.equal(row.status, "open", "a requeued print is not open again");
   assert.equal(row.amt, null, "a requeued print kept the settled amount");
 
-  // collected -> printed: the undo, which is not a lifecycle step but a correction with its own fields
+  // collected -> the undo. 8.1.16 — this print was carried by nobody, so 8.1.15 deleted its bytes at the hand-over
+  // and there is nothing left to put back: the undo is refused instead of putting a dead row back on the counter.
+  // (test/audit-8126.test.mjs covers the undo that still works, on a print a runner carried.)
   await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "printed" } }));
   await json(await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: key, body: { ids: [id], to: "collected" } }));
   assert.equal(api.db.prepare("SELECT shop FROM jobs WHERE id=?").get(id).shop, "collected");
   const un = await json(await req(api, api.ctx, "/api/desk/undo", { method: "POST", token: key, body: { ids: [id] } }));
-  assert.equal(un.changed, 1, "a hand-over cannot be undone");
+  assert.equal(un.changed, 0, "a hand-over whose file was deleted was put back on the counter");
   row = api.db.prepare("SELECT shop,status,amt,hasfile FROM jobs WHERE id=?").get(id);
-  assert.equal(row.shop, "printed", "the undo did not put it back on the counter");
-  assert.equal(row.status, "open");
-  assert.equal(row.hasfile, 1, "the undo left the file hidden");
+  assert.equal(row.shop, "collected");
+  assert.equal(row.hasfile, 0, "the row claims a file that is not in the store");
   // and only a collected row may be undone: the same call twice is a no-op, not a rewind of the queue
   assert.equal((await json(await req(api, api.ctx, "/api/desk/undo", { method: "POST", token: key, body: { ids: [id] } }))).changed, 0);
 });

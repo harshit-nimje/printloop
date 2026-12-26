@@ -43,9 +43,11 @@ test("a private print at the shop: every event about it reaches its owner only, 
   await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: d, body: { ids: [id], to: "printed" } });
   await req(api, api.ctx, "/api/shop/collect", { method: "POST", token: a, body: { id } });
   await req(api, api.ctx, "/api/desk/mark", { method: "POST", token: d, body: { ids: [id], to: "collected" } });
-  await req(api, api.ctx, "/api/desk/undo", { method: "POST", token: d, body: { ids: [id] } });
+  // 8.1.16 — the hand-over deleted the bytes, so the undo is refused and fires no event: five, not six
+  const un = await json(await req(api, api.ctx, "/api/desk/undo", { method: "POST", token: d, body: { ids: [id] } }));
+  assert.equal(un.changed, 0, "undo put back a print whose file went with the hand-over");
   const cls = api.pings.filter(p => p.name.startsWith("g:") && p.name !== "g:desk");
-  assert.ok(cls.length >= 6, "the shop events did not fire: " + cls.length);
+  assert.ok(cls.length >= 5, "the shop events did not fire: " + cls.length);
   for (const p of cls) assert.match(p.url, /\?u=priv-id$/, `${JSON.parse(p.body).k} went to the whole class: ${p.url}`);
 });
 
